@@ -14,9 +14,11 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 ///
 ///  - SIGN-IN (/login, /register): <see cref="ExternalLogins.ResolveSignInAsync"/> picks linked,
 ///    email match, or new. Linked and email match are signed in here with the SAME session the
-///    emailed-code step mints (a 24h token in the session cookie): Google's sign-in replaces both
-///    the password and the emailed code, since it is itself a stronger proof of the same email. New
-///    goes to the username step carrying the identity in a pending cookie, still signed out.
+///    emailed-code step mints (24h, or 30 days when the login page's remember box was ticked,
+///    carried in the flow cookie since backlog 514): Google's sign-in replaces both the password and
+///    the emailed code, since it is itself a stronger proof of the same email. New goes to the
+///    username step carrying the identity, and the remember choice, in a pending cookie, still
+///    signed out.
 ///  - LINK (Settings): only for the SAME signed-in user who started it (the id is bound into the
 ///    flow cookie), then back to Settings with the outcome.
 ///
@@ -67,11 +69,12 @@ public sealed class CallbackModel(
                 // Any half-finished password login in this browser is moot now.
                 challenge.Clear(HttpContext);
                 cookies.ClearPending(HttpContext);
-                SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(outcome.UserId!.Value));
+                SessionCookieAuth.SignIn(HttpContext,
+                    await tokens.IssueAsync(outcome.UserId!.Value, SessionCookieAuth.LifetimeSeconds(flow.RememberMe)));
                 return Redirect("/");
 
             case ExternalLogins.SignInKind.NeedsAccount:
-                cookies.IssuePending(HttpContext, identity);
+                cookies.IssuePending(HttpContext, identity, flow.RememberMe);
                 return Redirect("/auth/google/username");
 
             default:

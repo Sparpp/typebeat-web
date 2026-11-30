@@ -70,7 +70,8 @@ public sealed class UsernameModel(Db db, GoogleOidc google, GoogleCookies cookie
 
         cookies.ClearPending(HttpContext);
         challenge.Clear(HttpContext);
-        SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(result.UserId!.Value));
+        SessionCookieAuth.SignIn(HttpContext,
+            await tokens.IssueAsync(result.UserId!.Value, SessionCookieAuth.LifetimeSeconds(pending.RememberMe)));
         return Redirect("/");
     }
 }

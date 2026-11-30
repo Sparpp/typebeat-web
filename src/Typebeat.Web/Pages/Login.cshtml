@@ -38,3 +38,21 @@
     <p class="card-note"><a href="/forgot-password">Forgot your password?</a></p>
     <p class="card-note">No account yet? <a href="/register">Register</a>.</p>
 </div>
+
+@if (Google.Enabled)
+{
+    @* Backlog 514: the Google button sits outside the password form, so the "Remember me for 30
+       days" box would never reach it. Keep the link's own href in step with the box (not just on
+       click), so a middle-click or "open in new tab" carries the choice too. /auth/google reads
+       remember=1 and keeps it in the flow cookie for the callback. *@
+    <script>
+        (function () {
+            var box = document.getElementById('RememberMe');
+            var link = document.querySelector('a.btn-google');
+            if (!box || !link) return;
+            function sync() { link.setAttribute('href', box.checked ? '/auth/google?remember=1' : '/auth/google'); }
+            box.addEventListener('change', sync);
+            sync();
+        })();
+    </script>
+}

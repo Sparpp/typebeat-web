@@ -10,10 +10,15 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 /// the state bound into this browser's flow cookie is what stops a code from anyone else landing.
 /// Linking an account to a signed-in user starts from Settings instead, as an antiforgery-checked
 /// POST. 404 while Google sign-in is not configured.
+///
+/// <para><c>?remember=1</c> is the login page's "Remember me for 30 days" box (backlog 514): the
+/// button sits outside the password form, so a small script on /login adds it to the link when the
+/// box is ticked. It only ever lengthens the session the callback mints, exactly as ticking the
+/// box would; it grants nothing else.</para>
 /// </summary>
 public sealed class StartModel(GoogleOidc google, GoogleCookies cookies) : TypebeatPageModel
 {
-    public IActionResult OnGet()
+    public IActionResult OnGet(bool remember = false)
     {
         if (!google.Enabled)
             return NotFound();
@@ -21,6 +26,6 @@ public sealed class StartModel(GoogleOidc google, GoogleCookies cookies) : Typeb
         if (CurrentUser is not null)
             return Redirect("/");
 
-        return Redirect(google.Begin(HttpContext, cookies, linkUserId: null));
+        return Redirect(google.Begin(HttpContext, cookies, linkUserId: null, rememberMe: remember));
     }
 }

@@ -73,15 +73,16 @@ public sealed class GoogleOidc(GoogleOidcOptions options, IHttpClientFactory htt
     /// <summary>
     /// Starts a flow: sets the flow cookie and returns the Google URL to redirect the browser to.
     /// <paramref name="linkUserId"/> non-null means link mode (Settings), bound to that signed-in
-    /// user; null is sign-in mode.
+    /// user; null is sign-in mode. <paramref name="rememberMe"/> is the login page's "Remember me
+    /// for 30 days" box (backlog 514), kept in the flow cookie for the callback to honour.
     /// </summary>
-    public string Begin(HttpContext ctx, GoogleCookies cookies, long? linkUserId)
+    public string Begin(HttpContext ctx, GoogleCookies cookies, long? linkUserId, bool rememberMe = false)
     {
         string state = randomToken();
         string nonce = randomToken();
         string verifier = randomToken();
 
-        cookies.IssueFlow(ctx, new GoogleCookies.Flow(state, nonce, verifier, linkUserId, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        cookies.IssueFlow(ctx, new GoogleCookies.Flow(state, nonce, verifier, linkUserId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), rememberMe));
 
         return QueryHelpers.AddQueryString(authorization_endpoint, new Dictionary<string, string?>
         {

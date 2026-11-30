@@ -93,9 +93,7 @@ public sealed class VerifyModel(
         // "Remember me" (carried from the login form through the challenge cookie) mints a 30-day
         // session instead of the default 24h; it only ever extends a login that has just cleared the
         // email code, so it never weakens the verification step itself.
-        long lifetime = pending.RememberMe
-            ? SessionCookieAuth.RememberMeLifetimeSeconds
-            : TokenService.ACCESS_LIFETIME_SECONDS;
+        long lifetime = SessionCookieAuth.LifetimeSeconds(pending.RememberMe);
 
         challenge.Clear(HttpContext);
         SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(pending.UserId, lifetime));

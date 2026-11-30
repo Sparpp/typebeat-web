@@ -25,6 +25,15 @@ public static class SessionCookieAuth
     /// </summary>
     public const long RememberMeLifetimeSeconds = 30L * 24 * 60 * 60;
 
+    /// <summary>
+    /// The access-token lifetime a website sign-in mints: <see cref="RememberMeLifetimeSeconds"/>
+    /// when the login page's "Remember me for 30 days" box was ticked, the standard
+    /// <see cref="TokenService.ACCESS_LIFETIME_SECONDS"/> otherwise. Every sign-in path asks this,
+    /// the emailed-code step and both Google paths (backlog 514), so they cannot drift apart.
+    /// </summary>
+    public static long LifetimeSeconds(bool rememberMe)
+        => rememberMe ? RememberMeLifetimeSeconds : TokenService.ACCESS_LIFETIME_SECONDS;
+
     private const string item_key = "typebeat.web_user";
 
     /// <summary>

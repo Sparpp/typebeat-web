@@ -35,13 +35,18 @@ public sealed class GoogleCookies(IDataProtectionProvider provider)
     private readonly IDataProtector pendingProtector = provider.CreateProtector("typebeat.google.pending.v1");
 
     /// <param name="LinkUserId">Non-null in link mode: the signed-in user who pressed "Link Google account".</param>
-    public sealed record Flow(string State, string Nonce, string Verifier, long? LinkUserId, long IssuedUnix)
+    /// <param name="RememberMe">The login page's "Remember me for 30 days" box, carried through
+    /// Google's round trip (backlog 514). Defaults false, so a flow cookie issued before this
+    /// field existed reads as not-remembered rather than failing.</param>
+    public sealed record Flow(string State, string Nonce, string Verifier, long? LinkUserId, long IssuedUnix, bool RememberMe = false)
     {
         [JsonIgnore]
         public bool IsLink => LinkUserId is not null;
     }
 
-    public sealed record Pending(string Subject, string Email, string? Name, long IssuedUnix)
+    /// <param name="RememberMe">The flow's remember choice, carried on to the username step a new
+    /// Google account goes through (backlog 514); false for an older cookie, as on <see cref="Flow"/>.</param>
+    public sealed record Pending(string Subject, string Email, string? Name, long IssuedUnix, bool RememberMe = false)
     {
         [JsonIgnore]
         public GoogleIdentity Identity => new(Subject, Email, Name);
@@ -53,9 +58,9 @@ public sealed class GoogleCookies(IDataProtectionProvider provider)
 
     public void ClearFlow(HttpContext ctx) => clear(ctx, FlowCookieName);
 
-    public void IssuePending(HttpContext ctx, GoogleIdentity identity)
+    public void IssuePending(HttpContext ctx, GoogleIdentity identity, bool rememberMe = false)
         => issue(ctx, PendingCookieName, pendingProtector,
-            new Pending(identity.Subject, identity.Email, identity.Name, DateTimeOffset.UtcNow.ToUnixTimeSeconds()), PendingLifetime);
+            new Pending(identity.Subject, identity.Email, identity.Name, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), rememberMe), PendingLifetime);
 
     public Pending? ReadPending(HttpContext ctx) => read<Pending>(ctx, PendingCookieName, pendingProtector, p => p.IssuedUnix, PendingLifetime);
 
