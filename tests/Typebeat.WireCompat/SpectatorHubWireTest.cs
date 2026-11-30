@@ -176,6 +176,33 @@ public class SpectatorHubWireTest
     }
 
     [Test]
+    public async Task APlayerRestrictedWhileConnected_CannotStartWatching_NorBeWatched()
+    {
+        var watcherUser = await createUserAsync();
+        var playerUser = await createUserAsync();
+        var otherUser = await createUserAsync();
+
+        await using var watcher = connect(watcherUser.Token);
+        await watcher.StartAsync();
+        await using var other = connect(otherUser.Token);
+        await other.StartAsync();
+
+        // Both signed in before either was restricted, so only the watch itself can catch it.
+        await RealtimeHarness.RestrictAsync(watcherUser.Id);
+        await RealtimeHarness.RestrictAsync(playerUser.Id);
+
+        var restrictedWatcher = Assert.ThrowsAsync<HubException>(() => watcher.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), otherUser.Id));
+        Assert.That(restrictedWatcher!.Message, Does.EndWith("Can't spectate a user when restricted."));
+
+        var restrictedPlayer = Assert.ThrowsAsync<HubException>(() => other.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), playerUser.Id));
+        Assert.That(restrictedPlayer!.Message, Does.EndWith("Can't perform that action on a restricted user."));
+
+        var free = await createUserAsync();
+        Assert.DoesNotThrowAsync(() => other.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), free.Id),
+            "an unrestricted player may still watch an unrestricted one");
+    }
+
+    [Test]
     public async Task AScoreTokenThatIsNotYours_IsRefused()
     {
         var owner = await createUserAsync();

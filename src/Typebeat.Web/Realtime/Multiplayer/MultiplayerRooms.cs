@@ -30,11 +30,18 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// every member sees the room's messages in the order its state changed. Which room a user is in is
 /// a plain dictionary behind a lock that is never held across an await; a user CLAIMS their place in
 /// it before taking a room's gate, so one user can never be in two rooms. No path holds two gates.</para>
+///
+/// <para>Restriction: a hub connection is checked only as it signs in, so creating and joining
+/// read the caller's restriction again (<see cref="IUserRestrictions"/>), exactly where the game's
+/// server does, and a player restricted mid-session is refused in its words.</para>
 /// </summary>
-public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, ILogger<MultiplayerRooms> logger)
+public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, IUserRestrictions restrictions, ILogger<MultiplayerRooms> logger)
 {
     public const string ROOM_CLOSED_MESSAGE = "This room is no longer open.";
     public const string ALREADY_IN_ROOM_MESSAGE = "Can't join a room when already in another room.";
+
+    /// <summary>The game's server's words, for both a create and a join.</summary>
+    public const string RESTRICTED_MESSAGE = "Can't join a room when restricted.";
 
     /// <summary>How long a started match waits for its players to load (the game's server's 30 seconds).</summary>
     public TimeSpan LoadTimeout { get; init; } = MultiplayerRules.LOAD_TIMEOUT;
@@ -49,6 +56,8 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     public async Task<MultiplayerRoom> CreateRoomAsync(int userId, string connectionId, MultiplayerRoom requested)
     {
         ArgumentNullException.ThrowIfNull(requested);
+
+        await ensureNotRestrictedAsync(userId);
 
         var settings = (requested.Settings ?? new MultiplayerRoomSettings()).Clone();
         MultiplayerRules.ValidateSettings(settings);
@@ -114,6 +123,14 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
 
                 return snapshot(room);
             }
+            catch
+            {
+                // Torn down while the gate is still held: a joiner queued on it then finds the room
+                // Closed (and is told so) instead of entering a room that is about to be forgotten.
+                room.Closed = true;
+                rooms.TryRemove(new KeyValuePair<long, Room>(roomId, room));
+                throw;
+            }
             finally
             {
                 room.Gate.Release();
@@ -122,9 +139,6 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         catch
         {
             release(userId, membership);
-
-            if (roomId != 0 && rooms.TryRemove(roomId, out var created))
-                created.Closed = true;
 
             if (roomId != 0)
                 await endQuietlyAsync(roomId);
@@ -135,6 +149,8 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
 
     public async Task<MultiplayerRoom> JoinRoomAsync(int userId, string connectionId, long roomId, string? password)
     {
+        await ensureNotRestrictedAsync(userId);
+
         if (!rooms.TryGetValue(roomId, out var room))
             throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
 
@@ -865,6 +881,12 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             room.State,
             room.Users.Count,
             room.Settings.PlaylistItemId));
+    }
+
+    private async Task ensureNotRestrictedAsync(int userId)
+    {
+        if (await restrictions.IsRestrictedAsync(userId))
+            throw new InvalidStateException(RESTRICTED_MESSAGE);
     }
 
     private async Task endQuietlyAsync(long roomId)

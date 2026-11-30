@@ -29,7 +29,7 @@
 @maintenance_page {
 	method GET HEAD
 	header Accept *text/html*
-	not path /api/* /bss/* /oauth/* /ws/* /releases/* /health /health/*
+	not path /api/* /bss/* /oauth/* /ws/* /signalr/* /releases/* /health /health/*
 }
 
 handle @maintenance {
@@ -60,7 +60,7 @@ handle_errors {
 		expression {err.status_code} == 502
 		method GET HEAD
 		header Accept *text/html*
-		not path /api/* /bss/* /oauth/* /ws/* /releases/* /health /health/*
+		not path /api/* /bss/* /oauth/* /ws/* /signalr/* /releases/* /health /health/*
 	}
 
 	handle @restarting_page {

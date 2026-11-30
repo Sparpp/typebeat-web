@@ -35,6 +35,7 @@ public static class RealtimeExtensions
             .AddMessagePackProtocol(o => o.SerializerOptions = SignalRUnionWorkaroundResolver.OPTIONS);
 
         services.AddSingleton<UserConnections>();
+        services.AddSingleton<IUserRestrictions, PgUserRestrictions>();
         services.AddSingleton<ISpectatorFanout, HubContextSpectatorFanout>();
         services.AddSingleton<SpectatorRegistry>();
         services.AddSingleton<ScoreProcessedNotifier>();

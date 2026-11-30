@@ -145,6 +145,48 @@ public class RankHistoryTest
     }
 
     [Test]
+    public async Task ASweepThatFails_StillLeavesTheDaysSnapshotTaken()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        long userId = await rankedPlayerAsync(conn, "rh sweep fault", 3);
+        long rank = (await PpRanking.ForUserAsync(conn, userId)).GlobalRank!.Value;
+
+        // A set at version 3, so the cover sweep asks the file store about version 1's covers, and
+        // a file store that fails every call: the sweep throws, which the hourly loop only logs.
+        long setId = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmapsets (owner_id, title, artist, status)
+            VALUES (@ownerId, 'rh sweep fault set', 'The Archivists', 'ranked')
+            RETURNING id
+            """,
+            new { ownerId = PublicSiteSeed.MapperId });
+
+        try
+        {
+            await conn.ExecuteAsync(
+                "INSERT INTO set_versions (set_id, version_no) SELECT @setId, v FROM generate_series(1, 3) v", new { setId });
+
+            var failed = Assert.ThrowsAsync<IOException>(() => Housekeeping.RunOnceAsync(conn, new FailingFileStore(), off, utc(2005, 8, 9, 1)));
+            Assert.That(failed!.Message, Is.EqualTo(FailingFileStore.MESSAGE), "the sweep did fail");
+
+            int? stored = await conn.ExecuteScalarAsync<int?>(
+                "SELECT rank FROM rank_history WHERE user_id = @userId AND day = '2005-08-09'", new { userId });
+            bool claimed = await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM rank_history_days WHERE day = '2005-08-09')");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(claimed, Is.True, "the day is claimed, so it is not served as 0 for good");
+                Assert.That(stored, Is.EqualTo(rank));
+            });
+        }
+        finally
+        {
+            await conn.ExecuteAsync("DELETE FROM set_versions WHERE set_id = @setId", new { setId });
+            await conn.ExecuteAsync("DELETE FROM beatmapsets WHERE id = @setId", new { setId });
+        }
+    }
+
+    [Test]
     public async Task UnrankedPlayers_GetNoRow_AndTheirGapDaysServeZero()
     {
         await using var conn = await dataSource.OpenConnectionAsync();
@@ -291,7 +333,6 @@ public class RankHistoryTest
         long userId;
         long freshId;
         long liveRank;
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
         await using (var conn = await dataSource.OpenConnectionAsync())
         {
@@ -299,18 +340,37 @@ public class RankHistoryTest
             freshId = await rankedPlayerAsync(conn, "rh fresh", 100);
             liveRank = (await PpRanking.ForUserAsync(conn, userId)).GlobalRank!.Value;
 
-            await insertHistoryAsync(conn, userId, today.AddDays(-1), 21);
-            await insertHistoryAsync(conn, userId, today.AddDays(-3), 23);
             await conn.ExecuteAsync(
                 "INSERT INTO rank_highest (user_id, rank, updated_at) VALUES (@userId, 4, '2025-02-03T04:05:06Z')", new { userId });
         }
 
-        var profile = await getJsonAsync($"/api/v2/users/{userId}?key=id");
-        var fresh = await getJsonAsync($"/api/v2/users/{freshId}?key=id");
-
         var tokens = new TokenService(new Db(dataSource));
         string bearer = (await tokens.IssueAsync(userId)).AccessToken;
-        var me = await getJsonAsync("/api/v2/me/", bearer);
+
+        JObject profile, me;
+
+        // The rows are seeded relative to today and the server windows on its own clock, read later:
+        // a run that crosses 00:00 UTC in between would see the series shifted by a day, so one that
+        // does is seeded and read again on the new day.
+        for (int attempt = 0; ; attempt++)
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+            await using (var conn = await dataSource.OpenConnectionAsync())
+            {
+                await conn.ExecuteAsync("DELETE FROM rank_history WHERE user_id = @userId", new { userId });
+                await insertHistoryAsync(conn, userId, today.AddDays(-1), 21);
+                await insertHistoryAsync(conn, userId, today.AddDays(-3), 23);
+            }
+
+            profile = await getJsonAsync($"/api/v2/users/{userId}?key=id");
+            me = await getJsonAsync("/api/v2/me/", bearer);
+
+            if (DateOnly.FromDateTime(DateTime.UtcNow) == today || attempt > 0)
+                break;
+        }
+
+        var fresh = await getJsonAsync($"/api/v2/users/{freshId}?key=id");
 
         foreach (var (name, user) in new[] { ("profile", profile), ("me", me) })
         {
@@ -340,6 +400,20 @@ public class RankHistoryTest
     }
 
     // ---- helpers ----
+
+    /// <summary>A file store whose every call fails, as an unreachable bucket or a broken mount would.</summary>
+    private sealed class FailingFileStore : IFileStore
+    {
+        public const string MESSAGE = "the file store is unreachable";
+
+        public Task<bool> WriteBlobIfAbsentAsync(byte[] sha256, Stream content, CancellationToken ct = default) => throw new IOException(MESSAGE);
+        public Task<bool> BlobExistsAsync(byte[] sha256, CancellationToken ct = default) => throw new IOException(MESSAGE);
+        public Task<Stream> OpenBlobReadAsync(byte[] sha256, CancellationToken ct = default) => throw new IOException(MESSAGE);
+        public Task WriteObjectAsync(string key, Stream content, CancellationToken ct = default) => throw new IOException(MESSAGE);
+        public Task<bool> ObjectExistsAsync(string key, CancellationToken ct = default) => throw new IOException(MESSAGE);
+        public Task<Stream?> OpenObjectReadAsync(string key, CancellationToken ct = default) => throw new IOException(MESSAGE);
+        public Task DeleteObjectAsync(string key, CancellationToken ct = default) => throw new IOException(MESSAGE);
+    }
 
     private static async Task<JObject> getJsonAsync(string uri, string? bearer = null)
     {

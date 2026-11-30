@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.AspNetCore.SignalR;
+using Typebeat.Web.Realtime.Multiplayer;
 
 namespace Typebeat.Web.Realtime.Spectator;
 
@@ -26,8 +27,12 @@ namespace Typebeat.Web.Realtime.Spectator;
 /// <para>Locking: one <see cref="SemaphoreSlim"/> per watched user, held across that user's sends
 /// so each watcher's connection sees them in order; a connection's own sets are behind a plain lock
 /// that is never held across an await. No path holds two users' gates at once.</para>
+///
+/// <para>Restriction: a connection is checked only as it signs in, so starting to watch reads
+/// both players' restriction again (<see cref="IUserRestrictions"/>), as the game's server does:
+/// a restricted watcher, and a restricted player, are refused in its words.</para>
 /// </summary>
-public sealed class SpectatorRegistry(ISpectatorFanout fanout, ILogger<SpectatorRegistry> logger)
+public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions restrictions, ILogger<SpectatorRegistry> logger)
 {
     /// <summary>The game's server keeps the last two started score tokens per connection; so does this.</summary>
     public const int MAX_STARTED_SCORES = 2;
@@ -35,6 +40,12 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, ILogger<Spectator
     public const int MAX_BACKLOG_FRAMES = 200_000;
 
     public const string INCORRECT_TOKEN_MESSAGE = "Incorrect score token supplied.";
+
+    /// <summary>The game's server's words for a restricted watcher.</summary>
+    public const string RESTRICTED_WATCHER_MESSAGE = "Can't spectate a user when restricted.";
+
+    /// <summary>The game's server's words for watching a restricted player (its user to user permission check).</summary>
+    public const string RESTRICTED_TARGET_MESSAGE = "Can't perform that action on a restricted user.";
 
     private readonly ConcurrentDictionary<int, Watched> watched = new();
     private readonly ConcurrentDictionary<string, SpectatorConnection> connections = new();
@@ -146,6 +157,15 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, ILogger<Spectator
     public async Task StartWatchingAsync(string connectionId, string username, int targetUserId)
     {
         var connection = connectionFor(connectionId);
+
+        // Both before anything is recorded, in the game's server's order: the watcher, then the
+        // one watched. Its relation (foe) checks have nothing to read here: there are no blocks.
+        if (await restrictions.IsRestrictedAsync(connection.UserId))
+            throw new InvalidStateException(RESTRICTED_WATCHER_MESSAGE);
+
+        if (await restrictions.IsRestrictedAsync(targetUserId))
+            throw new InvalidStateException(RESTRICTED_TARGET_MESSAGE);
+
         var target = await enterAsync(targetUserId);
 
         try
