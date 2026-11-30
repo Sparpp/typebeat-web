@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging.Abstractions;
 using Typebeat.Web.Realtime;
@@ -170,6 +171,77 @@ public class MultiplayerRoomsTest
             Assert.That(store.Rooms.Keys, Is.EqualTo(new[] { created.RoomID }), "a refused create writes no row");
             Assert.That(rooms.LiveRoomIds(), Is.EqualTo(new[] { created.RoomID }));
         });
+    }
+
+    [Test]
+    public async Task ACreateThatFailsOnceItsRoomIsPublished_ClosesIt_BeforeAWaitingJoinerGetsIn()
+    {
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The create's own row write, which runs once the room is in the dictionary and under its gate.
+        store.OnUpdateRoom = async () =>
+        {
+            store.OnUpdateRoom = null;
+            writing.SetResult();
+            await fail.Task;
+            throw new InvalidOperationException("the row write failed");
+        };
+
+        var creating = rooms.CreateRoomAsync(host, host_conn, request());
+        await writing.Task;
+        long roomId = rooms.LiveRoomIds().Single();
+
+        // An async method runs to its first incomplete await, so this join has claimed its place and
+        // is queued on the room's gate (the create holds it) by the time it returns.
+        var joining = rooms.JoinRoomAsync(guest, guest_conn, roomId, null);
+        Assert.That(joining.IsCompleted, Is.False, "waiting on the gate");
+
+        // The failing create's own cleanup takes the membership lock as soon as it is out from under
+        // the gate. Holding that lock here parks it there, so whatever the create has NOT done by the
+        // time the gate opens stays undone while the joiner runs: without this the two race, and the
+        // create nearly always wins. A joiner let in announces itself to the host and then parks on
+        // the same lock; one turned away parks there too, having announced nothing.
+        object membersLock = typeof(MultiplayerRooms).GetField("members", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(rooms)!;
+
+        using var locked = new ManualResetEventSlim();
+        using var unlock = new ManualResetEventSlim();
+
+        var holder = new Thread(() =>
+        {
+            lock (membersLock)
+            {
+                locked.Set();
+                unlock.Wait();
+            }
+        });
+
+        holder.Start();
+        locked.Wait();
+
+        fail.SetResult();
+
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (!fanout.Methods(host_conn).Contains("UserJoined") && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
+
+        unlock.Set();
+        holder.Join();
+
+        Assert.ThrowsAsync<InvalidOperationException>(() => creating);
+        var refused = Assert.ThrowsAsync<InvalidStateException>(() => joining);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(refused!.Message, Is.EqualTo(MultiplayerRooms.ROOM_CLOSED_MESSAGE), "the joiner saw a closed room");
+            Assert.That(fanout.Methods(host_conn), Does.Not.Contain("UserJoined"), "it never entered the room being torn down");
+            Assert.That(rooms.LiveRoomIds(), Is.Empty);
+            Assert.That(store.Rooms[roomId].Ended, Is.True, "the row is stamped closed");
+        });
+
+        // Neither is left holding a membership of the dead room.
+        Assert.DoesNotThrowAsync(() => rooms.CreateRoomAsync(guest, guest_conn, request()));
+        Assert.DoesNotThrowAsync(() => rooms.CreateRoomAsync(host, host_conn, request()));
     }
 
     [Test]
@@ -754,12 +826,16 @@ public class MultiplayerRoomsTest
 
         public Task<bool> AnyScoreTokenForAsync(long playlistItemId) => Task.FromResult(ItemsWithTokens.Contains(playlistItemId));
 
-        public Task UpdateRoomAsync(long roomId, RoomRowUpdate update)
+        /// <summary>When set, the next row writes run it first (a test makes one wait, or fail).</summary>
+        public Func<Task>? OnUpdateRoom;
+
+        public async Task UpdateRoomAsync(long roomId, RoomRowUpdate update)
         {
+            if (OnUpdateRoom is { } hook)
+                await hook();
+
             lock (this)
                 Rooms[roomId].Update = update;
-
-            return Task.CompletedTask;
         }
 
         public Task EndRoomAsync(long roomId)

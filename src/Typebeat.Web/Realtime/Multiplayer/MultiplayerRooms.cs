@@ -123,6 +123,14 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
 
                 return snapshot(room);
             }
+            catch
+            {
+                // Torn down while the gate is still held: a joiner queued on it then finds the room
+                // Closed (and is told so) instead of entering a room that is about to be forgotten.
+                room.Closed = true;
+                rooms.TryRemove(new KeyValuePair<long, Room>(roomId, room));
+                throw;
+            }
             finally
             {
                 room.Gate.Release();
@@ -131,9 +139,6 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         catch
         {
             release(userId, membership);
-
-            if (roomId != 0 && rooms.TryRemove(roomId, out var created))
-                created.Closed = true;
 
             if (roomId != 0)
                 await endQuietlyAsync(roomId);
