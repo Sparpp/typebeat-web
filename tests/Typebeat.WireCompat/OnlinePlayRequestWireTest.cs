@@ -125,9 +125,7 @@ public class OnlinePlayRequestWireTest
             Assert.That(byId[guest.Id].AvatarUrl, Does.StartWith("http"));
         });
 
-        // One past the client's batch is cut to the batch, as users/lookup cuts it.
-        var many = await GameRequests.PerformAsync(new GetUsersRequest(Enumerable.Range(1, GetUsersRequest.MAX_IDS_PER_REQUEST).ToArray()), guest.Token);
-        Assert.That(many.Users, Has.Count.LessThanOrEqualTo(GetUsersRequest.MAX_IDS_PER_REQUEST));
+        // The id cap is the lookup's, pinned by UserLookupTest (the game's own request cannot exceed it).
     }
 
     [Test]
