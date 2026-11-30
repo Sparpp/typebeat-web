@@ -145,7 +145,8 @@ public sealed class HousekeepingStatus
 ///
 /// <para>It also WRITES one thing: the daily rank history snapshot (backlog 516,
 /// <see cref="RankHistory.SnapshotAsync"/>), taken by the first pass of each UTC day and a no-op on
-/// every later one, which also prunes the history rows the served 90-day window no longer reaches.</para>
+/// every later one, which also prunes the history rows the served 90-day window no longer reaches.
+/// It is the pass's first step, so no sweep failing after it can skip a day.</para>
 ///
 /// <para>Content-addressed blobs are left alone (they are shared across versions and sets). No
 /// VACUUM FULL here: that takes an exclusive lock and belongs in a maintenance window.</para>
@@ -226,6 +227,17 @@ public sealed class Housekeeping(
 
         try
         {
+            // FIRST, ahead of every sweep: it is database only and commits in its own transaction,
+            // so a sweep that throws later (a file store fault, which the hourly loop only logs)
+            // can no longer cost the day its snapshot, which would be served as 0 for good.
+            var rankSnapshot = await RankHistory.SnapshotAsync(conn, utcNow, ct);
+
+            if (rankSnapshot.Taken)
+            {
+                logger?.LogInformation("Housekeeping: rank history snapshot for {Day}, {Players} ranked players, {Pruned} rows past the window pruned.",
+                    rankSnapshot.Day, rankSnapshot.Players, rankSnapshot.Pruned);
+            }
+
             var tokenCutoff = utcNow.AddDays(-options.TokenMarginDays);
 
             int oauth = await deleteBatchedAsync(conn, "oauth_tokens", "id",
@@ -252,8 +264,6 @@ public sealed class Housekeeping(
 
             long storedReplayBytes = await StoredReplayBytesAsync(conn, ct);
 
-            var rankSnapshot = await RankHistory.SnapshotAsync(conn, utcNow, ct);
-
             var report = new HousekeepingReport
             {
                 OAuthTokens = oauth,
@@ -272,12 +282,6 @@ public sealed class Housekeeping(
             logger?.LogInformation(
                 "Housekeeping: deleted {OAuth} oauth tokens, {Email} email tokens, {ScoreTokens} unconsumed score tokens, {Downloads} download log rows, {Covers} stale cover objects.",
                 oauth, email, scoreTokens, downloads, covers);
-
-            if (rankSnapshot.Taken)
-            {
-                logger?.LogInformation("Housekeeping: rank history snapshot for {Day}, {Players} ranked players, {Pruned} rows past the window pruned.",
-                    rankSnapshot.Day, rankSnapshot.Players, rankSnapshot.Pruned);
-            }
 
             switch (options.ReplaySweep)
             {
