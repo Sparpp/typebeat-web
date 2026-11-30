@@ -58,19 +58,28 @@ internal static class GameRequests
 
         string url = web.Url[root.Length..];
 
+        // Exactly as osu-framework's WebRequest builds it, so the harness is never more lenient than the
+        // game: the query always follows a '?' (even after one the target already has), a GET carries no
+        // body, a raw body goes alone, and multipart is sent only when there are form fields (a POST or
+        // PUT with neither sends no content at all).
         if (query.Count > 0)
-            url += (url.Contains('?') ? "&" : "?") + string.Join("&", query.Select(p => $"{p.Item1}={Uri.EscapeDataString(p.Item2)}"));
+            url += "?" + string.Join("&", query.Select(p => $"{p.Item1}={Uri.EscapeDataString(p.Item2)}"));
+
+        Assert.That(field<System.Collections.ICollection>(web, "files"), Is.Empty, "this harness sends no files");
 
         using var message = new HttpRequestMessage(web.Method, url);
 
-        if (raw != null)
+        if (web.Method == HttpMethod.Get)
+        {
+        }
+        else if (raw != null)
         {
             message.Content = new ByteArrayContent(raw.ToArray());
 
             if (!string.IsNullOrEmpty(web.ContentType))
                 message.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(web.ContentType);
         }
-        else if (web.Method != HttpMethod.Get)
+        else if (form.Count > 0)
         {
             var multipart = new MultipartFormDataContent();
 
