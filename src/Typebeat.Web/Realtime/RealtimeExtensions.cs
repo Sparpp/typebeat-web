@@ -36,6 +36,7 @@ public static class RealtimeExtensions
         services.AddSingleton<UserConnections>();
         services.AddSingleton<ISpectatorFanout, HubContextSpectatorFanout>();
         services.AddSingleton<SpectatorRegistry>();
+        services.AddSingleton<ScoreProcessedNotifier>();
 
         return services;
     }

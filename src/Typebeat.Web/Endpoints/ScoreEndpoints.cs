@@ -6,6 +6,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
+using Typebeat.Web.Realtime.Spectator;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
@@ -566,6 +567,10 @@ public static class ScoreEndpoints
         long? scoreSetId = await conn.ExecuteScalarAsync<long?>(
             "SELECT set_id FROM beatmaps WHERE id = @beatmapId", new { beatmapId });
         await ctx.RequestServices.GetRequiredService<CacheEviction>().AfterScoreAsync(scoreSetId, beatmapId, user.Id);
+
+        // The spectator hub's UserScoreProcessed (Realtime/Spectator): the player and anyone
+        // watching them learn the stored score's id, after the commit, so the id they are given exists.
+        await ctx.RequestServices.GetRequiredService<ScoreProcessedNotifier>().ScoreStoredAsync(user.Id, tokenId, scoreId);
 
         var response = new MultiplayerScoreWire
         {
