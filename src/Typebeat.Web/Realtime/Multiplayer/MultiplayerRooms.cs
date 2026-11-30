@@ -16,7 +16,7 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// first unplayed one by id. When gameplay ends the current item is expired, and if none is left
 /// unplayed a copy of it becomes the next, as <c>MultiplayerQueue</c> does for host only.</item>
 /// <item><b>Gameplay.</b> <c>StartMatch</c> (the host, Ready) takes the users who are Ready with the
-/// beatmap available into WaitingForLoad and sends <c>LoadRequested</c>; once every loading user is
+/// beatmap available into WaitingForLoad and sends them, and only them, <c>LoadRequested</c>; once every loading user is
 /// ReadyForGameplay (or the <see cref="LoadTimeout"/> passes, which aborts the ones still loading
 /// with <c>LoadTookTooLong</c>) the loaded ones get <c>GameplayStarted</c> together. When nobody is
 /// Playing any more the finished users go to Results, everyone hears <c>ResultsReady</c>, and they
@@ -451,7 +451,11 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             await changeUserStateAsync(room, user, MultiplayerUserState.WaitingForLoad);
 
         await changeRoomStateAsync(room, MultiplayerRoomState.WaitingForLoad);
-        await fanout.Connections(room.Connections).LoadRequested();
+
+        // Only to the users moved into gameplay, as the game's IMultiplayerClient promises: the client
+        // pushes a player loader for any LoadRequested, and one sent to an Idle user or one still on its
+        // results screen would trap it in a loader whose Loaded the server then drops.
+        await fanout.Connections(loading.Select(u => u.ConnectionId).ToArray()).LoadRequested();
 
         armLoadTimeout(room);
     });

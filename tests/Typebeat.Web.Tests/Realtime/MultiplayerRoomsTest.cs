@@ -374,6 +374,43 @@ public class MultiplayerRoomsTest
     }
 
     [Test]
+    public async Task LoadRequested_GoesOnlyToThePlayersMovedIntoGameplay()
+    {
+        var created = await joinedRoomAsync();
+        await rooms.JoinRoomAsync(third, third_conn, created.RoomID, null);
+
+        // Round one, the host and the third: both end it on their results screens.
+        await readyWithMapAsync(host, host_conn);
+        await readyWithMapAsync(third, third_conn);
+        await rooms.StartMatchAsync(host, host_conn);
+
+        foreach (var (user, conn) in new[] { (host, host_conn), (third, third_conn) })
+        {
+            await rooms.ChangeStateAsync(user, conn, MultiplayerUserState.Loaded);
+            await rooms.ChangeStateAsync(user, conn, MultiplayerUserState.ReadyForGameplay);
+        }
+
+        foreach (var (user, conn) in new[] { (host, host_conn), (third, third_conn) })
+            await rooms.ChangeStateAsync(user, conn, MultiplayerUserState.FinishedPlay);
+
+        // Round two: the host is back and ready, the guest never readied, the third is still on Results.
+        await rooms.ChangeStateAsync(host, host_conn, MultiplayerUserState.Idle);
+        await readyWithMapAsync(host, host_conn);
+        fanout.Clear();
+
+        await rooms.StartMatchAsync(host, host_conn);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fanout.Methods(host_conn), Does.Contain("LoadRequested"));
+            Assert.That(fanout.Methods(guest_conn), Does.Not.Contain("LoadRequested"), "an Idle user is not loading");
+            Assert.That(fanout.Methods(third_conn), Does.Not.Contain("LoadRequested"), "nor is one still on its results screen");
+            Assert.That(fanout.Calls(guest_conn).Where(c => c.Method == "UserStateChanged").Select(c => ((int)c.Args[0], (MultiplayerUserState)c.Args[1])),
+                Is.EqualTo(new[] { (host, MultiplayerUserState.WaitingForLoad) }), "the others still hear the host start loading");
+        });
+    }
+
+    [Test]
     public async Task StartMatch_NeedsAReadyHost()
     {
         await joinedRoomAsync();
