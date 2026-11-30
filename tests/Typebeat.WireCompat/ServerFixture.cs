@@ -86,6 +86,12 @@ public class ServerFixture
 
     public static HttpClient Client { get; private set; } = null!;
 
+    /// <summary>
+    /// The one in-process host, for a test that needs more than <see cref="Client"/>: the realtime
+    /// hub tests open SignalR connections through its <c>Server</c>.
+    /// </summary>
+    public static WebApplicationFactory<Program> Factory => factory ?? throw new InvalidOperationException("The host is not up.");
+
     /// <summary>The app's TYPEBEAT_FILE_ROOT for this run; a fresh temp dir (see OneTimeSetUp).</summary>
     public static string FileRoot { get; private set; } = null!;
 

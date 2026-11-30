@@ -40,7 +40,7 @@ typebeat.sh {
 	import security_headers
 	import /etc/caddy/deploy/maintenance.caddy
 
-	# WebSocket upgrade for /ws/notifications is handled transparently by reverse_proxy.
+	# WebSocket upgrades for /ws/notifications and the /signalr/* hubs are handled transparently by reverse_proxy.
 	reverse_proxy app:8080 {
 		header_up X-Forwarded-For {client_ip}
 	}
@@ -72,7 +72,7 @@ typebeat.mingda.sh {
 	@browser {
 		method GET
 		header Accept *text/html*
-		not path /api/* /oauth/* /bss/* /ws/* /releases/*
+		not path /api/* /oauth/* /bss/* /ws/* /signalr/* /releases/*
 	}
 	redir @browser https://typebeat.sh{uri} temporary
 

@@ -6,6 +6,8 @@ using Microsoft.Extensions.Caching.Memory;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
+using Typebeat.Web.Realtime.Multiplayer;
+using Typebeat.Web.Realtime.Spectator;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
@@ -98,7 +100,15 @@ public static class ScoreEndpoints
     // Form fields (CreateSoloScoreRequest.cs:30-32): version_hash, beatmap_hash, ruleset_id.
     // Response is APIScoreToken { "id": <long> }.
     // ---------------------------------------------------------------------------------------------
-    private static async Task<IResult> CreateToken(long beatmapId, HttpContext ctx, Db db, DiskGuard disk)
+    private static Task<IResult> CreateToken(long beatmapId, HttpContext ctx, Db db, DiskGuard disk)
+        => IssueTokenAsync(beatmapId, ctx, db, disk, playlistItemId: null);
+
+    /// <summary>
+    /// The token half of a submission, for a solo play (<paramref name="playlistItemId"/> null) or a
+    /// room play (Endpoints/RoomEndpoints.cs, which has already held the room's own rules and passes
+    /// the item, so the token names it as osu-web's does). Every check and every write is the same.
+    /// </summary>
+    internal static async Task<IResult> IssueTokenAsync(long beatmapId, HttpContext ctx, Db db, DiskGuard disk, long? playlistItemId)
     {
         var user = ctx.AuthedUser();
 
@@ -170,11 +180,11 @@ public static class ScoreEndpoints
 
         long tokenId = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id)
-            VALUES (@userId, @beatmapId, @rulesetId, @beatmapHash, @buildId)
+            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id, playlist_item_id)
+            VALUES (@userId, @beatmapId, @rulesetId, @beatmapHash, @buildId, @playlistItemId)
             RETURNING id
             """,
-            new { userId = user.Id, beatmapId, rulesetId, beatmapHash, buildId = build.Id });
+            new { userId = user.Id, beatmapId, rulesetId, beatmapHash, buildId = build.Id, playlistItemId });
 
         // APIScoreToken { "id": <long> } (APIScoreToken.cs:10-11).
         return WireJson.Ok(new { id = tokenId });
@@ -184,7 +194,19 @@ public static class ScoreEndpoints
     // PUT: complete a score token. Raw JSON SoloScoreInfo body (SubmitScoreRequest.cs:33).
     // Response is MultiplayerScore (SubmitScoreRequest : APIRequest<MultiplayerScore>).
     // ---------------------------------------------------------------------------------------------
-    private static async Task<IResult> SubmitScore(long beatmapId, long tokenId, HttpContext ctx, Db db, ILoggerFactory loggerFactory)
+    private static Task<IResult> SubmitScore(long beatmapId, long tokenId, HttpContext ctx, Db db, ILoggerFactory loggerFactory)
+        => CompleteTokenAsync(beatmapId, tokenId, ctx, db, loggerFactory, room: null);
+
+    /// <summary>
+    /// The room a play was for: what the room submit (Endpoints/RoomEndpoints.cs) adds to the solo
+    /// path, as osu-web's <c>ScoreLink::complete</c> adds it to its solo score. The play must carry
+    /// exactly the item's required mods, the score is always preserved, and a link row names the
+    /// room and the item. Everything else, validation and storage, boards and pp, is the solo path.
+    /// </summary>
+    internal sealed record RoomPlay(long RoomId, long PlaylistItemId, IReadOnlyList<string> RequiredModAcronyms);
+
+    /// <summary>The completing half of a submission, solo (<paramref name="room"/> null) or for a room.</summary>
+    internal static async Task<IResult> CompleteTokenAsync(long beatmapId, long tokenId, HttpContext ctx, Db db, ILoggerFactory loggerFactory, RoomPlay? room)
     {
         var user = ctx.AuthedUser();
         var logger = loggerFactory.CreateLogger("ScoreSubmit");
@@ -226,15 +248,18 @@ public static class ScoreEndpoints
         var token = await conn.QuerySingleOrDefaultAsync<TokenRow>(
             """
             SELECT id, user_id AS userId, beatmap_id AS beatmapId, build_id AS buildId,
-                   score_id AS scoreId, created_at AS createdAt
+                   score_id AS scoreId, created_at AS createdAt, playlist_item_id AS playlistItemId
             FROM score_tokens
             WHERE id = @tokenId
             FOR UPDATE
             """,
             new { tokenId }, tx);
 
-        // Missing, not owned by the caller, for a different beatmap, or already used → "invalid token".
-        if (token is null || token.UserId != user.Id || token.BeatmapId != beatmapId || token.ScoreId is not null)
+        // Missing, not owned by the caller, for a different beatmap, already used, or issued for
+        // another kind of play (a room token on the solo route, a solo token or another item's on a
+        // room's) → "invalid token".
+        if (token is null || token.UserId != user.Id || token.BeatmapId != beatmapId || token.ScoreId is not null
+            || token.PlaylistItemId != room?.PlaylistItemId)
             return WireJson.Error(status_unprocessable, "invalid token");
 
         var beatmap = await conn.QuerySingleOrDefaultAsync<BeatmapRow>(
@@ -288,6 +313,14 @@ public static class ScoreEndpoints
 
         // The mods as they will be stored and priced: acronym + clamped rate, everything else dropped.
         var mods = NormalizeMods(submission.Mods);
+
+        // A room play carries exactly the item's required mods (ScoreLink::complete): refused, before
+        // anything is written, as osu-web refuses it.
+        if (room is not null && MultiplayerRules.PlayedModsRefusal(room.RequiredModAcronyms, mods.Select(m => m.Acronym)) is { } modRefusal)
+        {
+            logger.LogInformation("Score token {TokenId}: room play mods do not match the item, refusing.", tokenId);
+            return WireJson.Error(status_unprocessable, modRefusal);
+        }
 
         // The claimed maximum must be the map's own: as many accuracy-affecting results as the map
         // judges cells on the stream played (Literate types its marks as cells too). Refused before
@@ -484,7 +517,9 @@ public static class ScoreEndpoints
                 rank,
                 passed,
                 ranked,
-                preserve = passed, // osu: non-passed rows are prunable (001_init.sql:154-155)
+                // osu: non-passed rows are prunable (001_init.sql:154-155); multiplayer scores are
+                // always preserved (ScoreLink::complete).
+                preserve = passed || room is not null,
                 mods = modsJson,
                 statistics = JsonConvert.SerializeObject(statistics),
                 maximumStatistics = JsonConvert.SerializeObject(maximumStatistics),
@@ -555,9 +590,24 @@ public static class ScoreEndpoints
             "UPDATE score_tokens SET score_id = @scoreId WHERE id = @tokenId",
             new { scoreId, tokenId }, tx);
 
+        // The room play's link (osu-web's ScoreLink), in the same transaction as the score.
+        if (room is not null)
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO multiplayer_score_links (score_id, room_id, playlist_item_id, user_id)
+                VALUES (@scoreId, @roomId, @playlistItemId, @userId)
+                """,
+                new { scoreId, roomId = room.RoomId, playlistItemId = room.PlaylistItemId, userId = user.Id }, tx);
+        }
+
         // Position = rank of the caller's best ranked+passed score among distinct users. Null when
-        // this submission is unranked and the caller has no other ranked score on the map.
-        int? position = ranked ? (await ScoreSubmission.UserStandingAsync(conn, tx, beatmapId, user.Id, wantRanked: true))?.Position : null;
+        // this submission is unranked and the caller has no other ranked score on the map. A room
+        // play's position is its place on the ITEM instead, among every player's best there, passed
+        // or not, which is what the room's results screen ranks.
+        int? position = room is not null
+            ? await RoomScores.PositionAsync(conn, tx, room.PlaylistItemId, scoreId, storedTotal)
+            : ranked ? (await ScoreSubmission.UserStandingAsync(conn, tx, beatmapId, user.Id, wantRanked: true))?.Position : null;
 
         await tx.CommitAsync(ctx.RequestAborted);
 
@@ -566,6 +616,10 @@ public static class ScoreEndpoints
         long? scoreSetId = await conn.ExecuteScalarAsync<long?>(
             "SELECT set_id FROM beatmaps WHERE id = @beatmapId", new { beatmapId });
         await ctx.RequestServices.GetRequiredService<CacheEviction>().AfterScoreAsync(scoreSetId, beatmapId, user.Id);
+
+        // The spectator hub's UserScoreProcessed (Realtime/Spectator): the player and anyone
+        // watching them learn the stored score's id, after the commit, so the id they are given exists.
+        await ctx.RequestServices.GetRequiredService<ScoreProcessedNotifier>().ScoreStoredAsync(user.Id, tokenId, scoreId);
 
         var response = new MultiplayerScoreWire
         {
@@ -865,7 +919,7 @@ public static class ScoreEndpoints
     /// when the user has one, the same self-hosted default the me-payload uses otherwise (never
     /// null, or the client falls back to a ppy CDN URL).
     /// </summary>
-    private static ScoreUserWire BuildUser(HttpContext ctx, long id, string username, string countryCode, string? avatarKey) => new()
+    internal static ScoreUserWire BuildUser(HttpContext ctx, long id, string username, string countryCode, string? avatarKey) => new()
     {
         Id = id,
         Username = username,
@@ -931,7 +985,7 @@ public static class ScoreEndpoints
 
     // timestamptz arrives from Npgsql as UTC DateTime; DateTimeOffset ctor params break
     // Dapper's constructor matching at runtime ("no matching signature").
-    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt);
+    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt, long? PlaylistItemId);
 
     private sealed record LeaderboardRow(
         long ScoreId,

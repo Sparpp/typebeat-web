@@ -36,6 +36,14 @@
     -->
     <PackageReference Include="Kawazu" Version="1.1.4" />
     <PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />
+    <!--
+      The realtime hubs (Realtime/): SignalR itself is in the shared framework; the MessagePack hub
+      protocol is the package the game references, at the game's version, and MessagePack is pinned
+      to the game's 3.1.12 rather than the protocol package's 2.5 floor, so both ends serialize with
+      the same library (typebeat.Game.csproj).
+    -->
+    <PackageReference Include="MessagePack" Version="3.1.12" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="10.0.13" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="Sentry.AspNetCore" Version="6.7.0" />

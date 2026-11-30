@@ -1,0 +1,58 @@
+using Microsoft.AspNetCore.SignalR;
+
+namespace Typebeat.Web.Realtime.Multiplayer;
+
+/// <summary>
+/// The rows a room keeps in the database (062_multiplayer_rooms.sql), which the REST side reads
+/// (<c>GET rooms</c>, the room score token and submit, the item score listings) and which outlive
+/// the room. The live room itself is memory (<see cref="MultiplayerRooms"/>); this is what it writes
+/// as it changes. Production is <see cref="PgMultiplayerStore"/>; the hub tests use an in-memory one.
+/// </summary>
+public interface IMultiplayerStore
+{
+    /// <summary>
+    /// The item's beatmap on a published set, with the checksum the item names. Returns its star
+    /// rating and the map's language (Polyglot's local-only verdict reads it); refuses with
+    /// <see cref="InvalidStateException"/> otherwise, in the game's server's words.
+    /// </summary>
+    Task<(double StarRating, string? MapLanguage)> LookUpBeatmapAsync(int beatmapId, string checksum);
+
+    /// <summary>The room row, open (no end date), for <paramref name="hostId"/>; returns its id.</summary>
+    Task<long> CreateRoomAsync(int hostId, MultiplayerRoomSettings settings);
+
+    /// <summary>Inserts an item (its <see cref="MultiplayerPlaylistItem.ID"/> is ignored); returns the new id.</summary>
+    Task<long> AddPlaylistItemAsync(long roomId, MultiplayerPlaylistItem item);
+
+    /// <summary>Rewrites an item's beatmap, mods, order and played state.</summary>
+    Task UpdatePlaylistItemAsync(long roomId, MultiplayerPlaylistItem item);
+
+    Task RemovePlaylistItemAsync(long roomId, long playlistItemId);
+
+    /// <summary>Whether a score token was ever issued for the item, which makes it part of history.</summary>
+    Task<bool> AnyScoreTokenForAsync(long playlistItemId);
+
+    /// <summary>The room's name, password flag, host, status, participant count and current item.</summary>
+    Task UpdateRoomAsync(long roomId, RoomRowUpdate update);
+
+    /// <summary>Stamps the end date: the room has closed and takes no more scores.</summary>
+    Task EndRoomAsync(long roomId);
+}
+
+/// <summary>What <see cref="IMultiplayerStore.UpdateRoomAsync"/> writes, all of it at once.</summary>
+public sealed record RoomRowUpdate(string Name, bool HasPassword, int HostId, MultiplayerRoomState State, int ParticipantCount, long CurrentPlaylistItemId);
+
+/// <summary>Where <see cref="MultiplayerRooms"/> sends what it sends. Production goes through the hub context; the tests record.</summary>
+public interface IMultiplayerFanout
+{
+    IMultiplayerClient Connection(string connectionId);
+
+    IMultiplayerClient Connections(IReadOnlyList<string> connectionIds);
+}
+
+/// <summary>The production <see cref="IMultiplayerFanout"/>, over the multiplayer hub's context.</summary>
+public sealed class HubContextMultiplayerFanout(IHubContext<MultiplayerHub, IMultiplayerClient> hub) : IMultiplayerFanout
+{
+    public IMultiplayerClient Connection(string connectionId) => hub.Clients.Client(connectionId);
+
+    public IMultiplayerClient Connections(IReadOnlyList<string> connectionIds) => hub.Clients.Clients(connectionIds);
+}

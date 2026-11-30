@@ -1,0 +1,70 @@
+namespace Typebeat.Web.Realtime.Multiplayer;
+
+// The enums the multiplayer hub carries. MessagePack writes an enum as its underlying integer, so
+// the VALUES are the wire; WireCompat RealtimeMirrorParityTest holds every name and value against
+// the game's enum. One mirror per game file, each named in its own comment.
+
+/// <summary>MIRROR of the game's <c>Online/Multiplayer/MultiplayerRoomState.cs</c>.</summary>
+public enum MultiplayerRoomState
+{
+    Open,
+    WaitingForLoad,
+    Playing,
+    Closed,
+}
+
+/// <summary>MIRROR of the game's <c>Online/Multiplayer/MultiplayerUserState.cs</c>.</summary>
+public enum MultiplayerUserState
+{
+    Idle,
+    Ready,
+    WaitingForLoad,
+    Loaded,
+    ReadyForGameplay,
+    Playing,
+    FinishedPlay,
+    Results,
+    Spectating,
+}
+
+/// <summary>MIRROR of the game's <c>Online/Multiplayer/MultiplayerRoomUserRole.cs</c>.</summary>
+public enum MultiplayerRoomUserRole
+{
+    Player,
+    Referee,
+}
+
+/// <summary>MIRROR of the game's <c>Online/Multiplayer/GameplayAbortReason.cs</c>.</summary>
+public enum GameplayAbortReason
+{
+    LoadTookTooLong,
+    HostAbortedTheMatch,
+}
+
+/// <summary>MIRROR of the game's <c>Online/Multiplayer/QueueMode.cs</c>. Only <see cref="HostOnly"/> is served.</summary>
+public enum QueueMode
+{
+    HostOnly,
+    AllPlayers,
+    AllPlayersRoundRobin,
+}
+
+/// <summary>MIRROR of the game's <c>Online/Rooms/MatchType.cs</c>. Only <see cref="HeadToHead"/> is served.</summary>
+public enum MatchType
+{
+    Playlists,
+    HeadToHead,
+    TeamVersus,
+    Matchmaking,
+    RankedPlay,
+}
+
+/// <summary>MIRROR of the game's <c>Online/DownloadState.cs</c>.</summary>
+public enum DownloadState
+{
+    Unknown,
+    NotDownloaded,
+    Downloading,
+    Importing,
+    LocallyAvailable,
+}
