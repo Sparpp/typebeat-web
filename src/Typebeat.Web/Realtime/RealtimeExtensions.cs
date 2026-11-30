@@ -1,0 +1,47 @@
+using Microsoft.AspNetCore.SignalR;
+using Typebeat.Web.Realtime.Spectator;
+
+namespace Typebeat.Web.Realtime;
+
+/// <summary>
+/// The SignalR hubs hosted inside this app, at <c>/signalr/spectator</c> and (later) <c>/signalr/multiplayer</c>, the URLs the
+/// game's <c>TypebeatEndpointConfiguration</c> names. In memory,
+/// because the app is one container: no backplane, no second service.
+///
+/// <list type="bullet">
+/// <item>MessagePack ONLY, with <see cref="SignalRUnionWorkaroundResolver.OPTIONS"/>, exactly what
+/// the game's <c>HubClientConnector</c> builds; the JSON protocol SignalR offers by default is
+/// switched off, because no client speaks it and the mirrored DTOs are only held to the wire in
+/// MessagePack.</item>
+/// <item>Every connection is a signed-in player (<see cref="RealtimeAuth"/>), one per user per hub
+/// (<see cref="UserConnections"/>, <see cref="StaleConnectionFilter"/>).</item>
+/// </list>
+///
+/// The DTOs are MIRRORS of the game's (this app never references a game assembly), held to the
+/// game's own types by WireCompat.
+/// </summary>
+public static class RealtimeExtensions
+{
+    public const string MESSAGEPACK_PROTOCOL = "messagepack";
+
+    public static IServiceCollection AddTypebeatRealtime(this IServiceCollection services)
+    {
+        services.AddSignalR(o =>
+            {
+                o.SupportedProtocols = [MESSAGEPACK_PROTOCOL];
+                o.AddFilter<StaleConnectionFilter>();
+            })
+            .AddMessagePackProtocol(o => o.SerializerOptions = SignalRUnionWorkaroundResolver.OPTIONS);
+
+        services.AddSingleton<UserConnections>();
+        services.AddSingleton<ISpectatorFanout, HubContextSpectatorFanout>();
+        services.AddSingleton<SpectatorRegistry>();
+
+        return services;
+    }
+
+    public static void MapTypebeatRealtime(this IEndpointRouteBuilder app)
+    {
+        app.MapHub<SpectatorHub>(SpectatorHub.PATH);
+    }
+}

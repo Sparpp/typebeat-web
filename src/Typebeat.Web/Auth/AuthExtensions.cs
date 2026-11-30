@@ -125,6 +125,23 @@ public static class AuthExtensions
         return user;
     }
 
+    /// <summary>
+    /// Resolves a raw access token that did not arrive in the Authorization header (the realtime
+    /// hubs' <c>access_token</c> query parameter, Realtime/RealtimeAuth.cs) through exactly the rules
+    /// <see cref="ResolveBearerAsync"/> applies to a header, and keeps the answer in
+    /// <see cref="ResolvedBearerKey"/> the same way, so the rate limiter and the sign-in history see
+    /// that user too. A request that has already resolved a bearer keeps the first answer.
+    /// </summary>
+    public static async Task<AuthedUser?> ResolveBearerTokenAsync(this HttpContext ctx, string token)
+    {
+        if (ctx.Items.TryGetValue(ResolvedBearerKey, out object? resolved))
+            return resolved as AuthedUser;
+
+        var user = await resolveTokenAsync(ctx, token.Trim());
+        ctx.Items[ResolvedBearerKey] = user;
+        return user;
+    }
+
     private static async Task<AuthedUser?> resolveBearerUncachedAsync(HttpContext ctx)
     {
         string? header = ctx.Request.Headers.Authorization.FirstOrDefault();
@@ -132,7 +149,11 @@ public static class AuthExtensions
         if (header == null || !header.StartsWith("Bearer ", StringComparison.Ordinal))
             return null;
 
-        string token = header["Bearer ".Length..].Trim();
+        return await resolveTokenAsync(ctx, header["Bearer ".Length..].Trim());
+    }
+
+    private static async Task<AuthedUser?> resolveTokenAsync(HttpContext ctx, string token)
+    {
         if (token.Length == 0)
             return null;
 
