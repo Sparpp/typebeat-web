@@ -453,12 +453,15 @@ public static class PlayEndpoints
         await using var tx = await conn.BeginTransactionAsync(ctx.RequestAborted);
 
         // Lock the token for the duration of completion so a concurrent submit cannot double-use it.
+        // A room play's token (playlist_item_id set) is completed by the room submit alone, which links
+        // the score to its item and holds the item's required mods; web player participation in rooms
+        // is not served, so here it reads as no token at all.
         var token = await conn.QuerySingleOrDefaultAsync<TokenRow>(
             """
             SELECT id, user_id AS userId, beatmap_id AS beatmapId, build_id AS buildId,
                    score_id AS scoreId, created_at AS createdAt
             FROM score_tokens
-            WHERE id = @tokenId
+            WHERE id = @tokenId AND playlist_item_id IS NULL
             FOR UPDATE
             """,
             new { tokenId = submission.Token }, tx);

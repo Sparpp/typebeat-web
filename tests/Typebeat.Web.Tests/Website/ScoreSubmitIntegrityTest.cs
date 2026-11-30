@@ -222,6 +222,46 @@ public class ScoreSubmitIntegrityTest
     }
 
     /// <summary>
+    /// A room play's token (its playlist item set, as the room score token route issues it) is completed
+    /// by the room submit alone, which links the score to its item and holds the item's required mods.
+    /// The browser's submit answers it as no token at all and stores nothing; the same play on an
+    /// ordinary token is stored (<see cref="BrowserRoute_UnknownStatisticsKey_IsDropped_AndThePlayIsStored"/>).
+    /// </summary>
+    [Test]
+    public async Task BrowserRoute_ARoomToken_IsRefused()
+    {
+        var (beatmapId, _) = await seedLovedMapAsync("Integrity Browser Room Token Song");
+
+        var (refused, _) = await browserSubmitAsync(beatmapId,
+            statistics: new Dictionary<string, int> { ["great"] = 10 },
+            maximumStatistics: new Dictionary<string, int> { ["great"] = 10 },
+            expected: HttpStatusCode.UnprocessableEntity,
+            beforeSubmit: async tokenId =>
+            {
+                // A room and an item of its own on the same map, and the token made that item's.
+                await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+                await using var conn = await dataSource.OpenConnectionAsync();
+
+                long userId = await conn.ExecuteScalarAsync<long>("SELECT user_id FROM score_tokens WHERE id = @tokenId", new { tokenId });
+                long roomId = await conn.ExecuteScalarAsync<long>(
+                    "INSERT INTO multiplayer_rooms (host_id, name) VALUES (@userId, 'integrity room') RETURNING id", new { userId });
+                long itemId = await conn.ExecuteScalarAsync<long>(
+                    "INSERT INTO multiplayer_playlist_items (room_id, owner_id, beatmap_id) VALUES (@roomId, @userId, @beatmapId) RETURNING id",
+                    new { roomId, userId, beatmapId });
+
+                await conn.ExecuteAsync("UPDATE score_tokens SET playlist_item_id = @itemId WHERE id = @tokenId", new { itemId, tokenId });
+            });
+
+        long stored = await scoreRowsAsync(beatmapId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((string?)refused["error"], Is.EqualTo("invalid token"));
+            Assert.That(stored, Is.Zero);
+        });
+    }
+
+    /// <summary>
     /// The claimed maximum is held against the cells the server counted for the map: a run
     /// cut short and claimed as a smaller map used to recompute as a complete X. Both streams are
     /// checked, Literate against its own count, and a refusal stores nothing.
@@ -415,7 +455,8 @@ public class ScoreSubmitIntegrityTest
     /// token for the map and submit the given counts. Answers the submit body and the token id.
     /// </summary>
     private static async Task<(JObject Body, long TokenId)> browserSubmitAsync(long beatmapId,
-        Dictionary<string, int> statistics, Dictionary<string, int> maximumStatistics, HttpStatusCode expected = HttpStatusCode.OK)
+        Dictionary<string, int> statistics, Dictionary<string, int> maximumStatistics, HttpStatusCode expected = HttpStatusCode.OK,
+        Func<long, Task>? beforeSubmit = null)
     {
         long setId;
 
@@ -443,6 +484,9 @@ public class ScoreSubmitIntegrityTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), "play token");
             tokenId = (long)JObject.Parse(await response.Content.ReadAsStringAsync())["id"]!;
         }
+
+        if (beforeSubmit != null)
+            await beforeSubmit(tokenId);
 
         using (var request = new HttpRequestMessage(HttpMethod.Post, "/play/submit"))
         {
