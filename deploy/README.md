@@ -350,10 +350,21 @@ delete them from a throwaway container that mounts `appdata` alone:
 
 ```
 docker run --rm --entrypoint sh -v typebeat-web_appdata:/data typebeat-web-app \
-  -c 'rm -rf /data/dpkeys /data/align-jobs /data/align-cache'
+  -c 'rm -rf /data/dpkeys /data/align-cache && find /data/align-jobs -mindepth 1 -delete'
 ```
 
+Empty `/data/align-jobs`, never delete the directory itself: it is the MOUNT POINT the running app
+puts the `align_jobs` volume on. Removing it (as this command did until 2026-11-30) makes
+`/data/align-jobs` vanish inside the live app container until the app is restarted; if that has
+happened, `mkdir -p` it from the same throwaway container and `docker restart typebeat-web-app-1`.
+
 ## Backups
+
+The backup volume (`/mnt/typebeat-backups`, 100 GB) is watched by the Discord bot and DMed to the
+same user as the box's disk alert when it crosses 80 percent (backlog 516; the bot reads it through
+a read-only mount, see the `discord-buddybot` README). Resize it in the Hetzner console when that
+fires, then `resize2fs /dev/sdb`: the weekly uploads archive aborts once it cannot find ~1.1x the
+uploads folder free.
 
 `deploy/backup.sh`: LOCAL only (offsite/R2 copy is a follow-up):
 
