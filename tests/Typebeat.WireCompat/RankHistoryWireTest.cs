@@ -1,5 +1,6 @@
 using Dapper;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Npgsql;
 using typebeat.Game.Online.API.Requests.Responses;
 
@@ -21,7 +22,6 @@ public class RankHistoryWireTest
     public async Task ProfilePayload_FillsRankHighestAndStatisticsRankHistory()
     {
         long id;
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
         await using (var db = new NpgsqlConnection(ServerFixture.ConnectionString))
         {
@@ -33,10 +33,9 @@ public class RankHistoryWireTest
                 RETURNING id
                 """);
             await db.ExecuteAsync("INSERT INTO user_stats (user_id) VALUES (@id)", new { id });
-            await seedHistoryAsync(db, id, today);
         }
 
-        var user = await getAsync<APIUser>($"/api/v2/users/{id}?key=id");
+        var user = await seedAndGetAsync<APIUser>(id, $"/api/v2/users/{id}?key=id");
 
         Assert.Multiple(() =>
         {
@@ -59,17 +58,7 @@ public class RankHistoryWireTest
     [Test]
     public async Task LoginPayload_CarriesTheSameFields_EndingOnTheLiveRank()
     {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-
-        await using (var db = new NpgsqlConnection(ServerFixture.ConnectionString))
-        {
-            await db.OpenAsync();
-            await db.ExecuteAsync("DELETE FROM rank_history WHERE user_id = @id", new { id = ServerFixture.PlayerUserId });
-            await db.ExecuteAsync("DELETE FROM rank_highest WHERE user_id = @id", new { id = ServerFixture.PlayerUserId });
-            await seedHistoryAsync(db, ServerFixture.PlayerUserId, today);
-        }
-
-        var me = await getAsync<APIMe>("/api/v2/me/");
+        var me = await seedAndGetAsync<APIMe>(ServerFixture.PlayerUserId, "/api/v2/me/");
 
         Assert.Multiple(() =>
         {
@@ -98,13 +87,46 @@ public class RankHistoryWireTest
             await db.ExecuteAsync("INSERT INTO user_stats (user_id) VALUES (@id)", new { id });
         }
 
-        var user = await getAsync<APIUser>($"/api/v2/users/{id}?key=id");
+        string body = await getBodyAsync($"/api/v2/users/{id}?key=id");
+        var raw = JObject.Parse(body);
+        var user = JsonConvert.DeserializeObject<APIUser>(body)!;
 
         Assert.Multiple(() =>
         {
+            // The DTO fields default to null, so only the raw payload shows the server sent them.
+            Assert.That(raw.TryGetValue("rank_history", out var history), Is.True, "rank_history is sent");
+            Assert.That(history?.Type, Is.EqualTo(JTokenType.Null), "and is null");
+            Assert.That(raw.TryGetValue("rank_highest", out var highest), Is.True, "rank_highest is sent");
+            Assert.That(highest?.Type, Is.EqualTo(JTokenType.Null), "and is null");
             Assert.That(user.RankHighest, Is.Null);
             Assert.That(user.Statistics.RankHistory, Is.Null);
         });
+    }
+
+    /// <summary>
+    /// Seeds <see cref="seedHistoryAsync"/> relative to today and reads <paramref name="path"/>. The
+    /// server windows the series on its own clock, read after the seed, so a run that crosses
+    /// 00:00 UTC in between would see it shifted by a day: such a run is seeded and read again.
+    /// </summary>
+    private static async Task<T> seedAndGetAsync<T>(long id, string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+            await using (var db = new NpgsqlConnection(ServerFixture.ConnectionString))
+            {
+                await db.OpenAsync();
+                await db.ExecuteAsync("DELETE FROM rank_history WHERE user_id = @id", new { id });
+                await db.ExecuteAsync("DELETE FROM rank_highest WHERE user_id = @id", new { id });
+                await seedHistoryAsync(db, id, today);
+            }
+
+            var result = await getAsync<T>(path);
+
+            if (DateOnly.FromDateTime(DateTime.UtcNow) == today || attempt > 0)
+                return result;
+        }
     }
 
     /// <summary>Ranks 7 yesterday and 9 three days ago, a gap between, and a best of 3.</summary>
@@ -122,11 +144,14 @@ public class RankHistoryWireTest
     }
 
     private static async Task<T> getAsync<T>(string path)
+        => JsonConvert.DeserializeObject<T>(await getBodyAsync(path))!;
+
+    private static async Task<string> getBodyAsync(string path)
     {
         using var req = ServerFixture.Authed(HttpMethod.Get, path);
         using var resp = await ServerFixture.Client.SendAsync(req);
         string body = await resp.Content.ReadAsStringAsync();
         Assert.That(resp.IsSuccessStatusCode, Is.True, $"{path} status {(int)resp.StatusCode}: {body}");
-        return JsonConvert.DeserializeObject<T>(body)!;
+        return body;
     }
 }

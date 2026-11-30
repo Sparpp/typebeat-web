@@ -333,7 +333,6 @@ public class RankHistoryTest
         long userId;
         long freshId;
         long liveRank;
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
         await using (var conn = await dataSource.OpenConnectionAsync())
         {
@@ -341,18 +340,37 @@ public class RankHistoryTest
             freshId = await rankedPlayerAsync(conn, "rh fresh", 100);
             liveRank = (await PpRanking.ForUserAsync(conn, userId)).GlobalRank!.Value;
 
-            await insertHistoryAsync(conn, userId, today.AddDays(-1), 21);
-            await insertHistoryAsync(conn, userId, today.AddDays(-3), 23);
             await conn.ExecuteAsync(
                 "INSERT INTO rank_highest (user_id, rank, updated_at) VALUES (@userId, 4, '2025-02-03T04:05:06Z')", new { userId });
         }
 
-        var profile = await getJsonAsync($"/api/v2/users/{userId}?key=id");
-        var fresh = await getJsonAsync($"/api/v2/users/{freshId}?key=id");
-
         var tokens = new TokenService(new Db(dataSource));
         string bearer = (await tokens.IssueAsync(userId)).AccessToken;
-        var me = await getJsonAsync("/api/v2/me/", bearer);
+
+        JObject profile, me;
+
+        // The rows are seeded relative to today and the server windows on its own clock, read later:
+        // a run that crosses 00:00 UTC in between would see the series shifted by a day, so one that
+        // does is seeded and read again on the new day.
+        for (int attempt = 0; ; attempt++)
+        {
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+            await using (var conn = await dataSource.OpenConnectionAsync())
+            {
+                await conn.ExecuteAsync("DELETE FROM rank_history WHERE user_id = @userId", new { userId });
+                await insertHistoryAsync(conn, userId, today.AddDays(-1), 21);
+                await insertHistoryAsync(conn, userId, today.AddDays(-3), 23);
+            }
+
+            profile = await getJsonAsync($"/api/v2/users/{userId}?key=id");
+            me = await getJsonAsync("/api/v2/me/", bearer);
+
+            if (DateOnly.FromDateTime(DateTime.UtcNow) == today || attempt > 0)
+                break;
+        }
+
+        var fresh = await getJsonAsync($"/api/v2/users/{freshId}?key=id");
 
         foreach (var (name, user) in new[] { ("profile", profile), ("me", me) })
         {
