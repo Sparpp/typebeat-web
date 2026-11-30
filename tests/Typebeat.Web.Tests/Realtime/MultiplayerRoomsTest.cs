@@ -29,6 +29,7 @@ public class MultiplayerRoomsTest
 
     private RecordingFanout fanout = null!;
     private MemoryStore store = null!;
+    private MemoryRestrictions restrictions = null!;
     private MultiplayerRooms rooms = null!;
 
     [SetUp]
@@ -36,9 +37,10 @@ public class MultiplayerRoomsTest
     {
         fanout = new RecordingFanout();
         store = new MemoryStore();
+        restrictions = new MemoryRestrictions();
         store.Beatmaps[map] = (map_checksum, 3.5);
         store.Beatmaps[other_map] = (other_checksum, 4.25);
-        rooms = new MultiplayerRooms(fanout, store, NullLogger<MultiplayerRooms>.Instance);
+        rooms = new MultiplayerRooms(fanout, store, restrictions, NullLogger<MultiplayerRooms>.Instance);
     }
 
     // ---- lifecycle ----
@@ -145,6 +147,29 @@ public class MultiplayerRoomsTest
 
         var closed = Assert.ThrowsAsync<InvalidStateException>(() => rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null));
         Assert.That(closed!.Message, Is.EqualTo(MultiplayerRooms.ROOM_CLOSED_MESSAGE));
+    }
+
+    [Test]
+    public async Task APlayerRestrictedWhileConnected_CannotCreateOrJoin()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request());
+        fanout.Clear();
+
+        // Restricted after signing in: the connection stays, so the room calls must read it again.
+        restrictions.Restrict(guest);
+
+        var join = Assert.ThrowsAsync<InvalidStateException>(() => rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null));
+        var create = Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(guest, guest_conn, request()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(join!.Message, Is.EqualTo("Can't join a room when restricted."), "the game's server's words");
+            Assert.That(create!.Message, Is.EqualTo(MultiplayerRooms.RESTRICTED_MESSAGE));
+            Assert.That(rooms.UsersOf(created.RoomID), Is.EqualTo(new[] { host }));
+            Assert.That(fanout.Methods(host_conn), Is.Empty, "nobody hears of a refused join");
+            Assert.That(store.Rooms.Keys, Is.EqualTo(new[] { created.RoomID }), "a refused create writes no row");
+            Assert.That(rooms.LiveRoomIds(), Is.EqualTo(new[] { created.RoomID }));
+        });
     }
 
     [Test]
@@ -289,7 +314,7 @@ public class MultiplayerRoomsTest
     [Test]
     public async Task TheLoadTimeout_StartsTheLoaded_AndAbortsTheRest()
     {
-        rooms = new MultiplayerRooms(fanout, store, NullLogger<MultiplayerRooms>.Instance) { LoadTimeout = TimeSpan.FromMilliseconds(100) };
+        rooms = new MultiplayerRooms(fanout, store, restrictions, NullLogger<MultiplayerRooms>.Instance) { LoadTimeout = TimeSpan.FromMilliseconds(100) };
 
         await joinedRoomAsync();
         await readyWithMapAsync(host, host_conn);

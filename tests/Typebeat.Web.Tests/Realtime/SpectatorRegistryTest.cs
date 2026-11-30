@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging.Abstractions;
 using Typebeat.Web.Realtime;
+using Typebeat.Web.Realtime.Multiplayer;
 using Typebeat.Web.Realtime.Spectator;
 
 namespace Typebeat.Web.Tests.Realtime;
@@ -20,13 +21,15 @@ public class SpectatorRegistryTest
     private const string watcher_conn = "w1";
 
     private RecordingFanout fanout = null!;
+    private MemoryRestrictions restrictions = null!;
     private SpectatorRegistry registry = null!;
 
     [SetUp]
     public void SetUp()
     {
         fanout = new RecordingFanout();
-        registry = new SpectatorRegistry(fanout, NullLogger<SpectatorRegistry>.Instance);
+        restrictions = new MemoryRestrictions();
+        registry = new SpectatorRegistry(fanout, restrictions, NullLogger<SpectatorRegistry>.Instance);
         registry.Connected(player, player_conn);
         registry.Connected(watcher, watcher_conn);
     }
@@ -84,6 +87,46 @@ public class SpectatorRegistryTest
         await registry.StartWatchingAsync(watcher_conn, "watcher", player);
 
         Assert.That(fanout.To(watcher_conn), Is.Empty);
+    }
+
+    [Test]
+    public async Task AWatcherRestrictedWhileConnected_CannotStartWatching()
+    {
+        await registry.BeginPlayAsync(player_conn, 5, state());
+        await registry.SendFramesAsync(player_conn, 5, bundle(0));
+
+        // Restricted after signing in: the connection stays, so the watch must read it again.
+        restrictions.Restrict(watcher);
+
+        var refused = Assert.ThrowsAsync<InvalidStateException>(() => registry.StartWatchingAsync(watcher_conn, "watcher", player));
+        await registry.SendFramesAsync(player_conn, 5, bundle(1));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(refused!.Message, Is.EqualTo("Can't spectate a user when restricted."), "the game's server's words");
+            Assert.That(fanout.To(watcher_conn), Is.Empty, "no catch-up and no live frames");
+            Assert.That(fanout.To("user:" + player), Is.Empty, "the player is not told of a watcher");
+        });
+    }
+
+    [Test]
+    public async Task APlayerRestrictedWhileConnected_CannotBeWatched()
+    {
+        await registry.BeginPlayAsync(player_conn, 5, state());
+        await registry.SendFramesAsync(player_conn, 5, bundle(0));
+
+        restrictions.Restrict(player);
+
+        var refused = Assert.ThrowsAsync<InvalidStateException>(() => registry.StartWatchingAsync(watcher_conn, "watcher", player));
+        await registry.SendFramesAsync(player_conn, 5, bundle(1));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(refused!.Message, Is.EqualTo(SpectatorRegistry.RESTRICTED_TARGET_MESSAGE));
+            Assert.That(refused.Message, Is.EqualTo("Can't perform that action on a restricted user."), "the game's server's words");
+            Assert.That(fanout.To(watcher_conn), Is.Empty);
+            Assert.That(fanout.To("user:" + player), Is.Empty);
+        });
     }
 
     [Test]

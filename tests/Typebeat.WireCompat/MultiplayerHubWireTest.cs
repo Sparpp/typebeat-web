@@ -265,6 +265,34 @@ public class MultiplayerHubWireTest
     }
 
     [Test]
+    public async Task APlayerRestrictedWhileConnected_CannotCreateOrJoinARoom()
+    {
+        var hostUser = await RealtimeHarness.CreateUserAsync();
+        var guestUser = await RealtimeHarness.CreateUserAsync();
+        long beatmapId = await RealtimeHarness.CreateBeatmapAsync("Multiplayer Wire Restricted");
+        string checksum = await RealtimeHarness.ChecksumOf(beatmapId);
+
+        await using var host = RealtimeHarness.Connect("signalr/multiplayer", hostUser.Token);
+        await host.StartAsync();
+        await using var guest = RealtimeHarness.Connect("signalr/multiplayer", guestUser.Token);
+        await guest.StartAsync();
+
+        var created = await host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), roomRequest(beatmapId, checksum));
+
+        // Signed in before the restriction, so only the room calls themselves can catch it.
+        await RealtimeHarness.RestrictAsync(guestUser.Id);
+
+        var join = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoom), created.RoomID));
+        var create = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), roomRequest(beatmapId, checksum)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(join!.GetHubExceptionMessage(), Is.EqualTo("Can't join a room when restricted."), "the game's server's words");
+            Assert.That(create!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.RESTRICTED_MESSAGE));
+        });
+    }
+
+    [Test]
     public async Task TheLounge_ListsOpenRealtimeRoomsOnly()
     {
         var hostUser = await RealtimeHarness.CreateUserAsync();

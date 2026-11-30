@@ -6,7 +6,8 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// <see cref="IMultiplayerClient"/> ones. All state and every rule is in <see cref="MultiplayerRooms"/>;
 /// this class only says who is calling. Signed in and one connection per user, as every hub here
 /// (<see cref="StatefulUserHub{TClient}"/>); restricted players cannot connect at all
-/// (<see cref="RealtimeAuth"/>), which is the game's server's "Can't join a room when restricted".
+/// (<see cref="RealtimeAuth"/>), and one restricted while connected is refused at create and join
+/// with the game's server's "Can't join a room when restricted." (<see cref="MultiplayerRooms"/>).
 /// </summary>
 public sealed class MultiplayerHub(UserConnections connections, MultiplayerRooms rooms)
     : StatefulUserHub<IMultiplayerClient>(connections), IMultiplayerServer

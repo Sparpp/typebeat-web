@@ -84,6 +84,14 @@ internal static class RealtimeHarness
         return new TestUser((int)id, username, access);
     }
 
+    /// <summary>Restricts a player in the database, as a moderator would while their connections stay open.</summary>
+    public static async Task RestrictAsync(int userId)
+    {
+        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync("UPDATE users SET restricted = true WHERE id = @id", new { id = (long)userId });
+    }
+
     /// <summary>A ranked map on a set of the test's own, so its submissions move no board another test reads.</summary>
     public static async Task<long> CreateBeatmapAsync(string title)
     {
