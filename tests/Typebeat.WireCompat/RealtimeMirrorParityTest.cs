@@ -1,10 +1,18 @@
+using System.Reflection;
 using MessagePack;
+using typebeat.Game.Online;
 using typebeat.Game.Online.API;
+using typebeat.Game.Online.Multiplayer;
+using typebeat.Game.Online.Multiplayer.Countdown;
+using typebeat.Game.Online.Multiplayer.MatchTypes.TeamVersus;
+using typebeat.Game.Online.Rooms;
 using typebeat.Game.Online.Spectator;
 using typebeat.Game.Replays.Legacy;
 using typebeat.Game.Rulesets.Scoring;
 using GameOptions = typebeat.Game.Online.SignalRUnionWorkaroundResolver;
 using Server = Typebeat.Web.Realtime;
+using MatchType = typebeat.Game.Online.Rooms.MatchType;
+using ServerMultiplayer = Typebeat.Web.Realtime.Multiplayer;
 using ServerSpectator = Typebeat.Web.Realtime.Spectator;
 
 namespace Typebeat.WireCompat;
@@ -26,7 +34,149 @@ public class RealtimeMirrorParityTest
             assertEnumsMatch<HitResult, Server.HitResult>();
             assertEnumsMatch<SpectatedUserState, ServerSpectator.SpectatedUserState>();
             assertEnumsMatch<ReplayButtonState, Server.ReplayButtonState>();
+
+            assertEnumsMatch<MultiplayerRoomState, ServerMultiplayer.MultiplayerRoomState>();
+            assertEnumsMatch<MultiplayerUserState, ServerMultiplayer.MultiplayerUserState>();
+            assertEnumsMatch<MultiplayerRoomUserRole, ServerMultiplayer.MultiplayerRoomUserRole>();
+            assertEnumsMatch<GameplayAbortReason, ServerMultiplayer.GameplayAbortReason>();
+            assertEnumsMatch<QueueMode, ServerMultiplayer.QueueMode>();
+            assertEnumsMatch<MatchType, ServerMultiplayer.MatchType>();
+            assertEnumsMatch<DownloadState, ServerMultiplayer.DownloadState>();
         });
+    }
+
+    // ---- multiplayer ----
+
+    [Test]
+    public void AMultiplayerRoom_RoundTripsByteForByte()
+    {
+        var host = new MultiplayerRoomUser(7)
+        {
+            State = MultiplayerUserState.Ready,
+            BeatmapAvailability = BeatmapAvailability.Downloading(0.5f),
+            Mods = [new APIMod { Acronym = "HR" }],
+            MatchState = new TeamVersusUserState { TeamID = 1 },
+            RulesetId = 0,
+            BeatmapId = 12,
+            VotedToSkipIntro = true,
+            Role = MultiplayerRoomUserRole.Player,
+        };
+
+        var room = new MultiplayerRoom(99)
+        {
+            State = MultiplayerRoomState.Playing,
+            Settings = new MultiplayerRoomSettings
+            {
+                Name = "lobby",
+                PlaylistItemId = 5,
+                Password = "pw",
+                MatchType = MatchType.HeadToHead,
+                QueueMode = QueueMode.HostOnly,
+                AutoStartDuration = TimeSpan.FromSeconds(3),
+                AutoSkip = true,
+                MaxParticipants = 8,
+            },
+            Users = [host, new MultiplayerRoomUser(8)],
+            Host = host,
+            MatchState = new StandardMatchRoomState { Locked = true, Slots = [7, null, 8] },
+            Playlist =
+            [
+                new MultiplayerPlaylistItem
+                {
+                    ID = 5,
+                    OwnerID = 7,
+                    BeatmapID = 12,
+                    BeatmapChecksum = "0123456789abcdef0123456789abcdef",
+                    RulesetID = 0,
+                    RequiredMods = [new APIMod { Acronym = "DT", Settings = { ["speed_change"] = 1.25 } }],
+                    AllowedMods = [new APIMod { Acronym = "FL" }],
+                    Expired = true,
+                    PlaylistOrder = 3,
+                    PlayedAt = new DateTimeOffset(2026, 11, 30, 1, 2, 3, TimeSpan.Zero),
+                    StarRating = 4.5,
+                    Freestyle = true,
+                },
+            ],
+            ActiveCountdowns = [new MatchStartCountdown { ID = 1, TimeRemaining = TimeSpan.FromSeconds(10) }, new ForceGameplayStartCountdown { ID = 2 }, new ServerShuttingDownCountdown { ID = 3 }],
+            ChannelID = 4,
+        };
+
+        assertRoundTrip<MultiplayerRoom, ServerMultiplayer.MultiplayerRoom>(room);
+        assertRoundTrip<MultiplayerRoom, ServerMultiplayer.MultiplayerRoom>(new MultiplayerRoom(0));
+    }
+
+    [Test]
+    public void TheMultiplayerArguments_RoundTripByteForByte()
+    {
+        assertRoundTrip<MultiplayerRoomSettings, ServerMultiplayer.MultiplayerRoomSettings>(new MultiplayerRoomSettings { Name = "n", Password = "p", PlaylistItemId = 3 });
+        assertRoundTrip<BeatmapAvailability, ServerMultiplayer.BeatmapAvailability>(BeatmapAvailability.LocallyAvailable());
+        assertRoundTrip<BeatmapAvailability, ServerMultiplayer.BeatmapAvailability>(BeatmapAvailability.Downloading(0.25f));
+        assertRoundTrip<MultiplayerRoomUser, ServerMultiplayer.MultiplayerRoomUser>(new MultiplayerRoomUser(3) { State = MultiplayerUserState.Results });
+        assertRoundTrip<MultiplayerPlaylistItem, ServerMultiplayer.MultiplayerPlaylistItem>(new MultiplayerPlaylistItem { ID = 1, BeatmapID = 2, BeatmapChecksum = "x", RequiredMods = [new APIMod { Acronym = "EZ" }] });
+        assertRoundTrip<MatchRoomState, ServerMultiplayer.MatchRoomState>(new StandardMatchRoomState());
+    }
+
+    [Test]
+    public void EveryMatchRequest_ReadsAsItsMirror()
+    {
+        // As SignalR writes an argument: by its runtime type, which the workaround resolver redirects
+        // to the union base.
+        MatchUserRequest[] requests =
+        [
+            new ChangeTeamRequest { TeamID = 1 },
+            new StartMatchCountdownRequest { Duration = TimeSpan.FromSeconds(5) },
+            new StopCountdownRequest(3),
+            new SetLockStateRequest { Locked = true },
+            new RollRequest { Max = 50 },
+            new ChangeSlotRequest { SlotID = 2 },
+        ];
+
+        foreach (var request in requests)
+        {
+            byte[] bytes = MessagePackSerializer.Serialize(request.GetType(), request, GameOptions.OPTIONS);
+            var read = MessagePackSerializer.Deserialize<ServerMultiplayer.MatchUserRequest>(bytes, Server.SignalRUnionWorkaroundResolver.OPTIONS);
+
+            Assert.That(read.GetType().Name, Is.EqualTo(request.GetType().Name));
+            Assert.That(MessagePackSerializer.Serialize(read.GetType(), read, Server.SignalRUnionWorkaroundResolver.OPTIONS), Is.EqualTo(bytes), request.GetType().Name);
+        }
+    }
+
+    [Test]
+    public void TheUnions_UseTheGamesKeysAndNames()
+    {
+        Assert.Multiple(() =>
+        {
+            // Every match request key, so each one reaches the hub to be refused.
+            Assert.That(unionsOf(typeof(ServerMultiplayer.MatchUserRequest)), Is.EqualTo(unionsOf(typeof(MatchUserRequest))));
+
+            // The rest: a subset of the game's, each key naming the same type.
+            assertUnionSubset(typeof(ServerMultiplayer.MatchRoomState), typeof(MatchRoomState));
+            assertUnionSubset(typeof(ServerMultiplayer.MatchUserState), typeof(MatchUserState));
+            assertUnionSubset(typeof(ServerMultiplayer.MultiplayerCountdown), typeof(MultiplayerCountdown));
+        });
+    }
+
+    [Test]
+    public void TheMultiplayerHubMethods_AreTheGamesByNameAndArguments()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(methodsOf(typeof(ServerMultiplayer.IMultiplayerServer)), Is.EqualTo(methodsOf(typeof(IMultiplayerServer))),
+                "every server method the game can call is served (the OUT ones to be refused)");
+
+            var client = methodsOf(typeof(IMultiplayerClient));
+            Assert.That(methodsOf(typeof(ServerMultiplayer.IMultiplayerClient)), Is.SubsetOf(client), "every callback the server sends is one the game binds");
+        });
+    }
+
+    [Test]
+    public void TheWorkaroundPairs_AreTheGamesMirrored()
+    {
+        var game = pairsOf(typeof(SignalRUnionWorkaroundResolver).Assembly.GetType("typebeat.Game.Online.SignalRWorkaroundTypes")!);
+        var server = pairsOf(typeof(Server.SignalRUnionWorkaroundResolver).Assembly.GetType("Typebeat.Web.Realtime.SignalRWorkaroundTypes")!);
+
+        Assert.That(server, Is.EqualTo(game.Where(server.Contains).ToList()), "a subset of the game's pairs, in the game's order");
+        Assert.That(server, Is.Not.Empty);
     }
 
     [Test]
@@ -118,6 +268,28 @@ public class RealtimeMirrorParityTest
         byte[] relayed = MessagePackSerializer.Serialize(onServer, Server.SignalRUnionWorkaroundResolver.OPTIONS);
 
         Assert.That(relayed, Is.EqualTo(fromGame), $"{typeof(TServer).Name} must write back exactly what the game wrote");
+    }
+
+    private static List<(int Key, string Type)> unionsOf(Type type)
+        => type.GetCustomAttributes<UnionAttribute>().Select(u => (u.Key, u.SubType.Name)).OrderBy(u => u.Key).ToList();
+
+    private static void assertUnionSubset(Type server, Type game)
+        => Assert.That(unionsOf(server), Is.SubsetOf(unionsOf(game)), server.Name);
+
+    private static List<string> methodsOf(Type type)
+        => type.GetMethods().Concat(type.GetInterfaces().Where(i => !i.Name.Contains("StatefulUserHub")).SelectMany(i => i.GetMethods()))
+               .Select(m => $"{m.Name}({string.Join(",", m.GetParameters().Select(p => typeName(p.ParameterType)))}):{typeName(m.ReturnType)}")
+               .Distinct()
+               .OrderBy(m => m, StringComparer.Ordinal)
+               .ToList();
+
+    private static string typeName(Type type)
+        => type.IsGenericType ? $"{type.Name}<{string.Join(",", type.GetGenericArguments().Select(typeName))}>" : type.Name;
+
+    private static List<(string, string)> pairsOf(Type workaroundTypes)
+    {
+        var mapping = (IEnumerable<(Type derivedType, Type baseType)>)workaroundTypes.GetField("BASE_TYPE_MAPPING", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetValue(null)!;
+        return mapping.Select(p => (p.derivedType.Name, p.baseType.Name)).ToList();
     }
 
     private static void assertEnumsMatch<TGame, TServer>()

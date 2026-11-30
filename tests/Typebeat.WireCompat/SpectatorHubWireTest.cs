@@ -237,51 +237,9 @@ public class SpectatorHubWireTest
         Assert.That(refused!.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
-    /// <summary>
-    /// A connection exactly as <c>HubClientConnector.BuildConnectionAsync</c> makes one, over the
-    /// in-process server: WebSockets, the bearer from the AccessTokenProvider (the .NET client sends
-    /// it as the Authorization header of both the negotiate request and the upgrade), the game's
-    /// headers, and the game's MessagePack options. With <paramref name="tokenInQueryOnly"/> it skips
-    /// negotiation and carries the token as <c>access_token</c> on the upgrade alone.
-    /// </summary>
+    /// <summary>A spectator hub connection exactly as the game makes one (<see cref="RealtimeHarness.Connect"/>).</summary>
     private static HubConnection connect(string token, bool tokenInQueryOnly = false)
-    {
-        var server = ServerFixture.Factory.Server;
-
-        var builder = new HubConnectionBuilder()
-            .WithUrl(new Uri(server.BaseAddress, "signalr/spectator"), options =>
-            {
-                options.Transports = HttpTransportType.WebSockets;
-                options.HttpMessageHandlerFactory = _ => server.CreateHandler();
-                options.Headers.Add(HubClientConnector.VERSION_HASH_HEADER, version_hash);
-                options.Headers.Add(HubClientConnector.CLIENT_SESSION_ID_HEADER, Guid.NewGuid().ToString());
-
-                if (tokenInQueryOnly)
-                    options.SkipNegotiation = true;
-                else
-                    options.AccessTokenProvider = () => Task.FromResult<string?>(token);
-
-                options.WebSocketFactory = async (context, cancellationToken) =>
-                {
-                    var client = server.CreateWebSocketClient();
-                    var uri = context.Uri;
-
-                    if (tokenInQueryOnly)
-                        uri = new Uri(uri + (uri.Query.Length == 0 ? "?" : "&") + "access_token=" + Uri.EscapeDataString(token));
-                    else
-                        client.ConfigureRequest = request => request.Headers.Authorization = "Bearer " + token;
-
-                    return await client.ConnectAsync(uri, cancellationToken);
-                };
-            });
-
-        builder.AddMessagePackProtocol(options =>
-        {
-            options.SerializerOptions = SignalRUnionWorkaroundResolver.OPTIONS;
-        });
-
-        return builder.Build();
-    }
+        => RealtimeHarness.Connect("signalr/spectator", token, tokenInQueryOnly);
 
     private static FrameDataBundle bundle(int index)
     {
@@ -350,59 +308,12 @@ public class SpectatorHubWireTest
         });
     }
 
-    private sealed record TestUser(int Id, string Username, string Token);
-
-    private static async Task<TestUser> createUserAsync()
-    {
-        string username = "wc_rt_" + Guid.NewGuid().ToString("N")[..10];
-
-        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
-        await conn.OpenAsync();
-
-        long id = await conn.ExecuteScalarAsync<long>(
-            """
-            INSERT INTO users (username, email, password_hash, country_code)
-            VALUES (@username, @email, 'x', 'US')
-            RETURNING id
-            """,
-            new { username, email = username + "@example.com" });
-
-        await conn.ExecuteAsync("INSERT INTO user_stats (user_id) VALUES (@id)", new { id });
-
-        var (access, _) = await ServerFixture.IssueTokenAsync(id);
-        return new TestUser((int)id, username, access);
-    }
+    private static Task<RealtimeHarness.TestUser> createUserAsync() => RealtimeHarness.CreateUserAsync();
 
     /// <summary>A ranked map of this test's own, so its submission moves no board another test reads.</summary>
-    private static async Task<long> createBeatmapAsync()
-    {
-        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
-        await conn.OpenAsync();
+    private static Task<long> createBeatmapAsync() => RealtimeHarness.CreateBeatmapAsync("Spectator Wire");
 
-        long setId = await conn.ExecuteScalarAsync<long>(
-            """
-            INSERT INTO beatmapsets (owner_id, title, artist, status)
-            VALUES (@ownerId, 'Spectator Wire', 'Harness', 'ranked')
-            RETURNING id
-            """,
-            new { ownerId = ServerFixture.OwnerUserId });
-
-        return await conn.ExecuteScalarAsync<long>(
-            """
-            INSERT INTO beatmaps
-                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5)
-            RETURNING id
-            """,
-            new { setId, checksum = Guid.NewGuid().ToString("N") });
-    }
-
-    private static async Task<string> checksumOf(long beatmapId)
-    {
-        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
-        await conn.OpenAsync();
-        return await conn.ExecuteScalarAsync<string>("SELECT checksum_md5 FROM beatmaps WHERE id = @beatmapId", new { beatmapId }) ?? string.Empty;
-    }
+    private static Task<string> checksumOf(long beatmapId) => RealtimeHarness.ChecksumOf(beatmapId);
 
     private static async Task<long> createScoreTokenAsync(string bearer, long beatmapId)
     {
