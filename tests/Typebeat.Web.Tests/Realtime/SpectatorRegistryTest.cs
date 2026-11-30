@@ -1,0 +1,349 @@
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging.Abstractions;
+using Typebeat.Web.Realtime;
+using Typebeat.Web.Realtime.Spectator;
+
+namespace Typebeat.Web.Tests.Realtime;
+
+/// <summary>
+/// The spectator hub's state machine (<see cref="SpectatorRegistry"/>), driven directly with a
+/// recording fan-out and no host: the late-watcher catch-up the typing engine needs (began, then the
+/// whole backlog, then live), the session ending every way it can, the score token rules the game's
+/// server applies, and UserScoreProcessed. The same flows through the real hub, with the game's own
+/// types and serializer options, are WireCompat's <c>SpectatorHubWireTest</c>.
+/// </summary>
+public class SpectatorRegistryTest
+{
+    private const int player = 10;
+    private const int watcher = 20;
+    private const string player_conn = "p1";
+    private const string watcher_conn = "w1";
+
+    private RecordingFanout fanout = null!;
+    private SpectatorRegistry registry = null!;
+
+    [SetUp]
+    public void SetUp()
+    {
+        fanout = new RecordingFanout();
+        registry = new SpectatorRegistry(fanout, NullLogger<SpectatorRegistry>.Instance);
+        registry.Connected(player, player_conn);
+        registry.Connected(watcher, watcher_conn);
+    }
+
+    [Test]
+    public async Task ALateWatcher_GetsBeganPlaying_ThenTheWholeBacklog_ThenLiveFrames()
+    {
+        await registry.BeginPlayAsync(player_conn, 5, state());
+        await registry.SendFramesAsync(player_conn, 5, bundle(0));
+        await registry.SendFramesAsync(player_conn, 5, bundle(1));
+
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await registry.SendFramesAsync(player_conn, 5, bundle(2));
+
+        var seen = fanout.To(watcher_conn);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(seen.Select(c => c.Method), Is.EqualTo(new[] { "UserBeganPlaying", "UserSentFrames", "UserSentFrames", "UserSentFrames" }));
+            Assert.That(seen.Skip(1).Select(c => ((FrameDataBundle)c.Args[1]).Frames[0].Time), Is.EqualTo(new[] { 0d, 1000, 2000 }),
+                "the backlog in the order it was sent, and the live bundle after it");
+            Assert.That(seen.All(c => (int)c.Args[0] == player));
+            Assert.That(fanout.To("user:" + player).Single().Method, Is.EqualTo("UserStartedWatching"));
+            Assert.That(((SpectatorUser[])fanout.To("user:" + player).Single().Args[0]).Single().Username, Is.EqualTo("watcher"));
+        });
+    }
+
+    [Test]
+    public async Task AWatcherBeforeThePlay_GetsItLive_AndTheEnd()
+    {
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        Assert.That(fanout.To(watcher_conn), Is.Empty, "nothing to catch up on: the spectator screen waits");
+
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.SendFramesAsync(player_conn, null, bundle(0));
+        await registry.EndPlayAsync(player_conn, null, SpectatedUserState.Passed);
+
+        var seen = fanout.To(watcher_conn);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(seen.Select(c => c.Method), Is.EqualTo(new[] { "UserBeganPlaying", "UserSentFrames", "UserFinishedPlaying" }));
+            Assert.That(((SpectatorState)seen[2].Args[1]).State, Is.EqualTo(SpectatedUserState.Passed));
+            Assert.That(registry.BacklogFrameCount(player), Is.Null, "the backlog is dropped with the session");
+        });
+    }
+
+    [Test]
+    public async Task AWatcherAfterTheEnd_IsNotReplayedTheFinishedPlay()
+    {
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.SendFramesAsync(player_conn, null, bundle(0));
+        await registry.EndPlayAsync(player_conn, null, SpectatedUserState.Quit);
+
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+
+        Assert.That(fanout.To(watcher_conn), Is.Empty);
+    }
+
+    [Test]
+    public async Task ANewPlay_StartsANewBacklog()
+    {
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.SendFramesAsync(player_conn, null, bundle(0));
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.SendFramesAsync(player_conn, null, bundle(7));
+
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+
+        var frames = fanout.To(watcher_conn).Where(c => c.Method == "UserSentFrames").Select(c => ((FrameDataBundle)c.Args[1]).Frames[0].Time);
+        Assert.That(frames, Is.EqualTo(new[] { 7000d }));
+    }
+
+    [Test]
+    public async Task ThePlayerDisconnecting_EndsThePlayAsQuit()
+    {
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.DisconnectedAsync(player_conn);
+
+        var end = fanout.To(watcher_conn).Last();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(end.Method, Is.EqualTo("UserFinishedPlaying"));
+            Assert.That(((SpectatorState)end.Args[1]).State, Is.EqualTo(SpectatedUserState.Quit), "a play still marked Playing ends as Quit");
+            Assert.That(registry.BacklogFrameCount(player), Is.Null);
+        });
+
+        Assert.ThrowsAsync<HubException>(() => registry.SendFramesAsync(player_conn, null, bundle(1)), "a gone connection acts on nothing");
+    }
+
+    [Test]
+    public async Task TheWatcherDisconnecting_TellsThePlayer_AndStopsTheRelay()
+    {
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await registry.DisconnectedAsync(watcher_conn);
+        await registry.BeginPlayAsync(player_conn, null, state());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fanout.To("user:" + player).Select(c => c.Method), Is.EqualTo(new[] { "UserStartedWatching", "UserEndedWatching" }));
+            Assert.That(fanout.To("user:" + player).Last().Args[0], Is.EqualTo(watcher));
+            Assert.That(fanout.To(watcher_conn), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task EndWatching_StopsTheRelay()
+    {
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await registry.EndWatchingAsync(watcher_conn, player);
+        await registry.BeginPlayAsync(player_conn, null, state());
+
+        Assert.That(fanout.To(watcher_conn), Is.Empty);
+        Assert.That(fanout.To("user:" + player).Last().Method, Is.EqualTo("UserEndedWatching"));
+    }
+
+    [Test]
+    public async Task FramesUnderATokenThePlayNeverStarted_AreRefused()
+    {
+        await registry.BeginPlayAsync(player_conn, 5, state());
+
+        var refused = Assert.ThrowsAsync<HubException>(() => registry.SendFramesAsync(player_conn, 6, bundle(0)));
+        Assert.That(refused!.Message, Is.EqualTo(SpectatorRegistry.INCORRECT_TOKEN_MESSAGE));
+        Assert.ThrowsAsync<HubException>(() => registry.EndPlayAsync(player_conn, 6, SpectatedUserState.Passed));
+    }
+
+    [Test]
+    public async Task EndingASupersededToken_SettlesItWithoutEndingTheNewerPlay()
+    {
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await registry.BeginPlayAsync(player_conn, 5, state());
+        await registry.BeginPlayAsync(player_conn, 6, state());
+        await registry.EndPlayAsync(player_conn, 5, SpectatedUserState.Quit);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fanout.To(watcher_conn).Select(c => c.Method), Has.No.Member("UserFinishedPlaying"));
+            Assert.That(registry.BacklogFrameCount(player), Is.EqualTo(0), "the newer play is still live");
+        });
+
+        await registry.EndPlayAsync(player_conn, 6, SpectatedUserState.Passed);
+        Assert.That(fanout.To(watcher_conn).Last().Method, Is.EqualTo("UserFinishedPlaying"));
+    }
+
+    [Test]
+    public async Task OnlyTheLastTwoStartedTokens_AreKept()
+    {
+        await registry.BeginPlayAsync(player_conn, 1, state());
+        await registry.BeginPlayAsync(player_conn, 2, state());
+        await registry.BeginPlayAsync(player_conn, 3, state());
+
+        Assert.ThrowsAsync<HubException>(() => registry.SendFramesAsync(player_conn, 1, bundle(0)));
+        Assert.DoesNotThrowAsync(() => registry.SendFramesAsync(player_conn, 2, bundle(0)));
+        Assert.DoesNotThrowAsync(() => registry.SendFramesAsync(player_conn, 3, bundle(0)));
+    }
+
+    [Test]
+    public async Task ASessionPastTheFrameCap_IsNotReplayedToALateWatcher()
+    {
+        var huge = new FrameDataBundle
+        {
+            Header = bundle(0).Header,
+            Frames = Enumerable.Range(0, SpectatorRegistry.MAX_BACKLOG_FRAMES).Select(i => new LegacyReplayFrame { Time = i }).ToList(),
+        };
+
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.SendFramesAsync(player_conn, null, huge);
+        Assert.That(registry.BacklogFrameCount(player), Is.EqualTo(SpectatorRegistry.MAX_BACKLOG_FRAMES), "exactly the cap is still kept");
+
+        await registry.SendFramesAsync(player_conn, null, bundle(1));
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(registry.BacklogFrameCount(player), Is.EqualTo(0), "past the cap the kept frames are dropped");
+            Assert.That(fanout.To(watcher_conn), Is.Empty, "a partial backlog would show a state the player never had");
+        });
+
+        await registry.SendFramesAsync(player_conn, null, bundle(2));
+        Assert.That(fanout.To(watcher_conn).Single().Method, Is.EqualTo("UserSentFrames"), "live frames still flow");
+    }
+
+    [Test]
+    public async Task AStoredScore_ReachesThePlayerAndEveryWatcher()
+    {
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await registry.ScoreProcessedAsync(player, 777);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fanout.To(watcher_conn).Single().Method, Is.EqualTo("UserScoreProcessed"));
+            Assert.That(fanout.To(watcher_conn).Single().Args, Is.EqualTo(new object[] { player, 777L }));
+            Assert.That(fanout.To("user:" + player).Last().Method, Is.EqualTo("UserScoreProcessed"));
+        });
+    }
+
+    [Test]
+    public void AMalformedState_IsRefused()
+    {
+        Assert.ThrowsAsync<HubException>(() => registry.BeginPlayAsync(player_conn, null, new SpectatorState { State = (SpectatedUserState)42 }));
+        Assert.ThrowsAsync<HubException>(() => registry.BeginPlayAsync(player_conn, null, new SpectatorState
+        {
+            MaximumStatistics = new Dictionary<HitResult, int> { [(HitResult)57] = 1 },
+        }));
+        Assert.ThrowsAsync<HubException>(() => registry.SendFramesAsync(player_conn, null, new FrameDataBundle { Header = null! }));
+        Assert.ThrowsAsync<HubException>(() => registry.EndPlayAsync(player_conn, null, (SpectatedUserState)42));
+    }
+
+    [Test]
+    public async Task ALiveBundle_WaitsForTheCatchUp_ThenFollowsIt()
+    {
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.SendFramesAsync(player_conn, null, bundle(0));
+        await registry.SendFramesAsync(player_conn, null, bundle(1));
+
+        // Park the catch-up on its first send, then let the player send a live bundle meanwhile.
+        var release = new TaskCompletionSource();
+        fanout.HoldBeganPlaying = release.Task;
+
+        var watching = registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await fanout.BeganPlayingHeld.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var live = registry.SendFramesAsync(player_conn, null, bundle(2));
+        await Task.Delay(100);
+        Assert.That(live.IsCompleted, Is.False, "the live bundle waits behind the catch-up");
+
+        release.SetResult();
+        await Task.WhenAll(watching, live).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var seen = fanout.To(watcher_conn);
+        Assert.That(seen.Select(c => c.Method), Is.EqualTo(new[] { "UserBeganPlaying", "UserSentFrames", "UserSentFrames", "UserSentFrames" }));
+        Assert.That(seen.Skip(1).Select(c => ((FrameDataBundle)c.Args[1]).Frames[0].Time), Is.EqualTo(new[] { 0d, 1000, 2000 }),
+            "every bundle once, the live one after the backlog");
+    }
+
+    private static SpectatorState state() => new SpectatorState
+    {
+        BeatmapID = 1,
+        RulesetID = 0,
+        State = SpectatedUserState.Playing,
+        MaximumStatistics = new Dictionary<HitResult, int> { [HitResult.Great] = 10 },
+    };
+
+    private static FrameDataBundle bundle(int index) => new FrameDataBundle
+    {
+        Header = new FrameHeader { TotalScore = index },
+        Frames = [new LegacyReplayFrame { Time = index * 1000d, MouseX = index }],
+    };
+
+    private sealed record Call(string Method, object[] Args);
+
+    /// <summary>Records every send per target: a connection id, or "user:{id}".</summary>
+    private sealed class RecordingFanout : ISpectatorFanout
+    {
+        private readonly List<(string Target, Call Call)> calls = new();
+
+        /// <summary>When set, a UserBeganPlaying send waits for it (after signalling <see cref="BeganPlayingHeld"/>).</summary>
+        public Task? HoldBeganPlaying;
+
+        public readonly TaskCompletionSource BeganPlayingHeld = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<Call> To(string target)
+        {
+            lock (calls)
+                return calls.Where(c => c.Target == target).Select(c => c.Call).ToList();
+        }
+
+        public ISpectatorClient Connection(string connectionId) => new Recorder(this, [connectionId]);
+
+        public ISpectatorClient Connections(IReadOnlyList<string> connectionIds) => new Recorder(this, connectionIds.ToArray());
+
+        public ISpectatorClient User(int userId) => new Recorder(this, ["user:" + userId]);
+
+        private void record(string[] targets, string method, params object[] args)
+        {
+            lock (calls)
+            {
+                foreach (string target in targets)
+                    calls.Add((target, new Call(method, args)));
+            }
+        }
+
+        private sealed class Recorder(RecordingFanout owner, string[] targets) : ISpectatorClient
+        {
+            public async Task UserBeganPlaying(int userId, SpectatorState state)
+            {
+                if (owner.HoldBeganPlaying is { } hold)
+                {
+                    owner.BeganPlayingHeld.TrySetResult();
+                    await hold;
+                }
+
+                await send(nameof(UserBeganPlaying), userId, state);
+            }
+
+            public Task UserFinishedPlaying(int userId, SpectatorState state) => send(nameof(UserFinishedPlaying), userId, state);
+
+            public Task UserSentFrames(int userId, FrameDataBundle data) => send(nameof(UserSentFrames), userId, data);
+
+            public Task UserScoreProcessed(int userId, long scoreId) => send(nameof(UserScoreProcessed), userId, scoreId);
+
+            public Task UserStartedWatching(SpectatorUser[] user) => send(nameof(UserStartedWatching), (object)user);
+
+            public Task UserEndedWatching(int userId) => send(nameof(UserEndedWatching), userId);
+
+            public Task DisconnectRequested() => send(nameof(DisconnectRequested));
+
+            public Task ServerShuttingDown() => send(nameof(ServerShuttingDown));
+
+            private async Task send(string method, params object[] args)
+            {
+                // Yield like a real write does.
+                await Task.Yield();
+                owner.record(targets, method, args);
+            }
+        }
+    }
+}
