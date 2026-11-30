@@ -265,6 +265,35 @@ public class MultiplayerHubWireTest
     }
 
     [Test]
+    public async Task TheLounge_ListsOpenRealtimeRoomsOnly()
+    {
+        var hostUser = await RealtimeHarness.CreateUserAsync();
+        long beatmapId = await RealtimeHarness.CreateBeatmapAsync("Multiplayer Wire Lounge");
+
+        await using var host = RealtimeHarness.Connect("signalr/multiplayer", hostUser.Token);
+        await host.StartAsync();
+        var room = await host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), roomRequest(beatmapId, await RealtimeHarness.ChecksumOf(beatmapId)));
+
+        // GetRoomsRequest: the multiplayer lounge's category, the default listing, and the status filter.
+        Assert.That((await getAsync<List<Room>>(hostUser.Token, "/api/v2/rooms?category=realtime")).Select(r => r.RoomID), Does.Contain(room.RoomID));
+        Assert.That((await getAsync<List<Room>>(hostUser.Token, "/api/v2/rooms")).Select(r => r.RoomID), Does.Contain(room.RoomID));
+        Assert.That((await getAsync<List<Room>>(hostUser.Token, "/api/v2/rooms?category=realtime&status=idle")).Select(r => r.RoomID), Does.Contain(room.RoomID));
+        Assert.That((await getAsync<List<Room>>(hostUser.Token, "/api/v2/rooms?category=realtime&status=playing")).Select(r => r.RoomID), Does.Not.Contain(room.RoomID));
+
+        // Playlists categories and the other listing modes are OUT: no rooms, not an error.
+        Assert.That(await getAsync<List<Room>>(hostUser.Token, "/api/v2/rooms?category=daily_challenge"), Is.Empty);
+        Assert.That(await getAsync<List<Room>>(hostUser.Token, "/api/v2/rooms?mode=participated"), Is.Empty);
+
+        using var missing = new HttpRequestMessage(HttpMethod.Get, "/api/v2/rooms/987654321");
+        missing.Headers.Authorization = new AuthenticationHeaderValue("Bearer", hostUser.Token);
+        using var notFound = await ServerFixture.Client.SendAsync(missing);
+        Assert.That(notFound.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+
+        using var anonymous = await ServerFixture.Client.GetAsync("/api/v2/rooms");
+        Assert.That(anonymous.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized), "the lounge is for signed-in players");
+    }
+
+    [Test]
     public async Task AnOutFeature_IsRefusedInTheGamesWords()
     {
         var hostUser = await RealtimeHarness.CreateUserAsync();
