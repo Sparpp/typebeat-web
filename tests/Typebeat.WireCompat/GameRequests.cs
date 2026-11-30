@@ -17,9 +17,11 @@ namespace Typebeat.WireCompat;
 /// uses (<see cref="JsonConvert"/>, default settings).
 ///
 /// <para>The framework's WebRequest sends through a private HttpClient of its own, which cannot reach the
-/// in-process host, so this replays what it would send (the way <c>WebRequest.internalPerform</c> builds
-/// it: query parameters appended to the URL, form parameters as multipart form data unless a raw body was
-/// added) rather than calling <c>Perform</c>.</para>
+/// in-process host, so this replays what it would send, the way <c>WebRequest.internalPerform</c> builds
+/// it, rather than calling <c>Perform</c>: query parameters after a '?', a raw body alone, form parameters
+/// as multipart form data under the framework's own boundary, and its headers. Every combination the
+/// framework refuses (a raw body with form parameters, a custom content type on a form, files) fails the
+/// test here too, so the harness is never more lenient than the game.</para>
 /// </summary>
 internal static class GameRequests
 {
@@ -60,8 +62,9 @@ internal static class GameRequests
 
         // Exactly as osu-framework's WebRequest builds it, so the harness is never more lenient than the
         // game: the query always follows a '?' (even after one the target already has), a GET carries no
-        // body, a raw body goes alone, and multipart is sent only when there are form fields (a POST or
-        // PUT with neither sends no content at all).
+        // body, a raw body goes alone (the framework throws on form parameters beside it), and multipart is
+        // sent only when there are form fields (a POST or PUT with neither sends no content at all), under
+        // the framework's content type (it throws on any other).
         if (query.Count > 0)
             url += "?" + string.Join("&", query.Select(p => $"{p.Item1}={Uri.EscapeDataString(p.Item2)}"));
 
@@ -74,6 +77,8 @@ internal static class GameRequests
         }
         else if (raw != null)
         {
+            Assert.That(form, Is.Empty, "the framework throws on a raw body with form parameters");
+
             message.Content = new ByteArrayContent(raw.ToArray());
 
             if (!string.IsNullOrEmpty(web.ContentType))
@@ -81,7 +86,12 @@ internal static class GameRequests
         }
         else if (form.Count > 0)
         {
-            var multipart = new MultipartFormDataContent();
+            string formContentType = frameworkConstant("form_content_type");
+
+            Assert.That(string.IsNullOrEmpty(web.ContentType) || web.ContentType == formContentType, Is.True,
+                $"the framework throws on a custom content type ({web.ContentType}) with form parameters");
+
+            var multipart = new MultipartFormDataContent(frameworkConstant("form_boundary"));
 
             foreach (var (name, value) in form)
                 multipart.Add(new StringContent(value), name);
@@ -89,11 +99,11 @@ internal static class GameRequests
             message.Content = multipart;
         }
 
-        foreach (var (name, value) in headers)
-            message.Headers.TryAddWithoutValidation(name, value);
-
         if (typeof(WebRequest).GetProperty("Accept", instance)!.GetValue(web) is string { Length: > 0 } accept)
-            message.Headers.TryAddWithoutValidation("Accept", accept);
+            message.Headers.Accept.TryParseAdd(accept);
+
+        foreach (var (name, value) in headers)
+            message.Headers.Add(name, value);
 
         if (bearer != null)
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
@@ -103,6 +113,9 @@ internal static class GameRequests
 
         return (response.StatusCode, body, $"{request.GetType().Name} ({web.Method} {url})");
     }
+
+    private static string frameworkConstant(string name)
+        => (string)typeof(WebRequest).GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
 
     private static T field<T>(WebRequest web, string name)
         => (T)typeof(WebRequest).GetField(name, instance)!.GetValue(web)!;

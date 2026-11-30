@@ -89,7 +89,9 @@ boot), or a `PerformancePoints.VERSION` bump (re-prices every score):
 4. Optionally turn maintenance on: `touch /opt/typebeat-web/deploy/maintenance.on`. Every request
    then answers 503 with Retry-After (a small page for browsers, a plain-text body for the game and
    the API) EXCEPT `/health` and `/health/ready`, so CI's health check still sees the app and the
-   deploy does not roll itself back. No reload is needed (see `deploy/maintenance.caddy`).
+   deploy does not roll itself back, and `/api/v2/realtime/status`, so the ship script's live-match
+   check still sees the matches (hub connections opened before the flag keep running). No reload is
+   needed (see `deploy/maintenance.caddy`).
 5. Ship (`./ship-website.ps1`).
 6. Watch the boot: `docker logs -f typebeat-web-app-1` until `Startup sweeps: done`, or poll
    `curl -s https://typebeat.sh/health/ready` until it says `ready`.
