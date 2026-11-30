@@ -21,7 +21,23 @@ namespace Typebeat.Web.Wire;
 /// </summary>
 public static class UserStatisticsWire
 {
-    public static async Task<object> ForUserAsync(NpgsqlConnection conn, long userId, CancellationToken ct = default)
+    /// <summary>
+    /// What a user payload carries off the ranking: the statistics block, and the top-level
+    /// <c>rank_history</c> and <c>rank_highest</c> (<see cref="RankHistory"/>, null for a player never
+    /// snapshotted). Read together so the series' last entry is the same live rank the block's
+    /// <c>global_rank</c> carries.
+    /// </summary>
+    public sealed record Ranking(object Statistics, RankHistoryWire? RankHistory, RankHighestWire? RankHighest);
+
+    /// <summary>The statistics block plus the rank history fields, as of <paramref name="now"/> (the series' UTC day).</summary>
+    public static async Task<Ranking> ForUserAsync(NpgsqlConnection conn, long userId, DateTimeOffset now, CancellationToken ct = default)
+    {
+        var (statistics, globalRank) = await statisticsAsync(conn, userId, ct);
+        var (history, highest) = await RankHistory.ForUserAsync(conn, userId, globalRank, now, ct);
+        return new Ranking(statistics, history, highest);
+    }
+
+    private static async Task<(object Statistics, long? GlobalRank)> statisticsAsync(NpgsqlConnection conn, long userId, CancellationToken ct)
     {
         // The pp board: total + rank. Its rank is what the client's single global_rank slot carries
         // (see UserWire.ProfileStatistics for why), and a user with no pp-earning play comes back
@@ -66,11 +82,11 @@ public static class UserStatisticsWire
 
         var (ss, s, a, accuracyPercent) = await gradeCountsAsync(conn, userId, ct);
 
-        return UserWire.ProfileStatistics(
+        return (UserWire.ProfileStatistics(
             performance.TotalPp, performance.GlobalRank, rankPercent, countryRank, score.RankedScore,
             totals.TotalScore, totals.PlayCount, totals.PlayTimeS,
             accuracyPercent, ss, s, a,
-            extended.TotalHits, extended.MaximumCombo, extended.ReplaysWatched);
+            extended.TotalHits, extended.MaximumCombo, extended.ReplaysWatched), performance.GlobalRank);
     }
 
     /// <summary>

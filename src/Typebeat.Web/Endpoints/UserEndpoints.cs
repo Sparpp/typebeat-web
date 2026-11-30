@@ -122,7 +122,7 @@ public static class UserEndpoints
         if (row is null)
             return WireJson.Error(StatusCodes.Status404NotFound, "user not found");
 
-        object statistics = await UserStatisticsWire.ForUserAsync(conn, row.Id, ctx.RequestAborted);
+        var ranking = await UserStatisticsWire.ForUserAsync(conn, row.Id, DateTimeOffset.UtcNow, ctx.RequestAborted);
 
         // The profile overlay's five subsection counters, from the same fragments the section
         // endpoints page over (ProfileScoreEndpoints). Landed WITH those endpoints, never before
@@ -141,7 +141,7 @@ public static class UserEndpoints
         int mapperFollowers = await Follows.MapperFollowerCountAsync(conn, row.Id, ctx.RequestAborted);
 
         var profile = new UserWire.UserProfile(
-            row.Id, row.Username, row.CountryCode, row.AvatarKey, row.CoverKey, row.IsAdmin, row.CreatedAt, row.LastVisit, statistics,
+            row.Id, row.Username, row.CountryCode, row.AvatarKey, row.CoverKey, row.IsAdmin, row.CreatedAt, row.LastVisit, ranking,
             sections,
             playMonths.Select(m => history(m.Month, m.Plays)).ToList(),
             viewMonths.Select(m => history(m.Month, m.Views)).ToList(),

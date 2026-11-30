@@ -18,13 +18,13 @@ public static class UserWire
     /// <summary>
     /// The APIMe payload for GET /api/v2/me/. <paramref name="scheme"/>/<paramref name="host"/>
     /// come from the incoming request so the avatar URL is served back from this same host.
-    /// <paramref name="statistics"/> is the SAME <see cref="ProfileStatistics"/> object the profile
-    /// fetch serves (built by <see cref="UserStatisticsWire.ForUserAsync"/>), not a zeroed stand-in:
-    /// the login response lands in the client's <c>api.LocalUser</c> and is read straight back out
-    /// by anything holding an APIUser for the local player, so a placeholder there is simply a
-    /// wrong number waiting to be printed.
+    /// <paramref name="ranking"/>'s statistics block is the SAME <see cref="ProfileStatistics"/> object
+    /// the profile fetch serves (built by <see cref="UserStatisticsWire.ForUserAsync"/>), not a zeroed
+    /// stand-in: the login response lands in the client's <c>api.LocalUser</c> and is read straight
+    /// back out by anything holding an APIUser for the local player, so a placeholder there is simply
+    /// a wrong number waiting to be printed. Its rank history fields ride along for the same reason.
     /// </summary>
-    public static object Me(AuthedUser user, string scheme, string host, object statistics) => new
+    public static object Me(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking) => new
     {
         id = user.Id,
         username = user.Username,
@@ -35,7 +35,10 @@ public static class UserWire
         is_bot = false,
         is_active = true,
         playmode = PlayMode,
-        statistics,
+        statistics = ranking.Statistics,
+        // Backend only (backlog 516): the client stores both and draws neither yet.
+        rank_history = ranking.RankHistory,
+        rank_highest = ranking.RankHighest,
         // APIMe reads this (defaults to empty string); no score-processing pipeline in M1.
         score_processing_notice_url = "",
     };
@@ -93,7 +96,11 @@ public static class UserWire
         // header components, so emit empty arrays defensively.
         badges = Array.Empty<object>(),
         groups = Array.Empty<object>(),
-        statistics = p.Statistics,
+        statistics = p.Ranking.Statistics,
+        // Scoring.RankHistory: the last 90 days in osu-web's shape and the best rank ever, both
+        // null for a player never snapshotted. Backend only (backlog 516): nothing draws them yet.
+        rank_history = p.Ranking.RankHistory,
+        rank_highest = p.Ranking.RankHighest,
 
         // Profile sections. Counts first, then the two graph series.
         scores_pinned_count = p.Sections.Pinned,
@@ -133,7 +140,7 @@ public static class UserWire
         bool IsAdmin,
         DateTime JoinedAt,
         DateTime? LastVisit,
-        object Statistics,
+        UserStatisticsWire.Ranking Ranking,
         Scoring.ProfileScores.SectionCounts Sections,
         IReadOnlyList<UserHistoryCountWire> MonthlyPlayCounts,
         IReadOnlyList<UserHistoryCountWire> ReplaysWatchedCounts,
