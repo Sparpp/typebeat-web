@@ -302,7 +302,6 @@ public class SpectatorRegistryTest
         var refused = new Dictionary<string, FrameDataBundle>
         {
             ["no frames"] = framesBundle(0),
-            ["more frames than the game bundles"] = framesBundle(SpectatorRegistry.MAX_BUNDLE_FRAMES + 1),
             ["a missing frame"] = new FrameDataBundle { Header = new FrameHeader(), Frames = [null!] },
             ["an unknown hit result"] = withHeader(h => h.Statistics = new Dictionary<HitResult, int> { [(HitResult)57] = 1 }),
             ["too many mods"] = withHeader(h => h.Mods = Enumerable.Range(0, SpectatorRegistry.MAX_MODS + 1).Select(i => new APIMod { Acronym = $"M{i}" }).ToArray()),
@@ -330,6 +329,26 @@ public class SpectatorRegistryTest
         var fatState = state();
         fatState.Mods = [mod(new Dictionary<string, object> { ["k"] = new object[] { 1 } })];
         Assert.ThrowsAsync<HubException>(() => registry.BeginPlayAsync(player_conn, null, fatState));
+    }
+
+    [Test]
+    public async Task ABundleBiggerThanTheGameBuilds_IsRelayed_ButEndsTheBacklog()
+    {
+        // Refusing it would stall the stream: the client re-sends a refused bundle until it is accepted.
+        const string early_conn = "w0";
+        registry.Connected(30, early_conn);
+
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.StartWatchingAsync(early_conn, "early", player);
+        await registry.SendFramesAsync(player_conn, null, bundle(0));
+
+        var oversized = framesBundle(SpectatorRegistry.MAX_BUNDLE_FRAMES + 1);
+        Assert.DoesNotThrowAsync(() => registry.SendFramesAsync(player_conn, null, oversized));
+
+        Assert.That(fanout.To(early_conn).Select(c => c.Method), Is.EqualTo(new[] { "UserBeganPlaying", "UserSentFrames", "UserSentFrames" }));
+        Assert.That(fanout.To(early_conn).Last().Args[1], Is.SameAs(oversized), "a watcher already there still gets it");
+
+        await assertTruncatedAsync("after a bundle bigger than the game builds");
     }
 
     private async Task assertTruncatedAsync(string why)

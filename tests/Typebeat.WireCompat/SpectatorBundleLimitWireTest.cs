@@ -44,7 +44,8 @@ public class SpectatorBundleLimitWireTest
         Assert.That(field, Is.Not.Null, "the game's bundling constant moved: re-read SpectatorClient.HandleFrame and purgePendingFrames");
 
         int maxPending = (int)field!.GetRawConstantValue()!;
-        Assert.That(ServerRegistry.MAX_BUNDLE_FRAMES, Is.EqualTo(maxPending + 1));
+        Assert.That(ServerRegistry.MAX_BUNDLE_FRAMES, Is.EqualTo(maxPending + 1),
+            "the server relays a bigger bundle but keeps no backlog after it, so a late watcher could not catch up");
     }
 
     [Test]

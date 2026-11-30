@@ -21,16 +21,19 @@ namespace Typebeat.Web.Realtime.Spectator;
 ///
 /// <para><b>The backlog is bounded.</b> A session needs no score token, so any signed-in account
 /// can open one, and its backlog lives in the one app process. So a bundle the game never sends is
-/// refused (<see cref="validate(FrameDataBundle)"/>: no frames, more than <see cref="MAX_BUNDLE_FRAMES"/>,
-/// an unknown hit result, or header mods past <see cref="MAX_MODS"/>, <see cref="MAX_MOD_SETTINGS"/>
-/// and the setting sizes), and a session past <see cref="MAX_BACKLOG_FRAMES"/> frames,
-/// <see cref="MAX_BACKLOG_BUNDLES"/> bundles or about <see cref="MAX_BACKLOG_BYTES"/> bytes of them
-/// (<see cref="ApproximateBytes"/>) stops keeping frames, drops the ones it kept, and is then never
-/// replayed to a late watcher, because a partial backlog would show an engine state the player never
-/// had; live frames still reach watchers who were already there. No honest play gets near any of them:
-/// the game sends a bundle about every 200 ms (a keystroke frame each, and a stream tick every 250 ms
-/// of silence), a 10 minute play keeps about 3,000 of them in a few megabytes, and the largest bundle
-/// it can build fits SignalR's 32 KB receive limit with a wide margin (WireCompat
+/// refused (<see cref="validate(FrameDataBundle)"/>: no frames, an unknown hit result, or header mods
+/// past <see cref="MAX_MODS"/>, <see cref="MAX_MOD_SETTINGS"/> and the setting sizes), and a session
+/// past <see cref="MAX_BACKLOG_FRAMES"/> frames, <see cref="MAX_BACKLOG_BUNDLES"/> bundles or about
+/// <see cref="MAX_BACKLOG_BYTES"/> bytes of them (<see cref="ApproximateBytes"/>), or sent a bundle of
+/// more than <see cref="MAX_BUNDLE_FRAMES"/> frames, stops keeping frames, drops the ones it kept, and
+/// is then never replayed to a late watcher, because a partial backlog would show an engine state the
+/// player never had; live frames still reach watchers who were already there. An oversized bundle is
+/// relayed rather than refused because the client re-sends a refused bundle until it is accepted, so a
+/// game whose bundling grew would stall its stream for every watcher; SignalR's receive limit already
+/// bounds a single bundle, so relaying it costs no more than any other. No honest play gets near any
+/// of these limits: the game sends a bundle about every 200 ms (a keystroke frame each, and a stream
+/// tick every 250 ms of silence), a 10 minute play keeps about 3,000 of them in a few megabytes, and
+/// the largest bundle it can build fits SignalR's 32 KB receive limit with a wide margin (WireCompat
 /// <c>SpectatorBundleLimitWireTest</c>).</para>
 ///
 /// <para>Locking: one <see cref="SemaphoreSlim"/> per watched user, held across that user's sends
@@ -60,7 +63,8 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     /// <summary>
     /// The most frames the game puts in one bundle: its <c>SpectatorClient.HandleFrame</c> adds one frame
     /// at a time and sends the pending ones as soon as there are more than <c>max_pending_frames</c> (30),
-    /// and never sends an empty bundle. Pinned against the game's constant by WireCompat.
+    /// and never sends an empty bundle. Pinned against the game's constant by WireCompat. A bigger bundle
+    /// is still relayed, but its session keeps no backlog from then on (see the class remarks).
     /// </summary>
     public const int MAX_BUNDLE_FRAMES = 31;
 
@@ -379,7 +383,8 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
 
         long bytes = ApproximateBytes(data);
 
-        string? passed = session.FrameCount + data.Frames.Count > MAX_BACKLOG_FRAMES ? $"{MAX_BACKLOG_FRAMES} frames"
+        string? passed = data.Frames.Count > MAX_BUNDLE_FRAMES ? $"{MAX_BUNDLE_FRAMES} frames in one bundle (it sent {data.Frames.Count}; has the game's bundling changed?)"
+            : session.FrameCount + data.Frames.Count > MAX_BACKLOG_FRAMES ? $"{MAX_BACKLOG_FRAMES} frames"
             : session.Backlog.Count >= MAX_BACKLOG_BUNDLES ? $"{MAX_BACKLOG_BUNDLES} bundles"
             : session.Bytes + bytes > MAX_BACKLOG_BYTES ? $"{MAX_BACKLOG_BYTES} bytes"
             : null;
@@ -477,9 +482,6 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
 
         if (data.Frames.Count == 0)
             throw new HubException("A frame bundle needs frames.");
-
-        if (data.Frames.Count > MAX_BUNDLE_FRAMES)
-            throw new HubException($"A frame bundle holds at most {MAX_BUNDLE_FRAMES} frames.");
 
         if (data.Frames.Any(f => f == null))
             throw new HubException("Incomplete frame bundle.");
