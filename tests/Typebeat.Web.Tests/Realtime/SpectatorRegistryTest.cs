@@ -231,22 +231,115 @@ public class SpectatorRegistryTest
     [Test]
     public async Task ASessionPastTheFrameCap_IsNotReplayedToALateWatcher()
     {
-        var huge = new FrameDataBundle
-        {
-            Header = bundle(0).Header,
-            Frames = Enumerable.Range(0, SpectatorRegistry.MAX_BACKLOG_FRAMES).Select(i => new LegacyReplayFrame { Time = i }).ToList(),
-        };
+        // Full bundles up to exactly the cap, the last one topped up to land on it.
+        var full = framesBundle(SpectatorRegistry.MAX_BUNDLE_FRAMES);
+        int bundles = SpectatorRegistry.MAX_BACKLOG_FRAMES / SpectatorRegistry.MAX_BUNDLE_FRAMES;
+        int rest = SpectatorRegistry.MAX_BACKLOG_FRAMES % SpectatorRegistry.MAX_BUNDLE_FRAMES;
 
         await registry.BeginPlayAsync(player_conn, null, state());
-        await registry.SendFramesAsync(player_conn, null, huge);
+
+        for (int i = 0; i < bundles; i++)
+            await registry.SendFramesAsync(player_conn, null, full);
+
+        if (rest > 0)
+            await registry.SendFramesAsync(player_conn, null, framesBundle(rest));
+
         Assert.That(registry.BacklogFrameCount(player), Is.EqualTo(SpectatorRegistry.MAX_BACKLOG_FRAMES), "exactly the cap is still kept");
 
         await registry.SendFramesAsync(player_conn, null, bundle(1));
+        await assertTruncatedAsync("past the frame cap");
+    }
+
+    [Test]
+    public async Task ASessionPastTheBundleCap_IsNotReplayedToALateWatcher()
+    {
+        // One frame a bundle, so neither the frame cap nor the byte budget is what trips.
+        await registry.BeginPlayAsync(player_conn, null, state());
+
+        for (int i = 0; i < SpectatorRegistry.MAX_BACKLOG_BUNDLES; i++)
+            await registry.SendFramesAsync(player_conn, null, bundle(0));
+
+        Assert.That(registry.BacklogBundleCount(player), Is.EqualTo(SpectatorRegistry.MAX_BACKLOG_BUNDLES), "exactly the cap is still kept");
+
+        await registry.SendFramesAsync(player_conn, null, bundle(1));
+        await assertTruncatedAsync("past the bundle cap");
+    }
+
+    [Test]
+    public async Task ASessionPastTheByteBudget_IsNotReplayedToALateWatcher()
+    {
+        // Few frames and few bundles, but every mod and setting the bounds allow, each at its longest.
+        var fat = bundle(0);
+        fat.Header.Mods = Enumerable.Range(0, SpectatorRegistry.MAX_MODS).Select(i => new APIMod
+        {
+            Acronym = $"M{i}",
+            Settings = Enumerable.Range(0, SpectatorRegistry.MAX_MOD_SETTINGS).ToDictionary(
+                j => j.ToString("D2") + new string('n', SpectatorRegistry.MAX_SETTING_NAME_LENGTH - 2),
+                _ => (object)new string('v', SpectatorRegistry.MAX_SETTING_STRING_LENGTH)),
+        }).ToArray();
+
+        long each = SpectatorRegistry.ApproximateBytes(fat);
+        int fits = (int)(SpectatorRegistry.MAX_BACKLOG_BYTES / each);
+
+        Assert.That(fits, Is.LessThan(SpectatorRegistry.MAX_BACKLOG_BUNDLES), "precondition: the budget trips before the bundle cap");
+
+        await registry.BeginPlayAsync(player_conn, null, state());
+
+        for (int i = 0; i < fits; i++)
+            await registry.SendFramesAsync(player_conn, null, fat);
+
+        Assert.That(registry.BacklogBundleCount(player), Is.EqualTo(fits), "everything inside the budget is still kept");
+
+        await registry.SendFramesAsync(player_conn, null, fat);
+        await assertTruncatedAsync("past the byte budget");
+    }
+
+    [Test]
+    public async Task ABundleTheGameNeverSends_IsRefused()
+    {
+        await registry.BeginPlayAsync(player_conn, null, state());
+
+        var refused = new Dictionary<string, FrameDataBundle>
+        {
+            ["no frames"] = framesBundle(0),
+            ["more frames than the game bundles"] = framesBundle(SpectatorRegistry.MAX_BUNDLE_FRAMES + 1),
+            ["a missing frame"] = new FrameDataBundle { Header = new FrameHeader(), Frames = [null!] },
+            ["an unknown hit result"] = withHeader(h => h.Statistics = new Dictionary<HitResult, int> { [(HitResult)57] = 1 }),
+            ["too many mods"] = withHeader(h => h.Mods = Enumerable.Range(0, SpectatorRegistry.MAX_MODS + 1).Select(i => new APIMod { Acronym = $"M{i}" }).ToArray()),
+            ["a long acronym"] = withHeader(h => h.Mods = [new APIMod { Acronym = new string('A', SpectatorRegistry.MAX_ACRONYM_LENGTH + 1) }]),
+            ["too many settings"] = withHeader(h => h.Mods = [mod(Enumerable.Range(0, SpectatorRegistry.MAX_MOD_SETTINGS + 1).ToDictionary(i => $"s{i}", i => (object)i))]),
+            ["a long setting name"] = withHeader(h => h.Mods = [mod(new Dictionary<string, object> { [new string('n', SpectatorRegistry.MAX_SETTING_NAME_LENGTH + 1)] = 1 })]),
+            ["a long setting string"] = withHeader(h => h.Mods = [mod(new Dictionary<string, object> { ["k"] = new string('v', SpectatorRegistry.MAX_SETTING_STRING_LENGTH + 1) })]),
+            ["an array setting"] = withHeader(h => h.Mods = [mod(new Dictionary<string, object> { ["k"] = new object[] { 1, 2 } })]),
+            ["a map setting"] = withHeader(h => h.Mods = [mod(new Dictionary<string, object> { ["k"] = new Dictionary<object, object> { ["a"] = 1 } })]),
+        };
+
+        foreach (var (what, data) in refused)
+            Assert.ThrowsAsync<HubException>(() => registry.SendFramesAsync(player_conn, null, data), what);
+
+        Assert.That(registry.BacklogBundleCount(player), Is.Zero, "a refused bundle is not kept");
+
+        // What the game does send: a full bundle, with scalar settings of every kind it writes.
+        var accepted = framesBundle(SpectatorRegistry.MAX_BUNDLE_FRAMES);
+        accepted.Header.Statistics = new Dictionary<HitResult, int> { [HitResult.Great] = 3, [HitResult.Miss] = 1 };
+        accepted.Header.Mods = [mod(new Dictionary<string, object> { ["speed_change"] = 1.5, ["adjust_pitch"] = false, ["seed"] = 42, ["colour"] = "#ff66aa", ["retries"] = null! })];
+        Assert.DoesNotThrowAsync(() => registry.SendFramesAsync(player_conn, null, accepted));
+        Assert.That(registry.BacklogFrameCount(player), Is.EqualTo(SpectatorRegistry.MAX_BUNDLE_FRAMES));
+
+        // A play state's mods are held to the same bounds.
+        var fatState = state();
+        fatState.Mods = [mod(new Dictionary<string, object> { ["k"] = new object[] { 1 } })];
+        Assert.ThrowsAsync<HubException>(() => registry.BeginPlayAsync(player_conn, null, fatState));
+    }
+
+    private async Task assertTruncatedAsync(string why)
+    {
         await registry.StartWatchingAsync(watcher_conn, "watcher", player);
 
         Assert.Multiple(() =>
         {
-            Assert.That(registry.BacklogFrameCount(player), Is.EqualTo(0), "past the cap the kept frames are dropped");
+            Assert.That(registry.BacklogFrameCount(player), Is.EqualTo(0), $"{why} the kept frames are dropped");
+            Assert.That(registry.BacklogBundleCount(player), Is.EqualTo(0), $"{why} the kept bundles are dropped");
             Assert.That(fanout.To(watcher_conn), Is.Empty, "a partial backlog would show a state the player never had");
         });
 
@@ -320,6 +413,21 @@ public class SpectatorRegistryTest
         Header = new FrameHeader { TotalScore = index },
         Frames = [new LegacyReplayFrame { Time = index * 1000d, MouseX = index }],
     };
+
+    private static FrameDataBundle framesBundle(int frames) => new FrameDataBundle
+    {
+        Header = new FrameHeader(),
+        Frames = Enumerable.Range(0, frames).Select(i => new LegacyReplayFrame { Time = i }).ToList(),
+    };
+
+    private static FrameDataBundle withHeader(Action<FrameHeader> change)
+    {
+        var data = bundle(0);
+        change(data.Header);
+        return data;
+    }
+
+    private static APIMod mod(Dictionary<string, object> settings) => new APIMod { Acronym = "DT", Settings = settings };
 
     private sealed record Call(string Method, object[] Args);
 

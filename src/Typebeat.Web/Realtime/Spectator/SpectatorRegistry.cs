@@ -19,10 +19,19 @@ namespace Typebeat.Web.Realtime.Spectator;
 /// backlog and the live stream. The backlog is dropped when the session ends, whichever way it
 /// ends (EndPlaySessionV2, a newer BeginPlaySessionV2, a disconnect or a replaced connection).</para>
 ///
-/// <para>A session past <see cref="MAX_BACKLOG_FRAMES"/> stops keeping frames (and drops the ones
-/// it kept), and is then never replayed to a late watcher, because a partial backlog would show an
-/// engine state the player never had; live frames still reach watchers who were already there.
-/// No honest play gets near it: the game sends a bundle per 200 ms of at most 30 frames.</para>
+/// <para><b>The backlog is bounded.</b> A session needs no score token, so any signed-in account
+/// can open one, and its backlog lives in the one app process. So a bundle the game never sends is
+/// refused (<see cref="validate(FrameDataBundle)"/>: no frames, more than <see cref="MAX_BUNDLE_FRAMES"/>,
+/// an unknown hit result, or header mods past <see cref="MAX_MODS"/>, <see cref="MAX_MOD_SETTINGS"/>
+/// and the setting sizes), and a session past <see cref="MAX_BACKLOG_FRAMES"/> frames,
+/// <see cref="MAX_BACKLOG_BUNDLES"/> bundles or about <see cref="MAX_BACKLOG_BYTES"/> bytes of them
+/// (<see cref="ApproximateBytes"/>) stops keeping frames, drops the ones it kept, and is then never
+/// replayed to a late watcher, because a partial backlog would show an engine state the player never
+/// had; live frames still reach watchers who were already there. No honest play gets near any of them:
+/// the game sends a bundle about every 200 ms (a keystroke frame each, and a stream tick every 250 ms
+/// of silence), a 10 minute play keeps about 3,000 of them in a few megabytes, and the largest bundle
+/// it can build fits SignalR's 32 KB receive limit with a wide margin (WireCompat
+/// <c>SpectatorBundleLimitWireTest</c>).</para>
 ///
 /// <para>Locking: one <see cref="SemaphoreSlim"/> per watched user, held across that user's sends
 /// so each watcher's connection sees them in order; a connection's own sets are behind a plain lock
@@ -38,6 +47,37 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     public const int MAX_STARTED_SCORES = 2;
 
     public const int MAX_BACKLOG_FRAMES = 200_000;
+
+    /// <summary>
+    /// The most bundles a session keeps: over an hour at the game's 200 ms send cadence (its
+    /// <c>SpectatorClient.TIME_BETWEEN_SENDS</c>), which no honest play lasts.
+    /// </summary>
+    public const int MAX_BACKLOG_BUNDLES = 20_000;
+
+    /// <summary>The approximate managed size (<see cref="ApproximateBytes"/>) a session's backlog may reach.</summary>
+    public const long MAX_BACKLOG_BYTES = 32L * 1024 * 1024;
+
+    /// <summary>
+    /// The most frames the game puts in one bundle: its <c>SpectatorClient.HandleFrame</c> adds one frame
+    /// at a time and sends the pending ones as soon as there are more than <c>max_pending_frames</c> (30),
+    /// and never sends an empty bundle. Pinned against the game's constant by WireCompat.
+    /// </summary>
+    public const int MAX_BUNDLE_FRAMES = 31;
+
+    /// <summary>
+    /// Bounds on a header's (and a play state's) mods, far above any play's: the ruleset has fewer
+    /// mods than <see cref="MAX_MODS"/> and none with more settings than <see cref="MAX_MOD_SETTINGS"/>,
+    /// whose names and values are short scalars (WireCompat sends every mod with every setting).
+    /// </summary>
+    public const int MAX_MODS = 64;
+
+    public const int MAX_MOD_SETTINGS = 32;
+
+    public const int MAX_ACRONYM_LENGTH = 16;
+
+    public const int MAX_SETTING_NAME_LENGTH = 64;
+
+    public const int MAX_SETTING_STRING_LENGTH = 256;
 
     public const string INCORRECT_TOKEN_MESSAGE = "Incorrect score token supplied.";
 
@@ -276,6 +316,10 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     public int? BacklogFrameCount(int userId)
         => watched.TryGetValue(userId, out var user) ? user.Session?.FrameCount : null;
 
+    /// <summary>Test and diagnostic view: the bundles the user's live session holds, or null with no live session.</summary>
+    public int? BacklogBundleCount(int userId)
+        => watched.TryGetValue(userId, out var user) ? user.Session?.Backlog.Count : null;
+
     private async Task stopWatchingAsync(SpectatorConnection connection, int targetUserId)
     {
         var target = await enterAsync(targetUserId);
@@ -310,18 +354,50 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
         if (session.Truncated)
             return;
 
-        if (session.FrameCount + data.Frames.Count > MAX_BACKLOG_FRAMES)
+        long bytes = ApproximateBytes(data);
+
+        string? passed = session.FrameCount + data.Frames.Count > MAX_BACKLOG_FRAMES ? $"{MAX_BACKLOG_FRAMES} frames"
+            : session.Backlog.Count >= MAX_BACKLOG_BUNDLES ? $"{MAX_BACKLOG_BUNDLES} bundles"
+            : session.Bytes + bytes > MAX_BACKLOG_BYTES ? $"{MAX_BACKLOG_BYTES} bytes"
+            : null;
+
+        if (passed != null)
         {
-            logger.LogWarning("Spectator session of user {UserId} passed {Max} frames; it stops keeping a backlog and late watchers will not be caught up.",
-                userId, MAX_BACKLOG_FRAMES);
+            logger.LogWarning("Spectator session of user {UserId} passed {Limit}; it stops keeping a backlog and late watchers will not be caught up.",
+                userId, passed);
             session.Truncated = true;
             session.Backlog.Clear();
             session.FrameCount = 0;
+            session.Bytes = 0;
             return;
         }
 
         session.Backlog.Add(data);
         session.FrameCount += data.Frames.Count;
+        session.Bytes += bytes;
+    }
+
+    /// <summary>
+    /// Roughly what keeping <paramref name="data"/> costs in managed memory: an allowance for the
+    /// bundle, its header and their fixed fields, an object per frame and per statistic, and the
+    /// variable parts at their in-memory size (two bytes a character, four a pause time). Approximate
+    /// by design: it only has to grow with everything a client can make a bundle carry, so that
+    /// <see cref="MAX_BACKLOG_BYTES"/> bounds what the backlog holds.
+    /// </summary>
+    public static long ApproximateBytes(FrameDataBundle data)
+    {
+        var header = data.Header;
+        long bytes = 512 + data.Frames.Count * 48L + header.Statistics.Count * 32L + (header.Pauses?.Length ?? 0) * 4L;
+
+        foreach (var mod in header.Mods)
+        {
+            bytes += 64 + mod.Acronym.Length * 2L;
+
+            foreach (var (name, value) in mod.Settings)
+                bytes += 64 + name.Length * 2L + (value is string text ? text.Length * 2L : 16);
+        }
+
+        return bytes;
     }
 
     private SpectatorConnection connectionFor(string connectionId)
@@ -366,17 +442,68 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
         if (!Enum.IsDefined(state.State))
             throw new HubException($"Unknown play state {(int)state.State}.");
 
-        foreach (var result in state.MaximumStatistics.Keys)
+        validate(state.MaximumStatistics.Keys);
+        validate(state.Mods);
+    }
+
+    /// <summary>Refuses a bundle the game never sends (see the class remarks, "The backlog is bounded").</summary>
+    private static void validate(FrameDataBundle? data)
+    {
+        if (data?.Header?.ScoreProcessorStatistics == null || data.Header.Statistics == null || data.Header.Mods == null || data.Frames == null)
+            throw new HubException("Incomplete frame bundle.");
+
+        if (data.Frames.Count == 0)
+            throw new HubException("A frame bundle needs frames.");
+
+        if (data.Frames.Count > MAX_BUNDLE_FRAMES)
+            throw new HubException($"A frame bundle holds at most {MAX_BUNDLE_FRAMES} frames.");
+
+        if (data.Frames.Any(f => f == null))
+            throw new HubException("Incomplete frame bundle.");
+
+        validate(data.Header.Statistics.Keys);
+        validate(data.Header.Mods);
+    }
+
+    private static void validate(IEnumerable<HitResult> results)
+    {
+        foreach (var result in results)
         {
             if (!Enum.IsDefined(result))
                 throw new HubException($"Unknown hit result {(int)result}.");
         }
     }
 
-    private static void validate(FrameDataBundle? data)
+    private static void validate(IEnumerable<APIMod> mods)
     {
-        if (data?.Header?.ScoreProcessorStatistics == null || data.Header.Statistics == null || data.Header.Mods == null || data.Frames == null)
-            throw new HubException("Incomplete frame bundle.");
+        int count = 0;
+
+        foreach (var mod in mods)
+        {
+            if (++count > MAX_MODS)
+                throw new HubException($"A play carries at most {MAX_MODS} mods.");
+
+            if (mod?.Acronym == null || mod.Settings == null || mod.Acronym.Length > MAX_ACRONYM_LENGTH)
+                throw new HubException("Invalid mod.");
+
+            if (mod.Settings.Count > MAX_MOD_SETTINGS)
+                throw new HubException($"A mod carries at most {MAX_MOD_SETTINGS} settings.");
+
+            foreach (var (name, value) in mod.Settings)
+            {
+                // A setting is one scalar, as the game writes it (GetUnderlyingSettingValue): never an
+                // array, a map or a blob, and never a long string.
+                bool scalar = value switch
+                {
+                    null or bool or sbyte or byte or short or ushort or int or uint or long or ulong or float or double => true,
+                    string text => text.Length <= MAX_SETTING_STRING_LENGTH,
+                    _ => false,
+                };
+
+                if (name.Length > MAX_SETTING_NAME_LENGTH || !scalar)
+                    throw new HubException($"Invalid setting on mod {mod.Acronym}.");
+            }
+        }
     }
 
     /// <summary>One user as a player and as someone watched.</summary>
@@ -399,6 +526,7 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
         public readonly SpectatorState State = state;
         public readonly List<FrameDataBundle> Backlog = new();
         public int FrameCount;
+        public long Bytes;
         public bool Truncated;
     }
 
