@@ -595,24 +595,28 @@ docker logs typebeat-web-app-1 | grep 'Disk:'
 Disk: 61.4 percent used on the filesystem holding '/data' (28.9 GiB free of 75.0 GiB). ...
 ```
 
-That exists because the alert chain below has four independent ways to be silent and all four are
+That exists because the alert chain below has five independent ways to be silent and all five are
 silent by construction. The boot line has none of them.
 
-**The alert chain, and every way it goes quiet.** The Discord bot polls the endpoint and posts when
-usage crosses 80 percent, edge-triggered on its side so a full disk does not spam the channel. Its
-keys (`BUDDY_DISK_CHANNEL_ID` and its threshold/interval siblings) live in the bot's own `.env` next
+**The alert chain, and every way it goes quiet.** The Discord bot polls the endpoint and sends a
+direct message when usage crosses 80 percent, edge-triggered on its side so a full disk does not
+spam. Its keys (`BUDDY_DISK_DM_USER_ID`, the recipient's Discord user id, and its threshold/interval
+siblings) live in the bot's own `.env` next
 to `BUDDY_API_KEY`, which must equal this box's `TYPEBEAT_BUDDY_KEY`. The `discord-buddybot` README is
 the authority on the key names. Nothing posts, with no error visible anywhere, when any of these is
 true:
 
 1. `TYPEBEAT_BUDDY_KEY` is unset on the app: the endpoint 404s by design, and the bot logs "feed
    returned 404" as a retry warning, forever.
-2. `BUDDY_DISK_CHANNEL_ID` is blank or unreadable in the bot's `.env`: the disk poller never starts
-   at all (the score poller keeps working, so the bot LOOKS healthy in its channel).
+2. `BUDDY_DISK_DM_USER_ID` is blank or unreadable in the bot's `.env`: the disk poller never starts
+   at all (the score poller keeps working, so the bot LOOKS healthy in its channel). The old
+   `BUDDY_DISK_CHANNEL_ID` is no longer read; the bot logs a warning if it is still set.
 3. The bot's container is not running, or is running an image built before the disk poller existed.
    The bot is a separate stack from this one and is not deployed by this repo's CI.
 4. The endpoint answers 503, or the bot cannot reach the site: every failure is a warning line in the
    bot's log and the next tick retries. Nothing is posted.
+5. Discord refuses the DM: the recipient left every server the bot is in, or turned off DMs from
+   server members. The bot logs `disk alert NOT sent: Discord refused the DM` and retries next tick.
 
 So the alert firing is never evidence the guard works; only a test crossing or a deliberate check is.
 Quick manual check, from anywhere:
@@ -722,7 +726,7 @@ Then the two checks for why nothing warned:
 ```
 docker ps --filter name=buddy                             # is the bot even running?
 docker exec typebeat-web-app-1 printenv TYPEBEAT_BUDDY_KEY   # empty = the endpoint 404s by design
-grep BUDDY_DISK_CHANNEL_ID /path/to/buddybot/.env         # blank = the disk poller never started
+grep BUDDY_DISK_DM_USER_ID /path/to/buddybot/.env         # blank = the disk poller never started
 docker logs --tail 200 <buddy container> | grep -i disk   # 'disk feed error' = it polled and failed
 ```
 
