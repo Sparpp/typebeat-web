@@ -379,6 +379,7 @@ BeatmapLookupEndpoints.Map(app);
 BeatmapsetEndpoints.Map(app);
 BeatmapsetSearchEndpoints.Map(app);
 ScoreEndpoints.Map(app);
+RoomEndpoints.Map(app);
 ReplayEndpoints.Map(app);
 
 // M3: lazer-compatible submission service (/bss/*) + stored media/package serving. The two
