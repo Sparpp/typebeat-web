@@ -44,6 +44,21 @@ public class GuestReadsTest
         "GET /api/v2/typebeat/server-align/{id}",
     ];
 
+    /// <summary>
+    /// The GETs that stay signed-in for another reason: the realtime lounge and a room's results
+    /// (backlog 518), which only the game's multiplayer screens read, and those only run signed in.
+    /// A guest has no room to be in, the site has no room pages, and a live room says who is
+    /// playing together right now, so these are not opened to guests the way the boards are.
+    /// </summary>
+    private static readonly string[] multiplayer_reads =
+    [
+        "GET /api/v2/rooms",
+        "GET /api/v2/rooms/{roomId:long}",
+        "GET /api/v2/rooms/{roomId:long}/playlist/{itemId:long}/scores",
+        "GET /api/v2/rooms/{roomId:long}/playlist/{itemId:long}/scores/{scoreId:long}",
+        "GET /api/v2/rooms/{roomId:long}/playlist/{itemId:long}/scores/users/{userId:long}",
+    ];
+
     /// <summary>The reads backlog 406 opened to guests: none may carry the bearer filter again.</summary>
     private static readonly string[] guest_reads =
     [
@@ -76,8 +91,8 @@ public class GuestReadsTest
         {
             Assert.That(openWrites, Is.EquivalentTo(unbearered_writes.Keys),
                 "a non-GET route without RequireBearer is either a mistake or belongs in unbearered_writes with its reason");
-            Assert.That(bearedReads, Is.EquivalentTo(personal_reads),
-                "the signed-in GETs are exactly the personal ones: a read losing RequireBearer, or a new one gaining it, is a decision");
+            Assert.That(bearedReads, Is.EquivalentTo(personal_reads.Concat(multiplayer_reads)),
+                "the signed-in GETs are exactly the personal and the multiplayer ones: a read losing RequireBearer, or a new one gaining it, is a decision");
 
             foreach (string read in guest_reads)
                 Assert.That(unbearered, Does.Contain(read), $"{read} is a guest read (backlog 406)");
