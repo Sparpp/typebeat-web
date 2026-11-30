@@ -321,6 +321,55 @@ public class MultiplayerHubWireTest
         Assert.That(anonymous.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized), "the lounge is for signed-in players");
     }
 
+    /// <summary>
+    /// The readout the owner's ship script reads before a deploy (<see cref="Typebeat.Web.Realtime.RealtimeStatus"/>):
+    /// anonymous, counts only, never cached, and a match loading counts its players. The counts are
+    /// the whole server's, so other tests' rooms may add to them.
+    /// </summary>
+    [Test]
+    public async Task TheRealtimeStatus_CountsALiveMatch_ForAnyone()
+    {
+        var hostUser = await RealtimeHarness.CreateUserAsync();
+        var guestUser = await RealtimeHarness.CreateUserAsync();
+        long beatmapId = await RealtimeHarness.CreateBeatmapAsync("Multiplayer Wire Status");
+
+        await using var host = RealtimeHarness.Connect("signalr/multiplayer", hostUser.Token);
+        var hostInbox = Inbox.For(host);
+        await host.StartAsync();
+        await using var guest = RealtimeHarness.Connect("signalr/multiplayer", guestUser.Token);
+        await guest.StartAsync();
+
+        var room = await host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), roomRequest(beatmapId, await RealtimeHarness.ChecksumOf(beatmapId)));
+        await guest.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoom), room.RoomID);
+
+        foreach (var player in new[] { host, guest })
+        {
+            await player.InvokeAsync(nameof(IMultiplayerServer.ChangeBeatmapAvailability), BeatmapAvailability.LocallyAvailable());
+            await player.InvokeAsync(nameof(IMultiplayerServer.ChangeState), MultiplayerUserState.Ready);
+        }
+
+        await host.InvokeAsync(nameof(IMultiplayerServer.StartMatch));
+        await hostInbox.NextOfAsync(nameof(IMultiplayerClient.LoadRequested));
+
+        using var response = await ServerFixture.Client.GetAsync(Typebeat.Web.Realtime.RealtimeStatus.PATH);
+        string body = await response.Content.ReadAsStringAsync();
+        var status = Newtonsoft.Json.Linq.JObject.Parse(body);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), body);
+            Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+            Assert.That(status.Properties().Select(p => p.Name), Is.EqualTo(new[]
+            {
+                "open_rooms", "users_in_rooms", "users_in_gameplay", "live_spectator_sessions", "watched_spectator_sessions",
+            }), "counts only, in this shape: the ship script reads these names");
+            Assert.That(status.Properties().All(p => p.Value.Type == Newtonsoft.Json.Linq.JTokenType.Integer), Is.True);
+            Assert.That((int)status["open_rooms"]!, Is.GreaterThanOrEqualTo(1));
+            Assert.That((int)status["users_in_rooms"]!, Is.GreaterThanOrEqualTo(2));
+            Assert.That((int)status["users_in_gameplay"]!, Is.GreaterThanOrEqualTo(2), "both players are loading");
+        });
+    }
+
     [Test]
     public async Task AnOutFeature_IsRefusedInTheGamesWords()
     {

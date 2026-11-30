@@ -16,6 +16,7 @@ namespace Typebeat.Web.Realtime;
 /// MessagePack.</item>
 /// <item>Every connection is a signed-in player (<see cref="RealtimeAuth"/>), one per user per hub
 /// (<see cref="UserConnections"/>, <see cref="StaleConnectionFilter"/>).</item>
+/// <item>What a restart would end is readable, in counts, at <see cref="RealtimeStatus.PATH"/>.</item>
 /// </list>
 ///
 /// The DTOs are MIRRORS of the game's (this app never references a game assembly), held to the
@@ -52,5 +53,6 @@ public static class RealtimeExtensions
     {
         app.MapHub<SpectatorHub>(SpectatorHub.PATH);
         app.MapHub<MultiplayerHub>(MultiplayerHub.PATH);
+        RealtimeStatus.Map(app);
     }
 }

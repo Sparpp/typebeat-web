@@ -348,6 +348,28 @@ public class SpectatorRegistryTest
     }
 
     [Test]
+    public async Task Activity_CountsTheLiveSessions_AndTheWatchedOnes()
+    {
+        const int other = 30;
+        registry.Connected(other, "o1");
+
+        Assert.That(registry.Activity(), Is.EqualTo((0, 0)));
+
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        Assert.That(registry.Activity(), Is.EqualTo((0, 0)), "a watch with no play is no session");
+
+        await registry.BeginPlayAsync(player_conn, null, state());
+        await registry.BeginPlayAsync("o1", null, state());
+        Assert.That(registry.Activity(), Is.EqualTo((2, 1)));
+
+        await registry.EndPlayAsync(player_conn, null, SpectatedUserState.Passed);
+        Assert.That(registry.Activity(), Is.EqualTo((1, 0)));
+
+        await registry.DisconnectedAsync("o1");
+        Assert.That(registry.Activity(), Is.EqualTo((0, 0)));
+    }
+
+    [Test]
     public async Task AStoredScore_ReachesThePlayerAndEveryWatcher()
     {
         await registry.StartWatchingAsync(watcher_conn, "watcher", player);

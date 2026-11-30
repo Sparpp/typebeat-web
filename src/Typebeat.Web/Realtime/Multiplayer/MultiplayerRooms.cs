@@ -521,6 +521,32 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     public IReadOnlyList<long> LiveRoomIds()
         => rooms.Where(r => !r.Value.Closed).Select(r => r.Key).OrderByDescending(id => id).ToArray();
 
+    /// <summary>
+    /// What is live, in counts only (the realtime status readout): the open rooms, the users in them,
+    /// and those of them in gameplay (WaitingForLoad, Loaded, ReadyForGameplay or Playing), whose
+    /// match a restart would end. Read off each room's published snapshot, without its gate.
+    /// </summary>
+    public (int OpenRooms, int UsersInRooms, int UsersInGameplay) Activity()
+    {
+        int open = 0, users = 0, inGameplay = 0;
+
+        foreach (var room in rooms.Values)
+        {
+            if (room.Closed)
+                continue;
+
+            open++;
+
+            lock (room.UserIdsLock)
+            {
+                users += room.UserIdsSnapshot.Count;
+                inGameplay += room.GameplayUsersSnapshot;
+            }
+        }
+
+        return (open, users, inGameplay);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // The state machine (every method below runs under the room's gate).
     // ---------------------------------------------------------------------------------------------
@@ -582,6 +608,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     private async Task changeUserStateAsync(Room room, Member user, MultiplayerUserState state)
     {
         user.User.State = state;
+        room.PublishUserIds();
         await fanout.Connections(room.Connections).UserStateChanged(user.User.UserID, state);
     }
 
@@ -1031,10 +1058,12 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         public int MatchGeneration;
         public CancellationTokenSource? LoadTimer;
 
-        /// <summary>The users' ids as last published, for the REST side, which reads without the gate.</summary>
+        /// <summary>The users' ids (and how many are in gameplay) as last published, for the REST side, which reads without the gate.</summary>
         public readonly object UserIdsLock = new object();
 
         public IReadOnlyList<int> UserIdsSnapshot = Array.Empty<int>();
+
+        public int GameplayUsersSnapshot;
 
         public MultiplayerPlaylistItem CurrentItem => Playlist[CurrentIndex];
 
@@ -1047,7 +1076,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         public void PublishUserIds()
         {
             lock (UserIdsLock)
+            {
                 UserIdsSnapshot = Users.Select(u => u.User.UserID).ToArray();
+                GameplayUsersSnapshot = Users.Count(u => isGameplay(u.User.State));
+            }
         }
     }
 }

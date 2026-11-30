@@ -312,6 +312,29 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
             await fanout.Connections(watchers).UserScoreProcessed(userId, scoreId);
     }
 
+    /// <summary>
+    /// What is live, in counts only (the realtime status readout): the play sessions streaming now,
+    /// and how many of them someone is watching. Read without the users' gates, so a session that
+    /// starts or ends meanwhile may or may not be counted.
+    /// </summary>
+    public (int LiveSessions, int WatchedSessions) Activity()
+    {
+        int live = 0, watchedSessions = 0;
+
+        foreach (var user in watched.Values)
+        {
+            if (user.Session == null)
+                continue;
+
+            live++;
+
+            if (user.Watchers.Count > 0)
+                watchedSessions++;
+        }
+
+        return (live, watchedSessions);
+    }
+
     /// <summary>Test and diagnostic view: the frames the user's live session holds, or null with no live session.</summary>
     public int? BacklogFrameCount(int userId)
         => watched.TryGetValue(userId, out var user) ? user.Session?.FrameCount : null;

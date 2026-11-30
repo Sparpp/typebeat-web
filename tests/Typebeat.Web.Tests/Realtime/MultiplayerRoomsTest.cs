@@ -476,6 +476,39 @@ public class MultiplayerRoomsTest
     }
 
     [Test]
+    public async Task Activity_CountsTheOpenRooms_AndWhoAStartWouldEnd()
+    {
+        Assert.That(rooms.Activity(), Is.EqualTo((0, 0, 0)));
+
+        var created = await joinedRoomAsync();
+        await rooms.CreateRoomAsync(third, third_conn, request());
+        Assert.That(rooms.Activity(), Is.EqualTo((2, 3, 0)), "two rooms, three users, nobody in gameplay");
+
+        await readyWithMapAsync(host, host_conn);
+        await readyWithMapAsync(guest, guest_conn);
+        await rooms.StartMatchAsync(host, host_conn);
+        Assert.That(rooms.Activity(), Is.EqualTo((2, 3, 2)), "loading is gameplay");
+
+        foreach (var (user, conn) in new[] { (host, host_conn), (guest, guest_conn) })
+        {
+            await rooms.ChangeStateAsync(user, conn, MultiplayerUserState.Loaded);
+            await rooms.ChangeStateAsync(user, conn, MultiplayerUserState.ReadyForGameplay);
+        }
+
+        Assert.That(rooms.Activity(), Is.EqualTo((2, 3, 2)), "and so is playing");
+
+        await rooms.ChangeStateAsync(host, host_conn, MultiplayerUserState.FinishedPlay);
+        Assert.That(rooms.Activity(), Is.EqualTo((2, 3, 1)), "a finished player is out of it");
+
+        await rooms.AbortGameplayAsync(guest, guest_conn);
+        Assert.That(rooms.Activity(), Is.EqualTo((2, 3, 0)), "results are not gameplay");
+
+        await rooms.LeaveRoomAsync(guest, guest_conn);
+        await rooms.LeaveRoomAsync(host, host_conn);
+        Assert.That(rooms.Activity(), Is.EqualTo((1, 1, 0)), $"room {created.RoomID} closed");
+    }
+
+    [Test]
     public async Task StartMatch_NeedsAReadyHost()
     {
         await joinedRoomAsync();
