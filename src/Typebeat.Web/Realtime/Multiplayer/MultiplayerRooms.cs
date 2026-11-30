@@ -117,7 +117,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
                 if (!stillConnected)
                     throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
 
-                await writeRowAsync(room);
+                await writeRowOrThrowAsync(room);
 
                 logger.LogInformation("[room:{RoomId}] Created by user {UserId}.", roomId, userId);
 
@@ -542,7 +542,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             rooms.TryRemove(room.Id, out _);
             room.PublishUserIds();
 
-            await store.EndRoomAsync(room.Id);
+            await endQuietlyAsync(room.Id);
             logger.LogInformation("[room:{RoomId}] Closed (all users left).", room.Id);
 
             if (kickedBy != null)
@@ -874,7 +874,28 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     private static bool isGameplay(MultiplayerUserState state)
         => state is MultiplayerUserState.WaitingForLoad or MultiplayerUserState.Loaded or MultiplayerUserState.ReadyForGameplay or MultiplayerUserState.Playing;
 
-    private Task writeRowAsync(Room room)
+    /// <summary>
+    /// Writes the room's row, what the REST side reads (the lounge, <c>GET rooms/{id}</c>), BEST
+    /// EFFORT. The live room is the truth and every write carries its whole state, so the next write,
+    /// or the janitor at the next start, puts right a row that missed one. A write that throws must not
+    /// stop the change it belongs to halfway: a joiner already announced to the room would be told it
+    /// failed and stay in it as a ghost nobody can remove, and a leaver would be gone without its
+    /// UserLeft. So it is logged and the change goes on. Only the create writes strictly
+    /// (<see cref="writeRowOrThrowAsync"/>), and tears its room down when that fails.
+    /// </summary>
+    private async Task writeRowAsync(Room room)
+    {
+        try
+        {
+            await writeRowOrThrowAsync(room);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "[room:{RoomId}] Could not write the room's row; the live room carries on and the next write puts it right.", room.Id);
+        }
+    }
+
+    private Task writeRowOrThrowAsync(Room room)
     {
         room.PublishUserIds();
 
@@ -893,6 +914,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             throw new InvalidStateException(RESTRICTED_MESSAGE);
     }
 
+    /// <summary>
+    /// Stamps a room's end, best effort like <see cref="writeRowAsync"/>: the room is already gone from
+    /// memory, and a row left open is closed by the janitor at the next start.
+    /// </summary>
     private async Task endQuietlyAsync(long roomId)
     {
         try
@@ -901,7 +926,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         }
         catch (Exception e)
         {
-            logger.LogWarning(e, "[room:{RoomId}] Could not stamp the end of a room whose creation failed.", roomId);
+            logger.LogWarning(e, "[room:{RoomId}] Could not stamp the room's end; the janitor closes its row at the next start.", roomId);
         }
     }
 
