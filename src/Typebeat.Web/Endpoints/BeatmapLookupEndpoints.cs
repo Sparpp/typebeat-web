@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using Microsoft.Extensions.Caching.Memory;
 using Typebeat.Web.Auth;
@@ -25,6 +26,10 @@ namespace Typebeat.Web.Endpoints;
 ///
 /// <para>Anonymous since backlog 406: a guest client imports maps too, and nothing here is not
 /// already on the public set page. The answer reads no caller, so a bearer changes nothing.</para>
+///
+/// <para>GET /api/v2/beatmaps?ids[]=..: the client's GetBeatmapsRequest, the batch read behind its
+/// BeatmapLookupCache, answered with the same APIBeatmap per map under the same visibility (see
+/// <see cref="BatchAsync"/>).</para>
 /// </summary>
 public static class BeatmapLookupEndpoints
 {
@@ -39,7 +44,16 @@ public static class BeatmapLookupEndpoints
         // from the anonymous read cap so a guest's import gets the same burst a signed-in one does
         // (backlog 406, RateLimits.anonymous_read_exempt).
         app.MapGet(Path, HandleAsync).RequireRateLimiting(RateLimits.Lookup);
+
+        // GetBeatmapsRequest's beatmaps/?ids[]= (its trailing slash routes here): the batch behind the
+        // client's BeatmapLookupCache, which every room's beatmap availability, its download offer and
+        // a spectated play's beatmap card wait on. The lookup's bucket, since one cache fill is one
+        // request for up to fifty maps.
+        app.MapGet("/api/v2/beatmaps", BatchAsync).RequireRateLimiting(RateLimits.Lookup);
     }
+
+    /// <summary>The most ids one batch answers: the client's own cap (GetBeatmapsRequest) and osu's.</summary>
+    public const int MaxBatchIds = 50;
 
     private static async Task<IResult> HandleAsync(HttpContext ctx, Db db)
     {
@@ -76,22 +90,67 @@ public static class BeatmapLookupEndpoints
         if (row is null)
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
 
-        // Real covers when the set has them (cover_key is the covers/{setId}/{ver} prefix);
-        // the generated /img/default-cover.jpg otherwise. Always this host, never a ppy CDN.
         string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
-        string status = BeatmapsetEndpoints.StatusString(row.Status);
+        return WireJson.Ok(responseFor(row, urlBase, await manifestAsync(db, row.BeatmapSetId, ctx.RequestAborted)));
+    }
 
-        // The tracked files the set's current version carries (backlog 396, see SetFileManifest), and
-        // the vocals stem flag older clients read off the same list. Computed once per lookup, on the
-        // set the resolved difficulty belongs to, never per difficulty row: these are set-level files
-        // and every difficulty shares the package. Deliberately outside the lookup memo (which caches
-        // only the row): a stem attach cuts a new version, and this must read the live version every
-        // time rather than a memoised one. Follows beatmapsets.current_version (the version the
-        // download route serves), so an unpublished cut cannot report a file the client would not get.
-        string fileManifest = await SetFileManifest.CurrentVersionAsync(db, row.BeatmapSetId, ctx.RequestAborted);
+    /// <summary>
+    /// GetBeatmapsRequest: up to <see cref="MaxBatchIds"/> distinct ids, each map found answered as the
+    /// SAME APIBeatmap the lookup builds (its checksum and its beatmapset included: the client's
+    /// availability tracker asserts the set and builds its download tracker from it), under the same
+    /// published-set rule, as <c>{ "beatmaps": [...] }</c> (GetBeatmapsResponse). An unknown or
+    /// unpublished id is simply absent, which the cache reads as null; no ids is an empty list.
+    /// </summary>
+    private static async Task<IResult> BatchAsync(HttpContext ctx, Db db)
+    {
+        long[] ids = ctx.Request.Query["ids[]"]
+                     .Select(s => long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : 0)
+                     .Where(id => id > 0)
+                     .Distinct()
+                     .Take(MaxBatchIds)
+                     .ToArray();
+
+        var beatmaps = new List<APIBeatmapResponse>();
+
+        if (ids.Length > 0)
+        {
+            List<LookupRow> rows;
+
+            await using (var conn = await db.OpenAsync(ctx.RequestAborted))
+            {
+                rows = (await conn.QueryAsync<LookupRow>(new CommandDefinition(
+                    baseQuery + "AND b.id = ANY(@ids)\nORDER BY b.id", new { ids }, cancellationToken: ctx.RequestAborted))).ToList();
+            }
+
+            string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
+
+            // Read once per set, however many of its difficulties the batch names.
+            var manifests = new Dictionary<long, string>();
+
+            foreach (var row in rows)
+            {
+                if (!manifests.TryGetValue(row.BeatmapSetId, out string? manifest))
+                    manifests[row.BeatmapSetId] = manifest = await manifestAsync(db, row.BeatmapSetId, ctx.RequestAborted);
+
+                beatmaps.Add(responseFor(row, urlBase, manifest));
+            }
+        }
+
+        return WireJson.Ok(new { beatmaps });
+    }
+
+    /// <summary>
+    /// The one APIBeatmap shape both routes answer, for a row <see cref="baseQuery"/> found, with its
+    /// set's <see cref="manifestAsync"/>. <paramref name="urlBase"/> is this host: real covers when the
+    /// set has them (cover_key is the covers/{setId}/{ver} prefix), the generated
+    /// /img/default-cover.jpg otherwise, never a ppy CDN.
+    /// </summary>
+    private static APIBeatmapResponse responseFor(LookupRow row, string urlBase, string fileManifest)
+    {
+        string status = BeatmapsetEndpoints.StatusString(row.Status);
         bool hasVocalsStem = SetFileManifest.Names(fileManifest, SetFileManifest.VocalsStem);
 
-        return WireJson.Ok(new APIBeatmapResponse
+        return new APIBeatmapResponse
         {
             Id = (int)row.BeatmapId,
             BeatmapsetId = (int)row.BeatmapSetId,
@@ -127,7 +186,19 @@ public static class BeatmapLookupEndpoints
                 FileManifest = fileManifest,
                 HasVocalsStem = hasVocalsStem,
             },
-        });
+        };
+    }
+
+    private static Task<string> manifestAsync(Db db, long setId, CancellationToken ct)
+    {
+        // The tracked files the set's current version carries (backlog 396, see SetFileManifest), and
+        // the vocals stem flag older clients read off the same list. Computed once per lookup, on the
+        // set the resolved difficulty belongs to, never per difficulty row: these are set-level files
+        // and every difficulty shares the package. Deliberately outside the lookup memo (which caches
+        // only the row): a stem attach cuts a new version, and this must read the live version every
+        // time rather than a memoised one. Follows beatmapsets.current_version (the version the
+        // download route serves), so an unpublished cut cannot report a file the client would not get.
+        return SetFileManifest.CurrentVersionAsync(db, setId, ct);
     }
 
     // Published sets only ('pending', 'wip', 'unranked', 'ranked' or 'loved'). The predicate is completed by the caller

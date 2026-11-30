@@ -21,16 +21,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Error tracking: enabled only when a DSN is configured (TYPEBEAT_SENTRY_DSN), so local dev and
 // tests run without it. Captures unhandled exceptions + failed requests; no tracing (cost/noise).
+// The options themselves, a hub refusal's filter included, are ErrorTracking.Configure.
 string? sentryDsn = builder.Configuration["TYPEBEAT_SENTRY_DSN"];
 if (!string.IsNullOrEmpty(sentryDsn))
-{
-    builder.WebHost.UseSentry(o =>
-    {
-        o.Dsn = sentryDsn;
-        o.TracesSampleRate = 0;
-        o.SendDefaultPii = false;
-    });
-}
+    builder.WebHost.UseSentry(o => ErrorTracking.Configure(o, sentryDsn));
 
 string connectionString = Db.ResolveConnectionString(builder.Configuration);
 

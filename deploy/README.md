@@ -742,6 +742,13 @@ cause: a wedged Postgres is the symptom, never the cause.
   so the keyword monitor alerts on it by itself, independently of the Discord bot. CI's post-deploy
   check accepts `^(ok|degraded)`, so a deploy onto a nearly full disk is not marked failed. A
   database outage is still a 500.
+- `GET /api/v2/realtime/status` (public, anonymous, no database, `Cache-Control: no-store`) says
+  what a deploy would end right now, in counts only:
+  `{"open_rooms":1,"users_in_rooms":2,"users_in_gameplay":2,"live_spectator_sessions":3,"watched_spectator_sessions":1}`.
+  The hubs' rooms and sessions are memory, so swapping the container ends every match in progress
+  and cuts off every watcher. `users_in_gameplay` (room users loading or playing) is the number to
+  wait for; `live_spectator_sessions` counts every streamed play, solo ones included, which survive
+  a deploy. `/health` stays plain text for its keyword monitor and CI.
 - **Failure signature: if EVERYTHING 500s and Postgres looks unhealthy, check `df -h` first.** A
   full disk presents as a database fault, not a disk fault: Postgres logs
   `57P03 the database system is in recovery mode` (or refuses to start at all), the app's every

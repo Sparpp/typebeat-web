@@ -1,5 +1,6 @@
 using System.Globalization;
 using Dapper;
+using Microsoft.Extensions.Primitives;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 using Typebeat.Web.Scoring;
@@ -34,10 +35,18 @@ namespace Typebeat.Web.Endpoints;
 /// GET /api/v2/users/lookup?ids[]=..: the client's LookupUsersRequest, the batch read behind its
 /// UserLookupCache (a replay's HUD team flag, chat and multiplayer user fills). Answers osu's
 /// <c>{ "users": [...] }</c> (GetUsersResponse) with the compact user, for the ids that exist and are
-/// visible, in no promised order (the cache matches by id). The batch form osu also has,
-/// <c>users?ids[]=</c> (GetUsersRequest), is deliberately NOT served: its one caller is
-/// MultiplayerClient.PopulateUsers, which runs only on multiplayer hub events, and this server hosts
-/// no hub, so nothing can reach it.
+/// visible, in no promised order (the cache matches by id).
+/// </para>
+///
+/// <para>
+/// GET /api/v2/users?ids[]=..: the client's GetUsersRequest (target <c>users/?ids[]=</c>, whose
+/// trailing slash routes here), the other batch form, answered by the same lookup under the same
+/// rules. Its one caller is MultiplayerClient.PopulateUsers, which fills every room user's
+/// <c>User</c> from it, and the client finds its own <c>LocalUser</c> through that field: a room whose
+/// users stay unresolved cannot be created or joined at all (the client's post-join setup throws).
+/// It is served since this server hosts the multiplayer hub. osu's answer also carries each user's
+/// <c>statistics_rulesets</c>, which this one leaves out, as users/lookup does: the participant
+/// panel reads the rank off it null-safely and simply shows none.
 /// </para>
 /// </summary>
 public static class UserEndpoints
@@ -55,6 +64,9 @@ public static class UserEndpoints
         // The literal segment outranks {lookup} above, so it also catches the client's trailing-slash
         // form (users/lookup/?ids[]=). Anonymous like the profile it is a subset of.
         app.MapGet("/api/v2/users/lookup", LookupAsync);
+
+        // GetUsersRequest's users/?ids[]=, the trailing slash included (an empty {lookup} never binds).
+        app.MapGet("/api/v2/users", UsersAsync);
     }
 
     /// <summary>
@@ -66,6 +78,19 @@ public static class UserEndpoints
         if (!ctx.Request.Query.TryGetValue("ids[]", out var raw))
             return await Handle("lookup", ctx, db);
 
+        return await BatchAsync(raw, ctx, db);
+    }
+
+    /// <summary>GetUsersRequest's batch: the lookup's answer, and an empty list for no <c>ids[]</c>.</summary>
+    private static Task<IResult> UsersAsync(HttpContext ctx, Db db)
+        => BatchAsync(ctx.Request.Query["ids[]"], ctx, db);
+
+    /// <summary>
+    /// The one batch read both forms answer: at most <see cref="MaxLookupIds"/> distinct ids,
+    /// restricted and deleted users simply absent, as <c>{ "users": [compact user] }</c>.
+    /// </summary>
+    private static async Task<IResult> BatchAsync(StringValues raw, HttpContext ctx, Db db)
+    {
         long[] ids = raw
                      .Select(s => long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : 0)
                      .Where(id => id > 0)

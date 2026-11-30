@@ -16,7 +16,7 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// first unplayed one by id. When gameplay ends the current item is expired, and if none is left
 /// unplayed a copy of it becomes the next, as <c>MultiplayerQueue</c> does for host only.</item>
 /// <item><b>Gameplay.</b> <c>StartMatch</c> (the host, Ready) takes the users who are Ready with the
-/// beatmap available into WaitingForLoad and sends <c>LoadRequested</c>; once every loading user is
+/// beatmap available into WaitingForLoad and sends them, and only them, <c>LoadRequested</c>; once every loading user is
 /// ReadyForGameplay (or the <see cref="LoadTimeout"/> passes, which aborts the ones still loading
 /// with <c>LoadTookTooLong</c>) the loaded ones get <c>GameplayStarted</c> together. When nobody is
 /// Playing any more the finished users go to Results, everyone hears <c>ResultsReady</c>, and they
@@ -117,7 +117,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
                 if (!stillConnected)
                     throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
 
-                await writeRowAsync(room);
+                await writeRowOrThrowAsync(room);
 
                 logger.LogInformation("[room:{RoomId}] Created by user {UserId}.", roomId, userId);
 
@@ -451,7 +451,11 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             await changeUserStateAsync(room, user, MultiplayerUserState.WaitingForLoad);
 
         await changeRoomStateAsync(room, MultiplayerRoomState.WaitingForLoad);
-        await fanout.Connections(room.Connections).LoadRequested();
+
+        // Only to the users moved into gameplay, as the game's IMultiplayerClient promises: the client
+        // pushes a player loader for any LoadRequested, and one sent to an Idle user or one still on its
+        // results screen would trap it in a loader whose Loaded the server then drops.
+        await fanout.Connections(loading.Select(u => u.ConnectionId).ToArray()).LoadRequested();
 
         armLoadTimeout(room);
     });
@@ -517,6 +521,32 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     public IReadOnlyList<long> LiveRoomIds()
         => rooms.Where(r => !r.Value.Closed).Select(r => r.Key).OrderByDescending(id => id).ToArray();
 
+    /// <summary>
+    /// What is live, in counts only (the realtime status readout): the open rooms, the users in them,
+    /// and those of them in gameplay (WaitingForLoad, Loaded, ReadyForGameplay or Playing), whose
+    /// match a restart would end. Read off each room's published snapshot, without its gate.
+    /// </summary>
+    public (int OpenRooms, int UsersInRooms, int UsersInGameplay) Activity()
+    {
+        int open = 0, users = 0, inGameplay = 0;
+
+        foreach (var room in rooms.Values)
+        {
+            if (room.Closed)
+                continue;
+
+            open++;
+
+            lock (room.UserIdsLock)
+            {
+                users += room.UserIdsSnapshot.Count;
+                inGameplay += room.GameplayUsersSnapshot;
+            }
+        }
+
+        return (open, users, inGameplay);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // The state machine (every method below runs under the room's gate).
     // ---------------------------------------------------------------------------------------------
@@ -529,7 +559,20 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             return;
 
         room.Users.Remove(user);
-        await updateRoomStateIfRequiredAsync(room);
+
+        // The leave stands whatever the state update runs into. Ending a match the leaver was the last
+        // one playing writes its playlist item (and may add the next), and a write that throws there
+        // must not skip what follows: a host leaving would stay host of a room nobody can then run,
+        // and the last one out would leave an empty room open in the lounge. The live room is the
+        // truth; the host can add an item if the round's end did not get that far.
+        try
+        {
+            await updateRoomStateIfRequiredAsync(room);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "[room:{RoomId}] Updating the room's state as user {UserId} left failed; the leave goes on.", room.Id, userId);
+        }
 
         if (room.Users.Count == 0)
         {
@@ -538,7 +581,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             rooms.TryRemove(room.Id, out _);
             room.PublishUserIds();
 
-            await store.EndRoomAsync(room.Id);
+            await endQuietlyAsync(room.Id);
             logger.LogInformation("[room:{RoomId}] Closed (all users left).", room.Id);
 
             if (kickedBy != null)
@@ -578,6 +621,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     private async Task changeUserStateAsync(Room room, Member user, MultiplayerUserState state)
     {
         user.User.State = state;
+        room.PublishUserIds();
         await fanout.Connections(room.Connections).UserStateChanged(user.User.UserID, state);
     }
 
@@ -870,7 +914,28 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     private static bool isGameplay(MultiplayerUserState state)
         => state is MultiplayerUserState.WaitingForLoad or MultiplayerUserState.Loaded or MultiplayerUserState.ReadyForGameplay or MultiplayerUserState.Playing;
 
-    private Task writeRowAsync(Room room)
+    /// <summary>
+    /// Writes the room's row, what the REST side reads (the lounge, <c>GET rooms/{id}</c>), BEST
+    /// EFFORT. The live room is the truth and every write carries its whole state, so the next write,
+    /// or the janitor at the next start, puts right a row that missed one. A write that throws must not
+    /// stop the change it belongs to halfway: a joiner already announced to the room would be told it
+    /// failed and stay in it as a ghost nobody can remove, and a leaver would be gone without its
+    /// UserLeft. So it is logged and the change goes on. Only the create writes strictly
+    /// (<see cref="writeRowOrThrowAsync"/>), and tears its room down when that fails.
+    /// </summary>
+    private async Task writeRowAsync(Room room)
+    {
+        try
+        {
+            await writeRowOrThrowAsync(room);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "[room:{RoomId}] Could not write the room's row; the live room carries on and the next write puts it right.", room.Id);
+        }
+    }
+
+    private Task writeRowOrThrowAsync(Room room)
     {
         room.PublishUserIds();
 
@@ -889,6 +954,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             throw new InvalidStateException(RESTRICTED_MESSAGE);
     }
 
+    /// <summary>
+    /// Stamps a room's end, best effort like <see cref="writeRowAsync"/>: the room is already gone from
+    /// memory, and a row left open is closed by the janitor at the next start.
+    /// </summary>
     private async Task endQuietlyAsync(long roomId)
     {
         try
@@ -897,7 +966,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         }
         catch (Exception e)
         {
-            logger.LogWarning(e, "[room:{RoomId}] Could not stamp the end of a room whose creation failed.", roomId);
+            logger.LogWarning(e, "[room:{RoomId}] Could not stamp the room's end; the janitor closes its row at the next start.", roomId);
         }
     }
 
@@ -1002,10 +1071,12 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         public int MatchGeneration;
         public CancellationTokenSource? LoadTimer;
 
-        /// <summary>The users' ids as last published, for the REST side, which reads without the gate.</summary>
+        /// <summary>The users' ids (and how many are in gameplay) as last published, for the REST side, which reads without the gate.</summary>
         public readonly object UserIdsLock = new object();
 
         public IReadOnlyList<int> UserIdsSnapshot = Array.Empty<int>();
+
+        public int GameplayUsersSnapshot;
 
         public MultiplayerPlaylistItem CurrentItem => Playlist[CurrentIndex];
 
@@ -1018,7 +1089,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         public void PublishUserIds()
         {
             lock (UserIdsLock)
+            {
                 UserIdsSnapshot = Users.Select(u => u.User.UserID).ToArray();
+                GameplayUsersSnapshot = Users.Count(u => isGameplay(u.User.State));
+            }
         }
     }
 }
