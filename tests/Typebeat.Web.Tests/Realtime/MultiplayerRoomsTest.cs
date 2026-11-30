@@ -309,6 +309,55 @@ public class MultiplayerRoomsTest
         });
     }
 
+    // Leaving mid-play as the last one playing ends the round, which writes the played item and, with
+    // nothing left to play, adds its copy as the next: either write failing must not stop the leave.
+    [TestCase("item write")]
+    [TestCase("item add")]
+    public async Task AHostLeavingMidPlay_WhoseRoundEndWriteFails_StillPassesHost_AndIsAnnounced(string failing)
+    {
+        var created = await joinedRoomAsync();
+        await hostPlayingAloneAsync();
+        fanout.Clear();
+
+        failStoreWriteOnce(failing);
+        Assert.DoesNotThrowAsync(() => rooms.LeaveRoomAsync(host, host_conn));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fanout.Calls(guest_conn).Where(c => c.Method == "HostChanged").Select(c => (int)c.Args[0]), Is.EqualTo(new[] { guest }),
+                "the host passes to the user left");
+            Assert.That(fanout.Calls(guest_conn).Where(c => c.Method == "UserLeft").Select(c => ((MultiplayerRoomUser)c.Args[0]).UserID), Is.EqualTo(new[] { host }));
+            Assert.That(rooms.UsersOf(created.RoomID), Is.EqualTo(new[] { guest }));
+            Assert.That(rooms.IsInRoom(created.RoomID, host), Is.False);
+        });
+
+        // The new host can run the room: queue an item, ready up and start.
+        await rooms.AddPlaylistItemAsync(guest, guest_conn, item(other_map, other_checksum));
+        await readyWithMapAsync(guest, guest_conn);
+        Assert.DoesNotThrowAsync(() => rooms.StartMatchAsync(guest, guest_conn));
+    }
+
+    [TestCase("item write")]
+    [TestCase("item add")]
+    public async Task TheLastLeaveMidPlay_WhoseRoundEndWriteFails_StillClosesTheRoom(string failing)
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request());
+        await hostPlayingAloneAsync();
+
+        failStoreWriteOnce(failing);
+        Assert.DoesNotThrowAsync(() => rooms.LeaveRoomAsync(host, host_conn));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rooms.LiveRoomIds(), Is.Empty, "no empty room is left open in the lounge");
+            Assert.That(rooms.Activity().OpenRooms, Is.Zero);
+            Assert.That(rooms.UsersOf(created.RoomID), Is.Null);
+            Assert.That(store.Rooms[created.RoomID].Ended, Is.True);
+            Assert.ThrowsAsync<InvalidStateException>(() => rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null));
+            Assert.DoesNotThrowAsync(() => rooms.CreateRoomAsync(host, host_conn, request()), "the leaver holds no membership of it");
+        });
+    }
+
     [Test]
     public async Task ADisconnect_IsALeave()
     {
@@ -813,6 +862,33 @@ public class MultiplayerRoomsTest
         await rooms.ChangeStateAsync(userId, connectionId, MultiplayerUserState.Ready);
     }
 
+    /// <summary>The host alone plays the room's only item; anyone else in the room stays Idle.</summary>
+    private async Task hostPlayingAloneAsync()
+    {
+        await readyWithMapAsync(host, host_conn);
+        await rooms.StartMatchAsync(host, host_conn);
+        await rooms.ChangeStateAsync(host, host_conn, MultiplayerUserState.Loaded);
+        await rooms.ChangeStateAsync(host, host_conn, MultiplayerUserState.ReadyForGameplay);
+    }
+
+    /// <summary>Fails the next write the end of a round makes to the playlist: the played item's, or its copy's add.</summary>
+    private void failStoreWriteOnce(string which)
+    {
+        switch (which)
+        {
+            case "item write":
+                store.OnUpdatePlaylistItem = failOnce(() => store.OnUpdatePlaylistItem = null);
+                break;
+
+            case "item add":
+                store.OnAddPlaylistItem = failOnce(() => store.OnAddPlaylistItem = null);
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(which));
+        }
+    }
+
     private async Task playingRoundAsync()
     {
         await joinedRoomAsync();
@@ -939,24 +1015,34 @@ public class MultiplayerRoomsTest
             }
         }
 
-        public Task<long> AddPlaylistItemAsync(long roomId, MultiplayerPlaylistItem item)
+        /// <summary>When set, the next item adds run it first (a test makes one fail).</summary>
+        public Func<Task>? OnAddPlaylistItem;
+
+        public async Task<long> AddPlaylistItemAsync(long roomId, MultiplayerPlaylistItem item)
         {
+            if (OnAddPlaylistItem is { } hook)
+                await hook();
+
             lock (this)
             {
                 long id = ++nextId;
                 var stored = item.Clone();
                 stored.ID = id;
                 Items[id] = stored;
-                return Task.FromResult(id);
+                return id;
             }
         }
 
-        public Task UpdatePlaylistItemAsync(long roomId, MultiplayerPlaylistItem item)
+        /// <summary>When set, the next item writes run it first (a test makes one fail).</summary>
+        public Func<Task>? OnUpdatePlaylistItem;
+
+        public async Task UpdatePlaylistItemAsync(long roomId, MultiplayerPlaylistItem item)
         {
+            if (OnUpdatePlaylistItem is { } hook)
+                await hook();
+
             lock (this)
                 Items[item.ID] = item.Clone();
-
-            return Task.CompletedTask;
         }
 
         public Task RemovePlaylistItemAsync(long roomId, long playlistItemId)

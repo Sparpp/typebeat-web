@@ -559,7 +559,20 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             return;
 
         room.Users.Remove(user);
-        await updateRoomStateIfRequiredAsync(room);
+
+        // The leave stands whatever the state update runs into. Ending a match the leaver was the last
+        // one playing writes its playlist item (and may add the next), and a write that throws there
+        // must not skip what follows: a host leaving would stay host of a room nobody can then run,
+        // and the last one out would leave an empty room open in the lounge. The live room is the
+        // truth; the host can add an item if the round's end did not get that far.
+        try
+        {
+            await updateRoomStateIfRequiredAsync(room);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "[room:{RoomId}] Updating the room's state as user {UserId} left failed; the leave goes on.", room.Id, userId);
+        }
 
         if (room.Users.Count == 0)
         {
