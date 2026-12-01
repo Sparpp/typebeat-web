@@ -151,18 +151,20 @@ public class UsersRulesetStatisticsTest
     }
 
     [Test]
-    public async Task ABatchCostsTheSameCommands_WhateverItsSize()
+    public async Task ABatchIsOneCommand_WhateverItsSize()
     {
         // GetUsersRequest runs on every room join, for every client in the room: a per-user rank read
-        // would compute the whole pp board once per player in it.
+        // would compute the whole pp board once per player in it, and even a separate rank read is a
+        // second round trip the users select can carry.
+        await usersAsync($"/api/v2/users?ids[]={chaserId}"); // a warm pool, so no first-connection work is counted
+
         var one = await commandsServingAsync($"/api/v2/users?ids[]={chaserId}");
         var five = await commandsServingAsync($"/api/v2/users?ids[]={leaderId}&ids[]={tiedId}&ids[]={tiedTwinId}&ids[]={chaserId}&ids[]={unrankedId}");
 
         Assert.Multiple(() =>
         {
-            Assert.That(one, Is.Not.Empty, "the request's commands are seen at all");
-            Assert.That(five, Has.Count.EqualTo(one.Count),
-                $"five users cost what one does.\nOne id ran:\n  {string.Join("\n  ", one)}\nFive ids ran:\n  {string.Join("\n  ", five)}");
+            Assert.That(one, Has.Count.EqualTo(1), $"one id ran:\n  {string.Join("\n  ", one)}");
+            Assert.That(five, Has.Count.EqualTo(1), $"five ids ran:\n  {string.Join("\n  ", five)}");
         });
     }
 
@@ -184,7 +186,8 @@ public class UsersRulesetStatisticsTest
     /// The database commands the host issues while serving <paramref name="path"/>, as their
     /// statements. The request carries a fresh W3C trace id, the host's request activity takes it as
     /// its parent, and Npgsql's command activities inherit it, so only THIS request's commands count:
-    /// no background sweep's, and no other fixture's.
+    /// no background sweep's, and no other fixture's. Only commands count, those tagged with their
+    /// statement: a physical connection open is an Npgsql activity too, and not a query.
     /// </summary>
     private static async Task<IReadOnlyList<string>> commandsServingAsync(string path)
     {
@@ -211,7 +214,10 @@ public class UsersRulesetStatisticsTest
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), path);
 
         // Read once the response is in: Npgsql tags the statement after the activity starts.
-        return commands.Select(c => Regex.Replace(c.GetTagItem("db.query.text") as string ?? c.DisplayName, @"\s+", " ")).ToArray();
+        return commands.Select(c => c.GetTagItem("db.query.text") as string)
+                       .OfType<string>()
+                       .Select(statement => Regex.Replace(statement, @"\s+", " "))
+                       .ToArray();
     }
 
     private static JObject rankEntry(JObject user) => (JObject)user["statistics_rulesets"]!["typebeat"]!;

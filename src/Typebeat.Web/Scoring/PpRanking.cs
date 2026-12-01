@@ -170,15 +170,18 @@ public static class PpRanking
     /// <summary>
     /// <see cref="PerUserTotalSql"/> with each player's GLOBAL pp rank: columns <c>user_id</c>,
     /// <c>total_pp</c>, <c>pp_play_count</c> and <c>global_rank</c> (bigint, dense, so ties share a
-    /// rank). The one definition of the rank, shared by <see cref="ForUserAsync"/> and
-    /// <see cref="GlobalRanksAsync"/> so the profile and a batch of users cannot disagree.
+    /// rank). The one definition of the rank, shared by <see cref="ForUserAsync"/> and the users
+    /// batch (<c>UserEndpoints</c>, GET /api/v2/users?ids[]=) so the profile and a batch of users
+    /// cannot disagree.
     ///
     /// <para>
-    /// Filter it from OUTSIDE, never inside: the window must see every pp-earning player, or a
-    /// filtered user is ranked among the filter's survivors instead of on the whole board.
+    /// Filter or join it from OUTSIDE, never inside: the window must see every pp-earning player, or
+    /// a filtered user is ranked among the filter's survivors instead of on the whole board. Postgres
+    /// keeps an outer <c>user_id</c> condition above the window on its own (it pushes a qual below a
+    /// window only onto PARTITION BY columns, and this one has none).
     /// </para>
     /// </summary>
-    private static readonly string ranked_totals_sql =
+    public static readonly string RankedTotalsSql =
         $"""
          SELECT user_id, total_pp, pp_play_count,
                 dense_rank() OVER (ORDER BY total_pp DESC) AS global_rank
@@ -197,38 +200,13 @@ public static class PpRanking
             new CommandDefinition(
                 $"""
                  SELECT total_pp AS TotalPp, global_rank AS GlobalRank, pp_play_count AS PpPlayCount
-                 FROM ({ranked_totals_sql}) ranked
+                 FROM ({RankedTotalsSql}) ranked
                  WHERE user_id = @userId
                  """,
                 new { userId },
                 cancellationToken: ct));
 
         return row is { } r ? new UserPp(r.TotalPp, r.GlobalRank, r.PpPlayCount) : UserPp.Unranked;
-    }
-
-    /// <summary>
-    /// The global pp rank of every one of <paramref name="userIds"/> that holds one, in ONE query
-    /// whatever the batch size: the rank <see cref="ForUserAsync"/> gives each of them, off the same
-    /// board. A player with no pp-earning play (or a restricted or deleted one) is simply absent,
-    /// which is the batch's way of saying unranked.
-    /// </summary>
-    public static async Task<IReadOnlyDictionary<long, long>> GlobalRanksAsync(
-        NpgsqlConnection conn, IReadOnlyCollection<long> userIds, CancellationToken ct = default)
-    {
-        if (userIds.Count == 0)
-            return new Dictionary<long, long>();
-
-        var rows = await conn.QueryAsync<(long UserId, long GlobalRank)>(
-            new CommandDefinition(
-                $"""
-                 SELECT user_id AS UserId, global_rank AS GlobalRank
-                 FROM ({ranked_totals_sql}) ranked
-                 WHERE user_id = ANY(@userIds)
-                 """,
-                new { userIds = userIds.ToArray() },
-                cancellationToken: ct));
-
-        return rows.ToDictionary(r => r.UserId, r => r.GlobalRank);
     }
 
     /// <summary>How many players hold a pp rank at all: the denominator of a rank's percentile.</summary>

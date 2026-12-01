@@ -49,7 +49,7 @@ namespace Typebeat.Web.Endpoints;
 /// It is served since this server hosts the multiplayer hub. Like osu-web's UsersController.index
 /// it also carries each user's <c>statistics_rulesets</c>, whose global rank the participant panel
 /// prints beside the player's name (<see cref="UserWire.RulesetStatistics"/>): the profile's own
-/// pp rank, read for the whole batch in one query.
+/// pp rank, read with the users themselves in one statement whatever the batch size.
 /// </para>
 /// </summary>
 public static class UserEndpoints
@@ -112,32 +112,50 @@ public static class UserEndpoints
         {
             await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
-            // Restricted/deleted users are invisible here as on the profile route: simply absent.
             var rows = await conn.QueryAsync<LookupRow>(new CommandDefinition(
-                """
-                SELECT u.id AS Id, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey
-                FROM users u
-                WHERE u.id = ANY(@ids) AND NOT u.restricted AND u.deleted_at IS NULL
-                ORDER BY u.id
-                """,
+                withRulesetStatistics ? batch_with_ranks_sql : batch_sql,
                 new { ids }, cancellationToken: ctx.RequestAborted));
 
             string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host.Value ?? string.Empty}";
-            var compact = rows.Select(r => UserWire.Compact(urlBase, r.Id, r.Username, r.CountryCode, r.AvatarKey)).ToList();
 
-            if (!withRulesetStatistics)
-                users.AddRange(compact);
-            else
+            foreach (var r in rows)
             {
-                // Every visible user's pp rank in ONE query, off the board the profile ranks on.
-                var ranks = await PpRanking.GlobalRanksAsync(conn, compact.Select(u => u.Id).ToArray(), ctx.RequestAborted);
-
-                users.AddRange(compact.Select(u => UserWire.CompactWithRulesetStatistics(u, ranks.TryGetValue(u.Id, out long rank) ? rank : null)));
+                var compact = UserWire.Compact(urlBase, r.Id, r.Username, r.CountryCode, r.AvatarKey);
+                users.Add(withRulesetStatistics ? UserWire.CompactWithRulesetStatistics(compact, r.GlobalRank) : compact);
             }
         }
 
         return WireJson.Ok(new { users });
     }
+
+    /// <summary>
+    /// The batch's users: the ids that exist and are visible. Restricted and deleted users are
+    /// invisible here as on the profile route: simply absent.
+    /// </summary>
+    private const string batch_sql =
+        """
+        SELECT u.id AS Id, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey
+        FROM users u
+        WHERE u.id = ANY(@ids) AND NOT u.restricted AND u.deleted_at IS NULL
+        ORDER BY u.id
+        """;
+
+    /// <summary>
+    /// <see cref="batch_sql"/> with each user's pp rank, in the SAME statement, so the batch is one
+    /// round trip whatever its size. The rank is <see cref="PpRanking.RankedTotalsSql"/>'s, the one
+    /// the profile serves, JOINED from outside, so its window still ranks every pp-earning player
+    /// and a user is ranked on the whole board rather than among the batch. A user with no
+    /// pp-earning play has no row there: a null rank, as the profile has it.
+    /// </summary>
+    private static readonly string batch_with_ranks_sql =
+        $"""
+         SELECT u.id AS Id, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey,
+                r.global_rank AS GlobalRank
+         FROM users u
+         LEFT JOIN ({PpRanking.RankedTotalsSql}) r ON r.user_id = u.id
+         WHERE u.id = ANY(@ids) AND NOT u.restricted AND u.deleted_at IS NULL
+         ORDER BY u.id
+         """;
 
     /// <summary>
     /// The two-segment form. <c>GetUserRequest</c> builds its target as
@@ -230,5 +248,8 @@ public static class UserEndpoints
         public string Username { get; set; } = string.Empty;
         public string CountryCode { get; set; } = "XX";
         public string? AvatarKey { get; set; }
+
+        /// <summary>The pp rank, read only by <see cref="batch_with_ranks_sql"/>; null when unranked.</summary>
+        public long? GlobalRank { get; set; }
     }
 }
