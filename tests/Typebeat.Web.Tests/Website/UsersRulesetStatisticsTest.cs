@@ -10,13 +10,14 @@ namespace Typebeat.Web.Tests.Website;
 /// answers each user's <c>statistics_rulesets.typebeat</c>, whose <c>global_rank</c> the multiplayer
 /// participant panel prints beside the player's name. It is the rank the player's profile serves as
 /// <c>statistics.global_rank</c>, null for an unranked player as the profile has it, ranked on the WHOLE
-/// pp board rather than among the batch. users/lookup stays the bare compact user, as osu-web's does.
+/// pp board rather than among the batch, tied players sharing one DENSE rank. users/lookup stays the
+/// bare compact user, as osu-web's does.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
 public class UsersRulesetStatisticsTest
 {
-    private static long leaderId, chaserId, unrankedId, restrictedId, deletedId;
+    private static long leaderId, tiedId, tiedTwinId, chaserId, unrankedId, restrictedId, deletedId;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
@@ -27,6 +28,8 @@ public class UsersRulesetStatisticsTest
         await conn.OpenAsync();
 
         leaderId = await insertUserAsync(conn, "rs leader", restricted: false, deleted: false);
+        tiedId = await insertUserAsync(conn, "rs tied", restricted: false, deleted: false);
+        tiedTwinId = await insertUserAsync(conn, "rs tied twin", restricted: false, deleted: false);
         chaserId = await insertUserAsync(conn, "rs chaser", restricted: false, deleted: false);
         unrankedId = await insertUserAsync(conn, "rs unranked", restricted: false, deleted: false);
         restrictedId = await insertUserAsync(conn, "rs restricted", restricted: true, deleted: false);
@@ -35,8 +38,13 @@ public class UsersRulesetStatisticsTest
         long beatmapId = await insertRankedBeatmapAsync(conn, ownerId: unrankedId);
 
         // Tiny figures, so no ordering another test asserts moves; the leader outranks the chaser, so
-        // the chaser is never #1 of the board even when asked for alone.
+        // the chaser is never #1 of the board even when asked for alone. The tied pair sits between
+        // them, and NOTHING any fixture seeds totals strictly between the pair's 0.25 and the
+        // chaser's 0.1875 (RankingsPageTest's search players sit ON 0.25), so on a dense board the
+        // chaser is exactly one below the tie.
         await insertPricedPlayAsync(conn, leaderId, beatmapId, pp: 0.4375);
+        await insertPricedPlayAsync(conn, tiedId, beatmapId, pp: 0.25);
+        await insertPricedPlayAsync(conn, tiedTwinId, beatmapId, pp: 0.25);
         await insertPricedPlayAsync(conn, chaserId, beatmapId, pp: 0.1875);
         await insertPricedPlayAsync(conn, restrictedId, beatmapId, pp: 0.3125);
         await insertPricedPlayAsync(conn, deletedId, beatmapId, pp: 0.3125);
@@ -79,6 +87,29 @@ public class UsersRulesetStatisticsTest
         {
             Assert.That((int?)rankEntry(byId[chaserId])["global_rank"], Is.EqualTo((int?)profile["statistics"]!["global_rank"]));
             Assert.That((int?)rankEntry(byId[chaserId])["global_rank"], Is.GreaterThan(1), "the leader alone outranks the chaser");
+        });
+    }
+
+    [Test]
+    public async Task TiedPlayers_ShareOneRank_AndTheNextIsOneBelow()
+    {
+        var byId = await usersAsync($"/api/v2/users?ids[]={tiedId}&ids[]={tiedTwinId}&ids[]={chaserId}");
+
+        foreach (long id in new[] { tiedId, tiedTwinId, chaserId })
+        {
+            var profileRank = (await getAsync($"/api/v2/users/{id}?key=id"))["statistics"]!["global_rank"]!;
+            Assert.That(JToken.DeepEquals(rankEntry(byId[id])["global_rank"], profileRank), Is.True,
+                $"user {id}: users?ids[]= says {rankEntry(byId[id])["global_rank"]}, the profile {profileRank}");
+        }
+
+        // The two checks below pin the SHARED rank itself, which the profile comparison above cannot:
+        // both routes read the one fragment, so a rank() there would move them in step.
+        int tied = (int)rankEntry(byId[tiedId])["global_rank"]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((int)rankEntry(byId[tiedTwinId])["global_rank"]!, Is.EqualTo(tied), "an equal pp total is an equal rank");
+            Assert.That((int)rankEntry(byId[chaserId])["global_rank"]!, Is.EqualTo(tied + 1), "dense: the next total down is one rank below the tie, however many share it");
         });
     }
 
