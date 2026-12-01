@@ -21,7 +21,9 @@ namespace Typebeat.WireCompat;
 /// ready and no match could start).
 ///
 /// <para>One room serves the whole fixture: the host and a guest joined through the real hub, and the
-/// host's play stored through the game's own room token and submit requests.</para>
+/// host's play stored through the game's own room token and submit requests. That play is priced
+/// (<see cref="host_pp"/>), so the host holds a pp rank and the guest none, and the room's user fill
+/// carries both kinds.</para>
 /// </summary>
 [TestFixture]
 public class OnlinePlayRequestWireTest
@@ -42,6 +44,13 @@ public class OnlinePlayRequestWireTest
 
     private APIScoreToken hostToken = null!;
     private MultiplayerScore hostScore = null!;
+
+    /// <summary>
+    /// The price of the host's room play: a token figure under every pp another fixture seeds, so the
+    /// host ranks without moving a rank another test pins (WireCompatTests holds the fixture player
+    /// at pp #1).
+    /// </summary>
+    private const double host_pp = 0.0025;
 
     private BeatmapInfo beatmapInfo => new BeatmapInfo(new TypeBeatRuleset().RulesetInfo)
     {
@@ -87,6 +96,17 @@ public class OnlinePlayRequestWireTest
         hostToken = await GameRequests.PerformAsync(new CreateRoomScoreRequest(roomId, itemId, beatmapInfo, 0, RealtimeHarness.VERSION_HASH), host.Token);
         await RealtimeHarness.BackdateTokenAsync(hostToken.ID);
         hostScore = await GameRequests.PerformAsync(new SubmitRoomScoreRequest(play(380_000), hostToken.ID, roomId, itemId), host.Token);
+
+        // The room map carries no rating matrix, so the play was stored unpriced. Price it in place,
+        // as PpBackfill does once a map is rated: a new row would also move the host's cumulative
+        // score, which ties the fixture player's and so holds WireCompatTests' score rank.
+        await using (var conn = new NpgsqlConnection(ServerFixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await conn.ExecuteAsync(
+                "UPDATE scores SET pp = @pp, pp_version = @version WHERE id = @id",
+                new { id = hostScore.ID, pp = host_pp, version = Typebeat.Web.Scoring.PerformancePoints.VERSION });
+        }
     }
 
     [OneTimeTearDown]
@@ -126,6 +146,31 @@ public class OnlinePlayRequestWireTest
         });
 
         // The id cap is the lookup's, pinned by UserLookupTest (the game's own request cannot exceed it).
+    }
+
+    [Test]
+    public async Task GetUsersRequest_CarriesEachUsersProfileRank()
+    {
+        // ParticipantPanel's read, verbatim: the room item's ruleset, by short name, off the user the fill resolved.
+        string shortName = new TypeBeatRuleset().ShortName;
+        var response = await GameRequests.PerformAsync(new GetUsersRequest([host.Id, guest.Id]), guest.Token);
+        var byId = response.Users.ToDictionary(u => u.Id);
+
+        int? panelRank(RealtimeHarness.TestUser player) => byId[player.Id].RulesetsStatistics?.GetValueOrDefault(shortName)?.GlobalRank;
+
+        // The rank the game's own profile read shows for the same player (GetUserRequest, the profile overlay's fetch).
+        var hostProfile = await GameRequests.PerformAsync(new GetUserRequest(host.Id), guest.Token);
+        var guestProfile = await GameRequests.PerformAsync(new GetUserRequest(guest.Id), guest.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hostProfile.Statistics.GlobalRank, Is.Not.Null, "the host holds a priced ranked play, so a pp rank");
+            Assert.That(panelRank(host), Is.EqualTo(hostProfile.Statistics.GlobalRank), "the panel's #rank is the profile's");
+
+            Assert.That(guestProfile.Statistics.GlobalRank, Is.Null, "the guest has never earned pp");
+            Assert.That(byId[guest.Id].RulesetsStatistics, Does.ContainKey(shortName), "an unranked player still gets the entry");
+            Assert.That(panelRank(guest), Is.Null, "with no rank in it, so the panel shows none");
+        });
     }
 
     [Test]
