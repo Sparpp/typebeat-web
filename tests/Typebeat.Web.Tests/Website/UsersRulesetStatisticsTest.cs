@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
+using System.Text.RegularExpressions;
 using Dapper;
 using Newtonsoft.Json.Linq;
 using Npgsql;
@@ -148,6 +151,22 @@ public class UsersRulesetStatisticsTest
     }
 
     [Test]
+    public async Task ABatchCostsTheSameCommands_WhateverItsSize()
+    {
+        // GetUsersRequest runs on every room join, for every client in the room: a per-user rank read
+        // would compute the whole pp board once per player in it.
+        var one = await commandsServingAsync($"/api/v2/users?ids[]={chaserId}");
+        var five = await commandsServingAsync($"/api/v2/users?ids[]={leaderId}&ids[]={tiedId}&ids[]={tiedTwinId}&ids[]={chaserId}&ids[]={unrankedId}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(one, Is.Not.Empty, "the request's commands are seen at all");
+            Assert.That(five, Has.Count.EqualTo(one.Count),
+                $"five users cost what one does.\nOne id ran:\n  {string.Join("\n  ", one)}\nFive ids ran:\n  {string.Join("\n  ", five)}");
+        });
+    }
+
+    [Test]
     public async Task RestrictedDeletedAndUnknownUsers_AreStillAbsent()
     {
         var byId = await usersAsync($"/api/v2/users?ids[]={leaderId}&ids[]={restrictedId}&ids[]={deletedId}&ids[]=999999999&ids[]=junk");
@@ -159,6 +178,40 @@ public class UsersRulesetStatisticsTest
     {
         var json = await getAsync("/api/v2/users");
         Assert.That((JArray)json["users"]!, Is.Empty);
+    }
+
+    /// <summary>
+    /// The database commands the host issues while serving <paramref name="path"/>, as their
+    /// statements. The request carries a fresh W3C trace id, the host's request activity takes it as
+    /// its parent, and Npgsql's command activities inherit it, so only THIS request's commands count:
+    /// no background sweep's, and no other fixture's.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> commandsServingAsync(string path)
+    {
+        var trace = ActivityTraceId.CreateRandom();
+        var commands = new ConcurrentQueue<Activity>();
+
+        using var listener = new ActivityListener
+        {
+            // The host only opens a request activity (and so only propagates the trace) when someone listens to it.
+            ShouldListenTo = source => source.Name is "Npgsql" or "Microsoft.AspNetCore",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStarted = activity =>
+            {
+                if (activity.Source.Name == "Npgsql" && activity.TraceId == trace)
+                    commands.Enqueue(activity);
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("traceparent", $"00-{trace.ToHexString()}-{ActivitySpanId.CreateRandom().ToHexString()}-01");
+
+        using var response = await WebsiteFixture.Client.SendAsync(request);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), path);
+
+        // Read once the response is in: Npgsql tags the statement after the activity starts.
+        return commands.Select(c => Regex.Replace(c.GetTagItem("db.query.text") as string ?? c.DisplayName, @"\s+", " ")).ToArray();
     }
 
     private static JObject rankEntry(JObject user) => (JObject)user["statistics_rulesets"]!["typebeat"]!;
