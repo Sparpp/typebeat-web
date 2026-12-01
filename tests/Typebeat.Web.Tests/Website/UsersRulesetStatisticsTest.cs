@@ -69,10 +69,19 @@ public class UsersRulesetStatisticsTest
             Assert.That(JToken.DeepEquals(batchRank, profileRank), Is.True, $"user {id}: users?ids[]= says {batchRank}, the profile {profileRank}");
         }
 
+        foreach (long id in byId.Keys)
+        {
+            var profileIsRanked = (await getAsync($"/api/v2/users/{id}?key=id"))["statistics"]!["is_ranked"]!;
+            Assert.That(JToken.DeepEquals(rankEntry(byId[id])["is_ranked"], profileIsRanked), Is.True,
+                $"user {id}: users?ids[]= says is_ranked {rankEntry(byId[id])["is_ranked"]}, the profile {profileIsRanked}");
+        }
+
         Assert.Multiple(() =>
         {
             Assert.That((int)rankEntry(byId[leaderId])["global_rank"]!, Is.LessThan((int)rankEntry(byId[chaserId])["global_rank"]!), "both ranked, the leader first");
+            Assert.That((bool)rankEntry(byId[leaderId])["is_ranked"]!, Is.True, "a ranked player's entry says so");
             Assert.That(rankEntry(byId[unrankedId])["global_rank"]!.Type, Is.EqualTo(JTokenType.Null), "unranked is a null rank, as on the profile");
+            Assert.That((bool)rankEntry(byId[unrankedId])["is_ranked"]!, Is.False, "and not ranked, as on the profile");
         });
     }
 
@@ -129,8 +138,8 @@ public class UsersRulesetStatisticsTest
             {
                 Assert.That(JToken.DeepEquals(user, lookedUp[id]), Is.True, $"user {id}: {user} against the lookup's {lookedUp[id]}");
                 Assert.That(statistics.Properties().Select(p => p.Name), Is.EqualTo(new[] { "typebeat" }), "keyed by the ruleset's short name, the one ruleset here");
-                Assert.That(((JObject)statistics["typebeat"]!).Properties().Select(p => p.Name), Is.EqualTo(new[] { "global_rank" }),
-                    "global_rank is the whole entry, for the ranked and the unranked alike");
+                Assert.That(((JObject)statistics["typebeat"]!).Properties().Select(p => p.Name), Is.EqualTo(new[] { "global_rank", "is_ranked" }),
+                    "global_rank and is_ranked are the whole entry, for the ranked and the unranked alike");
             });
         }
 

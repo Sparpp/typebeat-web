@@ -166,10 +166,13 @@ public class OnlinePlayRequestWireTest
         {
             Assert.That(hostProfile.Statistics.GlobalRank, Is.Not.Null, "the host holds a priced ranked play, so a pp rank");
             Assert.That(panelRank(host), Is.EqualTo(hostProfile.Statistics.GlobalRank), "the panel's #rank is the profile's");
+            Assert.That(hostProfile.Statistics.IsRanked, Is.True, "the profile reads the host as ranked");
+            Assert.That(byId[host.Id].RulesetsStatistics![shortName].IsRanked, Is.EqualTo(hostProfile.Statistics.IsRanked), "and so does the fill's entry");
 
             Assert.That(guestProfile.Statistics.GlobalRank, Is.Null, "the guest has never earned pp");
             Assert.That(byId[guest.Id].RulesetsStatistics, Does.ContainKey(shortName), "an unranked player still gets the entry");
             Assert.That(panelRank(guest), Is.Null, "with no rank in it, so the panel shows none");
+            Assert.That(byId[guest.Id].RulesetsStatistics![shortName].IsRanked, Is.EqualTo(guestProfile.Statistics.IsRanked).And.False, "and not ranked, as the profile reads the guest");
         });
     }
 

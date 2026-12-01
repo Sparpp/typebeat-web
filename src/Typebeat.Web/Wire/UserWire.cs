@@ -237,22 +237,26 @@ public static class UserWire
     /// One <c>statistics_rulesets</c> entry, read by the client into a <c>UserStatistics</c>.
     ///
     /// <para>
-    /// ONLY <c>global_rank</c>, deliberately. The client's <c>UserStatistics</c> needs nothing to
-    /// deserialize (no required member, its two structs default when absent, and its one converter
-    /// sits inside <c>variants</c>, which is not sent), and its one reader of this copy is the
-    /// multiplayer participant panel, which prints <c>GlobalRank</c> beside each player's name as
-    /// "#1,234". Every other statistic a player has is the profile's to serve, and a partial copy of
-    /// them here would only be numbers nothing reads.
+    /// ONLY <c>global_rank</c> and <c>is_ranked</c>, deliberately. The client's <c>UserStatistics</c>
+    /// needs nothing to deserialize (no required member, its two structs default when absent, and its
+    /// one converter sits inside <c>variants</c>, which is not sent), and its one reader of this copy
+    /// is the multiplayer participant panel, which prints <c>GlobalRank</c> beside each player's name
+    /// as "#1,234". Every other statistic a player has is the profile's to serve, and a partial copy
+    /// of them here would only be numbers nothing reads. <c>is_ranked</c> rides along because the
+    /// client's is a plain bool that reads an absent key as false: without it every ranked player's
+    /// entry would claim a rank and no ranking at once, the contradiction
+    /// <see cref="ProfileStatistics"/> already rules out (and osu-web always sends the key).
     /// </para>
     ///
     /// <para>
-    /// It is the PROFILE's <c>global_rank</c> (<see cref="ProfileStatistics"/>, the pp rank), through
-    /// the same conversion, and null for an unranked player exactly as the profile sends it.
+    /// Both are the PROFILE's (<see cref="ProfileStatistics"/>, the pp rank), through the same
+    /// conversion: null and false for an unranked player exactly as the profile sends them.
     /// </para>
     /// </summary>
     public static object RulesetStatistics(long? ppRank) => new
     {
         global_rank = wireRank(ppRank),
+        is_ranked = ppRank is not null,
     };
 
     /// <summary>A rank as the client's <c>int?</c> rank slots read it: null for no rank.</summary>
