@@ -168,6 +168,27 @@ public static class PpRanking
     }
 
     /// <summary>
+    /// <see cref="PerUserTotalSql"/> with each player's GLOBAL pp rank: columns <c>user_id</c>,
+    /// <c>total_pp</c>, <c>pp_play_count</c> and <c>global_rank</c> (bigint, dense, so ties share a
+    /// rank). The one definition of the rank, shared by <see cref="ForUserAsync"/> and the users
+    /// batch (<c>UserEndpoints</c>, GET /api/v2/users?ids[]=) so the profile and a batch of users
+    /// cannot disagree.
+    ///
+    /// <para>
+    /// Filter or join it from OUTSIDE, never inside: the window must see every pp-earning player, or
+    /// a filtered user is ranked among the filter's survivors instead of on the whole board. Postgres
+    /// keeps an outer <c>user_id</c> condition above the window on its own (it pushes a qual below a
+    /// window only onto PARTITION BY columns, and this one has none).
+    /// </para>
+    /// </summary>
+    public static readonly string RankedTotalsSql =
+        $"""
+         SELECT user_id, total_pp, pp_play_count,
+                dense_rank() OVER (ORDER BY total_pp DESC) AS global_rank
+         FROM ({PerUserTotalSql}) totals
+         """;
+
+    /// <summary>
     /// One user's total pp + global pp rank. The dense_rank window is evaluated over every
     /// pp-earning user before the row is filtered, so the rank is global; ties share a rank, and a
     /// player with no pp-earning play is unranked (null), matching
@@ -179,11 +200,7 @@ public static class PpRanking
             new CommandDefinition(
                 $"""
                  SELECT total_pp AS TotalPp, global_rank AS GlobalRank, pp_play_count AS PpPlayCount
-                 FROM (
-                     SELECT user_id, total_pp, pp_play_count,
-                            dense_rank() OVER (ORDER BY total_pp DESC) AS global_rank
-                     FROM ({PerUserTotalSql}) totals
-                 ) ranked
+                 FROM ({RankedTotalsSql}) ranked
                  WHERE user_id = @userId
                  """,
                 new { userId },

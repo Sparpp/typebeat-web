@@ -185,12 +185,12 @@ public static class UserWire
         // 2dp, as osu serves it: the client rounds to whole pp for display, and pinning the wire to
         // a stable number keeps the login and profile payloads byte-identical for the same user.
         pp = Math.Round(totalPp, 2, MidpointRounding.AwayFromZero),
-        global_rank = ppRank is { } r ? (int?)(int)r : null,
+        global_rank = wireRank(ppRank),
         // The rank as a fraction of every pp-ranked player (0..1), which the profile header's tier colour reads.
         global_rank_percent = ppRankPercent,
         // The same pp board within the player's country (PpRanking.CountryRankForUserAsync); null
         // when unranked or the country is unknown, which the header shows as a dash.
-        country_rank = countryRank is { } cr ? (int?)(int)cr : null,
+        country_rank = wireRank(countryRank),
         ranked_score = rankedScore,
         hit_accuracy = accuracyPercent,
         play_count = playCount,
@@ -216,6 +216,51 @@ public static class UserWire
         CountryCode = countryCode,
         AvatarUrl = avatarUrlOn(urlBase, avatarKey),
     };
+
+    /// <summary>
+    /// The user GET /api/v2/users?ids[]= answers (GetUsersRequest): <paramref name="compact"/>, as
+    /// users/lookup sends it, plus osu's <c>statistics_rulesets</c>, keyed by ruleset short name and
+    /// so here only ever by <see cref="PlayMode"/>. osu-web sends that key under each ruleset the
+    /// player has statistics for; every player here has this ruleset's, so it is always present,
+    /// unranked players included, as the profile always sends its statistics block.
+    /// </summary>
+    public static object CompactWithRulesetStatistics(ScoreUserWire compact, long? ppRank) => new
+    {
+        id = compact.Id,
+        username = compact.Username,
+        country_code = compact.CountryCode,
+        avatar_url = compact.AvatarUrl,
+        statistics_rulesets = new Dictionary<string, object> { [PlayMode] = RulesetStatistics(ppRank) },
+    };
+
+    /// <summary>
+    /// One <c>statistics_rulesets</c> entry, read by the client into a <c>UserStatistics</c>.
+    ///
+    /// <para>
+    /// ONLY <c>global_rank</c> and <c>is_ranked</c>, deliberately. The client's <c>UserStatistics</c>
+    /// needs nothing to deserialize (no required member, its two structs default when absent, and its
+    /// one converter sits inside <c>variants</c>, which is not sent), and its one reader of this copy
+    /// is the multiplayer participant panel, which prints <c>GlobalRank</c> beside each player's name
+    /// as "#1,234". Every other statistic a player has is the profile's to serve, and a partial copy
+    /// of them here would only be numbers nothing reads. <c>is_ranked</c> rides along because the
+    /// client's is a plain bool that reads an absent key as false: without it every ranked player's
+    /// entry would claim a rank and no ranking at once, the contradiction
+    /// <see cref="ProfileStatistics"/> already rules out (and osu-web always sends the key).
+    /// </para>
+    ///
+    /// <para>
+    /// Both are the PROFILE's (<see cref="ProfileStatistics"/>, the pp rank), through the same
+    /// conversion: null and false for an unranked player exactly as the profile sends them.
+    /// </para>
+    /// </summary>
+    public static object RulesetStatistics(long? ppRank) => new
+    {
+        global_rank = wireRank(ppRank),
+        is_ranked = ppRank is not null,
+    };
+
+    /// <summary>A rank as the client's <c>int?</c> rank slots read it: null for no rank.</summary>
+    private static int? wireRank(long? rank) => rank is { } r ? (int)r : null;
 
     /// <summary>
     /// Absolute avatar URL: the user's uploaded avatar (<paramref name="avatarKey"/>, a served

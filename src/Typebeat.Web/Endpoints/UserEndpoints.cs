@@ -35,7 +35,9 @@ namespace Typebeat.Web.Endpoints;
 /// GET /api/v2/users/lookup?ids[]=..: the client's LookupUsersRequest, the batch read behind its
 /// UserLookupCache (a replay's HUD team flag, chat and multiplayer user fills). Answers osu's
 /// <c>{ "users": [...] }</c> (GetUsersResponse) with the compact user, for the ids that exist and are
-/// visible, in no promised order (the cache matches by id).
+/// visible, in no promised order (the cache matches by id). No statistics, as osu-web's
+/// LookupController sends none either (its only extra is a top-level <c>global_rank</c> when the
+/// request names a <c>ruleset_id</c>, which the game's UserLookupCache never does).
 /// </para>
 ///
 /// <para>
@@ -44,9 +46,10 @@ namespace Typebeat.Web.Endpoints;
 /// rules. Its one caller is MultiplayerClient.PopulateUsers, which fills every room user's
 /// <c>User</c> from it, and the client finds its own <c>LocalUser</c> through that field: a room whose
 /// users stay unresolved cannot be created or joined at all (the client's post-join setup throws).
-/// It is served since this server hosts the multiplayer hub. osu's answer also carries each user's
-/// <c>statistics_rulesets</c>, which this one leaves out, as users/lookup does: the participant
-/// panel reads the rank off it null-safely and simply shows none.
+/// It is served since this server hosts the multiplayer hub. Like osu-web's UsersController.index
+/// it also carries each user's <c>statistics_rulesets</c>, whose global rank the participant panel
+/// prints beside the player's name (<see cref="UserWire.RulesetStatistics"/>): the profile's own
+/// pp rank, read with the users themselves in one statement whatever the batch size.
 /// </para>
 /// </summary>
 public static class UserEndpoints
@@ -78,18 +81,23 @@ public static class UserEndpoints
         if (!ctx.Request.Query.TryGetValue("ids[]", out var raw))
             return await Handle("lookup", ctx, db);
 
-        return await BatchAsync(raw, ctx, db);
+        return await BatchAsync(raw, withRulesetStatistics: false, ctx, db);
     }
 
-    /// <summary>GetUsersRequest's batch: the lookup's answer, and an empty list for no <c>ids[]</c>.</summary>
+    /// <summary>
+    /// GetUsersRequest's batch: the lookup's answer with each user's <c>statistics_rulesets</c>, and
+    /// an empty list for no <c>ids[]</c>.
+    /// </summary>
     private static Task<IResult> UsersAsync(HttpContext ctx, Db db)
-        => BatchAsync(ctx.Request.Query["ids[]"], ctx, db);
+        => BatchAsync(ctx.Request.Query["ids[]"], withRulesetStatistics: true, ctx, db);
 
     /// <summary>
     /// The one batch read both forms answer: at most <see cref="MaxLookupIds"/> distinct ids,
-    /// restricted and deleted users simply absent, as <c>{ "users": [compact user] }</c>.
+    /// restricted and deleted users simply absent, as <c>{ "users": [compact user] }</c>, each user
+    /// carrying <see cref="UserWire.CompactWithRulesetStatistics"/>'s statistics when
+    /// <paramref name="withRulesetStatistics"/> asks for them.
     /// </summary>
-    private static async Task<IResult> BatchAsync(StringValues raw, HttpContext ctx, Db db)
+    private static async Task<IResult> BatchAsync(StringValues raw, bool withRulesetStatistics, HttpContext ctx, Db db)
     {
         long[] ids = raw
                      .Select(s => long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : 0)
@@ -98,28 +106,56 @@ public static class UserEndpoints
                      .Take(MaxLookupIds)
                      .ToArray();
 
-        var users = new List<ScoreUserWire>();
+        var users = new List<object>();
 
         if (ids.Length > 0)
         {
             await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
-            // Restricted/deleted users are invisible here as on the profile route: simply absent.
             var rows = await conn.QueryAsync<LookupRow>(new CommandDefinition(
-                """
-                SELECT u.id AS Id, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey
-                FROM users u
-                WHERE u.id = ANY(@ids) AND NOT u.restricted AND u.deleted_at IS NULL
-                ORDER BY u.id
-                """,
+                withRulesetStatistics ? batch_with_ranks_sql : batch_sql,
                 new { ids }, cancellationToken: ctx.RequestAborted));
 
             string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host.Value ?? string.Empty}";
-            users.AddRange(rows.Select(r => UserWire.Compact(urlBase, r.Id, r.Username, r.CountryCode, r.AvatarKey)));
+
+            foreach (var r in rows)
+            {
+                var compact = UserWire.Compact(urlBase, r.Id, r.Username, r.CountryCode, r.AvatarKey);
+                users.Add(withRulesetStatistics ? UserWire.CompactWithRulesetStatistics(compact, r.GlobalRank) : compact);
+            }
         }
 
         return WireJson.Ok(new { users });
     }
+
+    /// <summary>
+    /// The batch's users: the ids that exist and are visible. Restricted and deleted users are
+    /// invisible here as on the profile route: simply absent.
+    /// </summary>
+    private const string batch_sql =
+        """
+        SELECT u.id AS Id, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey
+        FROM users u
+        WHERE u.id = ANY(@ids) AND NOT u.restricted AND u.deleted_at IS NULL
+        ORDER BY u.id
+        """;
+
+    /// <summary>
+    /// <see cref="batch_sql"/> with each user's pp rank, in the SAME statement, so the batch is one
+    /// round trip whatever its size. The rank is <see cref="PpRanking.RankedTotalsSql"/>'s, the one
+    /// the profile serves, JOINED from outside, so its window still ranks every pp-earning player
+    /// and a user is ranked on the whole board rather than among the batch. A user with no
+    /// pp-earning play has no row there: a null rank, as the profile has it.
+    /// </summary>
+    private static readonly string batch_with_ranks_sql =
+        $"""
+         SELECT u.id AS Id, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey,
+                r.global_rank AS GlobalRank
+         FROM users u
+         LEFT JOIN ({PpRanking.RankedTotalsSql}) r ON r.user_id = u.id
+         WHERE u.id = ANY(@ids) AND NOT u.restricted AND u.deleted_at IS NULL
+         ORDER BY u.id
+         """;
 
     /// <summary>
     /// The two-segment form. <c>GetUserRequest</c> builds its target as
@@ -212,5 +248,8 @@ public static class UserEndpoints
         public string Username { get; set; } = string.Empty;
         public string CountryCode { get; set; } = "XX";
         public string? AvatarKey { get; set; }
+
+        /// <summary>The pp rank, read only by <see cref="batch_with_ranks_sql"/>; null when unranked.</summary>
+        public long? GlobalRank { get; set; }
     }
 }
