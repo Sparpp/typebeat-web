@@ -1,0 +1,178 @@
+using System.Net;
+using Dapper;
+using Newtonsoft.Json.Linq;
+using Npgsql;
+
+namespace Typebeat.Web.Tests.Website;
+
+/// <summary>
+/// Backlog 519: GET /api/v2/users?ids[]=.., the game's GetUsersRequest (MultiplayerClient.PopulateUsers),
+/// answers each user's <c>statistics_rulesets.typebeat</c>, whose <c>global_rank</c> the multiplayer
+/// participant panel prints beside the player's name. It is the rank the player's profile serves as
+/// <c>statistics.global_rank</c>, null for an unranked player as the profile has it, ranked on the WHOLE
+/// pp board rather than among the batch. users/lookup stays the bare compact user, as osu-web's does.
+/// </summary>
+[TestFixture]
+[NonParallelizable]
+public class UsersRulesetStatisticsTest
+{
+    private static long leaderId, chaserId, unrankedId, restrictedId, deletedId;
+
+    [OneTimeSetUp]
+    public async Task OneTimeSetUp()
+    {
+        await PublicSiteSeed.EnsureSeededAsync();
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        leaderId = await insertUserAsync(conn, "rs leader", restricted: false, deleted: false);
+        chaserId = await insertUserAsync(conn, "rs chaser", restricted: false, deleted: false);
+        unrankedId = await insertUserAsync(conn, "rs unranked", restricted: false, deleted: false);
+        restrictedId = await insertUserAsync(conn, "rs restricted", restricted: true, deleted: false);
+        deletedId = await insertUserAsync(conn, "rs deleted", restricted: false, deleted: true);
+
+        long beatmapId = await insertRankedBeatmapAsync(conn, ownerId: unrankedId);
+
+        // Tiny figures, so no ordering another test asserts moves; the leader outranks the chaser, so
+        // the chaser is never #1 of the board even when asked for alone.
+        await insertPricedPlayAsync(conn, leaderId, beatmapId, pp: 0.4375);
+        await insertPricedPlayAsync(conn, chaserId, beatmapId, pp: 0.1875);
+        await insertPricedPlayAsync(conn, restrictedId, beatmapId, pp: 0.3125);
+        await insertPricedPlayAsync(conn, deletedId, beatmapId, pp: 0.3125);
+
+        await WebsiteFixture.EvictAllAsync();
+    }
+
+    [Test]
+    public async Task EachUsersRank_IsTheOneTheirProfileServes()
+    {
+        // The client's own target shape: a trailing slash before the query.
+        var byId = await usersAsync($"/api/v2/users/?ids[]={leaderId}&ids[]={chaserId}&ids[]={unrankedId}");
+
+        Assert.That(byId.Keys, Is.EquivalentTo(new[] { leaderId, chaserId, unrankedId }));
+
+        foreach (long id in byId.Keys)
+        {
+            var profileRank = (await getAsync($"/api/v2/users/{id}?key=id"))["statistics"]!["global_rank"]!;
+            var batchRank = byId[id].SelectToken("statistics_rulesets.typebeat.global_rank");
+
+            Assert.That(batchRank, Is.Not.Null, $"user {id} carries statistics_rulesets.typebeat.global_rank");
+            Assert.That(JToken.DeepEquals(batchRank, profileRank), Is.True, $"user {id}: users?ids[]= says {batchRank}, the profile {profileRank}");
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((int)rankEntry(byId[leaderId])["global_rank"]!, Is.LessThan((int)rankEntry(byId[chaserId])["global_rank"]!), "both ranked, the leader first");
+            Assert.That(rankEntry(byId[unrankedId])["global_rank"]!.Type, Is.EqualTo(JTokenType.Null), "unranked is a null rank, as on the profile");
+        });
+    }
+
+    [Test]
+    public async Task ARankIsTheWholeBoards_NotTheBatchs()
+    {
+        // Alone in the batch, a rank taken among the batch's own users would be #1.
+        var byId = await usersAsync($"/api/v2/users?ids[]={chaserId}");
+        var profile = await getAsync($"/api/v2/users/{chaserId}?key=id");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((int?)rankEntry(byId[chaserId])["global_rank"], Is.EqualTo((int?)profile["statistics"]!["global_rank"]));
+            Assert.That((int?)rankEntry(byId[chaserId])["global_rank"], Is.GreaterThan(1), "the leader alone outranks the chaser");
+        });
+    }
+
+    [Test]
+    public async Task TheUser_IsTheLookupsCompactUser_PlusTheRulesetStatistics()
+    {
+        var withStatistics = await usersAsync($"/api/v2/users?ids[]={leaderId}&ids[]={unrankedId}");
+        var lookedUp = await usersAsync($"/api/v2/users/lookup?ids[]={leaderId}&ids[]={unrankedId}");
+
+        foreach (long id in new[] { leaderId, unrankedId })
+        {
+            var user = (JObject)withStatistics[id].DeepClone();
+            var statistics = (JObject)user["statistics_rulesets"]!;
+            user.Remove("statistics_rulesets");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(JToken.DeepEquals(user, lookedUp[id]), Is.True, $"user {id}: {user} against the lookup's {lookedUp[id]}");
+                Assert.That(statistics.Properties().Select(p => p.Name), Is.EqualTo(new[] { "typebeat" }), "keyed by the ruleset's short name, the one ruleset here");
+                Assert.That(((JObject)statistics["typebeat"]!).Properties().Select(p => p.Name), Is.EqualTo(new[] { "global_rank" }),
+                    "global_rank is the whole entry, for the ranked and the unranked alike");
+            });
+        }
+
+        // osu-web's users/lookup carries no statistics_rulesets, and neither does this one.
+        Assert.That(lookedUp.Values.Where(u => u.ContainsKey("statistics_rulesets")), Is.Empty);
+    }
+
+    [Test]
+    public async Task RestrictedDeletedAndUnknownUsers_AreStillAbsent()
+    {
+        var byId = await usersAsync($"/api/v2/users?ids[]={leaderId}&ids[]={restrictedId}&ids[]={deletedId}&ids[]=999999999&ids[]=junk");
+        Assert.That(byId.Keys, Is.EqualTo(new[] { leaderId }));
+    }
+
+    [Test]
+    public async Task NoIds_IsAnEmptyList()
+    {
+        var json = await getAsync("/api/v2/users");
+        Assert.That((JArray)json["users"]!, Is.Empty);
+    }
+
+    private static JObject rankEntry(JObject user) => (JObject)user["statistics_rulesets"]!["typebeat"]!;
+
+    private static async Task<Dictionary<long, JObject>> usersAsync(string path)
+        => ((JArray)(await getAsync(path))["users"]!).Cast<JObject>().ToDictionary(u => (long)u["id"]!);
+
+    private static async Task<JObject> getAsync(string path)
+    {
+        using var response = await WebsiteFixture.Client.GetAsync(path);
+        string body = await response.Content.ReadAsStringAsync();
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"{path}: {body}");
+        return JObject.Parse(body);
+    }
+
+    private static async Task<long> insertUserAsync(NpgsqlConnection conn, string username, bool restricted, bool deleted)
+        => await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO users (username, email, password_hash, country_code, restricted, deleted_at)
+            VALUES (@username, @email, 'not-a-real-hash', 'DE', @restricted, CASE WHEN @deleted THEN now() END)
+            RETURNING id
+            """,
+            new { username, email = username.Replace(' ', '.') + "@example.com", restricted, deleted });
+
+    private static async Task<long> insertRankedBeatmapAsync(NpgsqlConnection conn, long ownerId)
+    {
+        long setId = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmapsets (owner_id, title, artist, status, submitted_at, updated_at)
+            VALUES (@ownerId, 'rs ranked song', 'rs artist', 'ranked', now() - interval '3 days', now() - interval '3 days')
+            RETURNING id
+            """,
+            new { ownerId });
+
+        return await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename, lyrics)
+            VALUES (@setId, 'only', @checksum, 60, 0, 3.0, 'only.osu', 'some lyrics here')
+            RETURNING id
+            """,
+            new { setId, checksum = Guid.NewGuid().ToString("N") });
+    }
+
+    /// <summary>A passed, ranked, priced play on a ranked set: one that earns its player a pp rank.</summary>
+    private static Task insertPricedPlayAsync(NpgsqlConnection conn, long userId, long beatmapId, double pp)
+        => conn.ExecuteAsync(
+            """
+            INSERT INTO scores
+                (user_id, beatmap_id, total_score, accuracy, completion, max_combo, rank, passed, ranked, pp,
+                 mods, statistics, maximum_statistics, ended_at)
+            VALUES
+                (@userId, @beatmapId, 500000, 0.9, 1.0, 40, 'A', true, true, @pp,
+                 '[]'::jsonb, '{"great":90}'::jsonb, '{"great":100}'::jsonb, now())
+            """,
+            new { userId, beatmapId, pp });
+}
