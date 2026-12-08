@@ -62,10 +62,10 @@ static async Task<int> ListBuilds(NpgsqlConnection conn)
     var rows = (await conn.QueryAsync(
         """
         SELECT b.id            AS id,
-               b.version_hash  AS versionHash,
-               b.first_seen_at AS firstSeenAt,
+               b.version_hash  AS "versionHash",
+               b.first_seen_at AS "firstSeenAt",
                b.blocked       AS blocked,
-               count(s.id)     AS scoreCount
+               count(s.id)     AS "scoreCount"
         FROM builds b
         LEFT JOIN scores s ON s.build_id = b.id
         GROUP BY b.id
@@ -283,7 +283,7 @@ static async Task<int> IssueToken(NpgsqlConnection conn, string[] args)
         return 1;
 
     var user = await conn.QuerySingleOrDefaultAsync(
-        "SELECT id AS id, restricted AS restricted, verified_at AS verifiedAt FROM users WHERE username = @username",
+        "SELECT id AS id, restricted AS restricted, verified_at AS \"verifiedAt\" FROM users WHERE username = @username",
         new { username });
 
     if (user is null)
@@ -307,7 +307,7 @@ static async Task<int> IssueToken(NpgsqlConnection conn, string[] args)
         VALUES (@userId, @accessHash, @refreshHash,
                 now() + make_interval(mins => @minutes),
                 now() + make_interval(mins => @minutes))
-        RETURNING id AS id, access_expires_at AS expiresAt
+        RETURNING id AS id, access_expires_at AS "expiresAt"
         """,
         new { userId, accessHash, refreshHash, minutes });
 
@@ -345,7 +345,7 @@ static async Task<int> RevokeToken(NpgsqlConnection conn, string[] args)
 
     var token = await conn.QuerySingleOrDefaultAsync(
         """
-        SELECT t.user_id AS userId, u.username AS username, t.revoked_at AS revokedAt
+        SELECT t.user_id AS "userId", u.username AS username, t.revoked_at AS "revokedAt"
         FROM oauth_tokens t
         JOIN users u ON u.id = t.user_id
         WHERE t.id = @tokenId
@@ -445,8 +445,8 @@ static async Task<int> Stats(NpgsqlConnection conn)
     var row = await conn.QuerySingleAsync(
         """
         SELECT (SELECT count(*) FROM users)                    AS users,
-               (SELECT count(*) FROM scores)                   AS totalScores,
-               (SELECT count(*) FROM scores WHERE ranked)      AS rankedScores,
+               (SELECT count(*) FROM scores)                   AS "totalScores",
+               (SELECT count(*) FROM scores WHERE ranked)      AS "rankedScores",
                (SELECT count(*) FROM beatmapsets)              AS beatmapsets,
                (SELECT count(*) FROM beatmaps)                 AS beatmaps
         """);
