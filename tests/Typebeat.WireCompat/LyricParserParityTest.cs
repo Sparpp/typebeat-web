@@ -560,7 +560,17 @@ public class LyricParserParityTest
         var serverEdited = ServerParse(edited);
         var serverPlain = ServerParse(plain);
 
-        byte[] audio = Encoding.UTF8.GetBytes("audio");
+        // Real audio, since an upload must carry a decodable AudioFilename (AudioFormatProbe):
+        // three silent MPEG1 Layer III frames, header FF FB 90 00, 417 bytes each.
+        byte[] audio = new byte[3 * 417];
+
+        for (int frame = 0; frame < 3; frame++)
+        {
+            audio[frame * 417] = 0xFF;
+            audio[frame * 417 + 1] = 0xFB;
+            audio[frame * 417 + 2] = 0x90;
+        }
+
         var files = new List<PackageFileEntry> { new PackageFileEntry(SHA256.HashData(audio), audio.Length, "audio.mp3") };
 
         using var zip = new MemoryStream();

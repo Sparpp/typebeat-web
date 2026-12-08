@@ -19,7 +19,7 @@ public class PackageValidationTest
     private static ParsedPackage validPackage(string creator = "uploader")
         => parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(creator: creator))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")),
+            ("audio.mp3", SyntheticPackage.Audio("audio")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
     [Test]
@@ -42,7 +42,7 @@ public class PackageValidationTest
     [Test]
     public void NoDifficulties_Throws()
     {
-        var package = parse(("audio.mp3", SyntheticPackage.Utf8("audio")));
+        var package = parse(("audio.mp3", SyntheticPackage.Audio("audio")));
 
         Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -51,7 +51,7 @@ public class PackageValidationTest
     [Test]
     public void TooManyDifficulties_Throws()
     {
-        var entries = new List<(string, byte[])> { ("audio.mp3", SyntheticPackage.Utf8("audio")) };
+        var entries = new List<(string, byte[])> { ("audio.mp3", SyntheticPackage.Audio("audio")) };
 
         for (int i = 0; i < PackageValidator.MaxDifficulties + 1; i++)
             entries.Add(($"map{i}.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: 1001 + i, version: $"v{i}"))));
@@ -70,7 +70,7 @@ public class PackageValidationTest
         var package = parse(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: "Neon Nights", beatmapId: 1001))),
             ("b.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: "Different Title", beatmapId: 1002, version: "hard"))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         var ex = Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -83,7 +83,7 @@ public class PackageValidationTest
     {
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapSetId: 999))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         var ex = Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -96,7 +96,7 @@ public class PackageValidationTest
     {
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapSetId: null))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -107,7 +107,7 @@ public class PackageValidationTest
     {
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: 5555))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         var ex = Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -121,7 +121,7 @@ public class PackageValidationTest
         var package = parse(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: 1001))),
             ("b.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: 1001, version: "hard"))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -144,7 +144,7 @@ public class PackageValidationTest
     {
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(audioFilename: "AUDIO.MP3"))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         Assert.DoesNotThrow(() => PackageValidator.Validate(package, set_id, allocated, "uploader"));
     }
@@ -158,7 +158,7 @@ public class PackageValidationTest
     {
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")),
+            ("audio.mp3", SyntheticPackage.Audio("audio")),
             (filename, SyntheticPackage.Utf8("fake font bytes")));
 
         Assert.DoesNotThrow(() => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -172,7 +172,7 @@ public class PackageValidationTest
         // package never came from the editor and is rejected rather than admitted as a set file.
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")),
+            ("audio.mp3", SyntheticPackage.Audio("audio")),
             (filename, SyntheticPackage.Utf8("fake font bytes")));
 
         var ex = Assert.Throws<PackageValidationException>(
@@ -188,7 +188,7 @@ public class PackageValidationTest
         // decompressed per-file size (what PackageFileEntry.Size carries) is over the cap.
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")),
+            ("audio.mp3", SyntheticPackage.Audio("audio")),
             ("lyricfont.ttf", new byte[PackageValidator.MaxFontBytes + 1]));
 
         var ex = Assert.Throws<PackageValidationException>(
@@ -202,7 +202,7 @@ public class PackageValidationTest
     {
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")),
+            ("audio.mp3", SyntheticPackage.Audio("audio")),
             ("lyricfont.otf", new byte[PackageValidator.MaxFontBytes]));
 
         Assert.DoesNotThrow(() => PackageValidator.Validate(package, set_id, allocated, "uploader"));
@@ -215,7 +215,7 @@ public class PackageValidationTest
         // extensions do not evade the rule.
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")),
+            ("audio.mp3", SyntheticPackage.Audio("audio")),
             ("lyricfont.ttf", SyntheticPackage.Utf8("fake font bytes")),
             ("another.woff2", SyntheticPackage.Utf8("more fake font bytes")));
 
@@ -241,5 +241,99 @@ public class PackageValidationTest
             () => PackageValidator.Validate(oversized, set_id, allocated, "uploader"));
 
         Assert.That(ex!.Message, Does.Contain("size limit"));
+    }
+
+    // THE AUDIO CONTENT RULE (AudioFormatProbe): the file an AudioFilename names must be audio the
+    // game decodes on every platform, judged by content and not by name.
+
+    private static ParsedPackage withAudio(string audioFilename, byte[] audio)
+        => parse(
+            ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(audioFilename: audioFilename))),
+            (audioFilename, audio),
+            ("bg.jpg", SyntheticPackage.TinyPng()));
+
+    private static IEnumerable<TestCaseData> refusedAudio()
+    {
+        yield return new TestCaseData("clip.mp4", (Func<byte[]>)AudioFixtures.Mp4Ftyp, "an MP4/M4A container").SetName("Audio_Mp4AsTheAudio_Refused");
+        yield return new TestCaseData("audio.mp3", (Func<byte[]>)AudioFixtures.Mp4Ftyp, "an MP4/M4A container").SetName("Audio_Mp4DataNamedMp3_Refused");
+        yield return new TestCaseData("audio.mp3", (Func<byte[]>)AudioFixtures.Flac, "FLAC").SetName("Audio_FlacNamedMp3_Refused");
+        yield return new TestCaseData("audio.ogg", (Func<byte[]>)AudioFixtures.OggOpus, "Opus in Ogg").SetName("Audio_OpusInOgg_Refused");
+    }
+
+    [TestCaseSource(nameof(refusedAudio))]
+    public void UnsupportedAudio_IsRefused_NamingTheFileWhatItHoldsAndTheFix(string audioFilename, Func<byte[]> audio, string description)
+    {
+        var ex = Assert.Throws<PackageValidationException>(
+            () => PackageValidator.Validate(withAudio(audioFilename, audio()), set_id, allocated, "uploader"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ex!.Message, Does.Contain($"\"{audioFilename}\""));
+            Assert.That(ex.Message, Does.Contain($"contains {description}"));
+            Assert.That(ex.Message, Does.Contain("Convert it to MP3 or Ogg Vorbis"));
+            Assert.That(ex.Message, Does.Contain("a video cannot be a map's audio"));
+        });
+    }
+
+    private static IEnumerable<TestCaseData> acceptedAudio()
+    {
+        yield return new TestCaseData("audio.mp3", (Func<byte[]>)(() => AudioFixtures.Mpeg1Layer3Frames(3))).SetName("Audio_RealMp3_Accepted");
+        yield return new TestCaseData("audio.ogg", (Func<byte[]>)AudioFixtures.OggVorbis).SetName("Audio_OggVorbis_Accepted");
+        yield return new TestCaseData("audio.wav", (Func<byte[]>)(() => AudioFixtures.Wave(1))).SetName("Audio_Wav_Accepted");
+        yield return new TestCaseData("audio.mp3", (Func<byte[]>)AudioFixtures.OggVorbis).SetName("Audio_VorbisDataNamedMp3_Accepted");
+        yield return new TestCaseData("audio.mp3", (Func<byte[]>)(() => AudioFixtures.Concat(AudioFixtures.Id3(400 * 1024), AudioFixtures.Mpeg1Layer3Frames(3))))
+            .SetName("Audio_400KiBId3TagBeforeMp3Frames_Accepted");
+    }
+
+    [TestCaseSource(nameof(acceptedAudio))]
+    public void SupportedAudio_IsAccepted_WhateverItIsNamed(string audioFilename, Func<byte[]> audio)
+        => Assert.DoesNotThrow(() => PackageValidator.Validate(withAudio(audioFilename, audio()), set_id, allocated, "uploader"));
+
+    [Test]
+    public void OnlyTheFilesAnAudioFilenameNamesAreProbed()
+    {
+        // A video the map plays as a VIDEO, and any other set file, is not audio and stays legal.
+        var package = parse(
+            ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(video: "clip.mp4"))),
+            ("audio.mp3", SyntheticPackage.Audio()),
+            ("clip.mp4", AudioFixtures.Mp4Ftyp()),
+            ("bg.jpg", SyntheticPackage.TinyPng()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(package.AudioProbes.Keys, Is.EquivalentTo(new[] { "audio.mp3" }));
+            Assert.That(package.AudioProbes["AUDIO.MP3"].Kind, Is.EqualTo(AudioContentKind.Mp3), "looked up case-insensitively, like the manifest");
+            Assert.DoesNotThrow(() => PackageValidator.Validate(package, set_id, allocated, "uploader"));
+        });
+    }
+
+    [Test]
+    public void ParsingNeverThrowsForTheRule_OnlyValidationRefuses()
+    {
+        // The parser records the verdict; the refusal is the validator's, which only an upload runs.
+        ParsedPackage? package = null;
+
+        Assert.DoesNotThrow(() => package = withAudio("clip.mp4", AudioFixtures.Mp4Ftyp()));
+        Assert.That(package!.AudioProbes["clip.mp4"].IsSupported, Is.False);
+    }
+
+    [Test]
+    public void AHandBuiltPackageCarriesNoProbes_AndIsNotChecked()
+    {
+        // Entries built by hand (new PackageFileEntry(new byte[32], 5, "audio.mp3")) have no
+        // content to probe: absence means "not probed".
+        var real = validPackage();
+        var handBuilt = new ParsedPackage
+        {
+            Files = [new PackageFileEntry(new byte[32], 5, "audio.mp3"), .. real.Files.Where(f => f.Filename != "audio.mp3")],
+            Difficulties = real.Difficulties,
+            PackageSize = real.PackageSize,
+        };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(handBuilt.AudioProbes, Is.Empty);
+            Assert.DoesNotThrow(() => PackageValidator.Validate(handBuilt, set_id, allocated, "uploader"));
+        });
     }
 }

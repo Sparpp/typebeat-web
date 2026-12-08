@@ -110,6 +110,34 @@ public class BssNegativeTest
     }
 
     [Test]
+    public async Task VideoAsTheAudio_Gets422_NamingTheFileAndTheFix()
+    {
+        // The shape behind most of the sets that play silent on Linux: AudioFilename names an
+        // .mp4. The client must hear what the file is and what to do, not just "invalid".
+        var osu = SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+            creator: "negative owner", beatmapId: beatmapId, beatmapSetId: setId, audioFilename: "clip.mp4"));
+
+        byte[] zipBytes;
+        using (var zip = SyntheticPackage.Zip(("map.osu", osu), ("clip.mp4", AudioFixtures.Mp4Ftyp()), ("bg.jpg", SyntheticPackage.TinyPng())))
+            zipBytes = zip.ToArray();
+
+        using var response = await BssSubmissionFlowTest.SendAsync(
+            HttpMethod.Put, $"/bss/beatmapsets/{setId}", ownerBearer,
+            BssSubmissionFlowTest.PackageBody(zipBytes));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+
+        string error = (string)JObject.Parse(await response.Content.ReadAsStringAsync())["error"]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(error, Does.Contain("clip.mp4"));
+            Assert.That(error, Does.Contain("an MP4/M4A container"));
+            Assert.That(error, Does.Contain("MP3 or Ogg Vorbis"));
+        });
+    }
+
+    [Test]
     public async Task OversizedPackage_Gets422()
     {
         // Incompressible content pushes the package stream over PackageValidator's 95 MiB cap

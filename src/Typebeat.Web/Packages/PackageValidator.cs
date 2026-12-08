@@ -6,7 +6,8 @@ namespace Typebeat.Web.Packages;
 /// Semantic upload invariants (all 422-able via <see cref="PackageValidationException"/>), mirroring
 /// osu-server-beatmap-submission's rules per the M3 recon (result.bss.metadata_rules): every diff
 /// decodes (parser-side), cross-diff metadata consistency, creator == uploader, diff count bounds,
-/// embedded ids match the target set + allocated beatmap ids, and at least one audio file.
+/// embedded ids match the target set + allocated beatmap ids, and at least one audio file, whose
+/// content the game can decode (<see cref="AudioFormatProbe"/>).
 /// </summary>
 public static class PackageValidator
 {
@@ -118,6 +119,17 @@ public static class PackageValidator
 
             if (!seenFilenames.Contains(BeatmapPackageParser.NormalizeFilename(diff.AudioFilename)))
                 throw new PackageValidationException($"Audio file \"{diff.AudioFilename}\" referenced by \"{diff.Filename}\" is missing from the package.");
+
+            // THE AUDIO CONTENT RULE (AudioFormatProbe, mirrored by the game's importer): the file
+            // must be audio the game decodes on every platform, judged by its content and not its
+            // name. Upload only, like the rules below: the parser records the probe and never
+            // throws for it, and no backfill or sweep validates.
+            if (package.AudioProbes.TryGetValue(BeatmapPackageParser.NormalizeFilename(diff.AudioFilename), out var audio) && !audio.IsSupported)
+            {
+                throw new PackageValidationException(
+                    $"Audio file \"{diff.AudioFilename}\" referenced by \"{diff.Filename}\" contains {audio.Description}, which the game cannot play on every platform. "
+                    + "Convert it to MP3 or Ogg Vorbis and reference that file as the AudioFilename; a video cannot be a map's audio.");
+            }
 
             // WORD OBJECTS: holds a play could not honour. Upload only: the
             // backfills re-parse stored maps through ParseDifficulty and must never throw, so this

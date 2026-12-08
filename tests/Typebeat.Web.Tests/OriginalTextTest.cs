@@ -179,7 +179,7 @@ public class OriginalTextTest
 
         using var zip = SyntheticPackage.Zip(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
         var package = BeatmapPackageParser.Parse(zip);
 
         var ex = Assert.Throws<PackageValidationException>(() => PackageValidator.Validate(package, 1, [1001], "uploader"));
@@ -189,7 +189,7 @@ public class OriginalTextTest
         // Originals alone are welcome.
         using var fine = SyntheticPackage.Zip(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: original_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
         Assert.DoesNotThrow(() => PackageValidator.Validate(BeatmapPackageParser.Parse(fine), 1, [1001], "uploader"));
     }
 
