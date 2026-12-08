@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.SignalR;
 namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
-/// The rows a room keeps in the database (062_multiplayer_rooms.sql), which the REST side reads
+/// The rows a room keeps in the database (063_multiplayer_rooms.sql), which the REST side reads
 /// (<c>GET rooms</c>, the room score token and submit, the item score listings) and which outlive
 /// the room. The live room itself is memory (<see cref="MultiplayerRooms"/>); this is what it writes
 /// as it changes. Production is <see cref="PgMultiplayerStore"/>; the hub tests use an in-memory one.

@@ -7,7 +7,7 @@ using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Realtime.Multiplayer;
 
-/// <summary>The production <see cref="IMultiplayerStore"/>, over 062_multiplayer_rooms.sql.</summary>
+/// <summary>The production <see cref="IMultiplayerStore"/>, over 063_multiplayer_rooms.sql.</summary>
 public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
 {
     public async Task<(double StarRating, string? MapLanguage)> LookUpBeatmapAsync(int beatmapId, string checksum)
