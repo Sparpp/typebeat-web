@@ -695,8 +695,11 @@ public class BssSubmissionFlowTest
             beatmapId: diffId, beatmapSetId: setId,
             audioFilename: only_file, background: null, video: only_file));
 
+        // Since the audio content rule an upload can carry this shape only when the one file
+        // decodes as audio (MP3 data, whatever its name); the stored sets from before the rule are
+        // what the guard still protects, and the guard keys on the shared NAME, not the content.
         byte[] zipBytes;
-        using (var zip = SyntheticPackage.Zip(("single.osu", osu), (only_file, SyntheticPackage.Utf8(new string('m', 4096)))))
+        using (var zip = SyntheticPackage.Zip(("single.osu", osu), (only_file, SyntheticPackage.Audio(new string('m', 4096)))))
             zipBytes = zip.ToArray();
 
         using (var upload = await SendAsync(HttpMethod.Put, $"/bss/beatmapsets/{setId}", bearer, PackageBody(zipBytes)))

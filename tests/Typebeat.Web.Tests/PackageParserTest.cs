@@ -161,7 +161,7 @@ public class PackageParserTest
 
         using var zip = SyntheticPackage.Zip(
             ("map.osu", osu),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         var diff = BeatmapPackageParser.Parse(zip).Difficulties[0];
 
@@ -282,7 +282,7 @@ public class PackageParserTest
     {
         byte[] osu = SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: """{"version":2,"granularity":"Line"}"""));
 
-        using var zip = SyntheticPackage.Zip(("map.osu", osu), ("audio.mp3", SyntheticPackage.Utf8("audio")));
+        using var zip = SyntheticPackage.Zip(("map.osu", osu), ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         var diff = BeatmapPackageParser.Parse(zip).Difficulties[0];
 
@@ -303,7 +303,7 @@ public class PackageParserTest
         using var zip = SyntheticPackage.Zip(
             ("map.osu", osu),
             (@"sb\extra.png", SyntheticPackage.Utf8("x")),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         var package = BeatmapPackageParser.Parse(zip);
 
@@ -323,7 +323,7 @@ public class PackageParserTest
     {
         using var zip = SyntheticPackage.Zip(
             ("map.osu", SyntheticPackage.Utf8("osu file format v14\n\n[Metadata]\nTitle:nope\n")),
-            ("audio.mp3", SyntheticPackage.Utf8("audio")));
+            ("audio.mp3", SyntheticPackage.Audio("audio")));
 
         Assert.Throws<PackageValidationException>(() => BeatmapPackageParser.Parse(zip));
     }

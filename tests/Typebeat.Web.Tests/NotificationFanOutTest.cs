@@ -239,7 +239,7 @@ public class NotificationFanOutTest
         [
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
                 creator: "notif mapper", tags: tags, beatmapId: beatmapId, beatmapSetId: setId))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()),
         ];
 
