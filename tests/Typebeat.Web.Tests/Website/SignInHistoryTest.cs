@@ -8,8 +8,8 @@ namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
 /// <see cref="SignInHistory"/>: signed-in requests record (account, address, instance), anonymous
-/// ones record nothing, and an account first seen where a restricted account was is queued for
-/// review (and only queued: nobody is restricted by it).
+/// ones record nothing, and the site itself never compares accounts: an account seen where a
+/// restricted account was is recorded like any other, and no review is raised here.
 /// </summary>
 public class SignInHistoryTest
 {
@@ -52,7 +52,7 @@ public class SignInHistoryTest
     }
 
     [Test]
-    public async Task AnAccountSeenWhereARestrictedAccountWas_IsQueuedForReview_NotRestricted()
+    public async Task AnAccountSeenWhereARestrictedAccountWas_IsOnlyRecorded()
     {
         long banned = await WebsiteFixture.SeedUserAsync("signin banned", "signin-banned@example.com", password, verified: true);
         long sameInstance = await WebsiteFixture.SeedUserAsync("signin alt one", "signin-alt1@example.com", password, verified: true);
@@ -82,15 +82,19 @@ public class SignInHistoryTest
         }
 
         await using var db = await openAsync();
-        var reviews = (await db.QueryAsync<(long UserId, string Via)>(
-            "SELECT user_id, via FROM sign_in_reviews WHERE other_user_id = @banned ORDER BY user_id", new { banned })).ToList();
+        int reviews = await db.ExecuteScalarAsync<int>(
+            "SELECT count(*) FROM anticheat.sign_in_reviews WHERE other_user_id = @banned", new { banned });
         int restricted = await db.ExecuteScalarAsync<int>(
             "SELECT count(*) FROM users WHERE id = ANY(@ids) AND restricted", new { ids = new[] { sameInstance, sameIp, stranger } });
+        bool publicQueue = await db.ExecuteScalarAsync<bool>("SELECT to_regclass('public.sign_in_reviews') IS NOT NULL");
 
-        Assert.Multiple(() =>
+        Assert.Multiple(async () =>
         {
-            Assert.That(reviews, Is.EquivalentTo(new[] { (sameInstance, "instance"), (sameIp, "ip") }));
-            Assert.That(restricted, Is.Zero, "a review is only a queue entry");
+            Assert.That((await rowsAsync(sameInstance)).Single().Instance, Is.EqualTo(bannedInstance));
+            Assert.That((await rowsAsync(sameIp)).Single().Ip, Is.EqualTo(bannedIp));
+            Assert.That(reviews, Is.Zero, "raising reviews is the anti-cheat service's job, not the site's");
+            Assert.That(restricted, Is.Zero);
+            Assert.That(publicQueue, Is.False, "061 moved the queue into the anticheat schema");
         });
     }
 

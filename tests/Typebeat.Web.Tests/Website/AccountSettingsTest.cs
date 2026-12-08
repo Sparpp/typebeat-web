@@ -228,6 +228,9 @@ public class AccountSettingsTest
                 new { id });
             await setup.ExecuteAsync("UPDATE users SET avatar_key = @k, description = 'bye' WHERE id = @id",
                 new { id, k = $"avatars/{id}/1.jpg" });
+            // A review queued about this account by the anti-cheat service (its own schema since 061).
+            await setup.ExecuteAsync(
+                "INSERT INTO anticheat.sign_in_reviews (user_id, other_user_id, via) VALUES (@id, @id, 'ip')", new { id });
         }
 
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/settings");
@@ -272,5 +275,10 @@ public class AccountSettingsTest
         // Every session/bearer token is gone; the account can't be accessed.
         int tokens = await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM oauth_tokens WHERE user_id = @id", new { id });
         Assert.That(tokens, Is.Zero);
+
+        // Reviews about the account are personal data too, wherever the queue lives.
+        int reviews = await conn.ExecuteScalarAsync<int>(
+            "SELECT count(*) FROM anticheat.sign_in_reviews WHERE user_id = @id OR other_user_id = @id", new { id });
+        Assert.That(reviews, Is.Zero);
     }
 }

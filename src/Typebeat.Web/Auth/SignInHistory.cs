@@ -12,14 +12,12 @@ namespace Typebeat.Web.Auth;
 /// traffic, and a key already written in the last <see cref="RefreshInterval"/> costs nothing.
 ///
 /// <para>
-/// The first time an account turns up at an address or instance a restricted account also used, a
-/// <c>sign_in_reviews</c> row is raised for an operator. Nothing acts on it automatically: shared
-/// addresses (a household, a school, a carrier NAT) make it a lead, not a verdict.
+/// This only records. Nothing here compares accounts or acts on what it writes.
 /// </para>
 ///
 /// <para>
 /// Rows of unrestricted accounts are dropped once unused for <see cref="Retention"/>; a restricted
-/// account's rows are kept, since matching against them is the point.
+/// account's rows are kept while the restriction stands.
 /// </para>
 /// </summary>
 public static partial class SignInHistory
@@ -99,20 +97,14 @@ public static partial class SignInHistory
         var db = ctx.RequestServices.GetRequiredService<Db>();
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
-        // xmax = 0 only on a freshly inserted row: a new (account, address, instance) is the one
-        // moment worth comparing against restricted accounts.
-        bool inserted = await conn.ExecuteScalarAsync<bool>(
+        await conn.ExecuteAsync(
             """
             INSERT INTO sign_ins (user_id, ip, instance, user_agent)
             VALUES (@userId, @ip, @instance, @userAgent)
             ON CONFLICT (user_id, ip, instance) DO UPDATE
                 SET last_seen = now(), hits = sign_ins.hits + 1, user_agent = EXCLUDED.user_agent
-            RETURNING (xmax = 0)
             """,
             new { userId, ip, instance, userAgent });
-
-        if (inserted)
-            await raiseReviewsAsync(conn, userId, ip, instance);
 
         if (now - lastPrune > prune_interval)
         {
@@ -126,21 +118,6 @@ public static partial class SignInHistory
             pruneMemo(now);
         }
     }
-
-    private static Task raiseReviewsAsync(Npgsql.NpgsqlConnection conn, long userId, string ip, string instance)
-        => conn.ExecuteAsync(
-            """
-            INSERT INTO sign_in_reviews (user_id, other_user_id, via)
-            SELECT DISTINCT @userId, s.user_id,
-                   CASE WHEN @instance <> '' AND s.instance = @instance THEN 'instance' ELSE 'ip' END
-            FROM sign_ins s
-            JOIN users u ON u.id = s.user_id
-            WHERE u.restricted
-              AND s.user_id <> @userId
-              AND (s.ip = @ip OR (@instance <> '' AND s.instance = @instance))
-            ON CONFLICT (user_id, other_user_id, via) DO NOTHING
-            """,
-            new { userId, ip, instance });
 
     /// <summary>
     /// The request's instance: the game's header, else the website cookie. A signed-in website
