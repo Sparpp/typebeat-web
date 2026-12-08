@@ -30,10 +30,19 @@ public readonly record struct AudioProbeResult(AudioContentKind Kind, string Des
 /// skips, plus <see cref="window_bytes"/>), and never throws on malformed or truncated input:
 /// anything it cannot classify is <see cref="AudioContentKind.Unsupported"/>.</para>
 ///
-/// <para>Steps: (1) skip every leading ID3v2 tag; (2) skip up to 64 KiB of zero bytes;
-/// (3) classify what starts there: Ogg (by the first page's codec), RIFF/RF64 WAVE (by the "fmt "
-/// format tag), the MP4/MOV atoms, FLAC, AIFF, Matroska, WavPack, Monkey's Audio, ASF, ADTS AAC,
-/// and finally a 256 KiB scan for three consecutive MPEG audio frames.</para>
+/// <para>Steps: (1) skip every leading ID3v2 tag; (2) only when a tag was skipped, skip up to
+/// 64 KiB of zero bytes after it; (3) classify what starts there: Ogg (by the first page's codec),
+/// RIFF/RF64 WAVE (by the "fmt " format tag), the MP4/MOV atoms, FLAC, AIFF, Matroska, WavPack,
+/// Monkey's Audio, ASF, ADTS AAC, and finally three consecutive MPEG audio frames whose first
+/// header starts at offset 15996 or less.</para>
+///
+/// <para>Measured against libbass 2.4.17 (the decoder osu.Framework ships, with TrackBass's
+/// Decode|Prescan flags and the default BASS_CONFIG_VERIFY): with no ID3 tag a single leading zero
+/// byte makes BASS refuse Ogg and WAV, and zeros before MPEG frames count toward its 16000 byte
+/// detection window; a first MPEG header at offset 15996 loads and one at 15997 does not; and when
+/// the data ends early BASS needs a complete first frame AND a valid matching header after it (the
+/// second frame itself may be cut off): one complete frame alone, or followed by up to 3 bytes or
+/// by an invalid header, is refused.</para>
 /// </summary>
 public static class AudioFormatProbe
 {
@@ -43,15 +52,19 @@ public static class AudioFormatProbe
     /// <summary>The RIFF chunk walk looks for "fmt " only within this many bytes.</summary>
     private const int riff_walk_bytes = 64 * 1024;
 
-    /// <summary>MPEG frame sync is searched for at offsets below this.</summary>
-    private const int mpeg_scan_bytes = 256 * 1024;
+    /// <summary>
+    /// The first MPEG frame header must start at or before this offset from the classification
+    /// point: BASS detects a stream within its first 16000 bytes, and a header is 4 bytes.
+    /// </summary>
+    private const int max_first_frame_offset = 16000 - 4;
 
     /// <summary>
-    /// Bytes read past the classification point: the scan range plus room for the three frames a
-    /// candidate needs (the longest legal frame is 2881 bytes, MPEG2 Layer II at 160 kbps and
-    /// 8 kHz), so the window's own cap can never look like the data ending.
+    /// Bytes read past the classification point: the RIFF walk's range plus room for an extensible
+    /// "fmt " chunk's SubFormat, which also covers the MPEG scan plus the three frames a candidate
+    /// needs (the longest legal frame is 2881 bytes, MPEG2 Layer II at 160 kbps and 8 kHz), so the
+    /// window's own cap can never look like the data ending.
     /// </summary>
-    private const int window_bytes = mpeg_scan_bytes + 12 * 1024;
+    private const int window_bytes = riff_walk_bytes + 1024;
 
     public static AudioProbeResult Probe(Stream stream)
     {
@@ -63,21 +76,23 @@ public static class AudioFormatProbe
         }
         catch (IOException)
         {
-            return unsupported("unreadable data");
+            return unsupported(unreadable);
         }
         catch (InvalidDataException)
         {
-            return unsupported("unreadable data");
+            return unsupported(unreadable);
         }
     }
 
     private static AudioProbeResult probe(ForwardReader reader)
     {
+        bool tagged = false;
+
         // 1. Every leading ID3v2 tag ("ID3", 2 version bytes, flags, 4 syncsafe size bytes).
         while (reader.Fill(3) && reader.Peek(0) == 'I' && reader.Peek(1) == 'D' && reader.Peek(2) == '3')
         {
             if (!reader.Fill(10))
-                return unsupported("a truncated ID3 tag");
+                return unsupported(truncated_tag);
 
             byte flags = reader.Peek(5);
             long size = ((long)(reader.Peek(6) & 0x7F) << 21)
@@ -88,7 +103,9 @@ public static class AudioFormatProbe
             long tagLength = 10 + size + ((flags & 0x10) != 0 ? 10 : 0);
 
             if (!reader.Skip(tagLength))
-                return unsupported("a truncated ID3 tag");
+                return unsupported(truncated_tag);
+
+            tagged = true;
         }
 
         // An MP4 box opens with its 4 byte big-endian size, whose leading bytes are zeros, so the
@@ -96,15 +113,16 @@ public static class AudioFormatProbe
         // skip would otherwise eat "00 00 00 20" and move "ftyp" off byte 4.
         bool atomBeforeZeros = reader.Fill(8) && isMp4Atom(reader.Peek(4), reader.Peek(5), reader.Peek(6), reader.Peek(7));
 
-        // 2. Zero padding, at most 64 KiB of it.
-        for (int zeros = 0; zeros < max_zero_skip && reader.Fill(1) && reader.Peek(0) == 0; zeros++)
+        // 2. Zero padding after the tags, at most 64 KiB of it. With no tag nothing is skipped: BASS
+        // refuses a file whose first byte is a zero, so the zeros stay in front of the classification.
+        for (int zeros = 0; tagged && zeros < max_zero_skip && reader.Fill(1) && reader.Peek(0) == 0; zeros++)
             reader.Skip(1);
 
         // 3. Classify what starts here.
         byte[] w = reader.ReadWindow(window_bytes, out int length);
 
         if (length == 0)
-            return unsupported("no data");
+            return unsupported(no_data);
 
         if (matches(w, length, 0, "OggS"))
             return probeOgg(w, length);
@@ -115,11 +133,11 @@ public static class AudioFormatProbe
                 return probeWave(w, length);
 
             if (matches(w, length, 0, "RIFF"))
-                return unsupported(matches(w, length, 8, "AVI ") ? "a RIFF AVI video" : "a RIFF file that is not WAVE");
+                return unsupported(matches(w, length, 8, "AVI ") ? riff_avi : "a RIFF file that is not WAVE");
         }
 
         if (atomBeforeZeros || (length >= 8 && isMp4Atom(w[4], w[5], w[6], w[7])))
-            return unsupported("an MP4/M4A container");
+            return unsupported(mp4_container);
 
         if (matches(w, length, 0, "fLaC"))
             return unsupported("FLAC");
@@ -128,7 +146,7 @@ public static class AudioFormatProbe
             return unsupported("AIFF");
 
         if (matches(w, length, 0, 0x1A, 0x45, 0xDF, 0xA3))
-            return unsupported("a Matroska/WebM container");
+            return unsupported(matroska_container);
 
         if (matches(w, length, 0, "wvpk"))
             return unsupported("WavPack");
@@ -137,12 +155,12 @@ public static class AudioFormatProbe
             return unsupported("Monkey's Audio");
 
         if (matches(w, length, 0, 0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11))
-            return unsupported("an ASF/WMA container");
+            return unsupported(asf_container);
 
         if (length >= 2 && w[0] == 0xFF && (w[1] & 0xF6) == 0xF0)
             return unsupported("AAC (ADTS)");
 
-        int scanEnd = Math.Min(mpeg_scan_bytes, length);
+        int scanEnd = Math.Min(max_first_frame_offset + 1, length);
 
         for (int p = 0; p < scanEnd; p++)
         {
@@ -150,7 +168,7 @@ public static class AudioFormatProbe
                 return new AudioProbeResult(AudioContentKind.Mp3, "MP3");
         }
 
-        return unsupported("unrecognised data");
+        return unsupported(unrecognised);
     }
 
     private static AudioProbeResult probeOgg(byte[] w, int length)
@@ -190,7 +208,9 @@ public static class AudioFormatProbe
             {
                 int data = at + 8;
 
-                if (data + 2 > length)
+                // The tag and the SubFormat are read from the chunk's own bytes, never from the
+                // chunk that follows a chunk too short to hold them.
+                if (size < 2 || data + 2 > length)
                     return unsupported("a truncated WAV format chunk");
 
                 int tag = readUInt16(w, data);
@@ -207,7 +227,7 @@ public static class AudioFormatProbe
                     {
                         // WAVEFORMATEXTENSIBLE: the SubFormat GUID sits 24 bytes into the chunk
                         // data, and its first two bytes are the real format tag.
-                        if (data + 26 > length)
+                        if (size < 26 || data + 26 > length)
                             return unsupported("a truncated WAV format chunk");
 
                         int sub = readUInt16(w, data + 24);
@@ -235,9 +255,10 @@ public static class AudioFormatProbe
     /// <summary>
     /// Whether a valid MPEG audio frame header sits at <paramref name="p"/> and the next TWO frame
     /// positions hold valid headers of the same version, layer and sample rate (three consecutive
-    /// frames). When the data ends first, the frames that fit must all be valid and at least one
-    /// must exist: every header that is there must be valid, and at least one frame must be
-    /// COMPLETE, so a lone truncated frame is not audio.
+    /// frames). When the data ends first, every header that fits must be valid and at least TWO
+    /// headers must fit, so the first frame is complete and a matching header follows it: BASS
+    /// refuses one complete frame alone (or with up to 3 trailing bytes) and loads one complete
+    /// frame followed by just the next frame's 4 header bytes.
     /// </summary>
     private static bool isMpegRun(byte[] w, int length, int p)
     {
@@ -245,7 +266,7 @@ public static class AudioFormatProbe
             return false;
 
         long pos = p;
-        int complete = 0;
+        int headers = 0;
 
         for (int i = 0; i < 3; i++)
         {
@@ -258,14 +279,15 @@ public static class AudioFormatProbe
                 || frame.SampleRateIndex != first.SampleRateIndex)
                 return false;
 
+            headers++;
+
             if (pos + frame.FrameLength > length)
                 break;
 
-            complete++;
             pos += frame.FrameLength;
         }
 
-        return complete >= 1;
+        return headers >= 2;
     }
 
     private readonly record struct MpegHeader(int Version, int Layer, int SampleRateIndex, int FrameLength);
@@ -339,6 +361,26 @@ public static class AudioFormatProbe
 
     private static bool isMp4Atom(byte b0, byte b1, byte b2, byte b3)
         => mp4_atoms.Any(atom => b0 == atom[0] && b1 == atom[1] && b2 == atom[2] && b3 == atom[3]);
+
+    private const string no_data = "no data";
+    private const string unrecognised = "unrecognised data";
+    private const string unreadable = "unreadable data";
+    private const string truncated_tag = "a truncated ID3 tag";
+
+    private const string mp4_container = "an MP4/M4A container";
+    private const string matroska_container = "a Matroska/WebM container";
+    private const string asf_container = "an ASF/WMA container";
+    private const string riff_avi = "a RIFF AVI video";
+
+    private static readonly string[] video_containers = [mp4_container, matroska_container, asf_container, riff_avi];
+
+    /// <summary>Whether the content is a video container (the shape of most silent maps), not an audio codec.</summary>
+    internal static bool IsVideoContainer(AudioProbeResult result)
+        => !result.IsSupported && video_containers.Contains(result.Description);
+
+    /// <summary>Whether the content is no audio at all (empty, unrecognised, unreadable or a cut-off tag), on any platform.</summary>
+    internal static bool IsNotAudio(AudioProbeResult result)
+        => !result.IsSupported && result.Description is no_data or unrecognised or unreadable or truncated_tag;
 
     private static AudioProbeResult unsupported(string description) => new AudioProbeResult(AudioContentKind.Unsupported, description);
 

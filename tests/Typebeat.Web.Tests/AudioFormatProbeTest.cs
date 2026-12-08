@@ -18,6 +18,16 @@ internal static class AudioFixtures
     /// <summary>MPEG1 Layer II, 192 kbps, 44.1 kHz, no padding: 144 * 192000 / 44100 = 626 bytes.</summary>
     public static byte[] Mpeg1Layer2Frames(int count) => frames(count, 0xFD, 0xA0, 626);
 
+    /// <summary>MPEG1 Layer III, 128 kbps, 48 kHz, no padding: 144 * 128000 / 48000 = 384 bytes.</summary>
+    public static byte[] Mpeg1Layer3At48kFrames(int count) => frames(count, 0xFB, 0x94, 384);
+
+    /// <summary>
+    /// Three headers that are each valid but do not agree: an A frame, a B frame, another A frame,
+    /// then the first 100 bytes of a B frame. Every chain of three meets a mismatch or the end of
+    /// the data, so only the version/layer/sample-rate match can refuse it.
+    /// </summary>
+    public static byte[] Alternating(byte[] a, byte[] b) => Concat(a, b, a, b[..100]);
+
     private static byte[] frames(int count, byte b1, byte b2, int length)
     {
         byte[] bytes = new byte[count * length];
@@ -127,6 +137,13 @@ internal static class AudioFixtures
     public static byte[] Chunk(string id, byte[] data)
         => Concat(Ascii(id), u32((uint)data.Length), data, data.Length % 2 == 1 ? new byte[1] : []);
 
+    /// <summary>A RIFF WAVE file built from the given chunks, in order.</summary>
+    public static byte[] WaveOf(params byte[][] chunks)
+    {
+        byte[] body = Concat(Ascii("WAVE"), Concat(chunks));
+        return Concat(Ascii("RIFF"), u32((uint)body.Length), body);
+    }
+
     public static byte[] RiffAvi() => Concat(Ascii("RIFF"), u32(200), Ascii("AVI "), Chunk("LIST", Concat(Ascii("hdrl"), new byte[60])));
 
     public static byte[] Aiff() => Concat(Ascii("FORM"), u32(46), Ascii("AIFF"), Ascii("COMM"), new byte[] { 0, 0, 0, 18 }, new byte[18], Ascii("SSND"), new byte[12]);
@@ -178,7 +195,18 @@ public class AudioFormatProbeTest
         yield return c("TwoId3TagsThenFrames", () => AudioFixtures.Concat(AudioFixtures.Id3(100), AudioFixtures.Id3(37), AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
         yield return c("Id3WithFooterFlag", () => AudioFixtures.Concat(AudioFixtures.Id3(100, footer: true), AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
         yield return c("Id3LargerThan300KiBThenFrames", () => AudioFixtures.Concat(AudioFixtures.Id3(310 * 1024), AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
-        yield return c("FortyKiBOfZerosThenFrames", () => AudioFixtures.Concat(new byte[40 * 1024], AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
+        yield return c("Id3WithFooterFlagThenOggVorbis", () => AudioFixtures.Concat(AudioFixtures.Id3(100, footer: true), AudioFixtures.OggVorbis()), ogg, "Ogg Vorbis");
+
+        // Zero padding is skipped only after an ID3 tag: with no tag BASS refuses even one leading
+        // zero before OggS or RIFF, and counts zeros before MPEG frames toward its 16000 byte window.
+        yield return c("FortyKiBOfZerosWithNoTagThenFrames", () => AudioFixtures.Concat(new byte[40 * 1024], AudioFixtures.Mpeg1Layer3Frames(3)), no, "unrecognised data");
+        yield return c("Id3ThenFortyKiBOfZerosThenFrames", () => AudioFixtures.Concat(AudioFixtures.Id3(100), new byte[40 * 1024], AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
+        yield return c("OneZeroWithNoTagThenOggVorbis", () => AudioFixtures.Concat(new byte[1], AudioFixtures.OggVorbis()), no, "unrecognised data");
+        yield return c("OneZeroWithNoTagThenRiffWavePcm", () => AudioFixtures.Concat(new byte[1], AudioFixtures.Wave(1)), no, "unrecognised data");
+        yield return c("Id3ThenFortyKiBOfZerosThenOggVorbis", () => AudioFixtures.Concat(AudioFixtures.Id3(100), new byte[40 * 1024], AudioFixtures.OggVorbis()), ogg, "Ogg Vorbis");
+        yield return c("Id3ThenMoreThan64KiBOfZerosThenOggVorbis", () => AudioFixtures.Concat(AudioFixtures.Id3(100), new byte[64 * 1024 + 1], AudioFixtures.OggVorbis()), no, "unrecognised data");
+        yield return c("ZerosWithNoTagThenFramesAt15996", () => AudioFixtures.Concat(new byte[15996], AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
+        yield return c("ZerosWithNoTagThenFramesAt15997", () => AudioFixtures.Concat(new byte[15997], AudioFixtures.Mpeg1Layer3Frames(3)), no, "unrecognised data");
         yield return c("Id3ThenAdts", () => AudioFixtures.Concat(AudioFixtures.Id3(100), AudioFixtures.Adts()), no, "AAC (ADTS)");
         yield return c("BareAdts", AudioFixtures.Adts, no, "AAC (ADTS)");
         yield return c("Mp4FtypAt4", AudioFixtures.Mp4Ftyp, no, "an MP4/M4A container");
@@ -193,6 +221,19 @@ public class AudioFormatProbeTest
         yield return c("RiffWaveFloat", () => AudioFixtures.Wave(3), wav, "WAV (IEEE float)");
         yield return c("RiffWaveExtensiblePcm", () => AudioFixtures.Wave(0xFFFE, subFormat: 1), wav, "WAV (PCM)");
         yield return c("RiffWaveListChunkBeforeFmt", () => AudioFixtures.Wave(1, chunksBeforeFmt: AudioFixtures.Chunk("LIST", AudioFixtures.Ascii("INFOISFT\0\0\0\0\u0001"))), wav, "WAV (PCM)");
+        yield return c("RiffWaveExtensibleAdpcmSubformat", () => AudioFixtures.Wave(0xFFFE, subFormat: 2), no, "WAV with an unsupported codec (extensible subformat 2)");
+        yield return c("RiffWaveFmtChunkOfOneByte", () => AudioFixtures.WaveOf(AudioFixtures.Chunk("fmt ", [0x01]), AudioFixtures.Chunk("data", new byte[64])), no, "a truncated WAV format chunk");
+        yield return c("RiffWaveExtensibleTagInA16ByteFmtChunk", () =>
+        {
+            byte[] fmt = AudioFixtures.Wave(1)[20..36];
+            fmt[0] = 0xFE;
+            fmt[1] = 0xFF;
+            byte[] data = new byte[64];
+            data[0] = 1; // where a SubFormat read past the chunk would land
+            return AudioFixtures.WaveOf(AudioFixtures.Chunk("fmt ", fmt), AudioFixtures.Chunk("data", data));
+        }, no, "a truncated WAV format chunk");
+        yield return c("RiffWaveFmtHeaderEndingAt64KiB", () => AudioFixtures.Wave(1, chunksBeforeFmt: AudioFixtures.Chunk("LIST", new byte[64 * 1024 - 28])), wav, "WAV (PCM)");
+        yield return c("RiffWaveFmtHeaderPast64KiB", () => AudioFixtures.Wave(1, chunksBeforeFmt: AudioFixtures.Chunk("LIST", new byte[64 * 1024 - 26])), no, "WAV with no format chunk");
         yield return c("RiffWaveAdpcm", () => AudioFixtures.Wave(2), no, "WAV with an unsupported codec (format tag 2)");
         yield return c("RiffAvi", AudioFixtures.RiffAvi, no, "a RIFF AVI video");
         yield return c("Rf64WavePcm", () => AudioFixtures.Wave(1, form: "RF64", chunksBeforeFmt: AudioFixtures.Chunk("ds64", new byte[28])), wav, "WAV (PCM)");
@@ -201,6 +242,17 @@ public class AudioFormatProbeTest
         yield return c("Asf", AudioFixtures.Asf, no, "an ASF/WMA container");
         yield return c("Mpeg2Layer3Frames", () => AudioFixtures.Mpeg2Layer3Frames(3), mp3, "MP3");
         yield return c("Mpeg1Layer2Frames", () => AudioFixtures.Mpeg1Layer2Frames(3), mp3, "MP3");
+        yield return c("MismatchedSampleRates", () => AudioFixtures.Alternating(AudioFixtures.Mpeg1Layer3Frames(1), AudioFixtures.Mpeg1Layer3At48kFrames(1)), no, "unrecognised data");
+        yield return c("MismatchedVersions", () => AudioFixtures.Alternating(AudioFixtures.Mpeg1Layer3Frames(1), AudioFixtures.Mpeg2Layer3Frames(1)), no, "unrecognised data");
+        yield return c("MismatchedLayers", () => AudioFixtures.Alternating(AudioFixtures.Mpeg1Layer3Frames(1), AudioFixtures.Mpeg1Layer2Frames(1)), no, "unrecognised data");
+
+        // When the data ends before the third frame, BASS needs a complete first frame and a valid
+        // matching header after it; the second frame itself may be cut off.
+        yield return c("TwoCompleteFramesOnly", () => AudioFixtures.Mpeg1Layer3Frames(2), mp3, "MP3");
+        yield return c("OneCompleteFrameThenTheNextHeaderOnly", () => AudioFixtures.Mpeg1Layer3Frames(2)[..(417 + 4)], mp3, "MP3");
+        yield return c("OneCompleteFrameThenAMismatchedHeader", () => AudioFixtures.Concat(AudioFixtures.Mpeg1Layer3Frames(1), AudioFixtures.Mpeg1Layer3At48kFrames(1)[..100]), no, "unrecognised data");
+        yield return c("OneCompleteFrameOnly", () => AudioFixtures.Mpeg1Layer3Frames(1), no, "unrecognised data");
+        yield return c("OneCompleteFrameThenThreeBytes", () => AudioFixtures.Concat(AudioFixtures.Mpeg1Layer3Frames(1), [0x55, 0x55, 0x55]), no, "unrecognised data");
         yield return c("JunkWithOneIsolatedMpegHeader", () =>
         {
             byte[] bytes = AudioFixtures.Junk(64 * 1024);
@@ -209,7 +261,12 @@ public class AudioFormatProbeTest
         }, no, "unrecognised data");
         yield return c("EmptyStream", () => [], no, "no data");
         yield return c("ThreeBytes", () => [0xFF, 0xFB, 0x90], no, "unrecognised data");
-        yield return c("FramesStarting100KiBIntoJunk", () => AudioFixtures.Concat(AudioFixtures.Junk(100 * 1024), AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
+        // BASS looks for the first frame within 16000 bytes: a header at offset 15996 at most.
+        yield return c("FramesStarting15996IntoJunk", () => AudioFixtures.Concat(AudioFixtures.Junk(15996), AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
+        yield return c("FramesStarting15997IntoJunk", () => AudioFixtures.Concat(AudioFixtures.Junk(15997), AudioFixtures.Mpeg1Layer3Frames(3)), no, "unrecognised data");
+        yield return c("Id3ThenZerosThenFramesStarting15996IntoJunk", () => AudioFixtures.Concat(AudioFixtures.Id3(100), new byte[1000], AudioFixtures.Junk(15996), AudioFixtures.Mpeg1Layer3Frames(3)), mp3, "MP3");
+        yield return c("Id3ThenZerosThenFramesStarting15997IntoJunk", () => AudioFixtures.Concat(AudioFixtures.Id3(100), new byte[1000], AudioFixtures.Junk(15997), AudioFixtures.Mpeg1Layer3Frames(3)), no, "unrecognised data");
+        yield return c("FramesStarting100KiBIntoJunk", () => AudioFixtures.Concat(AudioFixtures.Junk(100 * 1024), AudioFixtures.Mpeg1Layer3Frames(3)), no, "unrecognised data");
         yield return c("FramesStarting300KiBIntoJunk", () => AudioFixtures.Concat(AudioFixtures.Junk(300 * 1024), AudioFixtures.Mpeg1Layer3Frames(3)), no, "unrecognised data");
     }
 

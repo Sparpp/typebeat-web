@@ -126,9 +126,20 @@ public static class PackageValidator
             // throws for it, and no backfill or sweep validates.
             if (package.AudioProbes.TryGetValue(BeatmapPackageParser.NormalizeFilename(diff.AudioFilename), out var audio) && !audio.IsSupported)
             {
+                string file = $"Audio file \"{diff.AudioFilename}\" referenced by \"{diff.Filename}\"";
+
+                // No platform plays content that is not audio at all, so it is not called a platform
+                // gap; only a video container is told that a video cannot be the audio.
+                if (AudioFormatProbe.IsNotAudio(audio))
+                {
+                    throw new PackageValidationException(
+                        $"{file} is not readable audio ({audio.Description}). Export the song as MP3 or Ogg Vorbis and reference that file as the AudioFilename.");
+                }
+
                 throw new PackageValidationException(
-                    $"Audio file \"{diff.AudioFilename}\" referenced by \"{diff.Filename}\" contains {audio.Description}, which the game cannot play on every platform. "
-                    + "Convert it to MP3 or Ogg Vorbis and reference that file as the AudioFilename; a video cannot be a map's audio.");
+                    $"{file} contains {audio.Description}, which the game cannot play on every platform. "
+                    + "Convert it to MP3 or Ogg Vorbis and reference that file as the AudioFilename"
+                    + (AudioFormatProbe.IsVideoContainer(audio) ? "; a video cannot be a map's audio." : "."));
             }
 
             // WORD OBJECTS: holds a play could not honour. Upload only: the
