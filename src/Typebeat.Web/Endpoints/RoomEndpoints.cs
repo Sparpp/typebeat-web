@@ -289,6 +289,11 @@ public static class RoomEndpoints
             """,
             new { roomIds })).ToList();
 
+        // Each room's chat channel (Chat/RoomChat.cs), opened with the room.
+        var channels = (await conn.QueryAsync<(long RoomId, int ChannelId)>(
+            "SELECT room_id, id FROM chat_channels WHERE room_id = ANY(@roomIds)",
+            new { roomIds })).ToDictionary(c => c.RoomId, c => c.ChannelId);
+
         // Who is in each live room, for the lounge's participant avatars.
         var participants = roomIds.ToDictionary(id => id, id => rooms.UsersOf(id) ?? Array.Empty<int>());
         long[] userIds = participants.Values.SelectMany(u => u).Distinct().Select(u => (long)u).ToArray();
@@ -321,6 +326,7 @@ public static class RoomEndpoints
                 RecentParticipants = participants[row.Id].Where(u => users.ContainsKey(u)).Select(u => users[u]).ToList(),
                 StartsAt = DateTime.SpecifyKind(row.StartsAt, DateTimeKind.Utc),
                 EndsAt = row.EndsAt is DateTime ended ? DateTime.SpecifyKind(ended, DateTimeKind.Utc) : null,
+                ChannelId = channels.GetValueOrDefault(row.Id),
                 CurrentPlaylistItem = current,
                 Playlist = wholePlaylist ? playlist : new List<PlaylistItemWire>(),
                 PlaylistItemStats = new RoomPlaylistItemStatsWire { CountActive = active.Count, CountTotal = playlist.Count },

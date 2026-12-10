@@ -6,6 +6,7 @@ using Typebeat.Web;
 using Typebeat.Web.Align;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
+using Typebeat.Web.Chat;
 using Typebeat.Web.Data;
 using Typebeat.Web.Email;
 using Typebeat.Web.Endpoints;
@@ -155,6 +156,9 @@ builder.Services.AddTypebeatRateLimiter();
 // The realtime hubs, spectator first (Realtime/RealtimeExtensions.cs): SignalR in this process,
 // state in memory, MessagePack only, bearer-authenticated by UseRealtimeAuth below.
 builder.Services.AddTypebeatRealtime();
+
+// Room chat (Chat/RoomChat.cs): one channel per realtime room, pushed down the notifications socket.
+builder.Services.AddRoomChat();
 
 var app = builder.Build();
 
@@ -367,6 +371,7 @@ ProfileBeatmapsetEndpoints.Map(app);
 CommentEndpoints.Map(app);
 FriendEndpoints.Map(app);
 StubEndpoints.Map(app);
+ChatEndpoints.Map(app);
 NotificationsSocket.Map(app);
 app.MapTypebeatRealtime();
 BeatmapLookupEndpoints.Map(app);

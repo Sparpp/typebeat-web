@@ -133,6 +133,10 @@ public class WebsiteFixture
     public static HttpClient CreateNoRedirectClient()
         => factory!.CreateDefaultClient(BaseAddress);
 
+    /// <summary>A websocket client on the shared host, for the notifications socket (room chat's pushes).</summary>
+    public static Microsoft.AspNetCore.TestHost.WebSocketClient CreateWebSocketClient()
+        => factory!.Server.CreateWebSocketClient();
+
     /// <summary>
     /// A second in-process host on this fixture's database, for a test that needs configuration the
     /// shared host must not have (a TYPEBEAT_BUDDY_KEY, the game download keys). The only way such a

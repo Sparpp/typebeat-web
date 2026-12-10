@@ -189,6 +189,7 @@ public class Migration004BackfillTest
             "060_sign_ins.sql",
             "062_rank_history.sql",
             "063_multiplayer_rooms.sql",
+            "065_room_chat.sql",
         }));
     }
 
