@@ -53,7 +53,7 @@
         }
         <form method="post" asp-page-handler="Banner" enctype="multipart/form-data" class="settings-upload">
             @Html.AntiForgeryToken()
-            <p class="faint">Recommended size: 1500&times;500</p>
+            <p class="faint">wide image preferred (3:1, e.g. 1500&times;500)</p>
             <input class="input" type="file" name="banner" aria-label="Banner image" accept="image/png,image/jpeg,image/webp" required />
             <button type="submit" class="btn btn-primary btn-small">Upload banner</button>
         </form>
