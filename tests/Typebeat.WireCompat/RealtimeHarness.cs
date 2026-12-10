@@ -116,6 +116,22 @@ internal static class RealtimeHarness
             new { setId, checksum = Guid.NewGuid().ToString("N") });
     }
 
+    /// <summary>Another difficulty of the same set as <paramref name="beatmapId"/> (a freestyle pick).</summary>
+    public static async Task<long> CreateDifficultyAsync(long beatmapId, string version)
+    {
+        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        return await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps
+                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
+            SELECT set_id, @version, 0, @checksum, 60, 30, 2.5 FROM beatmaps WHERE id = @beatmapId
+            RETURNING id
+            """,
+            new { beatmapId, version, checksum = Guid.NewGuid().ToString("N") });
+    }
+
     public static async Task<string> ChecksumOf(long beatmapId)
     {
         await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);

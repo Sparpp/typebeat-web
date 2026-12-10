@@ -41,7 +41,7 @@ public enum GameplayAbortReason
     HostAbortedTheMatch,
 }
 
-/// <summary>MIRROR of the game's <c>Online/Multiplayer/QueueMode.cs</c>. Only <see cref="HostOnly"/> is served.</summary>
+/// <summary>MIRROR of the game's <c>Online/Multiplayer/QueueMode.cs</c>. All three are served.</summary>
 public enum QueueMode
 {
     HostOnly,
@@ -49,7 +49,7 @@ public enum QueueMode
     AllPlayersRoundRobin,
 }
 
-/// <summary>MIRROR of the game's <c>Online/Rooms/MatchType.cs</c>. Only <see cref="HeadToHead"/> is served.</summary>
+/// <summary>MIRROR of the game's <c>Online/Rooms/MatchType.cs</c>. <see cref="HeadToHead"/> and <see cref="TeamVersus"/> are served.</summary>
 public enum MatchType
 {
     Playlists,

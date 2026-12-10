@@ -7,16 +7,16 @@ using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Realtime.Multiplayer;
 
-/// <summary>The production <see cref="IMultiplayerStore"/>, over 063_multiplayer_rooms.sql.</summary>
+/// <summary>The production <see cref="IMultiplayerStore"/>, over 063_multiplayer_rooms.sql and 064_room_features.sql.</summary>
 public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
 {
-    public async Task<(double StarRating, string? MapLanguage)> LookUpBeatmapAsync(int beatmapId, string checksum)
+    public async Task<ItemBeatmap> LookUpBeatmapAsync(int beatmapId, string checksum)
     {
         await using var conn = await db.OpenAsync();
 
         var row = await conn.QuerySingleOrDefaultAsync<BeatmapRow>(
             $"""
-            SELECT b.checksum_md5 AS checksum, b.difficulty_rating AS starRating, b.ratings::text AS ratings, bs.language AS setLanguage
+            SELECT b.checksum_md5 AS checksum, b.difficulty_rating AS starRating, b.ratings::text AS ratings, bs.language AS setLanguage, b.set_id AS setId
             FROM beatmaps b
             JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId AND bs.status IN {BeatmapsetEndpoints.PublishedSql}
@@ -32,7 +32,27 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
 
         string? language = PolyglotSummary.EffectiveDeclared(BeatmapRatings.Parse(row.Ratings)?.Polyglot?.Declared, row.SetLanguage);
 
-        return (row.StarRating, language);
+        return new ItemBeatmap(row.StarRating, language, row.SetId);
+    }
+
+    public async Task<bool> UserExistsAsync(int userId)
+    {
+        await using var conn = await db.OpenAsync();
+        return await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM users WHERE id = @userId)", new { userId = (long)userId });
+    }
+
+    public async Task<long?> SetOfBeatmapAsync(int beatmapId)
+    {
+        await using var conn = await db.OpenAsync();
+
+        return await conn.ExecuteScalarAsync<long?>(
+            $"""
+            SELECT b.set_id
+            FROM beatmaps b
+            JOIN beatmapsets bs ON bs.id = b.set_id
+            WHERE b.id = @beatmapId AND bs.status IN {BeatmapsetEndpoints.PublishedSql}
+            """,
+            new { beatmapId = (long)beatmapId });
     }
 
     public async Task<long> CreateRoomAsync(int hostId, MultiplayerRoomSettings settings)
@@ -41,11 +61,23 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
 
         return await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO multiplayer_rooms (host_id, name, has_password, participant_count)
-            VALUES (@hostId, @name, @hasPassword, 1)
+            INSERT INTO multiplayer_rooms
+                (host_id, name, has_password, participant_count, type, queue_mode, auto_start_duration, auto_skip, max_participants)
+            VALUES
+                (@hostId, @name, @hasPassword, 1, @type, @queueMode, @autoStartDuration, @autoSkip, @maxParticipants)
             RETURNING id
             """,
-            new { hostId = (long)hostId, name = settings.Name, hasPassword = settings.Password.Length > 0 });
+            new
+            {
+                hostId = (long)hostId,
+                name = settings.Name,
+                hasPassword = settings.Password.Length > 0,
+                type = MatchTypeName(settings.MatchType),
+                queueMode = QueueModeName(settings.QueueMode),
+                autoStartDuration = (int)settings.AutoStartDuration.TotalSeconds,
+                autoSkip = settings.AutoSkip,
+                maxParticipants = (int?)settings.MaxParticipants,
+            });
     }
 
     public async Task<long> AddPlaylistItemAsync(long roomId, MultiplayerPlaylistItem item)
@@ -55,9 +87,10 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
         return await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO multiplayer_playlist_items
-                (room_id, owner_id, beatmap_id, ruleset_id, required_mods, expired, playlist_order, played_at, star_rating)
+                (room_id, owner_id, beatmap_id, ruleset_id, required_mods, allowed_mods, freestyle, expired, playlist_order, played_at, star_rating)
             VALUES
-                (@roomId, @ownerId, @beatmapId, @rulesetId, CAST(@requiredMods AS jsonb), @expired, @playlistOrder, @playedAt, @starRating)
+                (@roomId, @ownerId, @beatmapId, @rulesetId, CAST(@requiredMods AS jsonb), CAST(@allowedMods AS jsonb), @freestyle, @expired,
+                 @playlistOrder, @playedAt, @starRating)
             RETURNING id
             """,
             parameters(roomId, item));
@@ -71,7 +104,7 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
             """
             UPDATE multiplayer_playlist_items
             SET owner_id = @ownerId, beatmap_id = @beatmapId, ruleset_id = @rulesetId,
-                required_mods = CAST(@requiredMods AS jsonb), expired = @expired,
+                required_mods = CAST(@requiredMods AS jsonb), allowed_mods = CAST(@allowedMods AS jsonb), freestyle = @freestyle, expired = @expired,
                 playlist_order = @playlistOrder, played_at = @playedAt, star_rating = @starRating
             WHERE id = @id AND room_id = @roomId
             """,
@@ -98,7 +131,9 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
             """
             UPDATE multiplayer_rooms
             SET name = @name, has_password = @hasPassword, host_id = @hostId, status = @status,
-                participant_count = @participantCount, current_playlist_item_id = @currentPlaylistItemId
+                participant_count = @participantCount, current_playlist_item_id = @currentPlaylistItemId,
+                type = @type, queue_mode = @queueMode, auto_start_duration = @autoStartDuration, auto_skip = @autoSkip,
+                max_participants = @maxParticipants
             WHERE id = @roomId
             """,
             new
@@ -111,6 +146,11 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
                 status = update.State == MultiplayerRoomState.Open ? "idle" : "playing",
                 participantCount = update.ParticipantCount,
                 currentPlaylistItemId = update.CurrentPlaylistItemId,
+                type = MatchTypeName(update.MatchType),
+                queueMode = QueueModeName(update.QueueMode),
+                autoStartDuration = (int)update.AutoStartDuration.TotalSeconds,
+                autoSkip = update.AutoSkip,
+                maxParticipants = (int?)update.MaxParticipants,
             });
     }
 
@@ -120,8 +160,25 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
         await conn.ExecuteAsync("UPDATE multiplayer_rooms SET ends_at = now(), status = 'idle', participant_count = 0 WHERE id = @roomId AND ends_at IS NULL", new { roomId });
     }
 
+    /// <summary>The client's <c>MatchType</c> as its <c>SnakeCaseStringEnumConverter</c> writes it, which is how osu-web stores it.</summary>
+    public static string MatchTypeName(MatchType type) => type switch
+    {
+        MatchType.TeamVersus => "team_versus",
+        MatchType.HeadToHead => "head_to_head",
+        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "not a realtime room's type"),
+    };
+
+    /// <summary>The client's <c>QueueMode</c> as its <c>SnakeCaseStringEnumConverter</c> writes it.</summary>
+    public static string QueueModeName(QueueMode mode) => mode switch
+    {
+        QueueMode.HostOnly => "host_only",
+        QueueMode.AllPlayers => "all_players",
+        QueueMode.AllPlayersRoundRobin => "all_players_round_robin",
+        _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, null),
+    };
+
     /// <summary>
-    /// The required mods in the APIMod JSON shape (<c>{"acronym","settings"}</c>), settings omitted
+    /// An item's mods in the APIMod JSON shape (<c>{"acronym","settings"}</c>), settings omitted
     /// when empty, which is how the solo path stores a play's mods too.
     /// </summary>
     public static string ModsJson(IEnumerable<APIMod> mods)
@@ -137,11 +194,13 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
         beatmapId = (long)item.BeatmapID,
         rulesetId = (short)item.RulesetID,
         requiredMods = ModsJson(item.RequiredMods),
+        allowedMods = ModsJson(item.AllowedMods),
+        freestyle = item.Freestyle,
         expired = item.Expired,
         playlistOrder = (int)item.PlaylistOrder,
         playedAt = item.PlayedAt?.UtcDateTime,
         starRating = item.StarRating,
     };
 
-    private sealed record BeatmapRow(string Checksum, double StarRating, string? Ratings, string? SetLanguage);
+    private sealed record BeatmapRow(string Checksum, double StarRating, string? Ratings, string? SetLanguage, long SetId);
 }

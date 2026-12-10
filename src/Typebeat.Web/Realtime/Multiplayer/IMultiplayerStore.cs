@@ -12,10 +12,16 @@ public interface IMultiplayerStore
 {
     /// <summary>
     /// The item's beatmap on a published set, with the checksum the item names. Returns its star
-    /// rating and the map's language (Polyglot's local-only verdict reads it); refuses with
+    /// rating, the map's language (Polyglot's local-only verdict reads it) and its set; refuses with
     /// <see cref="InvalidStateException"/> otherwise, in the game's server's words.
     /// </summary>
-    Task<(double StarRating, string? MapLanguage)> LookUpBeatmapAsync(int beatmapId, string checksum);
+    Task<ItemBeatmap> LookUpBeatmapAsync(int beatmapId, string checksum);
+
+    /// <summary>Whether an account with this id exists (an invite's target must).</summary>
+    Task<bool> UserExistsAsync(int userId);
+
+    /// <summary>The set of a beatmap on a published set, or null for one that is not (a freestyle pick is held to its item's set).</summary>
+    Task<long?> SetOfBeatmapAsync(int beatmapId);
 
     /// <summary>The room row, open (no end date), for <paramref name="hostId"/>; returns its id.</summary>
     Task<long> CreateRoomAsync(int hostId, MultiplayerRoomSettings settings);
@@ -23,7 +29,7 @@ public interface IMultiplayerStore
     /// <summary>Inserts an item (its <see cref="MultiplayerPlaylistItem.ID"/> is ignored); returns the new id.</summary>
     Task<long> AddPlaylistItemAsync(long roomId, MultiplayerPlaylistItem item);
 
-    /// <summary>Rewrites an item's beatmap, mods, order and played state.</summary>
+    /// <summary>Rewrites an item's owner, beatmap, mods, freestyle, order and played state.</summary>
     Task UpdatePlaylistItemAsync(long roomId, MultiplayerPlaylistItem item);
 
     Task RemovePlaylistItemAsync(long roomId, long playlistItemId);
@@ -31,15 +37,20 @@ public interface IMultiplayerStore
     /// <summary>Whether a score token was ever issued for the item, which makes it part of history.</summary>
     Task<bool> AnyScoreTokenForAsync(long playlistItemId);
 
-    /// <summary>The room's name, password flag, host, status, participant count and current item.</summary>
+    /// <summary>The room's name, password flag, host, status, participant count, current item and the rest of its settings.</summary>
     Task UpdateRoomAsync(long roomId, RoomRowUpdate update);
 
     /// <summary>Stamps the end date: the room has closed and takes no more scores.</summary>
     Task EndRoomAsync(long roomId);
 }
 
+/// <summary>What <see cref="IMultiplayerStore.LookUpBeatmapAsync"/> answers for an item's beatmap.</summary>
+public sealed record ItemBeatmap(double StarRating, string? MapLanguage, long SetId);
+
 /// <summary>What <see cref="IMultiplayerStore.UpdateRoomAsync"/> writes, all of it at once.</summary>
-public sealed record RoomRowUpdate(string Name, bool HasPassword, int HostId, MultiplayerRoomState State, int ParticipantCount, long CurrentPlaylistItemId);
+public sealed record RoomRowUpdate(
+    string Name, bool HasPassword, int HostId, MultiplayerRoomState State, int ParticipantCount, long CurrentPlaylistItemId,
+    MatchType MatchType, QueueMode QueueMode, TimeSpan AutoStartDuration, bool AutoSkip, byte? MaxParticipants);
 
 /// <summary>Where <see cref="MultiplayerRooms"/> sends what it sends. Production goes through the hub context; the tests record.</summary>
 public interface IMultiplayerFanout
@@ -47,12 +58,18 @@ public interface IMultiplayerFanout
     IMultiplayerClient Connection(string connectionId);
 
     IMultiplayerClient Connections(IReadOnlyList<string> connectionIds);
+
+    /// <summary>The user's current multiplayer hub connection, or null when they have none (an invite to someone offline goes nowhere).</summary>
+    IMultiplayerClient? User(int userId);
 }
 
 /// <summary>The production <see cref="IMultiplayerFanout"/>, over the multiplayer hub's context.</summary>
-public sealed class HubContextMultiplayerFanout(IHubContext<MultiplayerHub, IMultiplayerClient> hub) : IMultiplayerFanout
+public sealed class HubContextMultiplayerFanout(IHubContext<MultiplayerHub, IMultiplayerClient> hub, UserConnections connections) : IMultiplayerFanout
 {
     public IMultiplayerClient Connection(string connectionId) => hub.Clients.Client(connectionId);
 
     public IMultiplayerClient Connections(IReadOnlyList<string> connectionIds) => hub.Clients.Clients(connectionIds);
+
+    public IMultiplayerClient? User(int userId)
+        => connections.CurrentOf(typeof(MultiplayerHub), userId) is string connectionId ? hub.Clients.Client(connectionId) : null;
 }

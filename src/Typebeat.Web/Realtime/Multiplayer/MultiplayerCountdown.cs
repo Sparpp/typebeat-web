@@ -4,10 +4,11 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/MultiplayerCountdown.cs</c>, the union base (keys 0 and 1)
-/// with union keys 0 to 2. Countdowns are OUT (no match start countdown, no auto start), and the load
-/// timeout runs on the server without being announced, so a room's <c>ActiveCountdowns</c> is always
-/// empty; the members are mirrored so a list a client sends still reads. Union keys 3 and 4 are the
-/// matchmaking and ranked play countdowns, which no client sends here.
+/// with union keys 0 to 2: the host's match start countdown (and auto start's), the forced gameplay
+/// start that ends a match's load, and the shutdown countdown, which this server never starts (a
+/// deploy ends every match). A room's <c>ActiveCountdowns</c> carries the ones running, each with the
+/// time it has left when the snapshot is taken. Union keys 3 and 4 are the matchmaking and ranked
+/// play countdowns, which no client sends here.
 /// </summary>
 [MessagePackObject]
 [Union(0, typeof(MatchStartCountdown))]

@@ -4,11 +4,11 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/MatchUserRequest.cs</c>, the union base with ALL eight
-/// union keys. Every match request is OUT (team changes, countdowns, room lock, rolls, slots and the
-/// matchmaking and ranked play requests), and <c>SendMatchRequest</c> refuses each one with the
-/// client's own <see cref="InvalidStateException"/>. The keys are all mirrored so that refusal is
-/// what the client sees: a union key this side did not know would fail the call's argument binding
-/// instead, which reaches the client as a bare server error. The six requests whose members are small
+/// union keys. A room serves the team change, the match start countdown and its stop, the host's lock,
+/// rolls and slot changes; the matchmaking and ranked play requests are refused with the client's own
+/// <see cref="InvalidStateException"/>. The keys are all mirrored so that refusal is what the client
+/// sees: a union key this side did not know would fail the call's argument binding instead, which
+/// reaches the client as a bare server error. The six requests whose members are small
 /// are mirrored whole; the matchmaking and ranked play ones (keys 3 and 4) are mirrored as empty
 /// classes, whose unknown members the reader skips, because nothing here ever reads them.
 /// </summary>

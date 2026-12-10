@@ -92,6 +92,14 @@ public class OnlinePlayRequestWireTest
         itemId = room.Settings.PlaylistItemId;
         await guestHub.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoom), roomId);
 
+        // The host starts the match alone: the room records the play its token is issued for.
+        var loadRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hostHub.On(nameof(IMultiplayerClient.LoadRequested), () => loadRequested.TrySetResult());
+        await hostHub.InvokeAsync(nameof(IMultiplayerServer.ChangeBeatmapAvailability), BeatmapAvailability.LocallyAvailable());
+        await hostHub.InvokeAsync(nameof(IMultiplayerServer.ChangeState), MultiplayerUserState.Ready);
+        await hostHub.InvokeAsync(nameof(IMultiplayerServer.StartMatch));
+        await loadRequested.Task.WaitAsync(TimeSpan.FromSeconds(15));
+
         // The host's play, through the requests RoomSubmittingPlayer makes.
         hostToken = await GameRequests.PerformAsync(new CreateRoomScoreRequest(roomId, itemId, beatmapInfo, 0, RealtimeHarness.VERSION_HASH), host.Token);
         await RealtimeHarness.BackdateTokenAsync(hostToken.ID);

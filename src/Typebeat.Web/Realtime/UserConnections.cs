@@ -23,6 +23,13 @@ public sealed class UserConnections
         }
     }
 
+    /// <summary>The user's current connection to <paramref name="hub"/>, or null when they have none.</summary>
+    public string? CurrentOf(Type hub, int userId)
+    {
+        lock (current)
+            return current.TryGetValue((hub, userId), out string? id) ? id : null;
+    }
+
     public bool IsCurrent(Type hub, int userId, string connectionId)
     {
         lock (current)
