@@ -233,9 +233,22 @@ case "$MODE" in
     ;;
 
   appdata)
-    # Weekly snapshot of uploaded beatmap blobs/covers/previews/packages: the appdata volume,
-    # mounted at /data in the app container (TYPEBEAT_FILE_ROOT). tar ships with the aspnet
-    # base image (Debian).
+    # Weekly snapshot of uploaded beatmap blobs/covers/previews: the appdata volume, mounted at
+    # /data in the app container (TYPEBEAT_FILE_ROOT). tar ships with the aspnet base image
+    # (Debian).
+    #
+    # WHAT IS LEFT OUT, because it can be made again and was more than half of every archive:
+    # the assembled map downloads (data/packages, which the app rebuilds from the blobs), and the
+    # game's installers and update packages (a client ship uploads them). The release manifests and
+    # the bundled-*.typb maps under downloads/releases stay in. Plus the server aligner's two
+    # directories (backlog 413): align-jobs (its own volume since S1-018, mounted into the app at
+    # /data/align-jobs, so tar still walks into it) is transient scratch the worker appends to
+    # mid-tar, and align-cache, model weights that re-download by themselves, may still sit on
+    # appdata from before its own volume. The Data Protection keyring is not under /data (its own
+    # dpkeys volume) and deliberately not backed up offsite: losing it only invalidates short-lived
+    # cookies and form tokens.
+    LEFT_OUT=(--exclude=data/align-jobs --exclude=data/align-cache --exclude=data/packages
+              '--exclude=data/downloads/typebeat-*' '--exclude=data/downloads/releases/typebeat-*')
     #
     # ORDER MATTERS, AND GETTING IT WRONG TOOK THE SITE DOWN (2026-08-09). This used to write the
     # new tar and prune afterwards, so the peak requirement was THREE archives (two old plus the
@@ -255,7 +268,7 @@ case "$MODE" in
     # measured now: sizing from the LAST archive refused every run from 2026-09 on, because package
     # pruning shrank /data well below the 47 GB archive of 2026-08-30. The last archive's size is
     # the fallback when the measurement fails.
-    DATA_KB=$(docker exec typebeat-web-app-1 du -sk --exclude=align-jobs --exclude=align-cache /data 2>/dev/null | cut -f1)
+    DATA_KB=$(docker exec -w / typebeat-web-app-1 du -sk "${LEFT_OUT[@]}" data 2>/dev/null | cut -f1)
     if [ -n "$DATA_KB" ] && [ "$DATA_KB" -gt 0 ] 2>/dev/null; then
       NEED_KB=$(( DATA_KB * 11 / 10 ))
     else
@@ -275,21 +288,13 @@ case "$MODE" in
     PARTIAL="$DIR/appdata_$TS.tar.gz.partial"
     trap 'rm -f "$PARTIAL"' EXIT
 
-    # The server aligner's two directories (backlog 413) stay out: align-jobs (its own volume since
-    # S1-018, mounted into the app at /data/align-jobs, so tar still walks into it) is transient
-    # scratch the worker appends to mid-tar (a "file changed as we read it" exits tar 1 and fails
-    # the whole backup), and align-cache, model weights that re-download by themselves, may still
-    # sit on appdata from before its own volume. The Data Protection keyring is not under /data
-    # (its own dpkeys volume) and deliberately not backed up offsite: losing it only invalidates
-    # short-lived cookies and form tokens.
     # GNU tar exits 1 for "file changed as we read it" and 2 for real errors. A live site writes
-    # packages while the tar runs (an upload or a re-assembly), and an assembled package is
-    # rebuildable from its content-addressed blobs anyway, so exit 1 is a usable archive: accept it
-    # instead of discarding a 27 GB backup over one file in flight. gzip -t below still guards the
+    # while the tar runs, so exit 1 is a usable archive: accept it instead of discarding the whole
+    # backup over one file in flight. gzip -t below still guards the
     # stream itself. Any other non-zero exit fails the run.
     TAR_RC=0
     docker exec typebeat-web-app-1 tar czf - -C / --warning=no-file-changed \
-      --exclude=data/align-jobs --exclude=data/align-cache data > "$PARTIAL" || TAR_RC=$?
+      "${LEFT_OUT[@]}" data > "$PARTIAL" || TAR_RC=$?
     if [ "$TAR_RC" -ne 0 ] && [ "$TAR_RC" -ne 1 ]; then
       echo "backup FAILED: tar exited $TAR_RC, discarding" >&2
       exit 1

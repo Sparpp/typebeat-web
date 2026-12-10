@@ -372,7 +372,9 @@ uploads folder free.
 
 - `backup.sh db`: compressed `pg_dump`, meant nightly, 14-day retention.
 - `backup.sh appdata`: tar of the `/data` uploads volume, meant WEEKLY, newest 2 tars kept
-  (count-based, so skipped weeks never age out the only copies).
+  (count-based, so skipped weeks never age out the only copies). The assembled map downloads
+  (`data/packages`) and the game's installers and update packages are left out: the app rebuilds
+  the first from the blobs, and a client ship uploads the second.
 - Both modes skip (and log) instead of running when the backup filesystem has <10 GB free;
   the 75 GB disk is shared with Postgres, and a skipped backup beats a wedged database.
 - Assembled per-version download packages are pruned by the server itself (PackageIngest
