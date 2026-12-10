@@ -48,13 +48,13 @@ public static class ExternalLogins
         public static SignInOutcome No(string error) => new(SignInKind.Refused, null, error);
     }
 
-    public const string GenericRefusal = "We couldn't sign you in with that Google account.";
+    public const string GenericRefusal = "We couldn't sign you in with that Google account";
 
     public const string OtherGoogleRefusal =
-        "The type!beat account with this email is linked to a different Google account. Sign in with that Google account, or with your password.";
+        "The type!beat account with this email is linked to a different Google account. Sign in with that Google account, or with your password";
 
     public const string UnconfirmedRefusal =
-        "A type!beat account already uses this email, but the address was never confirmed. Sign in with its password first (that confirms the email), or reset the password by email, then link Google from Settings.";
+        "A type!beat account already uses this email";
 
     public static async Task<SignInOutcome> ResolveSignInAsync(Db db, GoogleIdentity identity, CancellationToken ct = default)
     {

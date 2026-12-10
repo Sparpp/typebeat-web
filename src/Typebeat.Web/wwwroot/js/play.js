@@ -78,16 +78,15 @@
     }
 
     function standingText(d) {
-        if (!d.position) return '';
-        const where = d.board === 'unranked' ? ' on the unranked board, not counted' : '';
-        return d.personal_best ? 'new best, #' + d.position + where : 'your best is #' + d.position + where;
+        if (!d.position || d.board === 'unranked') return '';
+        return d.personal_best ? 'new best, #' + d.position : 'your best is #' + d.position;
     }
 
     function submitStatus(d, map, results) {
         const standing = standingText(d);
         const tail = ' · ' + ppText(d) + (standing ? ' · ' + standing : '');
         if (d.ranked) return { text: 'submitted ✓ ranked' + tail, cls: 'tb-status-good' };
-        return { text: 'recorded, not ranked (' + notRankedReason(map, results) + ')' + tail, cls: 'tb-status-muted' };
+        return { text: 'unranked (' + notRankedReason(map, results) + ')' + tail, cls: 'tb-status-muted' };
     }
 
     // Why the server stored this play unranked, said honestly. Since backlog 230 the picker offers
@@ -99,10 +98,10 @@
     // shows), so the reason says the play does not count, not that there is nowhere for it to go.
     // A WIP map (backlog 476) is said in words rather than as its status code.
     function notRankedReason(map, results) {
-        if (!results.passed) return 'you failed this run';
-        if (map.status === 'wip') return 'this map is a work in progress, so it does not count';
-        if (map.status && map.status !== 'ranked' && map.status !== 'loved') return 'this map is ' + map.status + ', so it does not count';
-        return 'browser plays do not rank, only the desktop game does';
+        if (!results.passed) return 'failed';
+        if (map.status === 'wip') return 'work in progress';
+        if (map.status && map.status !== 'ranked' && map.status !== 'loved') return map.status + ' map';
+        return 'browser play';
     }
 
     // ---- submission integrity (backlog 312) ---------------------------------
@@ -140,17 +139,17 @@
     // page then carries the current scripts and fetches the current map.
     function tokenFailureStatus(error) {
         if (error === 'outdated client')
-            return { text: 'score not submitted: this page is out of date. ', linkText: 'reload', linkHref: '', textAfter: ' to play on the current version.', cls: 'tb-status-bad' };
+            return { text: 'score not submitted: page is out of date, ', linkText: 'reload', linkHref: '', cls: 'tb-status-bad' };
         if (error === 'invalid or missing beatmap_hash')
-            return { text: 'score not submitted: this map was updated after it loaded. ', linkText: 'reload', linkHref: '', textAfter: ' to play the current version.', cls: 'tb-status-bad' };
-        return { text: 'score not submitted (could not open a play session).', cls: 'tb-status-bad' };
+            return { text: 'score not submitted: map was updated, ', linkText: 'reload', linkHref: '', cls: 'tb-status-bad' };
+        return { text: 'score not submitted (server error)', cls: 'tb-status-bad' };
     }
 
     // The desktop's playback-validity veto (SubmittingPlayer.submitScore): the player flags a run
     // whose audio clock drifted from wall time (results.playbackValid === false, see
     // makePlaybackValidity in typebeat-player.js) and it is never sent.
     const PLAYBACK_INVALID_STATUS = {
-        text: 'score not submitted: audio playback was not running at the right speed. check your audio device, then play again.',
+        text: 'score not submitted: audio ran at the wrong speed',
         cls: 'tb-status-bad'
     };
 
@@ -347,7 +346,7 @@
                 discordNudge: (results) => takeDiscordNudge(nudgeStorage(), results.passed, discordUrl),
                 onFinish: async (results, api) => {
                     if (!CFG.signedIn) {
-                        api.setSubmitStatus({ text: '', linkText: 'sign in', linkHref: '/login', textAfter: ' to save your score.', cls: 'tb-status-muted' });
+                        api.setSubmitStatus({ text: '', linkText: 'sign in', linkHref: '/login', textAfter: ' to save your score', cls: 'tb-status-muted' });
                         return;
                     }
                     // Cells TYPED, which deliberately excludes uncorrected typos: those are cells

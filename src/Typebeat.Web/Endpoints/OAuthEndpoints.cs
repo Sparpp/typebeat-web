@@ -40,7 +40,7 @@ public static class OAuthEndpoints
     private static async Task<IResult> HandleAsync(HttpContext ctx, Db db, TokenService tokens, PasswordService passwords)
     {
         if (!ctx.Request.HasFormContentType)
-            return OAuthError("unsupported_grant_type", "The authorization grant type is not supported.");
+            return OAuthError("unsupported_grant_type", "The authorization grant type is not supported");
 
         var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
 
@@ -48,20 +48,20 @@ public static class OAuthEndpoints
 
         // client_id / client_secret are sent on both grants; validate against the baked pair.
         if (form["client_id"].ToString() != client_id || form["client_secret"].ToString() != client_secret)
-            return OAuthError("invalid_client", "Client authentication failed.");
+            return OAuthError("invalid_client", "Client authentication failed");
 
         return grantType switch
         {
             "password"      => await handlePasswordGrantAsync(ctx, db, tokens, passwords, form),
             "refresh_token" => await handleRefreshGrantAsync(tokens, form),
-            _               => OAuthError("unsupported_grant_type", "The authorization grant type is not supported."),
+            _               => OAuthError("unsupported_grant_type", "The authorization grant type is not supported"),
         };
     }
 
     private static async Task<IResult> handlePasswordGrantAsync(HttpContext ctx, Db db, TokenService tokens, PasswordService passwords, IFormCollection form)
     {
         if (!password_attempts.Allow(ctx.GetClientIp()))
-            return OAuthError("invalid_request", "Too many login attempts. Please wait a few minutes and try again.", StatusCodes.Status429TooManyRequests);
+            return OAuthError("invalid_request", "Too many login attempts. Please wait a few minutes and try again", StatusCodes.Status429TooManyRequests);
 
         // The client's login field is a single free-text box (APIAccess.ProvidedUsername); osu
         // accepts either the username or the email there, so we look up on both (citext columns).
@@ -70,7 +70,7 @@ public static class OAuthEndpoints
 
         // Same 400 invalid_grant for every failure mode below (unknown login, wrong password,
         // restricted); never distinguish, so the endpoint leaks nothing about which accounts exist.
-        const string bad_credentials = "The username or password is incorrect.";
+        const string bad_credentials = "The username or password is incorrect";
 
         if (login.Length == 0 || password.Length == 0)
             return OAuthError("invalid_grant", bad_credentials);
@@ -104,14 +104,14 @@ public static class OAuthEndpoints
         string refreshToken = form["refresh_token"].ToString();
 
         if (refreshToken.Length == 0)
-            return OAuthError("invalid_request", "The refresh token is missing.");
+            return OAuthError("invalid_request", "The refresh token is missing");
 
         var pair = await tokens.RefreshAsync(refreshToken);
 
         // Unknown / expired / revoked refresh token. The client (OAuth.AuthenticateWithRefresh)
         // treats a non-network error here as "clear token, fall back to a full password re-auth".
         if (pair is null)
-            return OAuthError("invalid_grant", "The refresh token is invalid or has expired.");
+            return OAuthError("invalid_grant", "The refresh token is invalid or has expired");
 
         return tokenResponse(pair);
     }

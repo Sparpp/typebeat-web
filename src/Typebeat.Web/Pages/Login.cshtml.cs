@@ -23,7 +23,7 @@ public sealed class LoginModel(
     // Cloudflare is the real layer). Static so it survives across requests.
     private static readonly FixedWindowLimiter login_attempts = new(10, TimeSpan.FromMinutes(5));
 
-    private const string bad_credentials = "The username or password is incorrect.";
+    private const string bad_credentials = "The username or password is incorrect";
 
     [BindProperty]
     public string Login { get; set; } = string.Empty;
@@ -44,7 +44,7 @@ public sealed class LoginModel(
     {
         if (!login_attempts.Allow(HttpContext.GetClientIp()))
         {
-            Error = "Too many login attempts. Please wait a few minutes and try again.";
+            Error = "Too many login attempts. Please wait a few minutes and try again";
             return Page();
         }
 
@@ -90,7 +90,7 @@ public sealed class LoginModel(
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to send login code to user {UserId}", user.Id);
-            Error = "We couldn't send your verification email. Please try again.";
+            Error = "We couldn't send your verification email. Please try again";
             return Page();
         }
 

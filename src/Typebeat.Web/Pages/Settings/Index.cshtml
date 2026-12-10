@@ -66,8 +66,7 @@
             <div class="field">
                 <label asp-for="Description">Description</label>
                 <textarea class="input settings-description" asp-for="Description" rows="6"
-                          maxlength="@Typebeat.Web.Pages.Settings.IndexModel.MaxDescriptionLength"
-                          placeholder="Tell other players about yourself&hellip;"></textarea>
+                          maxlength="@Typebeat.Web.Pages.Settings.IndexModel.MaxDescriptionLength"></textarea>
             </div>
             <button type="submit" class="btn btn-primary btn-small">Save profile</button>
         </form>
@@ -111,9 +110,6 @@
     {
         <div class="card settings-card">
             <h2 class="card-title">Password</h2>
-            <p class="muted">
-                Set a password to sign in to the desktop game.
-            </p>
             <form method="post" asp-page-handler="SendPasswordCode">
                 @Html.AntiForgeryToken()
                 <button type="submit" class="btn btn-ghost btn-small">Email me a code</button>
@@ -132,7 +128,7 @@
                     {
                         <div class="field-error">@e</div>
                     }
-                    <div class="field-hint">At least 8 characters.</div>
+                    <div class="field-hint">At least 8 characters</div>
                 </div>
                 <div class="field">
                     <label asp-for="ConfirmPassword">Confirm new password</label>
@@ -161,7 +157,7 @@
                 }
                 else
                 {
-                    <p class="faint">Set a password before unlinking.</p>
+                    <p class="faint">Set a password first</p>
                 }
             }
             else
@@ -177,9 +173,9 @@
     <div class="card settings-card settings-danger">
         <h2 class="card-title">Delete account</h2>
         <p class="muted">
-            This permanently deletes your account and personal data. <strong>This cannot be undone.</strong>
+            This permanently deletes your account and personal data. <strong>This cannot be undone</strong>
         </p>
-        <form method="post" asp-page-handler="Delete" onsubmit="return confirm('Delete your account? This cannot be undone.');">
+        <form method="post" asp-page-handler="Delete" onsubmit="return confirm('Delete your account? This cannot be undone');">
             @Html.AntiForgeryToken()
             <div class="field">
                 <label asp-for="ConfirmUsername">Type your username (<span class="mono">@Model.CurrentUser?.Username</span>) to confirm</label>

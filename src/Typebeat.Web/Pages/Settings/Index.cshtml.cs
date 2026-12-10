@@ -88,24 +88,24 @@ public sealed class IndexModel(
 
         Notice = saved switch
         {
-            "profile" => "Profile saved.",
-            "avatar" => "Avatar updated.",
-            "banner" => "Banner updated.",
-            "preferences" => "Preferences saved.",
-            "country" => "Country saved.",
-            "google-linked" => "Google account linked.",
-            "google-unlinked" => "Google account unlinked.",
-            "password-code" => "We emailed you a code. Enter it below with your new password.",
-            "password" => "Password set.",
+            "profile" => "Profile saved",
+            "avatar" => "Avatar updated",
+            "banner" => "Banner updated",
+            "preferences" => "Preferences saved",
+            "country" => "Country saved",
+            "google-linked" => "Google account linked",
+            "google-unlinked" => "Google account unlinked",
+            "password-code" => "Code sent",
+            "password" => "Password set",
             _ => null,
         };
 
         // Outcomes of the Google link flow, which returns here from the callback by redirect.
         Error = google switch
         {
-            "taken" => "That Google account is already linked to a different type!beat account.",
-            "already" => "Your account is already linked to a Google account. Unlink it first.",
-            "failed" => "Linking your Google account didn't go through. Please try again.",
+            "taken" => "That Google account is already linked to a different type!beat account",
+            "already" => "Your account is already linked to a Google account. Unlink it first",
+            "failed" => "Couldn't link Google, try again",
             _ => null,
         };
 
@@ -122,7 +122,7 @@ public sealed class IndexModel(
         string description = (Description ?? string.Empty).Trim();
 
         if (description.Length > MaxDescriptionLength)
-            return await failAsync(CurrentUser.Id, $"Description is too long (max {MaxDescriptionLength} characters).");
+            return await failAsync(CurrentUser.Id, $"Description is too long (max {MaxDescriptionLength} characters)");
 
         await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
         {
@@ -142,7 +142,7 @@ public sealed class IndexModel(
         if (code != Countries.Unknown && !Countries.IsCountry(code))
         {
             Country = null;
-            return await failAsync(CurrentUser.Id, "Choose a country from the list.");
+            return await failAsync(CurrentUser.Id, "Choose a country from the list");
         }
 
         await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
@@ -196,7 +196,7 @@ public sealed class IndexModel(
         var result = await ExternalLogins.UnlinkAsync(db, CurrentUser.Id, HttpContext.RequestAborted);
 
         if (result == ExternalLogins.UnlinkResult.NoPassword)
-            return await failAsync(CurrentUser.Id, "Set a password before unlinking Google. Without one you'd have no way to sign in.");
+            return await failAsync(CurrentUser.Id, "Set a password first");
 
         return RedirectToPage(new { saved = "google-unlinked" });
     }
@@ -224,14 +224,14 @@ public sealed class IndexModel(
             return sent.Status switch
             {
                 EmailCodeService.IssueStatus.Sent => RedirectToPage(new { saved = "password-code" }),
-                EmailCodeService.IssueStatus.TooSoon => await failAsync(id, "Please wait a moment before requesting another code."),
-                _ => await failAsync(id, "You've requested too many codes recently. Please try again later."),
+                EmailCodeService.IssueStatus.TooSoon => await failAsync(id, "Please wait a moment before requesting another code"),
+                _ => await failAsync(id, "You've requested too many codes recently. Please try again later"),
             };
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to send set-password code to user {UserId}", id);
-            return await failAsync(id, "We couldn't send the email. Please try again.");
+            return await failAsync(id, "We couldn't send the email. Please try again");
         }
     }
 
@@ -245,21 +245,21 @@ public sealed class IndexModel(
 
         // Field checks first, as /reset-password does, so a fumbled password never burns the code.
         if (newPassword != (ConfirmPassword ?? string.Empty))
-            return await failAsync(id, "The passwords do not match.");
+            return await failAsync(id, "The passwords do not match");
 
         var fieldErrors = AccountValidation.ValidatePassword(newPassword, CurrentUser.Username);
         if (fieldErrors.Count > 0)
         {
             PasswordErrors = fieldErrors;
-            return await failAsync(id, "Choose a different password.");
+            return await failAsync(id, "Choose a different password");
         }
 
         var verified = await codes.VerifyAsync(id, set_password_purpose, (PasswordCode ?? string.Empty).Trim(), HttpContext.RequestAborted);
         if (verified.Status != EmailCodeService.VerifyStatus.Success)
         {
             return await failAsync(id, verified.Status == EmailCodeService.VerifyStatus.Burned
-                ? "Too many incorrect attempts. Request a new code."
-                : "That code is incorrect or has expired.");
+                ? "Too many incorrect attempts. Request a new code"
+                : "That code is incorrect or has expired");
         }
 
         int updated;
@@ -277,7 +277,7 @@ public sealed class IndexModel(
 
     private const string set_password_purpose = "password";
 
-    private const string already_has_password = "Your account already has a password. To change it, use \"Forgot your password?\" on the sign-in page.";
+    private const string already_has_password = "You already have a password";
 
     public Task<IActionResult> OnPostAvatarAsync(IFormFile? avatar) => handleImageUploadAsync(avatar, isBanner: false);
 
@@ -292,10 +292,10 @@ public sealed class IndexModel(
         string what = isBanner ? "banner" : "avatar";
 
         if (file is null || file.Length == 0)
-            return await failAsync(id, $"Choose an image to use as your {what}.");
+            return await failAsync(id, "Choose an image");
 
         if (file.Length > max_image_bytes)
-            return await failAsync(id, $"That {what} is too large (max {max_image_bytes / (1024 * 1024)} MB).");
+            return await failAsync(id, $"That {what} is too large (max {max_image_bytes / (1024 * 1024)} MB)");
 
         // Disk guard (backlog 365): below the upload floor nothing new is written to the store.
         if (disk.Current is { UploadsRefused: true } refusedAt)
@@ -316,7 +316,7 @@ public sealed class IndexModel(
         catch (UnreadableImageException)
         {
             // Not an image, an unsupported format, corrupt bytes, or above the pixel budget.
-            return await failAsync(id, "That file isn't a readable image. Try a PNG or JPEG.");
+            return await failAsync(id, "Must be PNG/JPEG");
         }
 
         string? previousKey;
@@ -342,7 +342,7 @@ public sealed class IndexModel(
         long id = CurrentUser.Id;
 
         if (!string.Equals(ConfirmUsername?.Trim(), CurrentUser.Username, StringComparison.OrdinalIgnoreCase))
-            return await failAsync(id, "Type your username exactly to confirm account deletion.");
+            return await failAsync(id, "Username doesn't match");
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 

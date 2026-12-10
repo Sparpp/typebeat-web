@@ -22,15 +22,15 @@ public static class AccountValidation
 
         if (string.IsNullOrWhiteSpace(username))
         {
-            errors.Add("Username is required.");
+            errors.Add("Username is required");
             return errors;
         }
 
         if (username.Length < 3 || username.Length > 15)
-            errors.Add("Username must be between 3 and 15 characters.");
+            errors.Add("Username must be between 3 and 15 characters");
 
         if (!username_charset.IsMatch(username))
-            errors.Add("Username may only contain letters, digits, spaces, and the characters _ - [ ].");
+            errors.Add("Username may only contain letters, digits, spaces, and the characters _ - [ ]");
 
         return errors;
     }
@@ -42,12 +42,12 @@ public static class AccountValidation
 
         if (string.IsNullOrWhiteSpace(email))
         {
-            errors.Add("Email address is required.");
+            errors.Add("Email address is required");
             return errors;
         }
 
         if (!LooksLikeEmail(email))
-            errors.Add("Please enter a valid email address.");
+            errors.Add("Please enter a valid email address");
 
         return errors;
     }
@@ -59,15 +59,15 @@ public static class AccountValidation
 
         if (string.IsNullOrEmpty(password))
         {
-            errors.Add("Password is required.");
+            errors.Add("Password is required");
             return errors;
         }
 
         if (password.Length < 8)
-            errors.Add("Password must be at least 8 characters.");
+            errors.Add("Password must be at least 8 characters");
 
         if (!string.IsNullOrEmpty(username) && string.Equals(password, username, StringComparison.OrdinalIgnoreCase))
-            errors.Add("Password must not match your username.");
+            errors.Add("Password must not match your username");
 
         return errors;
     }

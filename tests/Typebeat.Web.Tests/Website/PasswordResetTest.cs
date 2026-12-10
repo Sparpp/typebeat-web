@@ -57,7 +57,7 @@ public class PasswordResetTest
             Assert.Multiple(() =>
             {
                 Assert.That(oldLogin.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"), "old password is rejected");
-                Assert.That(html, Does.Contain("The username or password is incorrect."));
+                Assert.That(html, Does.Contain("The username or password is incorrect"));
                 Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(before), "a rejected login sends no code");
             });
         }
@@ -173,7 +173,7 @@ public class PasswordResetTest
             string html = await tooShort.Content.ReadAsStringAsync();
             Assert.Multiple(() =>
             {
-                Assert.That(html, Does.Contain("Password must be at least 8 characters."));
+                Assert.That(html, Does.Contain("Password must be at least 8 characters"));
                 Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
             });
         }

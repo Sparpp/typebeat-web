@@ -139,9 +139,8 @@ public static class Seo
     /// phrases, once each (backlog 369): "lyric typing rhythm game", "type to the beat", "typing
     /// game with music". The visible line under the landing hero carries the first.
     /// </summary>
-    public const string GAME_DESCRIPTION = "type!beat is a free lyric typing rhythm game: type to the beat as the words "
-        + "drop with the song. A typing game with music, in your browser or on Windows, macOS and Linux, "
-        + "with community maps and leaderboards.";
+    public const string GAME_DESCRIPTION = "type!beat is a free lyric typing rhythm game, in your browser or on Windows, "
+        + "macOS and Linux, with community maps and leaderboards";
 
     /// <summary>
     /// The JSON-LD node ids (backlog 417). Absolute, built from the canonical origin: a bare
@@ -323,34 +322,27 @@ public static class Seo
 
     /// <summary>
     /// A set page's meta description (backlog 418), from the selected difficulty's stars, length
-    /// and target WPM. A clause whose value is missing is dropped, and a set the browser cannot
-    /// play points at the desktop client alone.
+    /// and target WPM. A clause whose value is missing is dropped.
     /// </summary>
     public static string SetDescription(
         string title, string artist, string creator,
-        double? stars, double? lengthSeconds, double? targetWpm, bool playableInBrowser)
+        double? stars, double? lengthSeconds, double? targetWpm)
     {
-        var text = new StringBuilder("Type the lyrics");
-        if (title.Length > 0)
-            text.Append(" of ").Append(title);
+        var text = new StringBuilder(title);
         if (artist.Length > 0)
             text.Append(" by ").Append(artist);
-        text.Append(" in time with the song. ");
-
         if (stars is > 0)
-            text.Append(stars.Value.ToString("0.0#", CultureInfo.InvariantCulture)).Append("★ map by ");
-        else
-            text.Append("Map by ");
-        text.Append(creator);
-        if (lengthSeconds is > 0)
-            text.Append(", ").Append(Pages.Beatmapsets.SetModel.FormatLength(lengthSeconds.Value)).Append(" long");
-        if (targetWpm is double wpm)
-            text.Append(", about ").Append(wpm.ToString("0", CultureInfo.InvariantCulture)).Append(" WPM target");
-        text.Append(". ");
+            text.Append(", ").Append(stars.Value.ToString("0.0#", CultureInfo.InvariantCulture)).Append('★');
+        text.Append(", mapped by ").Append(creator);
 
-        text.Append(playableInBrowser
-            ? "Play free in your browser or in the desktop client."
-            : "Play free in the desktop client.");
+        string sep = ". ";
+        if (lengthSeconds is > 0)
+        {
+            text.Append(sep).Append(Pages.Beatmapsets.SetModel.FormatLength(lengthSeconds.Value));
+            sep = ", ";
+        }
+        if (targetWpm is double wpm)
+            text.Append(sep).Append(wpm.ToString("0", CultureInfo.InvariantCulture)).Append(" WPM");
 
         return text.ToString();
     }

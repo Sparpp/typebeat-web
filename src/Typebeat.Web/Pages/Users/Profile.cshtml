@@ -79,8 +79,8 @@
                         <input type="hidden" name="returnUrl" value="@followReturnUrl" />
                         <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
                                 data-follow-btn data-follow-kind="mapper"
-                                title="@(Model.FollowState.ViewerWatches ? "Stop watching this mapper" : "Watch this mapper for new maps")"
-                                aria-label="@(Model.FollowState.ViewerWatches ? "Stop watching this mapper" : "Watch this mapper for new maps")">
+                                title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
+                                aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
                             <span aria-hidden="true">&#128276;</span>
                         </button>
                     </form>
@@ -88,7 +88,7 @@
                 else
                 {
                     <a class="btn btn-primary btn-small" href="/login" title="Sign in to follow">follow</a>
-                    <a class="bell-btn" href="/login" title="Sign in to watch this mapper" aria-label="Sign in to watch this mapper">
+                    <a class="bell-btn" href="/login" title="Sign in" aria-label="Sign in">
                         <span aria-hidden="true">&#128276;</span>
                     </a>
                 }
@@ -155,7 +155,7 @@
         </div>
         @if (Model.BestScores.Count == 0)
         {
-            <p class="profile-empty muted">No scores yet.</p>
+            <p class="profile-empty muted">No scores yet</p>
         }
         else
         {
@@ -186,7 +186,7 @@
                 </div>
                 @if (Model.FirstPlaceCount > Model.FirstPlaces.Count)
                 {
-                    <p class="profile-empty faint">Showing @Model.FirstPlaces.Count.ToString("N0", CultureInfo.InvariantCulture) of @Model.FirstPlaceCount.ToString("N0", CultureInfo.InvariantCulture) first places.</p>
+                    <p class="profile-empty faint">Showing @Model.FirstPlaces.Count.ToString("N0", CultureInfo.InvariantCulture) of @Model.FirstPlaceCount.ToString("N0", CultureInfo.InvariantCulture) first places</p>
                 }
             </section>
         }
@@ -203,7 +203,7 @@
         </div>
         @if (Model.RecentScores.Count == 0)
         {
-            <p class="profile-empty muted">Nothing typed lately.</p>
+            <p class="profile-empty muted">No recent scores</p>
         }
         else
         {
@@ -223,7 +223,7 @@
         </div>
         @if (Model.MostPlayed.Count == 0)
         {
-            <p class="profile-empty muted">No plays on record yet.</p>
+            <p class="profile-empty muted">No plays yet</p>
         }
         else
         {
@@ -328,7 +328,7 @@
         </div>
         @if (Model.Maps.Count == 0)
         {
-            <p class="profile-empty muted">No maps uploaded yet.</p>
+            <p class="profile-empty muted">No maps uploaded yet</p>
         }
         else
         {
@@ -354,7 +354,7 @@
         </div>
         @if (Model.Favourites.Count == 0)
         {
-            <p class="profile-empty muted">No favourites yet.</p>
+            <p class="profile-empty muted">No favourites yet</p>
         }
         else
         {
@@ -366,7 +366,7 @@
             </div>
             @if (Model.HasMoreFavourites)
             {
-                <p class="profile-empty faint">Showing the latest @Model.Favourites.Count favourites.</p>
+                <p class="profile-empty faint">latest @Model.Favourites.Count</p>
             }
         }
     </section>;

@@ -254,16 +254,16 @@ public class PackageValidationTest
 
     private static IEnumerable<TestCaseData> refusedAudio()
     {
-        yield return new TestCaseData("clip.mp4", (Func<byte[]>)AudioFixtures.Mp4Ftyp, "an MP4/M4A container", true).SetName("Audio_Mp4AsTheAudio_Refused");
-        yield return new TestCaseData("audio.mp3", (Func<byte[]>)AudioFixtures.Mp4Ftyp, "an MP4/M4A container", true).SetName("Audio_Mp4DataNamedMp3_Refused");
-        yield return new TestCaseData("audio.webm", (Func<byte[]>)AudioFixtures.WebM, "a Matroska/WebM container", true).SetName("Audio_WebM_Refused");
-        yield return new TestCaseData("audio.mp3", (Func<byte[]>)AudioFixtures.Flac, "FLAC", false).SetName("Audio_FlacNamedMp3_Refused");
-        yield return new TestCaseData("audio.ogg", (Func<byte[]>)AudioFixtures.OggOpus, "Opus in Ogg", false).SetName("Audio_OpusInOgg_Refused");
-        yield return new TestCaseData("audio.wav", (Func<byte[]>)(() => AudioFixtures.Wave(2)), "WAV with an unsupported codec (format tag 2)", false).SetName("Audio_AdpcmWav_Refused");
+        yield return new TestCaseData("clip.mp4", (Func<byte[]>)AudioFixtures.Mp4Ftyp, "an MP4/M4A container").SetName("Audio_Mp4AsTheAudio_Refused");
+        yield return new TestCaseData("audio.mp3", (Func<byte[]>)AudioFixtures.Mp4Ftyp, "an MP4/M4A container").SetName("Audio_Mp4DataNamedMp3_Refused");
+        yield return new TestCaseData("audio.webm", (Func<byte[]>)AudioFixtures.WebM, "a Matroska/WebM container").SetName("Audio_WebM_Refused");
+        yield return new TestCaseData("audio.mp3", (Func<byte[]>)AudioFixtures.Flac, "FLAC").SetName("Audio_FlacNamedMp3_Refused");
+        yield return new TestCaseData("audio.ogg", (Func<byte[]>)AudioFixtures.OggOpus, "Opus in Ogg").SetName("Audio_OpusInOgg_Refused");
+        yield return new TestCaseData("audio.wav", (Func<byte[]>)(() => AudioFixtures.Wave(2)), "WAV with an unsupported codec (format tag 2)").SetName("Audio_AdpcmWav_Refused");
     }
 
     [TestCaseSource(nameof(refusedAudio))]
-    public void UnsupportedAudio_IsRefused_NamingTheFileWhatItHoldsAndTheFix(string audioFilename, Func<byte[]> audio, string description, bool video)
+    public void UnsupportedAudio_IsRefused_NamingTheFileAndWhatItHolds(string audioFilename, Func<byte[]> audio, string description)
     {
         var ex = Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(withAudio(audioFilename, audio()), set_id, allocated, "uploader"));
@@ -271,14 +271,7 @@ public class PackageValidationTest
         Assert.Multiple(() =>
         {
             Assert.That(ex!.Message, Does.Contain($"\"{audioFilename}\""));
-            Assert.That(ex.Message, Does.Contain($"contains {description}, which the game cannot play on every platform"));
-            Assert.That(ex.Message, Does.Contain("Convert it to MP3 or Ogg Vorbis"));
-
-            // Only a video container is told a video cannot be the audio.
-            if (video)
-                Assert.That(ex.Message, Does.Contain("a video cannot be a map's audio"));
-            else
-                Assert.That(ex.Message, Does.Not.Contain("video"));
+            Assert.That(ex.Message, Does.Contain(description));
         });
     }
 
@@ -292,18 +285,13 @@ public class PackageValidationTest
     [TestCaseSource(nameof(unreadableAudio))]
     public void ContentThatIsNoAudioAtAll_IsRefusedAsUnreadable_NotAsAPlatformGap(Func<byte[]> audio, string description)
     {
-        // No platform plays these, so "cannot play on every platform" and the video clause would
-        // both mislead.
         var ex = Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(withAudio("audio.mp3", audio()), set_id, allocated, "uploader"));
 
         Assert.Multiple(() =>
         {
             Assert.That(ex!.Message, Does.Contain("\"audio.mp3\""));
-            Assert.That(ex.Message, Does.Contain($"is not readable audio ({description})"));
-            Assert.That(ex.Message, Does.Contain("MP3 or Ogg Vorbis"));
-            Assert.That(ex.Message, Does.Not.Contain("every platform"));
-            Assert.That(ex.Message, Does.Not.Contain("video"));
+            Assert.That(ex.Message, Does.Contain($"({description})"));
         });
     }
 

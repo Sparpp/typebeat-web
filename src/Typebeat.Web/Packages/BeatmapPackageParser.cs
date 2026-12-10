@@ -97,7 +97,7 @@ public static class BeatmapPackageParser
         }
         catch (InvalidDataException)
         {
-            throw new PackageValidationException("The uploaded package is not a valid zip archive.");
+            throw new PackageValidationException("The uploaded package is not a valid zip archive");
         }
 
         using (archive)
@@ -120,7 +120,7 @@ public static class BeatmapPackageParser
                 // read are what bound memory, since a header can lie in either direction.
                 totalUncompressed += entry.Length;
                 if (totalUncompressed > max_total_uncompressed)
-                    throw new PackageValidationException("The package decompresses to more than 1 GiB.");
+                    throw new PackageValidationException("The package decompresses to more than 1 GiB");
 
                 byte[] content;
 
@@ -131,7 +131,7 @@ public static class BeatmapPackageParser
                 }
                 catch (InvalidDataException)
                 {
-                    throw new PackageValidationException($"File \"{filename}\" in the package is corrupt.");
+                    throw new PackageValidationException($"File \"{filename}\" in the package is corrupt");
                 }
 
                 totalRead += content.LongLength;
@@ -199,7 +199,7 @@ public static class BeatmapPackageParser
         while ((read = source.Read(chunk, 0, chunk.Length)) > 0)
         {
             if (buffer.Length + read > limit)
-                throw new PackageValidationException("The package decompresses to more than 1 GiB.");
+                throw new PackageValidationException("The package decompresses to more than 1 GiB");
 
             buffer.Write(chunk, 0, read);
         }
@@ -219,10 +219,10 @@ public static class BeatmapPackageParser
     private static void validateFilename(string filename)
     {
         if (string.IsNullOrWhiteSpace(filename))
-            throw new PackageValidationException("The package contains a file with an empty name.");
+            throw new PackageValidationException("The package contains a file with an empty name");
 
         if (filename.Length > MaxFilenameLength)
-            throw new PackageValidationException($"Filename \"{filename[..64]}...\" exceeds {MaxFilenameLength} characters.");
+            throw new PackageValidationException($"Filename \"{filename[..64]}...\" exceeds {MaxFilenameLength} characters");
 
         // Traversal is a ".." PATH SEGMENT, not any run of dots: legitimate titles routinely end in
         // an ellipsis ("I know youre hurting...mp3"), and a substring check rejected those outright.
@@ -231,7 +231,7 @@ public static class BeatmapPackageParser
         bool traversal = filename.Split('/').Any(segment => segment == "..");
 
         if (filename.StartsWith('/') || traversal || filename.Contains(':'))
-            throw new PackageValidationException($"Filename \"{filename}\" is not a valid relative path.");
+            throw new PackageValidationException($"Filename \"{filename}\" is not a valid relative path");
     }
 
     private static ParsedDifficulty parseOsu(string filename, byte[] content)
@@ -246,7 +246,7 @@ public static class BeatmapPackageParser
         }
         catch (DecoderFallbackException)
         {
-            throw new PackageValidationException($"\"{filename}\" is not valid UTF-8 text.");
+            throw new PackageValidationException($"\"{filename}\" is not valid UTF-8 text");
         }
 
         string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
@@ -256,7 +256,7 @@ public static class BeatmapPackageParser
             first++;
 
         if (first == lines.Length || !lines[first].TrimStart().StartsWith(OsuMagic, StringComparison.Ordinal))
-            throw new PackageValidationException($"\"{filename}\" is not a type!beat beatmap (missing \"{OsuMagic}\" header).");
+            throw new PackageValidationException($"\"{filename}\" is not a type!beat beatmap (missing \"{OsuMagic}\" header)");
 
         // THE VERSION GATE (backlog 255), read off the magic line exactly as the game's decoder
         // reads it. From v2 on a bracket in a stored [Lyrics] line is a literal lyric mark and

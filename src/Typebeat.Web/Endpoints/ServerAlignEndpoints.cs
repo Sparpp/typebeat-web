@@ -92,7 +92,7 @@ public static class ServerAlignEndpoints
 
             case AlignJobStore.AdmissionRefusal.ActiveJob:
                 return WireJson.Error(StatusCodes.Status409Conflict,
-                    $"you already have a server alignment in progress (job {admission.ActiveJobId}); wait for it to finish or cancel it first");
+                    "you already have an alignment running");
 
             case AlignJobStore.AdmissionRefusal.DailyCap:
                 return WireJson.Error(StatusCodes.Status429TooManyRequests, DailyCapMessage(now));
@@ -110,7 +110,7 @@ public static class ServerAlignEndpoints
         int hours = total / 60, minutes = total % 60;
 
         string inWords = hours > 0 ? $"{hours} h {minutes} min" : $"{minutes} min";
-        return $"you have used today's {AlignJobStore.JobsPerDay} server alignments; the limit resets at 00:00 UTC (in {inWords}), or use the local aligner";
+        return $"daily limit reached ({AlignJobStore.JobsPerDay}), resets in {inWords}";
     }
 
     private static async Task<IResult> CreateJob(HttpContext ctx, AlignJobStore store, DiskGuard disk)

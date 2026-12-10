@@ -236,7 +236,6 @@ public class WipStatusTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), "a WIP set is public");
             Assert.That(page, Does.Contain("<span class=\"pill pill--wip\">WIP</span>"));
-            Assert.That(page, Does.Contain("Work in progress"));
             Assert.That(page, Does.Not.Contain("lb-tabs"), "no board tabs on a WIP set");
         });
     }

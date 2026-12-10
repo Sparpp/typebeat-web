@@ -75,7 +75,7 @@ public class SetDescriptionEditTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.RequestMessage!.RequestUri!.Query, Does.Contain("saved=description"));
-            Assert.That(html, Does.Contain("Description saved."));
+            Assert.That(html, Does.Contain("Description saved"));
             Assert.That(html, Does.Contain("New words for the set"));
             Assert.That(html, Does.Contain("&lt;script&gt;alert(2)&lt;/script&gt;"));
             Assert.That(html, Does.Not.Contain("<script>alert(2)</script>"));
@@ -162,7 +162,6 @@ public class SetDescriptionEditTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.RequestMessage!.RequestUri!.Query, Does.Contain("description=long"));
-            Assert.That(html, Does.Contain("nothing was saved"));
             Assert.That(stored, Is.EqualTo("Short and stored"),
                 "rejected means untouched, never a silent truncation");
         });

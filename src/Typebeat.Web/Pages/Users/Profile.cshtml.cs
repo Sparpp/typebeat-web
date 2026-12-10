@@ -171,8 +171,8 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
         // Refused pins come back here by redirect (PRG), same shape as /settings?saved=.
         PinNotice = pin switch
         {
-            "limit" => $"You can pin up to {ScorePins.MaxPins} scores. Unpin one to make room.",
-            "unranked" => "That score is not ranked, so it cannot be pinned.",
+            "limit" => $"Pin limit reached ({ScorePins.MaxPins})",
+            "unranked" => "Only ranked scores can be pinned",
             _ => null,
         };
 
@@ -437,7 +437,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
         ViewData["Title"] = ProfileUser.Username;
         // One canonical per profile whether it was reached by name or by id.
         ViewData["CanonicalPath"] = $"/users/{ProfileUser.Id}";
-        ViewData["MetaDescription"] = $"{ProfileUser.Username}'s type!beat profile: scores, maps and favourites.";
+        ViewData["MetaDescription"] = $"{ProfileUser.Username}'s type!beat profile: scores, maps and favourites";
 
         // Backlog 418: a thin profile is noindex, on the counts the sitemap's profile query reads.
         var (rankedPlays, publishedSets) = await ProfileQueries.IndexableCountsAsync(conn, id);

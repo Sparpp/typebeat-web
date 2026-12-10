@@ -120,7 +120,7 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
         Sets = sets;
 
         ViewData["Title"] = "Notifications";
-        ViewData["MetaDescription"] = "New maps from the mappers you watch on type!beat.";
+        ViewData["MetaDescription"] = "New maps from the mappers you watch on type!beat";
 
         return Page();
     }

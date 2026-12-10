@@ -34,15 +34,15 @@ public static class PackageValidator
         string uploaderUsername)
     {
         if (package.PackageSize > MaxPackageBytes)
-            throw new PackageValidationException($"The package exceeds the {MaxPackageBytes / (1024 * 1024)} MB size limit.");
+            throw new PackageValidationException($"The package exceeds the {MaxPackageBytes / (1024 * 1024)} MB size limit");
 
         int diffCount = package.Difficulties.Count;
 
         if (diffCount == 0)
-            throw new PackageValidationException("The package contains no difficulty (.osu) files.");
+            throw new PackageValidationException("The package contains no difficulty (.osu) files");
 
         if (diffCount > MaxDifficulties)
-            throw new PackageValidationException($"The package contains {diffCount} difficulties; the maximum is {MaxDifficulties}.");
+            throw new PackageValidationException($"The package contains {diffCount} difficulties; the maximum is {MaxDifficulties}");
 
         // Duplicate archive paths would collide in the version manifest (and on case-insensitive
         // filesystems); the game's own file stores are case-insensitive, so compare that way.
@@ -51,7 +51,7 @@ public static class PackageValidator
         foreach (var file in package.Files)
         {
             if (!seenFilenames.Add(file.Filename))
-                throw new PackageValidationException($"The package contains \"{file.Filename}\" more than once.");
+                throw new PackageValidationException($"The package contains \"{file.Filename}\" more than once");
         }
 
         // The bundled lyric font (backlog 291), on the game editor's own bundling rules
@@ -66,16 +66,16 @@ public static class PackageValidator
             string extension = Path.GetExtension(file.Filename).ToLowerInvariant();
 
             if (extension is ".ttc" or ".otc")
-                throw new PackageValidationException($"\"{file.Filename}\" is a font collection (.ttc/.otc); bundle a single-face .ttf, .otf or .woff2 instead.");
+                throw new PackageValidationException($"\"{file.Filename}\" is a font collection (.ttc/.otc); bundle a single-face .ttf, .otf or .woff2 instead");
 
             if (extension is not (".ttf" or ".otf" or ".woff2"))
                 continue;
 
             if (file.Size > MaxFontBytes)
-                throw new PackageValidationException($"Font file \"{file.Filename}\" exceeds the {MaxFontBytes / (1024 * 1024)} MiB font size limit.");
+                throw new PackageValidationException($"Font file \"{file.Filename}\" exceeds the {MaxFontBytes / (1024 * 1024)} MiB font size limit");
 
             if (fontFilename != null)
-                throw new PackageValidationException($"The package contains more than one font file (\"{fontFilename}\" and \"{file.Filename}\"); a set may bundle at most one.");
+                throw new PackageValidationException($"The package contains more than one font file (\"{fontFilename}\" and \"{file.Filename}\"); a set may bundle at most one");
 
             fontFilename = file.Filename;
         }
@@ -102,23 +102,23 @@ public static class PackageValidator
             if (diff.BeatmapSetId != targetSetId)
             {
                 throw new PackageValidationException(
-                    $"\"{diff.Filename}\" declares BeatmapSetID {diff.BeatmapSetId?.ToString() ?? "(none)"} but is being submitted to set {targetSetId}.");
+                    $"\"{diff.Filename}\" declares BeatmapSetID {diff.BeatmapSetId?.ToString() ?? "(none)"} but is being submitted to set {targetSetId}");
             }
 
             if (diff.BeatmapId is not long beatmapId || !allocatedBeatmapIds.Contains(beatmapId))
             {
                 throw new PackageValidationException(
-                    $"\"{diff.Filename}\" declares BeatmapID {diff.BeatmapId?.ToString() ?? "(none)"}, which was not allocated for this set.");
+                    $"\"{diff.Filename}\" declares BeatmapID {diff.BeatmapId?.ToString() ?? "(none)"}, which was not allocated for this set");
             }
 
             if (!usedBeatmapIds.Add(beatmapId))
-                throw new PackageValidationException($"BeatmapID {beatmapId} is declared by more than one difficulty.");
+                throw new PackageValidationException($"BeatmapID {beatmapId} is declared by more than one difficulty");
 
             if (string.IsNullOrEmpty(diff.AudioFilename))
-                throw new PackageValidationException($"\"{diff.Filename}\" declares no AudioFilename.");
+                throw new PackageValidationException($"\"{diff.Filename}\" declares no AudioFilename");
 
             if (!seenFilenames.Contains(BeatmapPackageParser.NormalizeFilename(diff.AudioFilename)))
-                throw new PackageValidationException($"Audio file \"{diff.AudioFilename}\" referenced by \"{diff.Filename}\" is missing from the package.");
+                throw new PackageValidationException($"Audio file \"{diff.AudioFilename}\" referenced by \"{diff.Filename}\" is missing from the package");
 
             // THE AUDIO CONTENT RULE (AudioFormatProbe, mirrored by the game's importer): the file
             // must be audio the game decodes on every platform, judged by its content and not its
@@ -133,13 +133,11 @@ public static class PackageValidator
                 if (AudioFormatProbe.IsNotAudio(audio))
                 {
                     throw new PackageValidationException(
-                        $"{file} is not readable audio ({audio.Description}). Export the song as MP3 or Ogg Vorbis and reference that file as the AudioFilename.");
+                        $"{file} isn't readable audio ({audio.Description}). Use MP3 or OGG");
                 }
 
                 throw new PackageValidationException(
-                    $"{file} contains {audio.Description}, which the game cannot play on every platform. "
-                    + "Convert it to MP3 or Ogg Vorbis and reference that file as the AudioFilename"
-                    + (AudioFormatProbe.IsVideoContainer(audio) ? "; a video cannot be a map's audio." : "."));
+                    $"{file} is {audio.Description}. Use MP3 or OGG");
             }
 
             // WORD OBJECTS: holds a play could not honour. Upload only: the
@@ -154,8 +152,8 @@ public static class PackageValidator
             if (diff.UnromanisedWords.Count > 0)
             {
                 throw new PackageValidationException(
-                    $"\"{diff.Filename}\" has {diff.UnromanisedWords.Count} word(s) with no romanisation yet "
-                    + $"({string.Join(", ", diff.UnromanisedWords.Distinct().Take(5))}); romanise them in the lyric editor before submitting.");
+                    $"\"{diff.Filename}\" has {diff.UnromanisedWords.Count} word(s) with no romanisation: "
+                    + string.Join(", ", diff.UnromanisedWords.Distinct().Take(5)));
             }
         }
     }
@@ -167,7 +165,7 @@ public static class PackageValidator
         foreach (var diff in package.Difficulties)
         {
             if (!string.Equals(selector(diff), expected, StringComparison.Ordinal))
-                throw new PackageValidationException($"{what} differs between difficulties; it must be identical across the whole set.");
+                throw new PackageValidationException($"{what} differs between difficulties; it must be identical across the whole set");
         }
     }
 }

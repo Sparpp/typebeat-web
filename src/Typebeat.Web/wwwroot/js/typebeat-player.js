@@ -2049,7 +2049,7 @@
     }
 
     function nudgeHtml(url) {
-        return '<span class="tb-result-nudge-text">Did you enjoy playing? Then join the official Discord server</span>'
+        return '<span class="tb-result-nudge-text">Join the Discord</span>'
             + `<a class="tb-btn tb-btn-discord" href="${escapeHtml(url)}" target="_blank" rel="noopener">join discord</a>`;
     }
 
@@ -4284,7 +4284,7 @@
         // Guard an empty/unparseable map (no typeable cells); otherwise the first tick would
         // instantly "clear" it with rank X. Nothing to play.
         if (!beatmap.lines.length || !beatmap.totalCells) {
-            overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">unplayable map</div><div class="tb-card-hint">this map has no typeable lyrics.</div>'));
+            overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">unplayable map</div><div class="tb-card-hint">this map has no typeable lyrics</div>'));
             return publicApi;
         }
 
@@ -4292,7 +4292,7 @@
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) {
             overlay.innerHTML = '';
-            overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">unsupported browser</div><div class="tb-card-hint">this browser has no Web Audio support.</div>'));
+            overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">unsupported browser</div><div class="tb-card-hint">this browser has no Web Audio support</div>'));
             return publicApi;
         }
         audioCtx = new AC();
@@ -4312,7 +4312,7 @@
             },
             (err) => {
                 overlay.innerHTML = '';
-                overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">could not load audio</div><div class="tb-card-hint">this map’s audio format isn’t supported by your browser.</div>'));
+                overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">could not load audio</div><div class="tb-card-hint">this map’s audio format isn’t supported by your browser</div>'));
                 console.error('decodeAudioData failed', err);
             });
 

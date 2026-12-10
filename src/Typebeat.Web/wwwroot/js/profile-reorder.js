@@ -154,7 +154,7 @@
             } catch (err) {
                 console.error(err);
                 restore();
-                say('Could not save the new order.', true);
+                say('Could not save the new order', true);
             }
         }
 

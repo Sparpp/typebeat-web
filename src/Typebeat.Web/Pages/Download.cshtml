@@ -2,7 +2,7 @@
 @model DownloadModel
 @{
     ViewData["Title"] = "Download";
-    ViewData["MetaDescription"] = "Download type!beat, the free lyric typing rhythm game, for Windows, macOS or Linux.";
+    ViewData["MetaDescription"] = "Download type!beat, the free lyric typing rhythm game, for Windows, macOS or Linux";
     // The landing's graph, ids and all, so both pages name the same game (backlog 417).
     ViewData["JsonLd"] = Seo.GameJsonLd();
 }
@@ -19,11 +19,11 @@
             <partial name="_DownloadCard" model="(Model.Macos, Model.DetectedOs)" />
         </div>
 
-        <p class="hero-note">Builds aren't code-signed yet, so your OS may warn on first launch.</p>
+        <p class="hero-note">Builds aren't code-signed yet, so your OS may warn on first launch</p>
     }
     else
     {
-        <p class="hero-sub">No downloads available right now.</p>
+        <p class="hero-sub">No downloads available right now</p>
         <div class="hero-actions">
             @if (Model.CurrentUser is null)
             {

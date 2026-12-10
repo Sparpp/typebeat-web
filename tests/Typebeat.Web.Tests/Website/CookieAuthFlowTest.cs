@@ -106,7 +106,7 @@ public class CookieAuthFlowTest
             // (so the form cannot be used to probe which accounts exist).
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
-            Assert.That(html, Does.Contain("The username or password is incorrect."));
+            Assert.That(html, Does.Contain("The username or password is incorrect"));
             Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
             Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(0));
         });
@@ -220,9 +220,9 @@ public class CookieAuthFlowTest
         Assert.Multiple(() =>
         {
             // Exactly the messages the in-client POST /users path produces (shared rules).
-            Assert.That(html, Does.Contain("Username must be between 3 and 15 characters."));
-            Assert.That(html, Does.Contain("Please enter a valid email address."));
-            Assert.That(html, Does.Contain("Password must be at least 8 characters."));
+            Assert.That(html, Does.Contain("Username must be between 3 and 15 characters"));
+            Assert.That(html, Does.Contain("Please enter a valid email address"));
+            Assert.That(html, Does.Contain("Password must be at least 8 characters"));
         });
     }
 

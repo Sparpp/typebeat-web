@@ -101,7 +101,7 @@
                         @* osu-web's rule: a WIP map cannot be nominated or qualified. The mapper
                            re-submits it as Pending when it is ready, and the Rank lever appears then.
                            Respected stays available, as osu-web lets any not-yet-approved map be loved. *@
-                        <span class="review-controls__note">Work in progress, can't be ranked yet.</span>
+                        <span class="review-controls__note">Work in progress</span>
                     }
                     @if (Model.Set.Status == "pending")
                     {
@@ -135,7 +135,7 @@
                     <summary>Edit metadata</summary>
                     @if (Request.Query["saved"] == "metadata")
                     {
-                        <p role="status">Metadata saved.</p>
+                        <p role="status">Metadata saved</p>
                     }
                     <form method="post" asp-page-handler="Metadata" asp-route-id="@Model.Set.Id">
                         <input type="hidden" name="metadataRevision" value="@Model.MetadataRevision" />
@@ -158,15 +158,15 @@
                 <summary>Report this beatmap</summary>
                 @if (Model.Reported)
                 {
-                    <p class="report-box__thanks">Report sent.</p>
+                    <p class="report-box__thanks">Report sent</p>
                 }
                 else
                 {
                     <form method="post" asp-page-handler="Report" asp-route-id="@Model.Set.Id">
                         <div class="field">
-                            <label for="report-reason">What's wrong with it?</label>
+                            <label for="report-reason">Reason</label>
                             <textarea class="input" id="report-reason" name="reason" rows="3" required
-                                      maxlength="4000" placeholder="stolen map, broken timing, rule-breaking content&hellip;"></textarea>
+                                      maxlength="4000"></textarea>
                         </div>
                         <button type="submit" class="btn btn-ghost btn-small">Send report</button>
                     </form>
@@ -320,13 +320,13 @@
                         @* No curve: either this map predates the measurement and the startup
                            backfill has not reached it, or it is too short to measure at all. A note
                            in place of an empty plot, the same way the lyrics section hides itself. *@
-                        <p class="muted">No pace graph for this difficulty yet.</p>
+                        <p class="muted">No pace graph for this difficulty yet</p>
                     }
                 </div>
             }
             else
             {
-                <p class="muted">No difficulty data yet.</p>
+                <p class="muted">No difficulty data yet</p>
             }
         </aside>
     </div>
@@ -346,11 +346,11 @@
             <summary>@(Model.Set.Description.Length > 0 ? "Edit description" : "Add a description")</summary>
             @if (Model.DescriptionSaved)
             {
-                <p class="description-box__saved">Description saved.</p>
+                <p class="description-box__saved">Description saved</p>
             }
             @if (Model.DescriptionTooLong)
             {
-                <p class="description-box__error">Not saved: the limit is 2000 characters.</p>
+                <p class="description-box__error">Too long (max 2000 characters)</p>
             }
             <form method="post" asp-page-handler="Description" asp-route-id="@Model.Set.Id">
                 <div class="field">
@@ -384,6 +384,10 @@
     }
 </section>
 
+@* WIP (playable, not submitted as Pending yet) and unranked (marked not-for-ranking) sets have no
+   board at all, so no section. *@
+@if (Model.Set.Status is not ("wip" or "unranked"))
+{
 <section class="set-leaderboard">
     <div class="set-leaderboard__head">
         <h2>Leaderboard@(Model.Diffs.Count > 1 && Model.Diff is not null ? $": {Model.Diff.Name}" : "")</h2>
@@ -395,24 +399,7 @@
             </div>
         }
     </div>
-    @if (Model.Set.Status == "wip")
-    {
-        @* The mapper is still working on it: playable, but no board (as on osu!, and as the game
-           client shows it) until it is submitted as Pending. *@
-        <div class="empty-state">
-            <h3>Work in progress</h3>
-            <p>No leaderboard yet.</p>
-        </div>
-    }
-    else if (Model.Set.Status == "unranked")
-    {
-        @* The creator marked this map not-for-ranking; it takes plays but will never rank. *@
-        <div class="empty-state">
-            <h3>Unranked</h3>
-            <p>No leaderboard.</p>
-        </div>
-    }
-    else if (Model.Set.Status is not ("ranked" or "loved"))
+    @if (Model.Set.Status is not ("ranked" or "loved"))
     {
         @* Pending (and owner-viewed hidden/removed) sets take plays but rank nothing. A loved set
            has a board (its plays store ranked; they just earn no pp), so it falls through. *@
@@ -537,7 +524,7 @@
                         <td>
                             @if (score.HasReplay)
                             {
-                                <a href="/api/v2/scores/@score.ScoreId/replay" title="Download this replay (.osr)">Download</a>
+                                <a href="/api/v2/scores/@score.ScoreId/replay" title="Download replay">Download</a>
                             }
                         </td>
                     </tr>
@@ -547,6 +534,7 @@
         </div>
     }
 </section>
+}
 
 @if (Model.Diff is not null && Model.Diff.Lyrics.Length > 0)
 {
@@ -605,11 +593,11 @@
     <h2>Comments (@Model.CommentCount.ToString("N0", CultureInfo.InvariantCulture))</h2>
     @if (Model.CommentFlag == "slow")
     {
-        <p class="set-comments__notice">You're commenting too fast. Try again in a few minutes.</p>
+        <p class="set-comments__notice">Too many comments, try again in a few minutes</p>
     }
     else if (Model.CommentFlag == "long")
     {
-        <p class="set-comments__notice">Not posted: the limit is 2000 characters.</p>
+        <p class="set-comments__notice">Too long (max 2000 characters)</p>
     }
     @if (Model.Comments.Count > 0)
     {

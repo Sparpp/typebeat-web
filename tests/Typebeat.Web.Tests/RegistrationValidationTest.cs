@@ -79,9 +79,9 @@ public class RegistrationValidationTest
     public void FormError_MatchesClientContract()
     {
         object envelope = RegistrationEndpoints.BuildFormError(
-            usernameErrors: new[] { "Username is already taken." },
-            emailErrors: new[] { "Please enter a valid email address." },
-            passwordErrors: new[] { "Password must be at least 8 characters." });
+            usernameErrors: new[] { "Username is already taken" },
+            emailErrors: new[] { "Please enter a valid email address" },
+            passwordErrors: new[] { "Password must be at least 8 characters" });
 
         var root = JObject.Parse(JsonConvert.SerializeObject(envelope));
 
@@ -96,9 +96,9 @@ public class RegistrationValidationTest
             Assert.That(user["user_email"]!.Type, Is.EqualTo(JTokenType.Array));
             Assert.That(user["password"]!.Type, Is.EqualTo(JTokenType.Array));
 
-            Assert.That(user["username"]!.ToObject<string[]>(), Is.EqualTo(new[] { "Username is already taken." }));
-            Assert.That(user["user_email"]!.ToObject<string[]>(), Is.EqualTo(new[] { "Please enter a valid email address." }));
-            Assert.That(user["password"]!.ToObject<string[]>(), Is.EqualTo(new[] { "Password must be at least 8 characters." }));
+            Assert.That(user["username"]!.ToObject<string[]>(), Is.EqualTo(new[] { "Username is already taken" }));
+            Assert.That(user["user_email"]!.ToObject<string[]>(), Is.EqualTo(new[] { "Please enter a valid email address" }));
+            Assert.That(user["password"]!.ToObject<string[]>(), Is.EqualTo(new[] { "Password must be at least 8 characters" }));
         });
     }
 

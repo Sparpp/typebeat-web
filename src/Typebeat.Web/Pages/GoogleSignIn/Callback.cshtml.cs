@@ -29,7 +29,7 @@ public sealed class CallbackModel(
     Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge, ILogger<CallbackModel> logger)
     : TypebeatPageModel
 {
-    private const string try_again = "That sign-in didn't go through. Please try again.";
+    private const string try_again = "That sign-in didn't go through. Please try again";
 
     public string Error { get; private set; } = try_again;
 

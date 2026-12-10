@@ -21,17 +21,17 @@ public sealed class ErrorModel : TypebeatPageModel
 
     public string Headline => Code switch
     {
-        404 => "Page not found.",
-        403 => "You can't view this page.",
-        429 => "Too many requests.",
-        >= 500 => "Something went wrong.",
-        _ => "Something went wrong.",
+        404 => "Page not found",
+        403 => "You can't view this page",
+        429 => "Too many requests",
+        >= 500 => "Something went wrong",
+        _ => "Something went wrong",
     };
 
     /// <summary>What to do about it, or null when there is nothing to add.</summary>
     public string? Detail => Code switch
     {
-        429 or >= 500 => "Try again in a minute.",
+        429 or >= 500 => "Try again in a minute",
         _ => null,
     };
 
@@ -43,6 +43,6 @@ public sealed class ErrorModel : TypebeatPageModel
         HttpContext.Response.StatusCode = Code;
 
         ViewData["Title"] = $"{Code}";
-        ViewData["MetaDescription"] = "type!beat error page.";
+        ViewData["MetaDescription"] = "type!beat error page";
     }
 }

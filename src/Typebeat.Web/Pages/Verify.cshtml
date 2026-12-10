@@ -9,7 +9,7 @@
 
     <p class="muted">
         We emailed a 6-digit code to
-        <strong>@Model.MaskedEmail</strong>. Enter it below.
+        <strong>@Model.MaskedEmail</strong>. Enter it below
     </p>
 
     @if (Model.Error is not null)
@@ -39,6 +39,6 @@
         <form class="resend-form" method="post" asp-page-handler="Resend">
             @Html.AntiForgeryToken()
             <button type="submit" class="btn-link">send a new code</button>
-        </form>.
+        </form>
     </div>
 </div>

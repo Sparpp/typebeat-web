@@ -183,8 +183,7 @@ public class OriginalTextTest
         var package = BeatmapPackageParser.Parse(zip);
 
         var ex = Assert.Throws<PackageValidationException>(() => PackageValidator.Validate(package, 1, [1001], "uploader"));
-        Assert.That(ex!.Message, Does.Contain("no romanisation yet"));
-        Assert.That(ex.Message, Does.Contain("君"));
+        Assert.That(ex!.Message, Does.Contain("君"));
 
         // Originals alone are welcome.
         using var fine = SyntheticPackage.Zip(

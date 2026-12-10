@@ -23,7 +23,7 @@
         @if (Model.Notes.Count == 0)
         {
             <p class="profile-empty muted">
-                No notifications yet.
+                No notifications yet
             </p>
         }
         else
@@ -42,7 +42,6 @@
 {
     <div class="empty-state">
         <h3>Not watching anyone</h3>
-        <p>Press the bell on a mapper's profile to get their new maps here.</p>
     </div>
 }
 else
@@ -62,7 +61,7 @@ else
         @if (Model.Sets.Count == 0)
         {
             <p class="profile-empty muted">
-                @(Model.HasPrevious ? "No more uploads." : "No uploads yet.")
+                @(Model.HasPrevious ? "No more uploads" : "No uploads yet")
             </p>
         }
         else

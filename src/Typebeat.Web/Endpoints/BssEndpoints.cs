@@ -99,7 +99,7 @@ public static class BssEndpoints
     private static readonly FixedWindowLimiter upload_limiter = new(uploads_per_window, TimeSpan.FromHours(1));
 
     private const string verification_required_message =
-        "Beatmap submission requires a verified account. Sign in on the type!beat website to verify your email, then submit again.";
+        "Verify your email on typebeat.sh first";
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -149,10 +149,10 @@ public static class BssEndpoints
         }
 
         if (request == null)
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The request body is not a valid beatmap submission request.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The request body is not a valid beatmap submission request");
 
         if (request.BeatmapsToCreate < 0)
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "beatmaps_to_create cannot be negative.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "beatmaps_to_create cannot be negative");
 
         long[] keep = request.BeatmapsToKeep.Distinct().ToArray();
 
@@ -176,7 +176,7 @@ public static class BssEndpoints
             if (foreign.Count > 0)
             {
                 return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                    $"beatmaps_to_keep contains beatmap ids that do not belong to this set: {string.Join(", ", foreign)}.");
+                    $"beatmaps_to_keep contains beatmap ids that do not belong to this set: {string.Join(", ", foreign)}");
             }
 
             setId = existingId;
@@ -184,7 +184,7 @@ public static class BssEndpoints
         else
         {
             if (keep.Length > 0)
-                return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "beatmaps_to_keep must be empty when creating a new beatmap set.");
+                return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "beatmaps_to_keep must be empty when creating a new beatmap set");
 
             setId = 0; // allocated inside the transaction below.
         }
@@ -194,7 +194,7 @@ public static class BssEndpoints
         if (totalDifficulties is < 1 or > PackageValidator.MaxDifficulties)
         {
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                $"A beatmap set must contain between 1 and {PackageValidator.MaxDifficulties} difficulties; this request would leave {totalDifficulties}.");
+                $"Maps need 1 to {PackageValidator.MaxDifficulties} difficulties (this has {totalDifficulties})");
         }
 
         // The submission wizard's target, one server state each (backlog 476): WIP publishes to
@@ -348,7 +348,7 @@ public static class BssEndpoints
         if (!ctx.Request.HasFormContentType)
         {
             logger.LogWarning("Set {SetId}: full upload rejected for user {UserId}, body is not multipart/form-data.", setId, user.Id);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The upload body could not be read as multipart/form-data.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The upload body could not be read as multipart/form-data");
         }
 
         IFormCollection form;
@@ -368,7 +368,7 @@ public static class BssEndpoints
         if (archive == null)
         {
             logger.LogWarning("Set {SetId}: full upload rejected for user {UserId}, missing beatmapArchive part.", setId, user.Id);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The request is missing the beatmapArchive file part.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The request is missing the beatmapArchive file part");
         }
 
         // Parse/ingest need one seekable stream over the whole package; multipart sections are
@@ -444,7 +444,7 @@ public static class BssEndpoints
         if (manifest.Count == 0)
         {
             logger.LogWarning("Set {SetId}: patch rejected for user {UserId}, no uploaded version to patch.", setId, user.Id);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This beatmap set has no uploaded version to patch; upload the full package instead.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This beatmap set has no uploaded version to patch; upload the full package instead");
         }
 
         // EXACT (case-SENSITIVE, slash-normalized) filename semantics, matching the client's
@@ -469,7 +469,7 @@ public static class BssEndpoints
                 if (string.IsNullOrEmpty(file.FileName))
                 {
                     logger.LogWarning("Set {SetId}: patch rejected for user {UserId}, a filesChanged part is missing its filename.", setId, user.Id);
-                    return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "A filesChanged part is missing its archive path (multipart filename).");
+                    return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "A filesChanged part is missing its archive path (multipart filename)");
                 }
 
                 changed[BeatmapPackageParser.NormalizeFilename(file.FileName)] = file;
@@ -543,7 +543,7 @@ public static class BssEndpoints
         }
 
         if (request == null)
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The request body is not a valid upload session request.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The request body is not a valid upload session request");
 
         await using (var conn = await db.OpenAsync(ctx.RequestAborted))
         {
@@ -567,7 +567,7 @@ public static class BssEndpoints
         if (!contentType.StartsWith("multipart/form-data", StringComparison.OrdinalIgnoreCase))
         {
             logger.LogWarning("Set {SetId}: upload session rejected for user {UserId}, content_type is not multipart/form-data.", setId, user.Id);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "content_type must be the multipart/form-data content type of the upload body.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "content_type must be the multipart/form-data content type of the upload body");
         }
 
         // Too large is the one rejection here a player can cause, so it reads as one (the client shows
@@ -576,20 +576,20 @@ public static class BssEndpoints
         {
             logger.LogWarning("Set {SetId}: upload session rejected for user {UserId}, total_bytes {TotalBytes} over the limit.", setId, user.Id, request.TotalBytes);
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                $"Beatmap is too large ({megabytes(request.TotalBytes)}). It must be {megabytes(MaxUploadBodyBytes)} or smaller.");
+                $"Beatmap is too large ({megabytes(request.TotalBytes)}). It must be {megabytes(MaxUploadBodyBytes)} or smaller");
         }
 
         if (request.TotalBytes <= 0)
         {
             logger.LogWarning("Set {SetId}: upload session rejected for user {UserId}, total_bytes {TotalBytes} out of range.", setId, user.Id, request.TotalBytes);
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                $"total_bytes must be between 1 and {MaxUploadBodyBytes}.");
+                $"total_bytes must be between 1 and {MaxUploadBodyBytes}");
         }
 
         if (!isSha256Hex(request.Sha256))
         {
             logger.LogWarning("Set {SetId}: upload session rejected for user {UserId}, malformed sha256.", setId, user.Id);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "sha256 must be 64 hexadecimal characters.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "sha256 must be 64 hexadecimal characters");
         }
 
         var session = await sessions.CreateOrResumeAsync(
@@ -645,7 +645,7 @@ public static class BssEndpoints
             logger.LogWarning("Set {SetId}: chunk {Index} rejected for user {UserId}, outside session {SessionId}.",
                 session.SetId, index, user.Id, session.SessionId);
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                $"chunk index must be between 0 and {session.TotalChunks - 1}.");
+                $"chunk index must be between 0 and {session.TotalChunks - 1}");
         }
 
         string declared = ctx.Request.Headers["X-Chunk-Sha256"].ToString();
@@ -654,7 +654,7 @@ public static class BssEndpoints
         {
             logger.LogWarning("Set {SetId}: chunk {Index} rejected for user {UserId}, missing or malformed X-Chunk-Sha256.",
                 session.SetId, index, user.Id);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "X-Chunk-Sha256 must be 64 hexadecimal characters.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "X-Chunk-Sha256 must be 64 hexadecimal characters");
         }
 
         int expected = session.ChunkLength(index);
@@ -668,7 +668,7 @@ public static class BssEndpoints
         {
             logger.LogWarning("Set {SetId}: chunk {Index} rejected for user {UserId}, {Read} bytes where {Expected} were declared.",
                 session.SetId, index, user.Id, read, expected);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, $"chunk {index} must carry exactly {expected} bytes.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, $"chunk {index} must carry exactly {expected} bytes");
         }
 
         byte[] content = buffer[..expected];
@@ -677,7 +677,7 @@ public static class BssEndpoints
         if (!string.Equals(actual, declared, StringComparison.OrdinalIgnoreCase))
         {
             logger.LogWarning("Set {SetId}: chunk {Index} rejected for user {UserId}, hash mismatch.", session.SetId, index, user.Id);
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, $"chunk {index} does not match its X-Chunk-Sha256.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, $"chunk {index} does not match its X-Chunk-Sha256");
         }
 
         await sessions.WriteChunkAsync(session, index, content, ctx.RequestAborted);
@@ -718,7 +718,7 @@ public static class BssEndpoints
             logger.LogWarning("Set {SetId}: session {SessionId} completion rejected for user {UserId}, {Received} of {TotalChunks} chunks present.",
                 session.SetId, session.SessionId, user.Id, received, session.TotalChunks);
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                $"The upload session is missing {session.TotalChunks - received} of its {session.TotalChunks} chunks.");
+                $"The upload session is missing {session.TotalChunks - received} of its {session.TotalChunks} chunks");
         }
 
         await using var buffer = createTempBuffer();
@@ -737,7 +737,7 @@ public static class BssEndpoints
             logger.LogWarning("Set {SetId}: session {SessionId} for user {UserId} assembled to {Actual}, not the declared {Declared}.",
                 session.SetId, session.SessionId, user.Id, assembledSha, session.Sha256);
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                "The assembled upload does not match the declared sha256; start a new upload session.");
+                "The assembled upload does not match the declared sha256; start a new upload session");
         }
 
         buffer.Position = 0;
@@ -830,7 +830,7 @@ public static class BssEndpoints
     private static async Task<IResult?> gateUploadAsync(HttpContext ctx, Db db, long setId, AuthedUser user)
     {
         if (!upload_limiter.Allow(user.Id.ToString()))
-            return WireJson.Error(StatusCodes.Status429TooManyRequests, "Too many uploads. Please wait a while before submitting again.");
+            return WireJson.Error(StatusCodes.Status429TooManyRequests, "Too many uploads, try again later");
 
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
@@ -851,12 +851,12 @@ public static class BssEndpoints
             return WireJson.Error(StatusCodes.Status404NotFound, "beatmapset not found");
 
         if (row.OwnerId != user.Id)
-            return WireJson.Error(StatusCodes.Status403Forbidden, "You do not own this beatmap set.");
+            return WireJson.Error(StatusCodes.Status403Forbidden, "You do not own this beatmap set");
 
         // A takedown ('removed', e.g. DMCA) is final from the submission side: re-uploading must
         // not resurrect the set (only the publish flip from 'hidden' ever changes status here).
         if (row.Status == "removed")
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This beatmap set has been removed and can no longer be updated.");
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map was removed");
 
         return null;
     }
@@ -953,8 +953,8 @@ public static class BssEndpoints
 
     private static IResult uploadBodyError(Exception e)
         => e is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
-            ? WireJson.Error(StatusCodes.Status413PayloadTooLarge, $"The upload exceeds the {MaxUploadBodyBytes / (1024 * 1024)} MB request limit.")
-            : WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The upload body could not be read as multipart/form-data.");
+            ? WireJson.Error(StatusCodes.Status413PayloadTooLarge, $"The upload exceeds the {MaxUploadBodyBytes / (1024 * 1024)} MB request limit")
+            : WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The upload body could not be read as multipart/form-data");
 
     /// <summary>
     /// checksum_md5 for a just-allocated (never-uploaded) beatmap row: random 32-hex so the

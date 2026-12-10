@@ -30,7 +30,7 @@ public static class RoomEndpoints
 {
     private const int status_unprocessable = StatusCodes.Status422UnprocessableEntity;
 
-    public const string PLAYLISTS_REFUSAL = "Playlists are not available; multiplayer rooms are made in the game.";
+    public const string PLAYLISTS_REFUSAL = "Playlists are not available; multiplayer rooms are made in the game";
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -113,13 +113,13 @@ public static class RoomEndpoints
             return WireJson.Error(StatusCodes.Status404NotFound, "Invalid playlist id");
 
         if (item.EndsAt is not null)
-            return WireJson.Error(status_unprocessable, "Room has already ended.");
+            return WireJson.Error(status_unprocessable, "Room has already ended");
 
         if (item.Expired)
-            return WireJson.Error(status_unprocessable, "This item has already been played.");
+            return WireJson.Error(status_unprocessable, "This item has already been played");
 
         if (!rooms.IsInRoom(roomId, checked((int)user.Id)))
-            return WireJson.Error(status_unprocessable, "You are not in this room.");
+            return WireJson.Error(status_unprocessable, "You are not in this room");
 
         var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
 

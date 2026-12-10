@@ -24,7 +24,7 @@ public class DownloadPageTest
     private const string macos_file = "typebeat-macos.pkg";
 
     [Test]
-    public async Task Download_WithoutConfiguredBuilds_ShowsComingSoon()
+    public async Task Download_WithoutConfiguredBuilds_HasNoLinks()
     {
         using var response = await WebsiteFixture.Client.GetAsync("/download");
         string html = await response.Content.ReadAsStringAsync();
@@ -32,7 +32,6 @@ public class DownloadPageTest
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(html, Does.Contain("coming soon"));
             // No live download links when nothing is configured/stored.
             Assert.That(html, Does.Not.Contain("href=\"/download/game\""));
             Assert.That(html, Does.Not.Contain("href=\"/download/game-linux\""));

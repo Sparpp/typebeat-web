@@ -28,20 +28,20 @@ public static class WordObjectsValidation
                 foreach (WordHold hold in unit.Objects.Holds.OrderBy(h => h.Char))
                 {
                     if (hold.Char < 0 || hold.Char >= unit.Text.Length)
-                        return $"{at}: a hold sits outside the word.";
+                        return $"{at}: a hold sits outside the word";
 
                     if (!(hold.EndTime - hold.StartTime >= HeldWord.MIN_HOLD_MS))
-                        return $"{at}: a hold is shorter than {HeldWord.MIN_HOLD_MS:0} ms.";
+                        return $"{at}: a hold is shorter than {HeldWord.MIN_HOLD_MS:0} ms";
 
                     if (hold.StartTime < unit.StartTime - 0.5 || hold.EndTime > unit.EndTime)
-                        return $"{at}: a hold runs outside the word's timing.";
+                        return $"{at}: a hold runs outside the word's timing";
 
                     if (previous != null && (hold.Char <= previous.Char || hold.StartTime < previous.EndTime))
-                        return $"{at}: two holds overlap or are out of order.";
+                        return $"{at}: two holds overlap or are out of order";
 
                     // A hold sits inside one sung stretch: it never spans or overlaps a pause.
                     if (!rests.All(rest => HeldWord.ClearOfRest(hold, rest)))
-                        return $"{at}: a hold crosses a pause.";
+                        return $"{at}: a hold crosses a pause";
 
                     previous = hold;
                 }

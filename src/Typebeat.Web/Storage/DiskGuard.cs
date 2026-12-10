@@ -303,7 +303,7 @@ public sealed class DiskGuard
 
     /// <summary>The message a refused write carries (BSS, replay, settings).</summary>
     public static string UploadRefusal(DiskStatus status)
-        => FormattableString.Invariant($"The server is low on storage ({Gib(status.DecidingFreeBytes ?? 0)} GiB free), so uploads are paused until space is freed. Please try again later.");
+        => FormattableString.Invariant($"The server is low on storage ({Gib(status.DecidingFreeBytes ?? 0)} GiB free), so uploads are paused until space is freed. Please try again later");
 
     /// <summary>The message a refused score token carries.</summary>
     public const string TokenRefusal = "server storage is full, scores are paused";

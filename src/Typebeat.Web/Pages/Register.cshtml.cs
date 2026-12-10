@@ -40,7 +40,7 @@ public sealed class RegisterModel(
     {
         if (!RegisterAttempts.Allow(HttpContext.GetClientIp()))
         {
-            Error = "Too many registration attempts. Please try again later.";
+            Error = "Too many registration attempts. Please try again later";
             return Page();
         }
 
@@ -67,7 +67,7 @@ public sealed class RegisterModel(
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to send verification code to new user {UserId}", userId);
-            Error = "Your account was created, but we couldn't send the verification email. Please sign in to try again.";
+            Error = "Your account was created, but we couldn't send the verification email. Please sign in to try again";
             return Page();
         }
 

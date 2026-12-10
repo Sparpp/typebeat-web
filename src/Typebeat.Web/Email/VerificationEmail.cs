@@ -36,15 +36,15 @@ public static class VerificationEmail
         string ignore = purpose switch
         {
             "reset" => "If you didn't request a password reset, make sure you secure your email inbox",
-            "password" => "If you didn't ask to set a password, someone else may be signed in to your account, so secure the Google account you sign in with",
-            _ => "If this wasn't you, make sure you reset your password",
+            "password" => "If this wasn't you, secure your Google account",
+            _ => "If this wasn't you, reset your password",
         };
 
         string text =
             $"""
-            Your type!beat verification code is {code}.
+            Your type!beat verification code is {code}
 
-            Enter it on the website to {action}. The code expires in {expiryMinutes} minutes.
+            Enter it on the website to {action}. The code expires in {expiryMinutes} minutes
 
             {ignore}
             """;

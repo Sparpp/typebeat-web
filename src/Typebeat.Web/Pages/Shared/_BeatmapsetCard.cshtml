@@ -167,17 +167,16 @@
            position:relative + overflow:hidden, so it can never bleed past the tile) that grows out
            of a hairline on the card's horizontal midline. Closed it is visibility:hidden, so its
            links are out of the tab order until it opens. The sizes are fetched once, on first
-           open, from data-dl-sizes; the text below is what shows until then (and forever, if the
-           fetch fails or JS never runs). *@
+           open, from data-dl-sizes; the size spans stay empty until then. *@
         <div class="bset-card__dl" data-dl-panel data-dl-sizes="/beatmapsets/@Model.Id/download-sizes"
              role="group" aria-label="Download @displayTitle">
             <a class="bset-card__dl-option" href="/beatmapsets/@Model.Id/download">
                 <span class="bset-card__dl-name">with video</span>
-                <span class="bset-card__dl-size" data-dl-size-full>full package</span>
+                <span class="bset-card__dl-size" data-dl-size-full></span>
             </a>
             <a class="bset-card__dl-option" href="/beatmapsets/@Model.Id/download?noVideo=1">
-                <span class="bset-card__dl-name">audio only, no video</span>
-                <span class="bset-card__dl-size" data-dl-size-audio>smaller download</span>
+                <span class="bset-card__dl-name">no video</span>
+                <span class="bset-card__dl-size" data-dl-size-audio></span>
             </a>
         </div>
     }

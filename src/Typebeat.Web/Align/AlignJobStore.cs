@@ -71,11 +71,11 @@ public sealed class AlignJobStore(IConfiguration config)
     /// <summary>How long the worker keeps a job directory (worker.py RETENTION_S, keep equal).</summary>
     public const int RetentionHours = 48;
 
-    public const string RefusalWorkerDown = "the server aligner is not running right now; try again later, or use the local aligner";
-    public const string RefusalQueueFull = "the server aligner queue is full right now; try again later, or use the local aligner";
-    public const string ErrorWorkerStopped = "the server aligner stopped before this job finished; try again later, or use the local aligner";
+    public const string RefusalWorkerDown = "the server aligner is down, try again later";
+    public const string RefusalQueueFull = "the server aligner queue is full, try again later";
+    public const string ErrorWorkerStopped = "the server aligner stopped, try again later";
     public const string ErrorRunTooLong = "alignment timed out on the server";
-    public const string ErrorWaitedTooLong = "this job waited too long in the server aligner queue; try again later, or use the local aligner";
+    public const string ErrorWaitedTooLong = "timed out in the queue, try again later";
 
     public const string WorkerFileName = "worker.json";
 

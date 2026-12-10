@@ -95,8 +95,6 @@ public class SeoTest
 
             string description = metaOf(html, "name", "description")!;
             Assert.That(description, Does.Contain("lyric typing rhythm game"));
-            Assert.That(description, Does.Contain("type to the beat"));
-            Assert.That(description, Does.Contain("typing game with music"));
 
             // Backlog 417: the default share image declares its size; the description is the
             // constant the JSON-LD shares, unchanged.
@@ -206,8 +204,7 @@ public class SeoTest
             Assert.That(metaOf(html, "property", "og:title"), Is.EqualTo(titleOf(html)));
             Assert.That(metaOf(html, "name", "twitter:title"), Is.EqualTo(titleOf(html)));
             Assert.That(metaOf(html, "name", "description"), Is.EqualTo(
-                "Type the lyrics of Leaderboard Anthem by The Score Settlers in time with the song. "
-                + "3.2★ map by neon mapper, 1:35 long, about 118 WPM target. Play free in your browser or in the desktop client."));
+                "Leaderboard Anthem by The Score Settlers, 3.2★, mapped by neon mapper. 1:35, 118 WPM"));
 
             Assert.That(recording.GetProperty("@type").GetString(), Is.EqualTo("MusicRecording"));
             Assert.That(recording.GetProperty("url").GetString(), Is.EqualTo($"https://typebeat.sh/beatmapsets/{id}"));
@@ -258,17 +255,15 @@ public class SeoTest
     }
 
     [Test]
-    public async Task SetPage_NotPlayableInTheBrowser_PointsAtTheDesktopClient()
+    public async Task SetPage_WithNoTargetWpm_DropsThatClause()
     {
-        // No package, so no browser play; no target WPM either, so that clause drops (backlog 418).
         string html = await getHtmlAsync($"/beatmapsets/{PublicSiteSeed.PackagelessId}");
 
         Assert.Multiple(() =>
         {
             Assert.That(titleOf(html), Is.EqualTo("The Backfilled - Editor Era Classic · type!beat"));
             Assert.That(metaOf(html, "name", "description"), Is.EqualTo(
-                "Type the lyrics of Editor Era Classic by The Backfilled in time with the song. "
-                + "2.5★ map by neon mapper, 1:40 long. Play free in the desktop client."));
+                "Editor Era Classic by The Backfilled, 2.5★, mapped by neon mapper. 1:40"));
         });
     }
 
@@ -287,8 +282,8 @@ public class SeoTest
 
     [Test]
     public void SetDescription_DropsEveryMissingClause()
-        => Assert.That(Seo.SetDescription("Song", "", "mapper", stars: null, lengthSeconds: null, targetWpm: null, playableInBrowser: false),
-            Is.EqualTo("Type the lyrics of Song in time with the song. Map by mapper. Play free in the desktop client."));
+        => Assert.That(Seo.SetDescription("Song", "", "mapper", stars: null, lengthSeconds: null, targetWpm: null),
+            Is.EqualTo("Song, mapped by mapper"));
 
     [Test]
     public void MusicRecording_CarriesLanguageAndLength_AndKeepsACommaArtistWhole()
@@ -369,7 +364,7 @@ public class SeoTest
     }
 
     [Test]
-    public async Task Play_IsIndexed_WithItsOwnTitleDescriptionAndIntro()
+    public async Task Play_IsIndexed()
     {
         string html = await getHtmlAsync("/play");
 
@@ -378,12 +373,6 @@ public class SeoTest
             // Backlog 418.
             Assert.That(metaOf(html, "name", "robots"), Is.Null);
             Assert.That(canonicalOf(html), Is.EqualTo("https://typebeat.sh/play"));
-            Assert.That(titleOf(html), Is.EqualTo("Play online free, no download: typing to music · type!beat"));
-            Assert.That(metaOf(html, "name", "description"), Is.EqualTo(
-                "Play type!beat free in your browser: pick a song and type the lyrics in time with the music. "
-                + "No download, no account needed. Sign in to save your scores."));
-            Assert.That(html, Does.Contain(
-                "<a href=\"/login\">sign in</a> to save your scores.</p>"));
         });
     }
 

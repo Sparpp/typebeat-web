@@ -18,8 +18,8 @@ public class OAuthShapeTest
         var body = new OAuthEndpoints.OAuthErrorBody
         {
             Error = "invalid_grant",
-            Hint = "The username or password is incorrect.",
-            Message = "The username or password is incorrect.",
+            Hint = "The username or password is incorrect",
+            Message = "The username or password is incorrect",
         };
 
         string json = JsonConvert.SerializeObject(body, WireJson.Settings);
@@ -27,8 +27,8 @@ public class OAuthShapeTest
         // error → hint → message, matching OAuth.OAuthError's field order and [JsonProperty] names.
         Assert.That(json, Is.EqualTo(
             "{\"error\":\"invalid_grant\"," +
-            "\"hint\":\"The username or password is incorrect.\"," +
-            "\"message\":\"The username or password is incorrect.\"}"));
+            "\"hint\":\"The username or password is incorrect\"," +
+            "\"message\":\"The username or password is incorrect\"}"));
     }
 
     [Test]
@@ -39,8 +39,8 @@ public class OAuthShapeTest
         var body = new OAuthEndpoints.OAuthErrorBody
         {
             Error = "invalid_grant",
-            Hint = "The username or password is incorrect.",
-            Message = "The username or password is incorrect.",
+            Hint = "The username or password is incorrect",
+            Message = "The username or password is incorrect",
         };
 
         Assert.Multiple(() =>

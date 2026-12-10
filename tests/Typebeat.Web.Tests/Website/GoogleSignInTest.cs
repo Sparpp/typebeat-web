@@ -169,7 +169,7 @@ public class GoogleSignInTest
         await Assert.MultipleAsync(async () =>
         {
             Assert.That(result.Succeeded, Is.False);
-            Assert.That(result.UsernameErrors, Does.Contain("Username is already taken."));
+            Assert.That(result.UsernameErrors, Does.Contain("Username is already taken"));
             Assert.That((await ExternalLogins.ResolveSignInAsync(db, identity)).Kind, Is.EqualTo(ExternalLogins.SignInKind.NeedsAccount),
                 "no half-made account or link was left behind");
         });
@@ -293,7 +293,7 @@ public class GoogleSignInTest
             Assert.Multiple(() =>
             {
                 Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
-                Assert.That(html, Does.Contain("The username or password is incorrect."));
+                Assert.That(html, Does.Contain("The username or password is incorrect"));
             });
         }
 

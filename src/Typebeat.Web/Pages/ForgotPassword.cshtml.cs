@@ -43,7 +43,7 @@ public sealed class ForgotPasswordModel(
     {
         if (!reset_requests.Allow(HttpContext.GetClientIp()))
         {
-            Error = "Too many password-reset requests. Please wait a few minutes and try again.";
+            Error = "Too many password-reset requests. Please wait a few minutes and try again";
             return Page();
         }
 

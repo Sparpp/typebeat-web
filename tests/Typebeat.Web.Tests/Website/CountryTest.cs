@@ -223,7 +223,7 @@ public class CountryTest
         using (var save = await postCountryAsync(client, "US"))
         {
             Assert.That(save.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(await save.Content.ReadAsStringAsync(), Does.Contain("Country saved."), "PRG lands on the notice");
+            Assert.That(await save.Content.ReadAsStringAsync(), Does.Contain("Country saved"), "PRG lands on the notice");
         }
 
         Assert.That(await countryRowAsync(id), Is.EqualTo(("US", true)));
@@ -251,7 +251,7 @@ public class CountryTest
         using (var bad = await postCountryAsync(client, "ZZ"))
         {
             string body = await bad.Content.ReadAsStringAsync();
-            Assert.That(body, Does.Contain("Choose a country from the list."));
+            Assert.That(body, Does.Contain("Choose a country from the list"));
         }
 
         Assert.That(await countryRowAsync(id), Is.EqualTo((Countries.Unknown, true)));

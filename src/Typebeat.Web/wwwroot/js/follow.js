@@ -57,7 +57,7 @@
             btn.classList.toggle('is-on', !!data.on);
 
             if (btn.dataset.followKind === 'mapper') {
-                const label = data.on ? 'Stop watching this mapper' : 'Watch this mapper for new maps';
+                const label = data.on ? 'Unwatch' : 'Watch';
                 btn.setAttribute('aria-label', label);
                 btn.setAttribute('title', label);
             } else {

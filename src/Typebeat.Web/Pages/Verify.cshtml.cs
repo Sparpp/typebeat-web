@@ -73,7 +73,7 @@ public sealed class VerifyModel(
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
             Error = result.Status == EmailCodeService.VerifyStatus.Burned
-                ? "Too many incorrect attempts. Request a new code."
+                ? "Too many incorrect attempts. Request a new code"
                 : remainingHint(result.AttemptsRemaining);
             return Page();
         }
@@ -115,15 +115,15 @@ public sealed class VerifyModel(
             var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose, HttpContext.RequestAborted);
             TempData[status_key] = result.Status switch
             {
-                EmailCodeService.IssueStatus.Sent => "We sent a new code to your email.",
-                EmailCodeService.IssueStatus.TooSoon => "Please wait a moment before requesting another code.",
-                _ => "You've requested too many codes recently. Please try again later.",
+                EmailCodeService.IssueStatus.Sent => "New code sent",
+                EmailCodeService.IssueStatus.TooSoon => "Please wait a moment before requesting another code",
+                _ => "You've requested too many codes recently. Please try again later",
             };
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to resend {Purpose} code to user {UserId}", pending.Purpose, pending.UserId);
-            TempData[error_key] = "We couldn't send the email. Please try again.";
+            TempData[error_key] = "We couldn't send the email. Please try again";
         }
 
         // Post/Redirect/Get. Rendering the page from this handler used to leave the browser on
@@ -137,8 +137,8 @@ public sealed class VerifyModel(
 
     private static string remainingHint(int attemptsRemaining)
         => attemptsRemaining > 0
-            ? $"That code is incorrect or has expired. You have {attemptsRemaining} attempt{(attemptsRemaining == 1 ? "" : "s")} left."
-            : "That code is incorrect or has expired. Your next incorrect attempt will require a new code.";
+            ? $"That code is incorrect or has expired. You have {attemptsRemaining} attempt{(attemptsRemaining == 1 ? "" : "s")} left"
+            : "That code is incorrect or has expired. Your next incorrect attempt will require a new code";
 
     // Fails closed: restricted users are treated as non-existent here (no session is ever minted
     // for them), matching the bearer/cookie auth paths.

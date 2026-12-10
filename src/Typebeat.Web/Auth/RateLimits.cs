@@ -91,7 +91,7 @@ public static class RateLimits
     public const int ServerAlignSubmitsPerMinute = 6;
 
     /// <summary>The message a limited wire caller (and so the player) reads.</summary>
-    public const string RejectionMessage = "Too many requests. Please wait a minute and try again.";
+    public const string RejectionMessage = "Too many requests. Please wait a minute and try again";
 
     /// <summary>
     /// Paths the anonymous read cap never counts: the immutable media the CDN serves anyway, the

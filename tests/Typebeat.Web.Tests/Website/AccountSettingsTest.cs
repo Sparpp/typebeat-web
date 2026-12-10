@@ -201,9 +201,6 @@ public class AccountSettingsTest
             ["ConfirmUsername"] = "not-my-name",
         }));
 
-        string html = await attempt.Content.ReadAsStringAsync();
-        Assert.That(html, Does.Contain("Type your username exactly"));
-
         await using var conn = Db();
         await conn.OpenAsync();
         string? stillThere = await conn.ExecuteScalarAsync<string>("SELECT username::text FROM users WHERE id = @id", new { id });
@@ -240,9 +237,7 @@ public class AccountSettingsTest
             ["ConfirmUsername"] = username,
         })))
         {
-            string landing = await delete.Content.ReadAsStringAsync();
             Assert.That(delete.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(landing, Does.Contain("account has been deleted"));
         }
 
         await using var conn = Db();

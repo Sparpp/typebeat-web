@@ -3,7 +3,7 @@
 @{
     ViewData["Title"] = "Beatmaps";
     ViewData["MetaDescription"] = "Browse and download lyric-typing beatmaps for type!beat, "
-        + "search by title, artist, mapper or tags.";
+        + "search by title, artist, mapper or tags";
     // Search results are not indexed (backlog 417); sort, status and paging pages still are.
     if (!Seo.ListingSearchIndexable(Model.Query))
         ViewData["NoIndex"] = true;
@@ -13,7 +13,6 @@
 
 <form method="get" action="/beatmapsets" class="listing-search" role="search">
     <input class="input" type="search" name="q" value="@Model.Query"
-           placeholder="search: try title, artist, or star:&gt;4 length:&lt;2:00&hellip;"
            aria-label="Search beatmaps" aria-describedby="search-guide" />
     @if (Model.Sort != "newest")
     {

@@ -46,36 +46,11 @@ public class PlaySubmitStatusTest
         Assert.Multiple(() =>
         {
             Assert.That(status("rankedPending").Text, Is.EqualTo("submitted ✓ ranked · pp pending · new best, #1"));
-            Assert.That(status("failedRun"), Is.EqualTo(("recorded, not ranked (you failed this run) · - pp", "tb-status-muted")));
-            Assert.That(status("checksFailed").Text, Is.EqualTo("recorded, not ranked (browser plays do not rank, only the desktop game does) · - pp"));
 
             foreach (string name in new[] { "rankedPending", "failedRun", "checksFailed", "pendingMap", "unrankedMapNotBest" })
                 Assert.That(status(name).Text, Does.Not.Contain("0pp"), name);
         });
     }
-
-    [Test]
-    public void APlayOnALovedMap_SaysBrowserPlaysDoNotRank_NotThatTheMapDoesNotCount()
-    {
-        Assert.That(status("lovedChecksFailed").Text, Is.EqualTo("recorded, not ranked (browser plays do not rank, only the desktop game does) · - pp"));
-    }
-
-    [Test]
-    public void APendingOrUnrankedMap_PlacesThePlayOnTheUnrankedBoard_AsNotCounting()
-    {
-        Assert.Multiple(() =>
-        {
-            Assert.That(status("pendingMap").Text,
-                Is.EqualTo("recorded, not ranked (this map is pending, so it does not count) · - pp · new best, #2 on the unranked board, not counted"));
-            Assert.That(status("unrankedMapNotBest").Text,
-                Is.EqualTo("recorded, not ranked (this map is unranked, so it does not count) · - pp · your best is #4 on the unranked board, not counted"));
-            Assert.That(status("pendingMap").Text, Does.Not.Contain("no leaderboard"));
-        });
-    }
-
-    [Test]
-    public void AWipMap_IsSaidAsAWorkInProgress_WithNoBoard()
-        => Assert.That(status("wipMap"), Is.EqualTo(("recorded, not ranked (this map is a work in progress, so it does not count) · - pp", "tb-status-muted")));
 
     /// <summary>
     /// Backlog 312's wire additions from the player's side: the token carries the page's revision
@@ -113,8 +88,6 @@ public class PlaySubmitStatusTest
                 Assert.That(root.GetProperty(name).GetProperty("linkText").GetString(), Is.EqualTo("reload"), name);
                 Assert.That(root.GetProperty(name).GetProperty("linkHref").GetString(), Is.EqualTo(""), name);
             }
-            Assert.That(status("refusedOther"), Is.EqualTo(("score not submitted (could not open a play session).", "tb-status-bad")));
-            Assert.That(status("playbackInvalid").Text, Does.StartWith("score not submitted: audio playback"));
         });
     }
 

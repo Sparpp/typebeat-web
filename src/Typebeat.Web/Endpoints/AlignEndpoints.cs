@@ -32,7 +32,7 @@ public static class AlignEndpoints
     /// Settings, timestamped lyrics) still work in any build.
     /// </summary>
     public const string RETIRED_MESSAGE =
-        "this version of the game uses a retired server aligner: update the game, whose import screen offers the server aligner as an option, or install the local auto-aligner from Settings, or add [mm:ss.xx] line timestamps to your lyrics";
+        "update the game to use the server aligner";
 
     public static void Map(IEndpointRouteBuilder app)
     {

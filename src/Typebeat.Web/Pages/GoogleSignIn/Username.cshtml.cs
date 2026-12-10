@@ -55,7 +55,7 @@ public sealed class UsernameModel(Db db, GoogleOidc google, GoogleCookies cookie
 
         if (!RegisterModel.RegisterAttempts.Allow(HttpContext.GetClientIp()))
         {
-            Error = "Too many registration attempts. Please try again later.";
+            Error = "Too many registration attempts. Please try again later";
             return Page();
         }
 

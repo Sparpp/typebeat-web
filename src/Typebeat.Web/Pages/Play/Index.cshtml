@@ -2,8 +2,8 @@
 @model Typebeat.Web.Pages.Play.IndexModel
 @{
     // Backlog 418: indexed, so it carries its own title and description.
-    ViewData["FullTitle"] = "Play online free, no download: typing to music · type!beat";
-    ViewData["MetaDescription"] = "Play type!beat free in your browser: pick a song and type the lyrics in time with the music. No download, no account needed. Sign in to save your scores.";
+    ViewData["FullTitle"] = "Play online · type!beat";
+    ViewData["MetaDescription"] = "Play type!beat free in your browser";
     ViewData["CardPlayMode"] = true; // the shared card renders a play button instead of download
     var user = Model.CurrentUser;
     var auto = Model.AutoPlay;
@@ -16,14 +16,14 @@
        paragraph goes with it: a signed-in visitor would otherwise get an empty one. *@
     @if (user is null)
     {
-        <p class="play-sub"><a href="/login">sign in</a> to save your scores.</p>
+        <p class="play-sub"><a href="/login">sign in</a> to save your scores</p>
     }
 </section>
 
 <div id="tb-picker" class="play-picker">
     @if (Model.Maps.Count == 0)
     {
-        <div class="play-empty">No maps yet.</div>
+        <div class="play-empty">No maps yet</div>
     }
     else
     {

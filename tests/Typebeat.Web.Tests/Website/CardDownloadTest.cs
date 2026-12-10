@@ -5,7 +5,7 @@ namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
 /// The beatmapset card's download control (Pages/Shared/_BeatmapsetCard.cshtml), which has three
-/// shapes: a set WITH a video expands into two options ("with video" / "audio only, no video"), a
+/// shapes: a set WITH a video expands into two options (with and without it), a
 /// set without one keeps the plain link that downloads on the first click exactly as it always
 /// has, and a packageless set keeps its inert "available in-game only" span.
 ///
@@ -39,9 +39,6 @@ public class CardDownloadTest
             Assert.That(html, Does.Contain($"href=\"/beatmapsets/{PublicSiteSeed.VideoSetId}/download\""));
             Assert.That(html, Does.Contain($"href=\"/beatmapsets/{PublicSiteSeed.VideoSetId}/download?noVideo=1\""));
             Assert.That(html, Does.Contain($"data-dl-sizes=\"/beatmapsets/{PublicSiteSeed.VideoSetId}/download-sizes\""));
-
-            Assert.That(html, Does.Contain("with video"));
-            Assert.That(html, Does.Contain("audio only, no video"));
         });
     }
 

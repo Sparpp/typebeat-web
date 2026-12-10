@@ -48,13 +48,13 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
         string? tags, Dictionary<long, string>? difficultyNames)
     {
         if (CurrentUser?.CanReviewMaps != true) return NotFound();
-        if (!ModelState.IsValid) return BadRequest("Invalid metadata fields.");
+        if (!ModelState.IsValid) return BadRequest("Invalid metadata fields");
         var result = await BeatmapMetadataEditor.SaveAsync(db, id, CurrentUser.Id, metadataRevision, packageRevision,
             title, artist, titleUnicode, artistUnicode, source, tags, difficultyNames, HttpContext.RequestAborted);
         if (result == BeatmapMetadataEditor.Result.NotFound) return NotFound();
-        if (result == BeatmapMetadataEditor.Result.Invalid) return BadRequest("Names must be nonempty, fields must fit their limits, and all current difficulties must belong to this set.");
+        if (result == BeatmapMetadataEditor.Result.Invalid) return BadRequest("Not saved: a field is empty or too long");
         if (result == BeatmapMetadataEditor.Result.Conflict)
-            return new ContentResult { StatusCode = 409, Content = "This map changed since you opened the form. Reload the page and apply your corrections again." };
+            return new ContentResult { StatusCode = 409, Content = "please reload the page" };
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
         long ownerId = await conn.ExecuteScalarAsync<long>("SELECT owner_id FROM beatmapsets WHERE id=@id", new { id });
         await HttpContext.RequestServices.GetRequiredService<CacheEviction>().AfterSetChangedAsync(id, ownerId);
@@ -204,7 +204,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
         string shortArtist = Seo.ShortArtist(Set.Artist);
         ViewData["Title"] = $"{shortArtist} - {Set.Title}";
         ViewData["MetaDescription"] = Seo.SetDescription(
-            Set.Title, Set.Artist, Set.Creator, Diff?.Stars, Diff?.TotalLengthS, Diff?.TargetWpm, Set.CanWebplay);
+            Set.Title, Set.Artist, Set.Creator, Diff?.Stars, Diff?.TotalLengthS, Diff?.TargetWpm);
         // On the canonical origin, like the canonical itself, rather than whatever host served
         // the request (backlog 417).
         if (Set.CoverKey is not null)
@@ -395,7 +395,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
             {
                 StatusCode = StatusCodes.Status503ServiceUnavailable,
                 ContentType = "text/plain; charset=utf-8",
-                Content = "The server is finishing its startup maintenance after a deploy. Nothing was changed; go back and press Rank again in a minute.",
+                Content = "Server is restarting, try again in a minute",
             };
         }
 

@@ -16,9 +16,9 @@
     ViewData["Title"] = "Rankings";
     ViewData["MetaDescription"] = Model.Board switch
     {
-        IndexModel.ScoreBoard => "type!beat global rankings by total score.",
-        IndexModel.PlaysBoard => "The top type!beat plays by pp.",
-        _ => "type!beat global rankings by pp.",
+        IndexModel.ScoreBoard => "type!beat global rankings by total score",
+        IndexModel.PlaysBoard => "The top type!beat plays by pp",
+        _ => "type!beat global rankings by pp",
     };
     // A player search is internal results, like a /beatmapsets search (backlog 417).
     if (Model.IsSearch)
@@ -172,7 +172,7 @@
                         <td>
                             @if (row.HasReplay)
                             {
-                                <a href="/api/v2/scores/@row.ScoreId/replay" title="Download this replay (.osr)">Download</a>
+                                <a href="/api/v2/scores/@row.ScoreId/replay" title="Download replay">Download</a>
                             }
                         </td>
                     </tr>

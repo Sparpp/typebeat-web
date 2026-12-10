@@ -60,7 +60,7 @@
     <span class="score-row__replay">
         @if (Model.HasReplay)
         {
-            <a href="/api/v2/scores/@Model.ScoreId/replay" title="Download this replay (.osr)">replay</a>
+            <a href="/api/v2/scores/@Model.ScoreId/replay" title="Download replay">replay</a>
         }
     </span>
     @* Pin/unpin, owner-only. A plain form POST with the antiforgery token the form tag helper
@@ -73,7 +73,7 @@
               asp-route-idOrName="@rowUser!.Id" asp-page-handler="@(Model.IsPinned ? "Unpin" : "Pin")">
             <input type="hidden" name="scoreId" value="@Model.ScoreId" />
             <button type="submit" class="score-row__pin @(Model.IsPinned ? "is-on" : "")"
-                    title="@(Model.IsPinned ? "Unpin this score from your profile" : "Pin this score to your profile")">
+                    title="@(Model.IsPinned ? "Unpin" : "Pin")">
                 @(Model.IsPinned ? "unpin" : "pin")
             </button>
         </form>

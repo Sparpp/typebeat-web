@@ -246,7 +246,7 @@ public class FirstPlacesTest
         Assert.Multiple(() =>
         {
             Assert.That(RowCount(section), Is.EqualTo(20), "the section caps at 20 rows");
-            Assert.That(section, Does.Contain($"Showing 20 of {held} first places."));
+            Assert.That(section, Does.Contain($"Showing 20 of {held} first places"));
             Assert.That(StatCount(html), Is.EqualTo(held), "the stats card counts every first place, uncapped");
         });
     }

@@ -335,7 +335,6 @@ public class PolyglotSiteTest
         Assert.Multiple(() =>
         {
             Assert.That(polyglotCard, Does.Contain("data-polyglot-available"));
-            Assert.That(polyglotCard, Does.Contain("Polyglot available on 1 of 2 difficulties"));
 
             // Per difficulty, in the label the stack swaps as it cycles: the hard one says it, the
             // easy one does not.

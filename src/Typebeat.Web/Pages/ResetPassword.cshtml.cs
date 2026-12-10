@@ -27,7 +27,7 @@ public sealed class ResetPasswordModel(
     Db db, PasswordService passwords, TokenService tokens, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ILogger<ResetPasswordModel> logger)
     : TypebeatPageModel
 {
-    private const string generic_code_error = "That code is incorrect or has expired. Request a new code below.";
+    private const string generic_code_error = "That code is incorrect or has expired. Request a new code below";
 
     [BindProperty]
     public string Code { get; set; } = string.Empty;
@@ -57,7 +57,7 @@ public sealed class ResetPasswordModel(
         //    without leaking existence).
         if (NewPassword != ConfirmPassword)
         {
-            Error = "The passwords do not match.";
+            Error = "The passwords do not match";
             return Page();
         }
 
@@ -135,7 +135,7 @@ public sealed class ResetPasswordModel(
 
         // Post/Redirect/Get, like /verify: a refresh must not send another code, and the code form
         // must not be left sitting on ?handler=Resend.
-        TempData[status_key] = "If an account exists for that email, we've sent a new code.";
+        TempData[status_key] = "If an account exists for that email, we've sent a new code";
         return Redirect("/reset-password");
     }
 
