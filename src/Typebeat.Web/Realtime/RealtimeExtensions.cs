@@ -1,12 +1,14 @@
 using Microsoft.AspNetCore.SignalR;
+using Typebeat.Web.Realtime.Metadata;
 using Typebeat.Web.Realtime.Multiplayer;
 using Typebeat.Web.Realtime.Spectator;
+using Typebeat.Web.Social;
 
 namespace Typebeat.Web.Realtime;
 
 /// <summary>
-/// The SignalR hubs hosted inside this app, at <c>/signalr/spectator</c> and <c>/signalr/multiplayer</c>, the URLs the
-/// game's <c>TypebeatEndpointConfiguration</c> names. In memory,
+/// The SignalR hubs hosted inside this app, at <c>/signalr/spectator</c>, <c>/signalr/multiplayer</c> and
+/// <c>/signalr/metadata</c> (presence only), the URLs the game's <c>TypebeatEndpointConfiguration</c> names. In memory,
 /// because the app is one container: no backplane, no second service.
 ///
 /// <list type="bullet">
@@ -46,6 +48,10 @@ public static class RealtimeExtensions
         services.AddSingleton<MultiplayerRooms>();
         services.AddHostedService<MultiplayerRoomJanitor>();
 
+        services.AddSingleton<IFriendships, PgFriendships>();
+        services.AddSingleton<IMetadataFanout, HubContextMetadataFanout>();
+        services.AddSingleton<PresenceRegistry>();
+
         return services;
     }
 
@@ -53,6 +59,7 @@ public static class RealtimeExtensions
     {
         app.MapHub<SpectatorHub>(SpectatorHub.PATH);
         app.MapHub<MultiplayerHub>(MultiplayerHub.PATH);
+        app.MapHub<MetadataHub>(MetadataHub.PATH);
         RealtimeStatus.Map(app);
     }
 }
