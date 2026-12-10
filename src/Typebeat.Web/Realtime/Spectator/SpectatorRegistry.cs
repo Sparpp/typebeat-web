@@ -83,13 +83,13 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
 
     public const int MAX_SETTING_STRING_LENGTH = 256;
 
-    public const string INCORRECT_TOKEN_MESSAGE = "Incorrect score token supplied.";
+    public const string INCORRECT_TOKEN_MESSAGE = "Incorrect score token supplied";
 
     /// <summary>The game's server's words for a restricted watcher.</summary>
-    public const string RESTRICTED_WATCHER_MESSAGE = "Can't spectate a user when restricted.";
+    public const string RESTRICTED_WATCHER_MESSAGE = "Can't spectate a user when restricted";
 
     /// <summary>The game's server's words for watching a restricted player (its user to user permission check).</summary>
-    public const string RESTRICTED_TARGET_MESSAGE = "Can't perform that action on a restricted user.";
+    public const string RESTRICTED_TARGET_MESSAGE = "Can't perform that action on a restricted user";
 
     private readonly ConcurrentDictionary<int, Watched> watched = new();
     private readonly ConcurrentDictionary<string, SpectatorConnection> connections = new();
@@ -167,7 +167,7 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     public async Task EndPlayAsync(string connectionId, long? scoreToken, SpectatedUserState finalState)
     {
         if (!Enum.IsDefined(finalState))
-            throw new HubException($"Unknown play state {(int)finalState}.");
+            throw new HubException($"Unknown play state {(int)finalState}");
 
         var connection = connectionFor(connectionId);
         bool shouldBroadcastEnd;
@@ -462,13 +462,13 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     private static void validate(SpectatorState? state)
     {
         if (state == null)
-            throw new HubException("Missing play state.");
+            throw new HubException("Missing play state");
         if (state.Mods == null)
-            throw new HubException("Missing mods.");
+            throw new HubException("Missing mods");
         if (state.MaximumStatistics == null)
-            throw new HubException("Missing maximum statistics.");
+            throw new HubException("Missing maximum statistics");
         if (!Enum.IsDefined(state.State))
-            throw new HubException($"Unknown play state {(int)state.State}.");
+            throw new HubException($"Unknown play state {(int)state.State}");
 
         validate(state.MaximumStatistics.Keys);
         validate(state.Mods);
@@ -478,13 +478,13 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     private static void validate(FrameDataBundle? data)
     {
         if (data?.Header?.ScoreProcessorStatistics == null || data.Header.Statistics == null || data.Header.Mods == null || data.Frames == null)
-            throw new HubException("Incomplete frame bundle.");
+            throw new HubException("Incomplete frame bundle");
 
         if (data.Frames.Count == 0)
-            throw new HubException("A frame bundle needs frames.");
+            throw new HubException("A frame bundle needs frames");
 
         if (data.Frames.Any(f => f == null))
-            throw new HubException("Incomplete frame bundle.");
+            throw new HubException("Incomplete frame bundle");
 
         validate(data.Header.Statistics.Keys);
         validate(data.Header.Mods);
@@ -495,7 +495,7 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
         foreach (var result in results)
         {
             if (!Enum.IsDefined(result))
-                throw new HubException($"Unknown hit result {(int)result}.");
+                throw new HubException($"Unknown hit result {(int)result}");
         }
     }
 
@@ -506,13 +506,13 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
         foreach (var mod in mods)
         {
             if (++count > MAX_MODS)
-                throw new HubException($"A play carries at most {MAX_MODS} mods.");
+                throw new HubException($"A play carries at most {MAX_MODS} mods");
 
             if (mod?.Acronym == null || mod.Settings == null || mod.Acronym.Length > MAX_ACRONYM_LENGTH)
-                throw new HubException("Invalid mod.");
+                throw new HubException("Invalid mod");
 
             if (mod.Settings.Count > MAX_MOD_SETTINGS)
-                throw new HubException($"A mod carries at most {MAX_MOD_SETTINGS} settings.");
+                throw new HubException($"A mod carries at most {MAX_MOD_SETTINGS} settings");
 
             foreach (var (name, value) in mod.Settings)
             {
@@ -526,7 +526,7 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
                 };
 
                 if (name.Length > MAX_SETTING_NAME_LENGTH || !scalar)
-                    throw new HubException($"Invalid setting on mod {mod.Acronym}.");
+                    throw new HubException($"Invalid setting on mod {mod.Acronym}");
             }
         }
     }

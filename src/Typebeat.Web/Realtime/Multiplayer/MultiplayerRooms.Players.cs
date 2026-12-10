@@ -38,7 +38,7 @@ public sealed partial class MultiplayerRooms
 
     public Task ChangeUserModsAsync(int userId, string connectionId, IEnumerable<APIMod>? newMods) => withRoomAsync(userId, connectionId, async room =>
     {
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
         var proposed = (newMods ?? Enumerable.Empty<APIMod>()).ToList();
 
         if (!MultiplayerRules.ValidateUserMods(room.CurrentItem, proposed, out var valid))
@@ -49,7 +49,7 @@ public sealed partial class MultiplayerRooms
 
     public Task ChangeUserStyleAsync(int userId, string connectionId, int? beatmapId, int? rulesetId) => withRoomAsync(userId, connectionId, async room =>
     {
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         if (user.User.BeatmapId == beatmapId && user.User.RulesetId == rulesetId)
             return;
@@ -67,10 +67,10 @@ public sealed partial class MultiplayerRooms
                 long? chosenSet = await store.SetOfBeatmapAsync(beatmapId.Value);
 
                 if (chosenSet == null)
-                    throw new InvalidStateException("Invalid beatmap selected.");
+                    throw new InvalidStateException("Invalid beatmap selected");
 
                 if (chosenSet != await store.SetOfBeatmapAsync(room.CurrentItem.BeatmapID))
-                    throw new InvalidStateException("Selected beatmap is not from the same beatmap set.");
+                    throw new InvalidStateException("Selected beatmap is not from the same beatmap set");
             }
         }
 
@@ -79,10 +79,10 @@ public sealed partial class MultiplayerRooms
 
     public Task VoteToSkipIntroAsync(int userId, string connectionId) => withRoomAsync(userId, connectionId, async room =>
     {
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         if (!isGameplay(user.User.State))
-            throw new InvalidStateException("Cannot skip while not in gameplay.");
+            throw new InvalidStateException("Cannot skip while not in gameplay");
 
         await changeVoteToSkipIntroAsync(room, user, true);
         await checkVotesToSkipPassedAsync(room);

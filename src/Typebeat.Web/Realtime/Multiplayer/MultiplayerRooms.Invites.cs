@@ -15,15 +15,15 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// </summary>
 public sealed partial class MultiplayerRooms
 {
-    public const string INVITED_USER_MISSING_MESSAGE = "User does not exist.";
+    public const string INVITED_USER_MISSING_MESSAGE = "User does not exist";
 
     /// <summary>The game's server's words for an invite to a restricted user.</summary>
-    public const string INVITED_USER_RESTRICTED_MESSAGE = "Can't perform that action on a restricted user.";
+    public const string INVITED_USER_RESTRICTED_MESSAGE = "Can't perform that action on a restricted user";
 
-    public const string INVITED_USER_IN_ROOM_MESSAGE = "User is already in the room.";
+    public const string INVITED_USER_IN_ROOM_MESSAGE = "User is already in the room";
 
     /// <summary>The game's server's words for an invite to a room with no place for the invited user.</summary>
-    public const string INVITED_USER_INELIGIBLE_MESSAGE = "Player is not eligible to join this room.";
+    public const string INVITED_USER_INELIGIBLE_MESSAGE = "Player is not eligible to join this room";
 
     /// <summary>The invites each player may send (<see cref="MultiplayerRules.INVITES_PER_WINDOW"/> per <see cref="MultiplayerRules.INVITE_WINDOW"/>).</summary>
     public FixedWindowLimiter InviteLimiter { get; init; } = new FixedWindowLimiter(MultiplayerRules.INVITES_PER_WINDOW, MultiplayerRules.INVITE_WINDOW);

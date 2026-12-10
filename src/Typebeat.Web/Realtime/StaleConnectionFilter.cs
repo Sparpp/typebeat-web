@@ -9,7 +9,7 @@ namespace Typebeat.Web.Realtime;
 /// </summary>
 public sealed class StaleConnectionFilter(UserConnections connections) : IHubFilter
 {
-    public const string REPLACED_MESSAGE = "This connection has been replaced by a newer one.";
+    public const string REPLACED_MESSAGE = "This connection has been replaced by a newer one";
 
     public ValueTask<object?> InvokeMethodAsync(HubInvocationContext invocationContext, Func<HubInvocationContext, ValueTask<object?>> next)
     {

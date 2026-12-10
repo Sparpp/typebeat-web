@@ -192,10 +192,10 @@ public class SpectatorHubWireTest
         await RealtimeHarness.RestrictAsync(playerUser.Id);
 
         var restrictedWatcher = Assert.ThrowsAsync<HubException>(() => watcher.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), otherUser.Id));
-        Assert.That(restrictedWatcher!.Message, Does.EndWith("Can't spectate a user when restricted."));
+        Assert.That(restrictedWatcher!.Message, Does.EndWith("Can't spectate a user when restricted"));
 
         var restrictedPlayer = Assert.ThrowsAsync<HubException>(() => other.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), playerUser.Id));
-        Assert.That(restrictedPlayer!.Message, Does.EndWith("Can't perform that action on a restricted user."));
+        Assert.That(restrictedPlayer!.Message, Does.EndWith("Can't perform that action on a restricted user"));
 
         var free = await createUserAsync();
         Assert.DoesNotThrowAsync(() => other.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), free.Id),

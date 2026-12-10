@@ -24,7 +24,7 @@ public sealed partial class MultiplayerRooms
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         switch (request)
         {
@@ -58,7 +58,7 @@ public sealed partial class MultiplayerRooms
 
             case RollRequest roll:
                 if (roll.Max < 2 || roll.Max > 100)
-                    throw new InvalidStateException("Invalid roll request. Max must be in [2, 100] range inclusive.");
+                    throw new InvalidStateException("Invalid roll request. Max must be in [2, 100] range inclusive");
 
                 uint max = roll.Max ?? 100;
                 uint result = (uint)Random.Shared.Next(1, 1 + (int)max);
@@ -148,13 +148,13 @@ public sealed partial class MultiplayerRooms
             return;
 
         if (teams.Locked)
-            throw new InvalidStateException("Teams are currently locked.");
+            throw new InvalidStateException("Teams are currently locked");
 
         if (teams.Teams.All(t => t.ID != teamId))
             throw new InvalidStateException("Attempted to set team out of valid range");
 
         if (user.User.Role == MultiplayerRoomUserRole.Referee)
-            throw new InvalidStateException("Referees cannot join teams.");
+            throw new InvalidStateException("Referees cannot join teams");
 
         user.User.MatchState = new TeamVersusUserState { TeamID = teamId };
         await fanout.Connections(room.Connections).MatchUserStateChanged(user.User.UserID, copyOf(user.User.MatchState));
@@ -163,20 +163,20 @@ public sealed partial class MultiplayerRooms
     private async Task changeSlotAsync(Room room, Member user, byte newSlot)
     {
         if (room.MatchState.Locked)
-            throw new InvalidStateException("Slots are currently locked.");
+            throw new InvalidStateException("Slots are currently locked");
 
-        var slots = room.MatchState.Slots ?? throw new InvalidStateException("The room does not have slots.");
+        var slots = room.MatchState.Slots ?? throw new InvalidStateException("The room does not have slots");
 
         if (newSlot >= slots.Length)
-            throw new InvalidStateException("Invalid slot.");
+            throw new InvalidStateException("Invalid slot");
 
         int oldSlot = Array.IndexOf(slots, (int?)user.User.UserID);
 
         if (oldSlot < 0)
-            throw new InvalidStateException("User is not in the room.");
+            throw new InvalidStateException("User is not in the room");
 
         if (slots[newSlot] != null)
-            throw new InvalidStateException("The requested slot is already taken.");
+            throw new InvalidStateException("The requested slot is already taken");
 
         (slots[oldSlot], slots[newSlot]) = (slots[newSlot], slots[oldSlot]);
         await fanout.Connections(room.Connections).MatchRoomStateChanged(room.MatchState.Clone());
@@ -260,7 +260,7 @@ public sealed partial class MultiplayerRooms
         int next = Array.FindIndex(slots, s => s == null);
 
         if (next < 0)
-            throw new InvalidStateException("Ran out of slots in the room.");
+            throw new InvalidStateException("Ran out of slots in the room");
 
         return next;
     }

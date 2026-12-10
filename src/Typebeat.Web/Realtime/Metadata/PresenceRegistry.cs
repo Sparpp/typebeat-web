@@ -30,7 +30,7 @@ namespace Typebeat.Web.Realtime.Metadata;
 /// </summary>
 public sealed class PresenceRegistry(IMetadataFanout fanout, IFriendships friends, IUserRestrictions restrictions)
 {
-    public const string INVALID_STATUS_MESSAGE = "Unknown status.";
+    public const string INVALID_STATUS_MESSAGE = "Unknown status";
 
     private readonly SemaphoreSlim gate = new(1, 1);
 

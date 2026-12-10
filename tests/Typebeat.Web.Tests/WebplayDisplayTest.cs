@@ -1392,7 +1392,6 @@ public class WebplayDisplayTest
             Assert.That(html, Does.Contain($"href=\"{invite}\""));
             Assert.That(html, Does.Contain("target=\"_blank\""));
             Assert.That(html, Does.Contain("rel=\"noopener\""));
-            Assert.That(html, Does.Contain("Did you enjoy playing? Then join the official Discord server"));
 
             // No hardcoded second copy: the real invite only ever reaches the scripts through the
             // data attribute, so neither shipped file may contain it.

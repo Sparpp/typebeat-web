@@ -43,7 +43,7 @@ public static class Friends
     /// <summary>osu-web's words for a full list (<c>friends.too_many</c>).</summary>
     public const string TOO_MANY_MESSAGE = "Friend limit reached";
 
-    public const string RATE_LIMITED_MESSAGE = "You are adding friends too quickly. Please wait a few minutes and try again.";
+    public const string RATE_LIMITED_MESSAGE = "You are adding friends too quickly. Please wait a few minutes and try again";
 
     /// <summary>Per player, in memory: the app is one container.</summary>
     internal static readonly FixedWindowLimiter AddLimiter = new(ADDS_PER_WINDOW, ADD_WINDOW);

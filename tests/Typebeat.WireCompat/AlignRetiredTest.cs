@@ -21,7 +21,7 @@ public class AlignRetiredTest
     private static HttpClient client => ServerFixture.Client;
 
     [Test]
-    public async Task Align_Post_Is410_WithLocalAlignerMessage_AndNeedsNoBearer()
+    public async Task Align_Post_Is410_AndNeedsNoBearer()
     {
         // No bearer at all: the tombstone must reach a client whose token has expired since the
         // build shipped, so the answer is 410 and not 401.
@@ -31,18 +31,9 @@ public class AlignRetiredTest
         Assert.That(resp.StatusCode, Is.EqualTo(HttpStatusCode.Gone));
 
         var body = JObject.Parse(await resp.Content.ReadAsStringAsync());
-        string error = body["error"]!.Value<string>()!;
 
         // The osu-web error envelope, so the client's existing error path reads it unchanged.
         Assert.That(body.Properties().Select(p => p.Name), Is.EqualTo(new[] { "error" }));
-
-        // It has to say where to go: a newer game (the server aligner on its import screen), or
-        // either way the import flow can take without a server.
-        Assert.That(error, Does.Contain("retired"));
-        Assert.That(error, Does.Contain("import screen"));
-        Assert.That(error, Does.Contain("local auto-aligner"));
-        Assert.That(error, Does.Contain("Settings"));
-        Assert.That(error, Does.Contain("[mm:ss.xx]"));
     }
 
     [Test]

@@ -103,7 +103,7 @@ public class SpectatorRegistryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(refused!.Message, Is.EqualTo("Can't spectate a user when restricted."), "the game's server's words");
+            Assert.That(refused!.Message, Is.EqualTo("Can't spectate a user when restricted"), "the game's server's words");
             Assert.That(fanout.To(watcher_conn), Is.Empty, "no catch-up and no live frames");
             Assert.That(fanout.To("user:" + player), Is.Empty, "the player is not told of a watcher");
         });
@@ -123,7 +123,7 @@ public class SpectatorRegistryTest
         Assert.Multiple(() =>
         {
             Assert.That(refused!.Message, Is.EqualTo(SpectatorRegistry.RESTRICTED_TARGET_MESSAGE));
-            Assert.That(refused.Message, Is.EqualTo("Can't perform that action on a restricted user."), "the game's server's words");
+            Assert.That(refused.Message, Is.EqualTo("Can't perform that action on a restricted user"), "the game's server's words");
             Assert.That(fanout.To(watcher_conn), Is.Empty);
             Assert.That(fanout.To("user:" + player), Is.Empty);
         });

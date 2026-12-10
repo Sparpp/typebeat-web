@@ -65,7 +65,7 @@ public partial class MultiplayerRoomsTest
         Assert.That(((StandardMatchRoomState)fanout.Calls(guest_conn).Last(c => c.Method == "MatchRoomStateChanged").Args[0]).Locked, Is.True);
 
         var locked = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeTeamRequest { TeamID = 1 }));
-        Assert.That(locked!.Message, Is.EqualTo("Teams are currently locked."));
+        Assert.That(locked!.Message, Is.EqualTo("Teams are currently locked"));
     }
 
     [Test]
@@ -112,7 +112,7 @@ public partial class MultiplayerRoomsTest
             await rooms.AddPlaylistItemAsync(guest, guest_conn, item(other_map, other_checksum));
 
         var limit = Assert.ThrowsAsync<InvalidStateException>(() => rooms.AddPlaylistItemAsync(guest, guest_conn, item(other_map, other_checksum)));
-        Assert.That(limit!.Message, Is.EqualTo("Can't enqueue more than 3 items at once."));
+        Assert.That(limit!.Message, Is.EqualTo("Can't enqueue more than 3 items at once"));
 
         long guestItem = store.Items.Values.First(i => i.OwnerID == guest).ID;
         long hostItem = created.Settings.PlaylistItemId;
@@ -120,10 +120,10 @@ public partial class MultiplayerRoomsTest
         var edit = item(map, map_checksum);
         edit.ID = hostItem;
         var notOwned = Assert.ThrowsAsync<InvalidStateException>(() => rooms.EditPlaylistItemAsync(guest, guest_conn, edit));
-        Assert.That(notOwned!.Message, Is.EqualTo("Attempted to change an item which is not owned by the user."));
+        Assert.That(notOwned!.Message, Is.EqualTo("Attempted to change an item which is not owned by the user"));
 
         var notRemovable = Assert.ThrowsAsync<InvalidStateException>(() => rooms.RemovePlaylistItemAsync(guest, guest_conn, hostItem));
-        Assert.That(notRemovable!.Message, Is.EqualTo("Attempted to remove an item which is not owned by the user."));
+        Assert.That(notRemovable!.Message, Is.EqualTo("Attempted to remove an item which is not owned by the user"));
 
         var own = item(map, map_checksum);
         own.ID = guestItem;
@@ -145,7 +145,7 @@ public partial class MultiplayerRoomsTest
         Assert.That(store.Items.Values.All(i => i.Expired), "only host only copies the last item");
 
         var ready = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeStateAsync(host, host_conn, MultiplayerUserState.Ready));
-        Assert.That(ready!.Message, Is.EqualTo("Cannot ready up while all items have been played."));
+        Assert.That(ready!.Message, Is.EqualTo("Cannot ready up while all items have been played"));
 
         // Back to host only: a copy of the current item is queued.
         await rooms.ChangeSettingsAsync(host, host_conn, settings(s => s.QueueMode = QueueMode.HostOnly));
@@ -252,7 +252,7 @@ public partial class MultiplayerRoomsTest
     [TestCase("", "DT", "Invalid free mods were selected: DT")]
     [TestCase("", "PT", "Invalid free mods were selected: PT")]
     [TestCase("EZ", "HR", "Invalid combination of required and allowed mods: HR,EZ")]
-    [TestCase("", "HR,HR", "Invalid free mods were selected: a mod is listed twice.")]
+    [TestCase("", "HR,HR", "Invalid free mods were selected: a mod is listed twice")]
     public void AnItemsMods_AreTheGamesRules(string required, string allowed, string message)
     {
         var refused = item(map, map_checksum, split(required));
@@ -314,10 +314,10 @@ public partial class MultiplayerRoomsTest
         Assert.That(told.Args, Is.EqualTo(new object[] { guest, same_set_map, 0 }));
 
         var otherSet = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeUserStyleAsync(guest, guest_conn, other_map, null));
-        Assert.That(otherSet!.Message, Is.EqualTo("Selected beatmap is not from the same beatmap set."));
+        Assert.That(otherSet!.Message, Is.EqualTo("Selected beatmap is not from the same beatmap set"));
 
         var missing = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeUserStyleAsync(guest, guest_conn, 999, null));
-        Assert.That(missing!.Message, Is.EqualTo("Invalid beatmap selected."));
+        Assert.That(missing!.Message, Is.EqualTo("Invalid beatmap selected"));
 
         var ruleset = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeUserStyleAsync(guest, guest_conn, same_set_map, 1));
         Assert.That(ruleset!.Message, Is.EqualTo(MultiplayerRules.RULESET_REFUSAL), "the ruleset stays type!beat's");
@@ -431,11 +431,11 @@ public partial class MultiplayerRoomsTest
         await playingRoundAsync();
 
         var playing = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(host, host_conn, new StartMatchCountdownRequest { Duration = TimeSpan.FromSeconds(10) }));
-        Assert.That(playing!.Message, Is.EqualTo("Cannot start a countdown during ongoing play."));
+        Assert.That(playing!.Message, Is.EqualTo("Cannot start a countdown during ongoing play"));
 
         await rooms.CreateRoomAsync(third, third_conn, request(settings: settings(s => s.AutoStartDuration = TimeSpan.FromSeconds(30))));
         var auto = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(third, third_conn, new StartMatchCountdownRequest { Duration = TimeSpan.FromSeconds(10) }));
-        Assert.That(auto!.Message, Is.EqualTo("Cannot start manual countdown if auto-start is enabled."));
+        Assert.That(auto!.Message, Is.EqualTo("Cannot start manual countdown if auto-start is enabled"));
     }
 
     [Test]
@@ -453,7 +453,7 @@ public partial class MultiplayerRoomsTest
         Assert.That(started.Countdown, Is.InstanceOf<MatchStartCountdown>());
 
         var stop = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(host, host_conn, new StopCountdownRequest(started.Countdown.ID)));
-        Assert.That(stop!.Message, Is.EqualTo("Cannot stop the requested countdown."), "auto start's countdown is the server's");
+        Assert.That(stop!.Message, Is.EqualTo("Cannot stop the requested countdown"), "auto start's countdown is the server's");
 
         // A short auto start actually starts the match: the guest is Ready with the map, the host is not.
         await rooms.ChangeSettingsAsync(host, host_conn, settings(s => s.AutoStartDuration = TimeSpan.FromMilliseconds(50)));
@@ -474,7 +474,7 @@ public partial class MultiplayerRoomsTest
         Assert.That(forced.Countdown, Is.InstanceOf<ForceGameplayStartCountdown>());
 
         var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(host, host_conn, new StopCountdownRequest(forced.Countdown.ID)));
-        Assert.That(e!.Message, Is.EqualTo("Cannot stop the requested countdown."));
+        Assert.That(e!.Message, Is.EqualTo("Cannot stop the requested countdown"));
 
         // It ends once everyone has loaded.
         fanout.Clear();
@@ -563,7 +563,7 @@ public partial class MultiplayerRoomsTest
         await rooms.JoinRoomAsync(third, third_conn, store.Rooms.Keys.Single(), null);
 
         var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeSettingsAsync(host, host_conn, settings(s => s.MaxParticipants = 2)));
-        Assert.That(e!.Message, Is.EqualTo("There are more players currently in the room than your new requested max participant limit. Please kick some players first."));
+        Assert.That(e!.Message, Is.EqualTo("There are more players currently in the room than your new requested max participant limit. Please kick some players first"));
     }
 
     [Test]
@@ -578,17 +578,17 @@ public partial class MultiplayerRoomsTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 0 }))!.Message, Is.EqualTo("The requested slot is already taken."));
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 4 }))!.Message, Is.EqualTo("Invalid slot."));
+            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 0 }))!.Message, Is.EqualTo("The requested slot is already taken"));
+            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 4 }))!.Message, Is.EqualTo("Invalid slot"));
         });
 
         await rooms.SendMatchRequestAsync(host, host_conn, new SetLockStateRequest { Locked = true });
-        Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 1 }))!.Message, Is.EqualTo("Slots are currently locked."));
+        Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 1 }))!.Message, Is.EqualTo("Slots are currently locked"));
 
         // Without a limit there are no slots.
         await rooms.SendMatchRequestAsync(host, host_conn, new SetLockStateRequest { Locked = false });
         await rooms.ChangeSettingsAsync(host, host_conn, settings(s => s.MaxParticipants = null));
-        Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 1 }))!.Message, Is.EqualTo("The room does not have slots."));
+        Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new ChangeSlotRequest { SlotID = 1 }))!.Message, Is.EqualTo("The room does not have slots"));
     }
 
     [Test]
@@ -640,7 +640,7 @@ public partial class MultiplayerRoomsTest
         Assert.That(fanout.Methods(host_conn), Does.Contain("VoteToSkipIntroPassed"), "one of the one left playing");
 
         var idle = Assert.ThrowsAsync<InvalidStateException>(() => rooms.VoteToSkipIntroAsync(third, third_conn));
-        Assert.That(idle!.Message, Is.EqualTo("Cannot skip while not in gameplay."));
+        Assert.That(idle!.Message, Is.EqualTo("Cannot skip while not in gameplay"));
 
         await rooms.ChangeStateAsync(host, host_conn, MultiplayerUserState.FinishedPlay);
         await rooms.ChangeStateAsync(host, host_conn, MultiplayerUserState.Idle);
@@ -714,7 +714,7 @@ public partial class MultiplayerRoomsTest
         Assert.That(((RollEvent)fanout.Calls(host_conn).Last().Args[0]).Max, Is.EqualTo(100u), "a hundred by default");
 
         var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new RollRequest { Max = 1 }));
-        Assert.That(e!.Message, Is.EqualTo("Invalid roll request. Max must be in [2, 100] range inclusive."));
+        Assert.That(e!.Message, Is.EqualTo("Invalid roll request. Max must be in [2, 100] range inclusive"));
     }
 
     // ---- what the room records ----
@@ -778,7 +778,7 @@ public partial class MultiplayerRoomsTest
             Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, guest))!.Message, Is.EqualTo(MultiplayerRooms.INVITED_USER_IN_ROOM_MESSAGE));
             Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, host))!.Message, Is.EqualTo(MultiplayerRooms.INVITED_USER_IN_ROOM_MESSAGE), "nor oneself");
             Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, nobody))!.Message, Is.EqualTo(MultiplayerRooms.INVITED_USER_MISSING_MESSAGE));
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, banned))!.Message, Is.EqualTo("Can't perform that action on a restricted user."));
+            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, banned))!.Message, Is.EqualTo("Can't perform that action on a restricted user"));
             Assert.That(fanout.Calls(third_conn), Is.Empty);
         });
     }
@@ -790,7 +790,7 @@ public partial class MultiplayerRoomsTest
         await rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null);
 
         var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, third));
-        Assert.That(e!.Message, Is.EqualTo("Player is not eligible to join this room."));
+        Assert.That(e!.Message, Is.EqualTo("Player is not eligible to join this room"));
     }
 
     [Test]

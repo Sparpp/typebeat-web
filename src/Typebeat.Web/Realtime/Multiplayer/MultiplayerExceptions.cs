@@ -20,4 +20,4 @@ public class InvalidPasswordException() : HubException("Invalid password");
 public class NotHostException() : HubException("User is attempting to perform a host level operation while not the host");
 
 /// <summary>MIRROR of the game's <c>Online/Multiplayer/NotJoinedRoomException.cs</c>.</summary>
-public class NotJoinedRoomException() : HubException("This user has not yet joined a multiplayer room.");
+public class NotJoinedRoomException() : HubException("This user has not yet joined a multiplayer room");

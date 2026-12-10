@@ -25,10 +25,10 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
 
         // The game's server's own words for both.
         if (row is null)
-            throw new InvalidStateException("Attempted to add a beatmap which does not exist online.");
+            throw new InvalidStateException("Attempted to add a beatmap which does not exist online");
 
         if (!string.Equals(row.Checksum, checksum, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidStateException("Attempted to add a beatmap which has been modified.");
+            throw new InvalidStateException("Attempted to add a beatmap which has been modified");
 
         string? language = PolyglotSummary.EffectiveDeclared(BeatmapRatings.Parse(row.Ratings)?.Polyglot?.Declared, row.SetLanguage);
 

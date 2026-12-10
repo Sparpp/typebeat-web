@@ -103,7 +103,7 @@ public partial class MultiplayerHubWireTest
         Assert.That(((MultiplayerPlaylistItem)added.Args[0]!).OwnerID, Is.EqualTo(guestUser.Id));
 
         var limit = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.AddPlaylistItem), new MultiplayerPlaylistItem { BeatmapID = (int)guestMap, BeatmapChecksum = guestChecksum }));
-        Assert.That(limit!.GetHubExceptionMessage(), Is.EqualTo("Can't enqueue more than 3 items at once."));
+        Assert.That(limit!.GetHubExceptionMessage(), Is.EqualTo("Can't enqueue more than 3 items at once"));
 
         await host.InvokeAsync(nameof(IMultiplayerServer.AddPlaylistItem), new MultiplayerPlaylistItem { BeatmapID = (int)hostMap, BeatmapChecksum = hostChecksum });
 
@@ -212,7 +212,7 @@ public partial class MultiplayerHubWireTest
         await guest.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoom), created.RoomID);
 
         var elsewhere = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.ChangeUserStyle), (int?)otherSet, (int?)0));
-        Assert.That(elsewhere!.GetHubExceptionMessage(), Is.EqualTo("Selected beatmap is not from the same beatmap set."));
+        Assert.That(elsewhere!.GetHubExceptionMessage(), Is.EqualTo("Selected beatmap is not from the same beatmap set"));
 
         await guest.InvokeAsync(nameof(IMultiplayerServer.ChangeUserStyle), (int?)otherDifficulty, (int?)0);
 
@@ -313,7 +313,7 @@ public partial class MultiplayerHubWireTest
         await guest.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoom), created.RoomID);
 
         var notPlaying = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.VoteToSkipIntro)));
-        Assert.That(notPlaying!.GetHubExceptionMessage(), Is.EqualTo("Cannot skip while not in gameplay."));
+        Assert.That(notPlaying!.GetHubExceptionMessage(), Is.EqualTo("Cannot skip while not in gameplay"));
 
         foreach (var player in new[] { host, guest })
         {
@@ -456,7 +456,7 @@ public partial class MultiplayerHubWireTest
         Assert.That(again!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.INVITED_USER_IN_ROOM_MESSAGE));
 
         var restricted = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), restrictedUser.Id));
-        Assert.That(restricted!.GetHubExceptionMessage(), Is.EqualTo("Can't perform that action on a restricted user."));
+        Assert.That(restricted!.GetHubExceptionMessage(), Is.EqualTo("Can't perform that action on a restricted user"));
 
         var nobody = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), int.MaxValue));
         Assert.That(nobody!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.INVITED_USER_MISSING_MESSAGE));

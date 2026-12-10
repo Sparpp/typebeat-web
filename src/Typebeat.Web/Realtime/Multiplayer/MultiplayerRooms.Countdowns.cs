@@ -20,10 +20,10 @@ public sealed partial class MultiplayerRooms
         MultiplayerRules.ValidateCountdown(duration);
 
         if (room.State != MultiplayerRoomState.Open)
-            throw new InvalidStateException("Cannot start a countdown during ongoing play.");
+            throw new InvalidStateException("Cannot start a countdown during ongoing play");
 
         if (room.Settings.AutoStartEnabled)
-            throw new InvalidStateException("Cannot start manual countdown if auto-start is enabled.");
+            throw new InvalidStateException("Cannot start manual countdown if auto-start is enabled");
 
         await startCountdownAsync(room, new MatchStartCountdown { TimeRemaining = duration }, startMatchAsync);
     }
@@ -44,7 +44,7 @@ public sealed partial class MultiplayerRooms
             case MatchStartCountdown when room.Settings.AutoStartEnabled:
             case ForceGameplayStartCountdown:
             case ServerShuttingDownCountdown:
-                throw new InvalidStateException("Cannot stop the requested countdown.");
+                throw new InvalidStateException("Cannot stop the requested countdown");
         }
 
         await stopCountdownAsync(room, running);

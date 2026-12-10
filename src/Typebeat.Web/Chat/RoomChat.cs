@@ -95,13 +95,13 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
     /// <summary>How many messages one history request returns at most, as osu-web.</summary>
     public const int MAX_HISTORY_LIMIT = 50;
 
-    public const string NOT_FOUND_MESSAGE = "The channel does not exist.";
-    public const string NO_ACCESS_MESSAGE = "You do not have access to that channel.";
-    public const string RESTRICTED_MESSAGE = "You cannot send messages while silenced, restricted or banned.";
-    public const string CLOSED_MESSAGE = "This room has closed, and its chat with it.";
-    public const string EMPTY_MESSAGE = "Cannot send blank message.";
-    public const string TOO_LONG_MESSAGE = "The message you are trying to send is too long.";
-    public const string RATE_LIMITED_MESSAGE = "You are sending messages too quickly, please wait a bit before trying again.";
+    public const string NOT_FOUND_MESSAGE = "The channel does not exist";
+    public const string NO_ACCESS_MESSAGE = "You do not have access to that channel";
+    public const string RESTRICTED_MESSAGE = "You cannot send messages while silenced, restricted or banned";
+    public const string CLOSED_MESSAGE = "This room has closed, and its chat with it";
+    public const string EMPTY_MESSAGE = "Cannot send blank message";
+    public const string TOO_LONG_MESSAGE = "The message you are trying to send is too long";
+    public const string RATE_LIMITED_MESSAGE = "You are sending messages too quickly, please wait a bit before trying again";
 
     /// <summary>The longest client deduplication key relayed back; the game sends a 36 character GUID.</summary>
     private const int max_uuid_length = 64;

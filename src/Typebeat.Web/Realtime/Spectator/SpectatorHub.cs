@@ -15,7 +15,7 @@ public sealed class SpectatorHub(UserConnections connections, SpectatorRegistry 
 {
     public const string PATH = RealtimeAuth.PathPrefix + "/spectator";
 
-    public const string FOREIGN_TOKEN_MESSAGE = "That score token is not yours.";
+    public const string FOREIGN_TOKEN_MESSAGE = "That score token is not yours";
 
     public async Task BeginPlaySessionV2(long? scoreToken, SpectatorState state)
     {

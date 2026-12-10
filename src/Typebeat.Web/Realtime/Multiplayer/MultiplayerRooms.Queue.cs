@@ -24,7 +24,7 @@ public sealed partial class MultiplayerRooms
     {
         ArgumentNullException.ThrowIfNull(requested);
 
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
         bool isHost = room.Host == user;
 
         if (room.Settings.QueueMode == QueueMode.HostOnly && !isHost)
@@ -33,7 +33,7 @@ public sealed partial class MultiplayerRooms
         int limit = isHost ? MultiplayerRules.HOST_PLAYLIST_LIMIT : MultiplayerRules.GUEST_PLAYLIST_LIMIT;
 
         if (room.Playlist.Count(i => i.OwnerID == userId && !i.Expired) >= limit)
-            throw new InvalidStateException($"Can't enqueue more than {limit} items at once.");
+            throw new InvalidStateException($"Can't enqueue more than {limit} items at once");
 
         var item = requested.Clone();
         await validateItemAsync(item, userId);
@@ -49,22 +49,22 @@ public sealed partial class MultiplayerRooms
     {
         ArgumentNullException.ThrowIfNull(requested);
 
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         var item = requested.Clone();
         await validateItemAsync(item, userId);
 
         var existing = room.Playlist.SingleOrDefault(i => i.ID == item.ID)
-                       ?? throw new InvalidStateException("Attempted to change an item that doesn't exist.");
+                       ?? throw new InvalidStateException("Attempted to change an item that doesn't exist");
 
         if (ReferenceEquals(existing, room.CurrentItem) && room.State != MultiplayerRoomState.Open)
-            throw new InvalidStateException("The current item in the room cannot be edited when currently being played.");
+            throw new InvalidStateException("The current item in the room cannot be edited when currently being played");
 
         if (existing.OwnerID != userId && room.Host != user)
-            throw new InvalidStateException("Attempted to change an item which is not owned by the user.");
+            throw new InvalidStateException("Attempted to change an item which is not owned by the user");
 
         if (existing.Expired)
-            throw new InvalidStateException("Attempted to change an item which has already been played.");
+            throw new InvalidStateException("Attempted to change an item which has already been played");
 
         item.PlaylistOrder = existing.PlaylistOrder;
         item.Expired = false;
@@ -80,25 +80,25 @@ public sealed partial class MultiplayerRooms
 
     public Task RemovePlaylistItemAsync(int userId, string connectionId, long playlistItemId) => withRoomAsync(userId, connectionId, async room =>
     {
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         var item = room.Playlist.FirstOrDefault(i => i.ID == playlistItemId)
-                   ?? throw new InvalidStateException("Item does not exist in the room.");
+                   ?? throw new InvalidStateException("Item does not exist in the room");
 
         if (ReferenceEquals(item, room.CurrentItem))
         {
             if (room.Upcoming.Count() == 1)
-                throw new InvalidStateException("The only item in the room cannot be removed.");
+                throw new InvalidStateException("The only item in the room cannot be removed");
 
             if (room.State != MultiplayerRoomState.Open)
-                throw new InvalidStateException("The current item in the room cannot be removed when currently being played.");
+                throw new InvalidStateException("The current item in the room cannot be removed when currently being played");
         }
 
         if (item.OwnerID != userId && room.Host != user)
-            throw new InvalidStateException("Attempted to remove an item which is not owned by the user.");
+            throw new InvalidStateException("Attempted to remove an item which is not owned by the user");
 
         if (item.Expired || await store.AnyScoreTokenForAsync(playlistItemId))
-            throw new InvalidStateException("Attempted to remove an item which has already been played.");
+            throw new InvalidStateException("Attempted to remove an item which has already been played");
 
         await store.RemovePlaylistItemAsync(room.Id, playlistItemId);
 

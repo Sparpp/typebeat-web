@@ -287,7 +287,7 @@ public partial class MultiplayerHubWireTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(join!.GetHubExceptionMessage(), Is.EqualTo("Can't join a room when restricted."), "the game's server's words");
+            Assert.That(join!.GetHubExceptionMessage(), Is.EqualTo("Can't join a room when restricted"), "the game's server's words");
             Assert.That(create!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.RESTRICTED_MESSAGE));
         });
     }
@@ -431,7 +431,7 @@ public partial class MultiplayerHubWireTest
         using (var refusedEarly = await ServerFixture.Client.SendAsync(early))
         {
             Assert.That(refusedEarly.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(await refusedEarly.Content.ReadAsStringAsync(), Does.Contain("You are not playing this item."));
+            Assert.That(await refusedEarly.Content.ReadAsStringAsync(), Does.Contain("You are not playing this item"));
         }
 
         await startAloneAsync(host, hostInbox);

@@ -168,7 +168,7 @@ public partial class MultiplayerRoomsTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(join!.Message, Is.EqualTo("Can't join a room when restricted."), "the game's server's words");
+            Assert.That(join!.Message, Is.EqualTo("Can't join a room when restricted"), "the game's server's words");
             Assert.That(create!.Message, Is.EqualTo(MultiplayerRooms.RESTRICTED_MESSAGE));
             Assert.That(rooms.UsersOf(created.RoomID), Is.EqualTo(new[] { host }));
             Assert.That(fanout.Methods(host_conn), Is.Empty, "nobody hears of a refused join");
@@ -569,7 +569,7 @@ public partial class MultiplayerRoomsTest
         await readyWithMapAsync(guest, guest_conn);
 
         var refused = Assert.ThrowsAsync<InvalidStateException>(() => rooms.StartMatchAsync(host, host_conn));
-        Assert.That(refused!.Message, Is.EqualTo("Can't start match when the host is not ready."));
+        Assert.That(refused!.Message, Is.EqualTo("Can't start match when the host is not ready"));
     }
 
     [Test]
@@ -692,7 +692,7 @@ public partial class MultiplayerRoomsTest
         Assert.ThrowsAsync<NotHostException>(() => rooms.AddPlaylistItemAsync(guest, guest_conn, item(other_map, other_checksum)));
 
         var removeOnly = Assert.ThrowsAsync<InvalidStateException>(() => rooms.RemovePlaylistItemAsync(host, host_conn, first));
-        Assert.That(removeOnly!.Message, Is.EqualTo("The only item in the room cannot be removed."));
+        Assert.That(removeOnly!.Message, Is.EqualTo("The only item in the room cannot be removed"));
 
         fanout.Clear();
         await rooms.AddPlaylistItemAsync(host, host_conn, item(other_map, other_checksum, "HR"));
@@ -779,8 +779,8 @@ public partial class MultiplayerRoomsTest
         {
             Assert.That(MultiplayerRules.PlayedModsRefusal(["HR"], ["hr"]), Is.Null);
             Assert.That(MultiplayerRules.PlayedModsRefusal([], []), Is.Null);
-            Assert.That(MultiplayerRules.PlayedModsRefusal(["HR"], []), Is.EqualTo("This play does not include the mods required."));
-            Assert.That(MultiplayerRules.PlayedModsRefusal([], ["DT"]), Is.EqualTo("This play includes mods that are not allowed."));
+            Assert.That(MultiplayerRules.PlayedModsRefusal(["HR"], []), Is.EqualTo("This play does not include the mods required"));
+            Assert.That(MultiplayerRules.PlayedModsRefusal([], ["DT"]), Is.EqualTo("This play includes mods that are not allowed"));
         });
     }
 
@@ -977,10 +977,10 @@ public partial class MultiplayerRoomsTest
         public Task<ItemBeatmap> LookUpBeatmapAsync(int beatmapId, string checksum)
         {
             if (!Beatmaps.TryGetValue(beatmapId, out var row))
-                throw new InvalidStateException("Attempted to add a beatmap which does not exist online.");
+                throw new InvalidStateException("Attempted to add a beatmap which does not exist online");
 
             if (row.Checksum != checksum)
-                throw new InvalidStateException("Attempted to add a beatmap which has been modified.");
+                throw new InvalidStateException("Attempted to add a beatmap which has been modified");
 
             return Task.FromResult(new ItemBeatmap(row.Stars, null, Sets.GetValueOrDefault(beatmapId, beatmapId)));
         }

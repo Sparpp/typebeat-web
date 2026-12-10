@@ -53,14 +53,14 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 {
     private readonly IRoomChat chat = chat ?? NoRoomChat.Instance;
 
-    public const string ROOM_CLOSED_MESSAGE = "This room is no longer open.";
-    public const string ALREADY_IN_ROOM_MESSAGE = "Can't join a room when already in another room.";
+    public const string ROOM_CLOSED_MESSAGE = "This room is no longer open";
+    public const string ALREADY_IN_ROOM_MESSAGE = "Can't join a room when already in another room";
 
     /// <summary>The game's server's words, for both a create and a join.</summary>
-    public const string RESTRICTED_MESSAGE = "Can't join a room when restricted.";
+    public const string RESTRICTED_MESSAGE = "Can't join a room when restricted";
 
     /// <summary>The game's server's words for a join past the participant limit.</summary>
-    public const string ROOM_FULL_MESSAGE = "Not eligible to join this room.";
+    public const string ROOM_FULL_MESSAGE = "Not eligible to join this room";
 
     /// <summary>How long a started match waits for its players to load (the game's server's 30 seconds).</summary>
     public TimeSpan LoadTimeout { get; init; } = MultiplayerRules.LOAD_TIMEOUT;
@@ -81,13 +81,13 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         var settings = (requested.Settings ?? new MultiplayerRoomSettings()).Clone();
         MultiplayerRules.ValidateSettings(settings);
 
-        var items = (requested.Playlist ?? new List<MultiplayerPlaylistItem>()).Select(i => i?.Clone() ?? throw new InvalidStateException("Invalid playlist item.")).ToList();
+        var items = (requested.Playlist ?? new List<MultiplayerPlaylistItem>()).Select(i => i?.Clone() ?? throw new InvalidStateException("Invalid playlist item")).ToList();
 
         if (items.Count == 0)
-            throw new InvalidStateException("A room needs a beatmap to play.");
+            throw new InvalidStateException("A room needs a beatmap to play");
 
         if (items.Count > MultiplayerRules.HOST_PLAYLIST_LIMIT)
-            throw new InvalidStateException($"Can't enqueue more than {MultiplayerRules.HOST_PLAYLIST_LIMIT} items at once.");
+            throw new InvalidStateException($"Can't enqueue more than {MultiplayerRules.HOST_PLAYLIST_LIMIT} items at once");
 
         foreach (var item in items)
             await validateItemAsync(item, userId);
@@ -197,7 +197,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                     throw new InvalidPasswordException();
 
                 if (room.Find(userId) != null)
-                    throw new InvalidStateException("User is already in the room.");
+                    throw new InvalidStateException("User is already in the room");
 
                 var member = new Member(new MultiplayerRoomUser(userId), connectionId);
 
@@ -327,7 +327,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         ensureHost(room, userId);
 
         if (room.State != MultiplayerRoomState.Open)
-            throw new InvalidStateException("Attempted to change settings while a game is in progress.");
+            throw new InvalidStateException("Attempted to change settings while a game is in progress");
 
         var settings = requested.Clone();
         MultiplayerRules.ValidateSettings(settings);
@@ -339,7 +339,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             return;
 
         if (settings.MaxParticipants is byte limit && limit < room.Users.Count)
-            throw new InvalidStateException("There are more players currently in the room than your new requested max participant limit. Please kick some players first.");
+            throw new InvalidStateException("There are more players currently in the room than your new requested max participant limit. Please kick some players first");
 
         var previous = room.Settings;
         room.Settings = settings;
@@ -360,9 +360,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     public Task ChangeStateAsync(int userId, string connectionId, MultiplayerUserState newState) => withRoomAsync(userId, connectionId, async room =>
     {
         if (!Enum.IsDefined(newState))
-            throw new InvalidStateException($"Unknown user state {(int)newState}.");
+            throw new InvalidStateException($"Unknown user state {(int)newState}");
 
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         if (user.User.State == newState)
             return;
@@ -394,9 +394,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         ArgumentNullException.ThrowIfNull(availability);
 
         if (!Enum.IsDefined(availability.State))
-            throw new InvalidStateException($"Unknown download state {(int)availability.State}.");
+            throw new InvalidStateException($"Unknown download state {(int)availability.State}");
 
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
         await changeAvailabilityAsync(room, user, availability);
     });
 
@@ -409,10 +409,10 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         ensureHost(room, userId);
 
         if (room.Host!.User.State is not (MultiplayerUserState.Ready or MultiplayerUserState.Spectating))
-            throw new InvalidStateException("Can't start match when the host is not ready.");
+            throw new InvalidStateException("Can't start match when the host is not ready");
 
         if (room.Users.All(u => u.User.State != MultiplayerUserState.Ready))
-            throw new InvalidStateException("Can't start match when no users are ready.");
+            throw new InvalidStateException("Can't start match when no users are ready");
 
         await startMatchAsync(room);
     });
@@ -422,7 +422,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         ensureHost(room, userId);
 
         if (room.State != MultiplayerRoomState.WaitingForLoad && room.State != MultiplayerRoomState.Playing)
-            throw new InvalidStateException("Cannot abort a match that hasn't started.");
+            throw new InvalidStateException("Cannot abort a match that hasn't started");
 
         foreach (var user in room.Users.Where(u => u.User.State != MultiplayerUserState.Idle).ToArray())
             await changeUserStateAsync(room, user, MultiplayerUserState.Idle);
@@ -433,10 +433,10 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
     public Task AbortGameplayAsync(int userId, string connectionId) => withRoomAsync(userId, connectionId, async room =>
     {
-        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         if (!isGameplay(user.User.State))
-            throw new InvalidStateException("Cannot abort gameplay while not in gameplay.");
+            throw new InvalidStateException("Cannot abort gameplay while not in gameplay");
 
         await changeUserStateAsync(room, user, MultiplayerUserState.Idle);
         await updateRoomStateIfRequiredAsync(room);
@@ -560,7 +560,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
     private async Task setHostAsync(Room room, int userId)
     {
-        var host = room.Find(userId) ?? throw new InvalidStateException("User is not in the room.");
+        var host = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         room.Host = host;
         await fanout.Connections(room.Connections).HostChanged(userId);
@@ -679,10 +679,10 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     private async Task startMatchAsync(Room room)
     {
         if (room.State != MultiplayerRoomState.Open)
-            throw new InvalidStateException("Can't start match when already in a running state.");
+            throw new InvalidStateException("Can't start match when already in a running state");
 
         if (room.CurrentItem.Expired)
-            throw new InvalidStateException("Cannot start an expired playlist item.");
+            throw new InvalidStateException("Cannot start an expired playlist item");
 
         if (room.Users.All(u => u.User.State != MultiplayerUserState.Ready))
         {
@@ -693,7 +693,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         var loading = room.Users.Where(u => u.User.State == MultiplayerUserState.Ready && u.User.BeatmapAvailability.State == DownloadState.LocallyAvailable).ToArray();
 
         if (loading.Length == 0)
-            throw new InvalidStateException("Can't start match when no ready users have the beatmap.");
+            throw new InvalidStateException("Can't start match when no ready users have the beatmap");
 
         // A host starting by hand while a countdown runs: the countdown has nothing left to start.
         await stopAllCountdownsAsync<MatchStartCountdown>(room);
@@ -760,7 +760,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         {
             case MultiplayerUserState.Idle:
                 if (isGameplay(oldState))
-                    throw new InvalidStateException("Cannot return to idle without aborting gameplay.");
+                    throw new InvalidStateException("Cannot return to idle without aborting gameplay");
 
                 break;
 
@@ -769,7 +769,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                     throw new InvalidStateChangeException(oldState, newState);
 
                 if (room.CurrentItem.Expired)
-                    throw new InvalidStateException("Cannot ready up while all items have been played.");
+                    throw new InvalidStateException("Cannot ready up while all items have been played");
 
                 break;
 

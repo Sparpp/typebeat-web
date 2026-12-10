@@ -43,8 +43,8 @@ public static class MultiplayerRules
     /// </summary>
     public static readonly TimeSpan MAX_COUNTDOWN = TimeSpan.FromMinutes(10);
 
-    public const string MATCH_TYPE_REFUSAL = "Only head to head and team versus rooms are available.";
-    public const string MATCH_REQUEST_REFUSAL = "That request is not available in this room.";
+    public const string MATCH_TYPE_REFUSAL = "Only head to head and team versus rooms are available";
+    public const string MATCH_REQUEST_REFUSAL = "Not available";
     /// <summary>
     /// Invites a player may send in <see cref="INVITE_WINDOW"/>. With no blocks and no friends-only
     /// setting on this server anyone may be invited, so this is what keeps it from being a spam channel.
@@ -53,16 +53,16 @@ public static class MultiplayerRules
 
     public static readonly TimeSpan INVITE_WINDOW = TimeSpan.FromMinutes(1);
 
-    public const string INVITE_RATE_REFUSAL = "Too many invites sent. Please wait a minute before inviting again.";
-    public const string RULESET_REFUSAL = "Attempted to select an unsupported ruleset.";
-    public const string MAX_PARTICIPANTS_REFUSAL = "Max participants must be between 2 and 16.";
-    public const string AUTO_START_REFUSAL = "Auto start must last no longer than 10 minutes.";
-    public const string COUNTDOWN_REFUSAL = "A countdown must last more than no time and no longer than 10 minutes.";
+    public const string INVITE_RATE_REFUSAL = "Too many invites sent. Please wait a minute before inviting again";
+    public const string RULESET_REFUSAL = "Attempted to select an unsupported ruleset";
+    public const string MAX_PARTICIPANTS_REFUSAL = "Max participants must be between 2 and 16";
+    public const string AUTO_START_REFUSAL = "Auto start must last no longer than 10 minutes";
+    public const string COUNTDOWN_REFUSAL = "A countdown must last more than no time and no longer than 10 minutes";
 
     /// <summary>The game's server's words for a style on an item that is not freestyle.</summary>
-    public const string USER_STYLE_REFUSAL = "Current item does not allow free user styles.";
+    public const string USER_STYLE_REFUSAL = "Current item does not allow free user styles";
 
-    public const string FREESTYLE_WITH_MODS_REFUSAL = "Cannot enqueue freestyle item with mods.";
+    public const string FREESTYLE_WITH_MODS_REFUSAL = "Cannot enqueue freestyle item with mods";
 
     /// <summary>
     /// The settings a room is created with or changed to: a name and an optional password, head to
@@ -78,16 +78,16 @@ public static class MultiplayerRules
         settings.Password ??= string.Empty;
 
         if (settings.Name.Length == 0)
-            throw new InvalidStateException("Room name is required.");
+            throw new InvalidStateException("Room name is required");
 
         if (settings.Name.Length > MAX_NAME_LENGTH)
-            throw new InvalidStateException("Room name too long.");
+            throw new InvalidStateException("Room name too long");
 
         if (settings.Password.Length > MAX_PASSWORD_LENGTH)
-            throw new InvalidStateException("Room password too long.");
+            throw new InvalidStateException("Room password too long");
 
         if (!Enum.IsDefined(settings.MatchType) || !Enum.IsDefined(settings.QueueMode))
-            throw new InvalidStateException("Unknown room setting.");
+            throw new InvalidStateException("Unknown room setting");
 
         if (settings.MatchType is not (MatchType.HeadToHead or MatchType.TeamVersus))
             throw new InvalidStateException(MATCH_TYPE_REFUSAL);
@@ -128,7 +128,7 @@ public static class MultiplayerRules
             throw new InvalidStateException(FREESTYLE_WITH_MODS_REFUSAL);
 
         if (required.Length > MAX_REQUIRED_MODS || allowed.Length > MultiplayerMods.ALL.Count)
-            throw new InvalidStateException("Too many mods were selected.");
+            throw new InvalidStateException("Too many mods were selected");
 
         string[] unknownRequired = required.Where(m => !MultiplayerMods.IsKnown(m.Acronym)).Select(m => m.Acronym).ToArray();
         string[] unknownAllowed = allowed.Where(m => !MultiplayerMods.IsKnown(m.Acronym)).Select(m => m.Acronym).ToArray();
@@ -155,7 +155,7 @@ public static class MultiplayerRules
             throw new InvalidStateException($"Invalid free mods were selected: {join(invalidAllowed)}");
 
         if (allowed.Select(m => m.Acronym).Distinct().Count() != allowed.Length)
-            throw new InvalidStateException("Invalid free mods were selected: a mod is listed twice.");
+            throw new InvalidStateException("Invalid free mods were selected: a mod is listed twice");
 
         foreach (var mod in allowed)
         {
@@ -240,10 +240,10 @@ public static class MultiplayerRules
         var played = playedAcronyms.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!.Trim().ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
 
         if (!expected.IsSubsetOf(played))
-            return "This play does not include the mods required.";
+            return "This play does not include the mods required";
 
         if (!played.IsSubsetOf(expected))
-            return "This play includes mods that are not allowed.";
+            return "This play includes mods that are not allowed";
 
         return null;
     }
@@ -259,12 +259,12 @@ public static class MultiplayerRules
 
         for (int i = 0; i < list.Count; i++)
         {
-            var mod = list[i] ?? throw new InvalidStateException("Invalid mod.");
+            var mod = list[i] ?? throw new InvalidStateException("Invalid mod");
             string acronym = (mod.Acronym ?? string.Empty).Trim().ToUpperInvariant();
             var settings = mod.Settings ?? new Dictionary<string, object>();
 
             if (settings.Count > MAX_MOD_SETTINGS || settings.Any(s => !storableSetting(s.Key, s.Value)))
-                throw new InvalidStateException($"Invalid settings for mod {sample(acronym)}.");
+                throw new InvalidStateException($"Invalid settings for mod {sample(acronym)}");
 
             result[i] = new APIMod { Acronym = acronym, Settings = new Dictionary<string, object>(settings) };
         }
