@@ -386,7 +386,7 @@ public class RankHistoryTest
                 Assert.That(data[87], Is.Zero, name);
                 Assert.That(data[86], Is.EqualTo(23), name);
                 Assert.That((int)user["rank_highest"]!["rank"]!, Is.EqualTo(4), name);
-                Assert.That(DateTimeOffset.Parse((string)user["rank_highest"]!["updated_at"]!),
+                Assert.That((DateTimeOffset)user["rank_highest"]!["updated_at"]!,
                     Is.EqualTo(new DateTimeOffset(2025, 2, 3, 4, 5, 6, TimeSpan.Zero)), name);
             });
         }
