@@ -1704,28 +1704,6 @@ public class WebplayDisplayTest
         });
     }
 
-    /// <summary>
-    /// The start gate describes the HP bar the play really runs on (backlog 306), not the
-    /// 13-wrong-keys fail, which belongs to the rejection model a /play run cannot reach.
-    /// </summary>
-    [Test]
-    public void StartGateCopyDescribesTheHealthBar()
-    {
-        string hint = Harness().GetProperty("startGateHint").GetString()!;
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(hint, Does.Not.Contain("13 wrong keys"), "the retired mash-streak promise");
-            Assert.That(hint, Does.Contain("your health"), "the bar is named");
-            Assert.That(hint, Does.Contain("refill"), "what fills it");
-            Assert.That(hint, Does.Contain("typos"), "what drains it: typos");
-            Assert.That(hint, Does.Contain("missed characters"), "what drains it: misses");
-            Assert.That(hint, Does.Contain("skipped words"), "what drains it: word skips");
-            Assert.That(hint, Does.Contain("fails if it empties"), "what an empty bar does");
-            Assert.That(hint, Does.StartWith("type the lyrics as they are sung"), "the rest of the brief is unchanged");
-        });
-    }
-
     // =============================================================================================
     // STACK LAYOUT AND ANIMATION TIMINGS (backlog 322). The desktop draws all three lyric rows at
     // one size with a 96 px pitch at LYRIC_FONT_SIZE 42 (LyricStage), pops a Great for 120 ms

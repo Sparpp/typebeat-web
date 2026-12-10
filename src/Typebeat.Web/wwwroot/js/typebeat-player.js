@@ -462,12 +462,6 @@
         return { widthPct: clamped * 100, danger: clamped < LOW_HEALTH_THRESHOLD };
     }
 
-    // The start gate's one-line brief. The HP clause describes the account the play really runs on
-    // (see healthBar): it used to promise a 13-wrong-keys fail, the rejection model's mash guard,
-    // which a /play run cannot reach.
-    const START_GATE_HINT = 'type the lyrics as they are sung · the blue underline is the vocal, the bar under the next line counts you in · '
-        + 'the thin bar under the stats is your health: characters typed right refill it, missed characters, typos and skipped words drain it, and the run fails if it empties';
-
     // THE SPACE ERROR DOT (backlog 316, the desktop's backlog 197 marker). A user setting on the
     // desktop that has shipped ON since PR 2 (TypeBeatRulesetConfigManager's SpaceErrorDots
     // default, pinned by ConfigDefaultsTest). /play has no settings surface, so it takes that
@@ -4128,7 +4122,6 @@
             const card = el('div', 'tb-card');
             card.appendChild(el('div', 'tb-card-title', escapeHtml(title)));
             if (artist) card.appendChild(el('div', 'tb-card-sub', escapeHtml(artist)));
-            card.appendChild(el('div', 'tb-card-hint', START_GATE_HINT));
             const btn = el('button', 'tb-btn tb-btn-primary', label || 'press space to start');
             card.appendChild(btn);
             overlay.appendChild(card);
@@ -4439,10 +4432,9 @@
         keyToChars,
         foldTyped,
         isTypingChord,
-        // The HP bar and the start gate's copy (backlog 306), exported so the display harness pins
+        // The HP bar (backlog 306), exported so the display harness pins
         // the bar's read of the health account and the copy's HP clause.
         healthBar,
-        START_GATE_HINT,
         LOW_HEALTH_THRESHOLD,
         // The live HUD's readouts and song progress (backlog 319), pure, so the display harness
         // pins them off real runs.

@@ -1509,11 +1509,10 @@ const out = {
     routedChords: routedChords(),
     routedShiftDigit: routedShiftDigit(),
 
-    // ---- the HP bar and the start gate (backlog 306) ----
+    // ---- the HP bar (backlog 306) ----
     healthBarSamples: [1, 0.5, 0.2, 0.19999, 0.05, 0, -0.1, 1.2].map(h => Object.assign({ health: h }, D.healthBar(h))),
     lowHealthThreshold: D.LOW_HEALTH_THRESHOLD,
     healthBarRuns: healthBarRuns(),
-    startGateHint: D.START_GATE_HINT,
 
     // ---- stack layout and animation timings (backlog 322) ----
     caretDampHalfTime: D.constants.CARET_DAMP_HALF_TIME,
