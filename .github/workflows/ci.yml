@@ -6,7 +6,24 @@ on:
   pull_request:
 
 jobs:
+  # ship-website.ps1 -Fast pushes main together with the moving tag ship-fast, both naming the same
+  # commit. When the tag names the commit being built, the tests are skipped and it deploys straight
+  # away. A re-run after the tag has moved on is an ordinary run.
+  mode:
+    runs-on: ubuntu-latest
+    outputs:
+      fast: ${{ steps.tag.outputs.fast }}
+    steps:
+      - id: tag
+        run: |
+          tag=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/tags/ship-fast | cut -f1)
+          fast=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$tag" = "$GITHUB_SHA" ]; then fast=true; fi
+          echo "fast=$fast" | tee -a "$GITHUB_OUTPUT"
+
   test:
+    needs: mode
+    if: needs.mode.outputs.fast != 'true'
     runs-on: ubuntu-latest
 
     services:
@@ -83,9 +100,35 @@ jobs:
       - name: Wire-compat tests (against the client's own DTOs)
         run: dotnet test tests/Typebeat.WireCompat -c Release --no-build
 
+  # Deploys only after green tests, or without them on a fast ship. A slower run that finishes its
+  # tests after a newer commit was fast-shipped must not put the older code back, so it stops here.
+  gate:
+    needs: [mode, test]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.mode.outputs.fast == 'true'))
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: check
+        run: |
+          go=true
+          if tag=$(git rev-parse -q --verify 'refs/tags/ship-fast^{commit}') && [ "$tag" != "$GITHUB_SHA" ] \
+            && git merge-base --is-ancestor "$GITHUB_SHA" "$tag"; then
+            echo "::notice::not deploying: the newer $tag was already fast-shipped"
+            go=false
+          fi
+          echo "go=$go" | tee -a "$GITHUB_OUTPUT"
+
   deploy:
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: gate
+    # Explicit, because the implied success() is false whenever the tests above were skipped.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.go == 'true' }}
     runs-on: ubuntu-latest
     concurrency: production-deploy
 
