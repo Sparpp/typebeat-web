@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Typebeat.Web.Chat;
 
 namespace Typebeat.Web.Realtime.Multiplayer;
 
@@ -44,9 +45,14 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// <para>Restriction: a hub connection is checked only as it signs in, so creating and joining
 /// read the caller's restriction again (<see cref="IUserRestrictions"/>), exactly where the game's
 /// server does, and a player restricted mid-session is refused in its words.</para>
+///
+/// <para>Chat: each room has a channel (<see cref="IRoomChat"/>), opened as the room is made and
+/// followed by every join and leave, under the room's gate.</para>
 /// </summary>
-public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, IUserRestrictions restrictions, ILogger<MultiplayerRooms> logger)
+public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, IUserRestrictions restrictions, ILogger<MultiplayerRooms> logger, IRoomChat? chat = null)
 {
+    private readonly IRoomChat chat = chat ?? NoRoomChat.Instance;
+
     public const string ROOM_CLOSED_MESSAGE = "This room is no longer open.";
     public const string ALREADY_IN_ROOM_MESSAGE = "Can't join a room when already in another room.";
 
@@ -135,6 +141,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
                 await writeRowOrThrowAsync(room);
 
+                // Last, so that nothing after it can fail: a room that is not made opens no channel.
+                room.ChannelId = await chat.OpenAsync(roomId, settings.Name, userId);
+
                 logger.LogInformation("[room:{RoomId}] Created by user {UserId}.", roomId, userId);
 
                 return snapshot(room);
@@ -204,6 +213,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                     membership.RoomId = roomId;
 
                 await writeRowAsync(room);
+                await chat.JoinedAsync(roomId, userId);
 
                 logger.LogInformation("[room:{RoomId}] User {UserId} joined.", roomId, userId);
 
@@ -495,6 +505,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             return;
 
         room.Users.Remove(user);
+        await chat.LeftAsync(room.Id, userId, roomClosed: room.Users.Count == 0);
 
         // The leave stands whatever the state update runs into. Ending a match the leaver was the last
         // one playing writes its playlist item (and may add the next), and a write that throws there
@@ -894,7 +905,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             MatchState = room.MatchState.Clone(),
             Playlist = room.Playlist.Select(i => i.Clone()).ToList(),
             ActiveCountdowns = activeCountdowns(room),
-            ChannelID = 0,
+            ChannelID = room.ChannelId,
         };
     }
 
@@ -996,6 +1007,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         /// without the gate when it issues the player's room score token.
         /// </summary>
         public readonly ConcurrentDictionary<(long ItemId, int UserId), RecordedPlay> RecordedPlays = new ConcurrentDictionary<(long ItemId, int UserId), RecordedPlay>();
+
+        /// <summary>The room's chat channel (<see cref="IRoomChat.OpenAsync"/>), the payloads' channel id.</summary>
+        public int ChannelId;
 
         /// <summary>The users' ids (and how many are in gameplay) as last published, for the REST side, which reads without the gate.</summary>
         public readonly object UserIdsLock = new object();

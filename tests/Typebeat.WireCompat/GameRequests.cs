@@ -5,6 +5,7 @@ using Newtonsoft.Json;
 using osu.Framework.IO.Network;
 using WebRequest = osu.Framework.IO.Network.WebRequest;
 using typebeat.Game.Online.API;
+using typebeat.Game.Online.API.Requests.Responses;
 
 namespace Typebeat.WireCompat;
 
@@ -31,9 +32,9 @@ internal static class GameRequests
     private const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
     /// <summary>Performs the request and reads its answer as the game does; anything but a success fails the test.</summary>
-    public static async Task<T> PerformAsync<T>(APIRequest<T> request, string? bearer) where T : class
+    public static async Task<T> PerformAsync<T>(APIRequest<T> request, string? bearer, APIUser? localUser = null) where T : class
     {
-        var (status, body, description) = await SendAsync(request, bearer);
+        var (status, body, description) = await SendAsync(request, bearer, localUser);
 
         Assert.That((int)status, Is.InRange(200, 299), $"{description}: {(int)status} {body}");
 
@@ -43,10 +44,17 @@ internal static class GameRequests
         return response!;
     }
 
-    /// <summary>Sends the request as the game would, and returns the raw answer.</summary>
-    public static async Task<(HttpStatusCode Status, string Body, string Description)> SendAsync(APIRequest request, string? bearer)
+    /// <summary>
+    /// Sends the request as the game would, and returns the raw answer. <paramref name="localUser"/> is the
+    /// signed-in user the request reads while it builds itself (the game's <c>Perform</c> sets it from the
+    /// API's local user), which a target such as the chat's <c>channels/{id}/users/{user}</c> names.
+    /// </summary>
+    public static async Task<(HttpStatusCode Status, string Body, string Description)> SendAsync(APIRequest request, string? bearer, APIUser? localUser = null)
     {
         request.AttachAPI(api);
+
+        if (localUser != null)
+            typeof(APIRequest).GetProperty("User", instance)!.SetValue(request, localUser);
 
         var web = (WebRequest)typeof(APIRequest).GetMethod("CreateWebRequest", instance)!.Invoke(request, null)!;
 
