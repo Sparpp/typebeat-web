@@ -7,7 +7,7 @@ using typebeat.Game.Online.API.Requests.Responses;
 namespace Typebeat.WireCompat;
 
 /// <summary>
-/// Backlog 516 on the game's wire: the user payloads' <c>rank_history</c> and <c>rank_highest</c>
+/// Backlog 520 on the game's wire: the user payloads' <c>rank_history</c> and <c>rank_highest</c>
 /// deserialize through the client's own <see cref="APIUser"/> (and <see cref="APIMe"/> at login),
 /// landing on <see cref="APIUser.RankHighest"/> and on <c>Statistics.RankHistory</c>, which the
 /// client fills from the top-level field through a private setter. Backend only: nothing draws

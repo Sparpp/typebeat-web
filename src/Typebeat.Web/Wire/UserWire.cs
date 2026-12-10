@@ -36,7 +36,7 @@ public static class UserWire
         is_active = true,
         playmode = PlayMode,
         statistics = ranking.Statistics,
-        // Backend only (backlog 516): the client stores both and draws neither yet.
+        // Backend only (backlog 520): the client stores both and draws neither yet.
         rank_history = ranking.RankHistory,
         rank_highest = ranking.RankHighest,
         // APIMe reads this (defaults to empty string); no score-processing pipeline in M1.
@@ -98,7 +98,7 @@ public static class UserWire
         groups = Array.Empty<object>(),
         statistics = p.Ranking.Statistics,
         // Scoring.RankHistory: the last 90 days in osu-web's shape and the best rank ever, both
-        // null for a player never snapshotted. Backend only (backlog 516): nothing draws them yet.
+        // null for a player never snapshotted. Backend only (backlog 520): nothing draws them yet.
         rank_history = p.Ranking.RankHistory,
         rank_highest = p.Ranking.RankHighest,
 

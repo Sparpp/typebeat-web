@@ -1,4 +1,4 @@
--- Rank history (backlog 516, Scoring/RankHistory.cs): once per UTC day the housekeeping pass
+-- Rank history (backlog 520, Scoring/RankHistory.cs): once per UTC day the housekeeping pass
 -- (Ops/Housekeeping.cs) snapshots every pp-ranked player's global rank, the same dense_rank over
 -- total pp that statistics.global_rank serves (Scoring/PpRanking.cs). The user payloads serve the
 -- last 90 days of it as osu-web's rank_history, and the best rank ever as rank_highest.

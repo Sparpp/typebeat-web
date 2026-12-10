@@ -9,7 +9,7 @@ using Npgsql;
 namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
-/// Backlog 519: GET /api/v2/users?ids[]=.., the game's GetUsersRequest (MultiplayerClient.PopulateUsers),
+/// Backlog 523: GET /api/v2/users?ids[]=.., the game's GetUsersRequest (MultiplayerClient.PopulateUsers),
 /// answers each user's <c>statistics_rulesets.typebeat</c>, whose <c>global_rank</c> the multiplayer
 /// participant panel prints beside the player's name. It is the rank the player's profile serves as
 /// <c>statistics.global_rank</c>, null for an unranked player as the profile has it, ranked on the WHOLE

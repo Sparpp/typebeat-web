@@ -1,4 +1,4 @@
--- Basic realtime multiplayer (backlog 518, docs/drafts/realtime-plan.md "Multiplayer rules"). The
+-- Basic realtime multiplayer (backlog 522, docs/drafts/realtime-plan.md "Multiplayer rules"). The
 -- live room is memory (Realtime/Multiplayer/MultiplayerRooms.cs); these rows are what the REST side
 -- reads (the lounge, a room, the room score token and submit, an item's scores) and what outlives
 -- the room. Head to head and host only are the only kinds served, kept as columns so the wire's

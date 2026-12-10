@@ -13,7 +13,7 @@ using Typebeat.Web.Storage;
 namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
-/// Rank history (backlog 516): the daily snapshot step of the housekeeping pass and the
+/// Rank history (backlog 520): the daily snapshot step of the housekeeping pass and the
 /// <c>rank_history</c> / <c>rank_highest</c> fields of the user payloads, against the website
 /// fixture's shared database. No new host.
 ///

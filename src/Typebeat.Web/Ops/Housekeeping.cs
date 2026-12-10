@@ -143,7 +143,7 @@ public sealed class HousekeepingStatus
 /// until S1-038): see <see cref="sweepReplaysAsync"/>.</item>
 /// </list>
 ///
-/// <para>It also WRITES one thing: the daily rank history snapshot (backlog 516,
+/// <para>It also WRITES one thing: the daily rank history snapshot (backlog 520,
 /// <see cref="RankHistory.SnapshotAsync"/>), taken by the first pass of each UTC day and a no-op on
 /// every later one, which also prunes the history rows the served 90-day window no longer reaches.
 /// It is the pass's first step, so no sweep failing after it can skip a day.</para>

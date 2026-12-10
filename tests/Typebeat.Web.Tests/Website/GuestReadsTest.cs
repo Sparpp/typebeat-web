@@ -46,7 +46,7 @@ public class GuestReadsTest
 
     /// <summary>
     /// The GETs that stay signed-in for another reason: the realtime lounge and a room's results
-    /// (backlog 518), which only the game's multiplayer screens read, and those only run signed in.
+    /// (backlog 522), which only the game's multiplayer screens read, and those only run signed in.
     /// A guest has no room to be in, the site has no room pages, and a live room says who is
     /// playing together right now, so these are not opened to guests the way the boards are.
     /// </summary>

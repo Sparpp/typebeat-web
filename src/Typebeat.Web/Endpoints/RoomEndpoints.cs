@@ -10,7 +10,7 @@ using Typebeat.Web.Wire;
 namespace Typebeat.Web.Endpoints;
 
 /// <summary>
-/// The REST half of basic multiplayer (backlog 518): what the game's lounge, room score submission
+/// The REST half of basic multiplayer (backlog 522): what the game's lounge, room score submission
 /// and room results screens ask osu-web for, over the rows the hub writes (063_multiplayer_rooms.sql).
 ///  - GET  /api/v2/rooms                                           the lounge: open realtime rooms (GetRoomsRequest)
 ///  - GET  /api/v2/rooms/{room}                                    one room with its playlist (GetRoomRequest)

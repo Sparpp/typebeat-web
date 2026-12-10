@@ -5,7 +5,7 @@ using Typebeat.Web.Wire;
 namespace Typebeat.Web.Scoring;
 
 /// <summary>
-/// Rank history (backlog 516, <c>062_rank_history.sql</c>): a daily record of every player's pp
+/// Rank history (backlog 520, <c>062_rank_history.sql</c>): a daily record of every player's pp
 /// global rank, the same rank <c>statistics.global_rank</c> serves, plus the best rank each player
 /// has ever held. Backend only: the client already deserializes both fields off the user payload
 /// (<c>APIUser.RankHighest</c>, <c>Statistics.RankHistory</c>), and nothing draws them yet.
