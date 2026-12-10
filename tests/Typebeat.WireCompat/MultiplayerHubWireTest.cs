@@ -397,9 +397,6 @@ public partial class MultiplayerHubWireTest
             (MatchUserRequest)new typebeat.Game.Online.Matchmaking.Events.MatchmakingAvatarActionRequest()));
         Assert.That(matchmaking!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.MATCH_REQUEST_REFUSAL));
 
-        var invite = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), hostUser.Id));
-        Assert.That(invite!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.INVITE_REFUSAL));
-
         // A playlist is made through REST, and playlists are OUT.
         using var playlists = ServerFixture.Authed(HttpMethod.Post, "/api/v2/rooms");
         playlists.Headers.Authorization = new AuthenticationHeaderValue("Bearer", hostUser.Token);

@@ -735,6 +735,91 @@ public partial class MultiplayerRoomsTest
         });
     }
 
+    // ---- invites ----
+
+    [Test]
+    public async Task AnInvite_ReachesTheInvitedUser_WithTheRoomsPassword_AndTheyJoinWithIt()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request(password: "hunter2"));
+        fanout.Clear();
+
+        await rooms.InvitePlayerAsync(host, host_conn, third);
+
+        var invited = fanout.Calls(third_conn).Single();
+        Assert.That((invited.Method, invited.Args), Is.EqualTo(("Invited", new object[] { host, created.RoomID, "hunter2" })));
+
+        var joined = await rooms.JoinRoomAsync(third, third_conn, (long)invited.Args[1], (string)invited.Args[2]);
+        Assert.That(joined.Users.Select(u => u.UserID), Is.EqualTo(new[] { host, third }));
+    }
+
+    [Test]
+    public async Task AnyoneInTheRoom_MayInvite_ButOnlyFromInsideIt()
+    {
+        Assert.ThrowsAsync<NotJoinedRoomException>(() => rooms.InvitePlayerAsync(third, third_conn, host));
+
+        await joinedRoomAsync();
+        await rooms.InvitePlayerAsync(guest, guest_conn, third);
+
+        Assert.That(fanout.Calls(third_conn).Single().Args[0], Is.EqualTo(guest), "not only the host");
+    }
+
+    [Test]
+    public async Task AnInvite_IsRefusedInTheGamesWords()
+    {
+        const int nobody = 99;
+        const int banned = 40;
+        store.Users.Add(banned);
+        restrictions.Restrict(banned);
+
+        await joinedRoomAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, guest))!.Message, Is.EqualTo(MultiplayerRooms.INVITED_USER_IN_ROOM_MESSAGE));
+            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, host))!.Message, Is.EqualTo(MultiplayerRooms.INVITED_USER_IN_ROOM_MESSAGE), "nor oneself");
+            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, nobody))!.Message, Is.EqualTo(MultiplayerRooms.INVITED_USER_MISSING_MESSAGE));
+            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, banned))!.Message, Is.EqualTo("Can't perform that action on a restricted user."));
+            Assert.That(fanout.Calls(third_conn), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task AnInvite_ToAFullRoom_IsRefused()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request(settings: settings(s => s.MaxParticipants = 2)));
+        await rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null);
+
+        var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, third));
+        Assert.That(e!.Message, Is.EqualTo("Player is not eligible to join this room."));
+    }
+
+    [Test]
+    public async Task AnInvite_ToSomeoneNotConnected_GoesNowhere_WithoutSayingSo()
+    {
+        const int offline = 50;
+        store.Users.Add(offline);
+
+        await joinedRoomAsync();
+
+        Assert.DoesNotThrowAsync(() => rooms.InvitePlayerAsync(host, host_conn, offline), "whether someone is online is presence's to tell");
+        Assert.That(fanout.Methods(host_conn).Concat(fanout.Methods(guest_conn)), Is.Empty);
+    }
+
+    [Test]
+    public async Task Invites_AreRateLimitedPerInviter()
+    {
+        await joinedRoomAsync();
+
+        for (int i = 0; i < MultiplayerRules.INVITES_PER_WINDOW; i++)
+            await rooms.InvitePlayerAsync(host, host_conn, third);
+
+        var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.InvitePlayerAsync(host, host_conn, third));
+        Assert.That(e!.Message, Is.EqualTo(MultiplayerRules.INVITE_RATE_REFUSAL));
+        Assert.That(fanout.Methods(third_conn), Has.Count.EqualTo(MultiplayerRules.INVITES_PER_WINDOW));
+
+        Assert.DoesNotThrowAsync(() => rooms.InvitePlayerAsync(guest, guest_conn, third), "the budget is each inviter's own");
+    }
+
     // ---- helpers ----
 
     private static MultiplayerRoomSettings settings(Action<MultiplayerRoomSettings> change)

@@ -45,7 +45,15 @@ public static class MultiplayerRules
 
     public const string MATCH_TYPE_REFUSAL = "Only head to head and team versus rooms are available.";
     public const string MATCH_REQUEST_REFUSAL = "That request is not available in this room.";
-    public const string INVITE_REFUSAL = "Invites are not available.";
+    /// <summary>
+    /// Invites a player may send in <see cref="INVITE_WINDOW"/>. With no blocks and no friends-only
+    /// setting on this server anyone may be invited, so this is what keeps it from being a spam channel.
+    /// </summary>
+    public const int INVITES_PER_WINDOW = 10;
+
+    public static readonly TimeSpan INVITE_WINDOW = TimeSpan.FromMinutes(1);
+
+    public const string INVITE_RATE_REFUSAL = "Too many invites sent. Please wait a minute before inviting again.";
     public const string RULESET_REFUSAL = "Attempted to select an unsupported ruleset.";
     public const string MAX_PARTICIPANTS_REFUSAL = "Max participants must be between 2 and 16.";
     public const string AUTO_START_REFUSAL = "Auto start must last no longer than 10 minutes.";

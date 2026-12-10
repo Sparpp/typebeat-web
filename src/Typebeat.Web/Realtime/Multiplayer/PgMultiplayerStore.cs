@@ -35,6 +35,12 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
         return new ItemBeatmap(row.StarRating, language, row.SetId);
     }
 
+    public async Task<bool> UserExistsAsync(int userId)
+    {
+        await using var conn = await db.OpenAsync();
+        return await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM users WHERE id = @userId)", new { userId = (long)userId });
+    }
+
     public async Task<long?> SetOfBeatmapAsync(int beatmapId)
     {
         await using var conn = await db.OpenAsync();

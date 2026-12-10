@@ -17,6 +17,9 @@ public interface IMultiplayerStore
     /// </summary>
     Task<ItemBeatmap> LookUpBeatmapAsync(int beatmapId, string checksum);
 
+    /// <summary>Whether an account with this id exists (an invite's target must).</summary>
+    Task<bool> UserExistsAsync(int userId);
+
     /// <summary>The set of a beatmap on a published set, or null for one that is not (a freestyle pick is held to its item's set).</summary>
     Task<long?> SetOfBeatmapAsync(int beatmapId);
 
@@ -55,12 +58,18 @@ public interface IMultiplayerFanout
     IMultiplayerClient Connection(string connectionId);
 
     IMultiplayerClient Connections(IReadOnlyList<string> connectionIds);
+
+    /// <summary>The user's current multiplayer hub connection, or null when they have none (an invite to someone offline goes nowhere).</summary>
+    IMultiplayerClient? User(int userId);
 }
 
 /// <summary>The production <see cref="IMultiplayerFanout"/>, over the multiplayer hub's context.</summary>
-public sealed class HubContextMultiplayerFanout(IHubContext<MultiplayerHub, IMultiplayerClient> hub) : IMultiplayerFanout
+public sealed class HubContextMultiplayerFanout(IHubContext<MultiplayerHub, IMultiplayerClient> hub, UserConnections connections) : IMultiplayerFanout
 {
     public IMultiplayerClient Connection(string connectionId) => hub.Clients.Client(connectionId);
 
     public IMultiplayerClient Connections(IReadOnlyList<string> connectionIds) => hub.Clients.Clients(connectionIds);
+
+    public IMultiplayerClient? User(int userId)
+        => connections.CurrentOf(typeof(MultiplayerHub), userId) is string connectionId ? hub.Clients.Client(connectionId) : null;
 }

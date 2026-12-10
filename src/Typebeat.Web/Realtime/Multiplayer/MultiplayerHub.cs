@@ -58,9 +58,7 @@ public sealed class MultiplayerHub(UserConnections connections, MultiplayerRooms
 
     public Task VoteToSkipIntro() => rooms.VoteToSkipIntroAsync(UserId, connection);
 
-    // ---- refused with the client's own exception types: invites need presence, which is OUT ----
-
-    public Task InvitePlayer(int userId) => rooms.RefuseAsync(UserId, connection, MultiplayerRules.INVITE_REFUSAL);
+    public Task InvitePlayer(int userId) => rooms.InvitePlayerAsync(UserId, connection, userId);
 
     protected override Task CleanUpConnectionAsync(int userId, string connectionId) => rooms.DisconnectedAsync(userId, connectionId);
 }

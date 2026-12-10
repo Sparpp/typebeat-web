@@ -2,8 +2,8 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/IMultiplayerClient.cs</c>, the part this server calls.
-/// SignalR sends each method by its name, so the names and the argument types are the wire. Left out,
-/// because the server never sends it: <c>Invited</c> (invites need presence, which is OUT).
+/// SignalR sends each method by its name, so the names and the argument types are the wire. Every
+/// callback is mirrored.
 /// </summary>
 public interface IMultiplayerClient : IStatefulUserHubClient
 {
@@ -14,6 +14,8 @@ public interface IMultiplayerClient : IStatefulUserHubClient
     Task UserLeft(MultiplayerRoomUser user);
 
     Task UserKicked(MultiplayerRoomUser user);
+
+    Task Invited(int invitedBy, long roomID, string password);
 
     Task HostChanged(int userId);
 

@@ -41,6 +41,10 @@ public partial class MultiplayerRoomsTest
         restrictions = new MemoryRestrictions();
         store.Beatmaps[map] = (map_checksum, 3.5);
         store.Beatmaps[other_map] = (other_checksum, 4.25);
+        store.Users.UnionWith([host, guest, third]);
+        fanout.Online[host] = host_conn;
+        fanout.Online[guest] = guest_conn;
+        fanout.Online[third] = third_conn;
         rooms = new MultiplayerRooms(fanout, store, restrictions, NullLogger<MultiplayerRooms>.Instance);
     }
 
@@ -755,15 +759,11 @@ public partial class MultiplayerRoomsTest
     }
 
     [Test]
-    public async Task InvitesAndTheMatchmakingRequests_AreRefusedInTheRoom_AndNotJoinedOutsideIt()
+    public async Task TheMatchmakingRequests_AreRefusedInTheRoom_AndNotJoinedOutsideIt()
     {
-        Assert.ThrowsAsync<NotJoinedRoomException>(() => rooms.RefuseAsync(guest, guest_conn, MultiplayerRules.INVITE_REFUSAL));
         Assert.ThrowsAsync<NotJoinedRoomException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new RollRequest()));
 
         await joinedRoomAsync();
-
-        var invite = Assert.ThrowsAsync<InvalidStateException>(() => rooms.RefuseAsync(guest, guest_conn, MultiplayerRules.INVITE_REFUSAL));
-        Assert.That(invite!.Message, Is.EqualTo(MultiplayerRules.INVITE_REFUSAL));
 
         foreach (MatchUserRequest refused in new MatchUserRequest[] { new MatchmakingAvatarActionRequest(), new RankedPlayCardHandReplayRequest() })
         {
@@ -900,6 +900,11 @@ public partial class MultiplayerRoomsTest
 
         public IMultiplayerClient Connections(IReadOnlyList<string> connectionIds) => new Recorder(this, connectionIds.ToArray());
 
+        /// <summary>Each user's multiplayer connection, as the hub's connection registry holds it.</summary>
+        public readonly Dictionary<int, string> Online = new();
+
+        public IMultiplayerClient? User(int userId) => Online.TryGetValue(userId, out string? connectionId) ? Connection(connectionId) : null;
+
         private void record(string[] targets, string method, object[] args)
         {
             lock (calls)
@@ -915,6 +920,7 @@ public partial class MultiplayerRoomsTest
             public Task UserJoined(MultiplayerRoomUser user) => send(nameof(UserJoined), user);
             public Task UserLeft(MultiplayerRoomUser user) => send(nameof(UserLeft), user);
             public Task UserKicked(MultiplayerRoomUser user) => send(nameof(UserKicked), user);
+            public Task Invited(int invitedBy, long roomID, string password) => send(nameof(Invited), invitedBy, roomID, password);
             public Task HostChanged(int userId) => send(nameof(HostChanged), userId);
             public Task SettingsChanged(MultiplayerRoomSettings newSettings) => send(nameof(SettingsChanged), newSettings);
             public Task UserStateChanged(int userId, MultiplayerUserState state) => send(nameof(UserStateChanged), userId, state);
@@ -954,6 +960,11 @@ public partial class MultiplayerRoomsTest
         public readonly Dictionary<long, RoomRow> Rooms = new();
         public readonly SortedDictionary<long, MultiplayerPlaylistItem> Items = new();
         public readonly HashSet<long> ItemsWithTokens = new();
+
+        /// <summary>The accounts that exist.</summary>
+        public readonly HashSet<int> Users = new();
+
+        public Task<bool> UserExistsAsync(int userId) => Task.FromResult(Users.Contains(userId));
 
         private long nextId = 100;
 

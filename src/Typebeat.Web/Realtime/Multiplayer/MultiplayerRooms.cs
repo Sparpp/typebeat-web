@@ -31,8 +31,9 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// nobody is Playing any more the finished users go to Results, everyone hears <c>ResultsReady</c>,
 /// and they return to Idle from their results screens. The host may abort the match; a player may
 /// abort their own play. Countdowns are in <c>MultiplayerRooms.Countdowns.cs</c>.</item>
-/// <item><b>Refused.</b> Invites and the matchmaking and ranked play requests, with the client's own
-/// exception types (<see cref="MultiplayerRules"/>).</item>
+/// <item><b>Invites</b> (<c>MultiplayerRooms.Invites.cs</c>): a player in a room invites another user.</item>
+/// <item><b>Refused.</b> The matchmaking and ranked play requests, and every other kind of room, with
+/// the client's own exception types (<see cref="MultiplayerRules"/>).</item>
 /// </list>
 ///
 /// <para>Locking: one async gate per room, held across everything that room does, sends included, so
@@ -430,14 +431,6 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         await changeUserStateAsync(room, user, MultiplayerUserState.Idle);
         await updateRoomStateIfRequiredAsync(room);
     });
-
-    /// <summary>
-    /// A feature this server does not serve (invites): refused for a user in a room with
-    /// <paramref name="message"/>, and with the game's not-joined exception for one who is not, as
-    /// every room method answers that first.
-    /// </summary>
-    public Task RefuseAsync(int userId, string connectionId, string message)
-        => withRoomAsync(userId, connectionId, _ => throw new InvalidStateException(message));
 
     // ---------------------------------------------------------------------------------------------
     // What the REST side asks.

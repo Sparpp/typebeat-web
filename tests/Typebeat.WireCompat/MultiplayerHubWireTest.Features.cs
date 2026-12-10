@@ -421,6 +421,47 @@ public partial class MultiplayerHubWireTest
         Assert.That(room.Status, Is.EqualTo(RoomStatus.Idle));
     }
 
+    [Test]
+    public async Task AnInvite_ReachesTheInvitedUser_WhoJoinsWithIt()
+    {
+        var hostUser = await RealtimeHarness.CreateUserAsync();
+        var friendUser = await RealtimeHarness.CreateUserAsync();
+        var restrictedUser = await RealtimeHarness.CreateUserAsync();
+        await RealtimeHarness.RestrictAsync(restrictedUser.Id);
+        long beatmapId = await RealtimeHarness.CreateBeatmapAsync("Multiplayer Wire Invite");
+
+        await using var host = RealtimeHarness.Connect("signalr/multiplayer", hostUser.Token);
+        var hostInbox = Inbox.For(host);
+        await host.StartAsync();
+        await using var friend = RealtimeHarness.Connect("signalr/multiplayer", friendUser.Token);
+        var friendInbox = Inbox.For(friend);
+        await friend.StartAsync();
+
+        var request = roomRequest(beatmapId, await RealtimeHarness.ChecksumOf(beatmapId));
+        request.Settings.Password = "letmein";
+        var created = await host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), request);
+
+        await host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), friendUser.Id);
+
+        // As OnlineMultiplayerClient binds it: (invitedBy, roomID, password).
+        var invited = await friendInbox.NextOfAsync(nameof(IMultiplayerClient.Invited));
+        Assert.That(invited.Args, Is.EqualTo(new object?[] { hostUser.Id, created.RoomID, "letmein" }));
+
+        // MultiplayerInvitationNotification joins with the room id and password it was sent.
+        var joined = await friend.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoomWithPassword), (long)invited.Args[1]!, (string)invited.Args[2]!);
+        Assert.That(joined.Users.Select(u => u.UserID), Is.EqualTo(new[] { hostUser.Id, friendUser.Id }));
+        await hostInbox.NextOfAsync(nameof(IMultiplayerClient.UserJoined));
+
+        var again = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), friendUser.Id));
+        Assert.That(again!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.INVITED_USER_IN_ROOM_MESSAGE));
+
+        var restricted = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), restrictedUser.Id));
+        Assert.That(restricted!.GetHubExceptionMessage(), Is.EqualTo("Can't perform that action on a restricted user."));
+
+        var nobody = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), int.MaxValue));
+        Assert.That(nobody!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.INVITED_USER_MISSING_MESSAGE));
+    }
+
     // ---- helpers ----
 
     /// <summary>The host alone, Ready with the map, starts the match and is sent to load it.</summary>
