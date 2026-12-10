@@ -310,8 +310,10 @@ jobs:
       # seconds on the app (and why the aligner step skips an unchanged build). Deliberately in CI
       # and not in deploy/up.sh: that script is the thin compose wrapper the box runs, and a prune belongs
       # with the deploy that made the layers, not with every compose call.
+      # -a because the box's Docker marks every record of these builds as shared, and without it the
+      # prune keeps them: on 2026-12-10 two deploys left 8 GB behind this step.
       - name: Prune docker build cache
-        run: ssh -i ~/.ssh/deploy_key root@46.62.142.5 'docker builder prune -f'
+        run: ssh -i ~/.ssh/deploy_key root@46.62.142.5 'docker builder prune -af'
 
       # The disk filled a SECOND time on 2026-09-26, and this is the growth the first round of
       # guards (backlog 268) never covered. Every deploy rebuilds the app image and MOVES the

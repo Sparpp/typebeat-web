@@ -406,7 +406,7 @@ automatically now, and the parts that still need you.
 | What | On 2026-09-04 | Held down by |
 |---|---|---|
 | `/data/downloads/releases/*.nupkg` (Velopack update feed) | 44 GB | the ship path prunes the box after every upload; with R2 configured the app's releases mirror deletes the pruned files from the bucket (backlog 380) |
-| docker build cache | 7 GB | `docker builder prune -f`, last step of every CI deploy |
+| docker build cache | 7 GB | `docker builder prune -af`, last step of every CI deploy |
 | dangling `<none>` app images, one per deploy | not measured | `docker image prune -f`, added after the SECOND fill, below |
 | container json logs (caddy's alone) | 352 MB | `logging:` caps in `compose.prod.yml`, 10m x 3 per service |
 | systemd journal | 488 MB | a ONE-TIME manual cap, below |
@@ -475,7 +475,7 @@ with `du -sh /var/lib/docker/containers/*/*-json.log`), or just recreate the con
 Every deploy builds a new app image and MOVES the `typebeat-web-app` tag onto it. The previous image
 is not deleted, it just loses its tag and becomes a dangling `<none>`, and until 2026-09-26 nothing
 on the box ever collected those: one leaked image per push to `main`, on the root filesystem,
-forever. `docker builder prune -f` does not touch images, only the build cache.
+forever. `docker builder prune -af` does not touch images, only the build cache.
 
 Worse, the build-cache prune made each leak BIGGER. With the cache gone, the next deploy re-runs the
 Dockerfile's `apt-get install … ffmpeg` from scratch, so the new image's base layers get fresh
@@ -744,7 +744,7 @@ docker logs --tail 200 <buddy container> | grep -i disk   # 'disk feed error' = 
 ```
 
 `docker logs typebeat-web-app-1 | grep 'Disk:'` is the cross-check that does not depend on any of
-that. Reclaim, in the order that is safest: `docker image prune -f`, then `docker builder prune -f`,
+that. Reclaim, in the order that is safest: `docker image prune -f`, then `docker builder prune -af`,
 then `journalctl --vacuum-size=100M`, then the one-time cleanups above (`/root`
 staging), and only then look at `/data` itself. Free space FIRST, restart Postgres, then fix the
 cause: a wedged Postgres is the symptom, never the cause.
