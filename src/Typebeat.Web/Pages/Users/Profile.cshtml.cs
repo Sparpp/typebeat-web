@@ -565,6 +565,20 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
         if (!followable)
             return NotFound();
 
+        // A player follow IS a game friend (Social.Friends), so it shares the game's list size and add rate
+        // limits. Unfollowing is never limited: CheckAddAsync passes an edge that already exists.
+        if (kind == Follows.UserKind)
+        {
+            switch (await Friends.CheckAddAsync(conn, CurrentUser.Id, targetId, HttpContext.RequestAborted))
+            {
+                case Friends.AddRefusal.TooMany:
+                    return StatusCode(StatusCodes.Status422UnprocessableEntity);
+
+                case Friends.AddRefusal.RateLimited:
+                    return StatusCode(StatusCodes.Status429TooManyRequests);
+            }
+        }
+
         bool on = await Follows.ToggleAsync(conn, CurrentUser.Id, targetId, kind, HttpContext.RequestAborted);
 
         if (string.Equals(Request.Headers["X-Requested-With"], "fetch", StringComparison.Ordinal))

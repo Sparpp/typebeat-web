@@ -39,6 +39,8 @@ public class GuestReadsTest
         "GET /api/v2/notifications",
         "GET /api/v2/chat/updates",
         "GET /api/v2/chat/channels",
+        "GET /api/v2/chat/channels/{channelId:long}",
+        "GET /api/v2/chat/channels/{channelId:long}/messages",
         "GET /api/v2/blocks",
         "GET /bss/upload-sessions/{sessionId}",
         "GET /api/v2/typebeat/server-align/{id}",

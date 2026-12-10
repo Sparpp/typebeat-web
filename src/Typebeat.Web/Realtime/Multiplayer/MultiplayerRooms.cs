@@ -1,29 +1,40 @@
 using System.Collections.Concurrent;
+using Typebeat.Web.Chat;
 
 namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
 /// Every live multiplayer room, in memory (the app is one container), and the state machine that
 /// runs it. A port of the game's server's room flow (osu-server-spectator <c>MultiplayerHub</c>,
-/// <c>MultiplayerRoomController</c>, <c>ServerMultiplayerRoom</c> and <c>StandardMatchController</c>
-/// on its host-only path) cut down to the BASIC multiplayer of the realtime contract:
+/// <c>MultiplayerRoomController</c>, <c>ServerMultiplayerRoom</c>, <c>StandardMatchController</c>,
+/// <c>HeadToHeadMatchController</c> and <c>TeamVersusMatchController</c>) for everything inside a
+/// realtime room:
 ///
 /// <list type="bullet">
 /// <item><b>Lifecycle.</b> <c>CreateRoom</c> writes the room and its items and joins the creator as
-/// host; <c>JoinRoomWithPassword</c> checks the password; leaving passes the host to the first user
-/// left; the last one out closes the room (its end date is stamped and it is forgotten).</item>
-/// <item><b>Queue (host only).</b> The host adds, edits and removes items; the current item is the
-/// first unplayed one by id. When gameplay ends the current item is expired, and if none is left
-/// unplayed a copy of it becomes the next, as <c>MultiplayerQueue</c> does for host only.</item>
-/// <item><b>Gameplay.</b> <c>StartMatch</c> (the host, Ready) takes the users who are Ready with the
-/// beatmap available into WaitingForLoad and sends them, and only them, <c>LoadRequested</c>; once every loading user is
-/// ReadyForGameplay (or the <see cref="LoadTimeout"/> passes, which aborts the ones still loading
-/// with <c>LoadTookTooLong</c>) the loaded ones get <c>GameplayStarted</c> together. When nobody is
-/// Playing any more the finished users go to Results, everyone hears <c>ResultsReady</c>, and they
-/// return to Idle from their results screens. The host may abort the match; a player may abort their
-/// own play.</item>
-/// <item><b>Refused.</b> Everything in the contract's OUT list, with the client's own exception
-/// types (<see cref="MultiplayerRules"/>).</item>
+/// host; <c>JoinRoomWithPassword</c> checks the participant limit and the password; leaving passes the
+/// host to the first user left; the last one out closes the room (its end date is stamped and it is
+/// forgotten).</item>
+/// <item><b>Match types</b> (<c>MultiplayerRooms.MatchTypes.cs</c>): head to head, and team versus
+/// with its teams, team changes and the host's lock; slots under a participant limit; rolls.</item>
+/// <item><b>Queue</b> (<c>MultiplayerRooms.Queue.cs</c>): host only, all players and all players
+/// round robin, with upstream's ownership rules and item limits. When gameplay ends the current item
+/// is expired; under host only, if none is left unplayed a copy of it becomes the next.</item>
+/// <item><b>Players' own choices</b> (<c>MultiplayerRooms.Players.cs</c>): free mods within the
+/// item's allowed list, a difficulty of the item's set under freestyle, the vote to skip the intro,
+/// and what the room records for each player at the start of a match, which a room score must
+/// match.</item>
+/// <item><b>Gameplay.</b> <c>StartMatch</c> (the host, Ready or spectating), the host's countdown or
+/// auto start takes the users who are Ready with the beatmap available into WaitingForLoad and sends
+/// them and the room's spectators <c>LoadRequested</c>; once every loading user is ReadyForGameplay
+/// (or the forced start countdown of <see cref="LoadTimeout"/> ends, which aborts the ones still
+/// loading with <c>LoadTookTooLong</c>) the loaded ones get <c>GameplayStarted</c> together. When
+/// nobody is Playing any more the finished users go to Results, everyone hears <c>ResultsReady</c>,
+/// and they return to Idle from their results screens. The host may abort the match; a player may
+/// abort their own play. Countdowns are in <c>MultiplayerRooms.Countdowns.cs</c>.</item>
+/// <item><b>Invites</b> (<c>MultiplayerRooms.Invites.cs</c>): a player in a room invites another user.</item>
+/// <item><b>Refused.</b> The matchmaking and ranked play requests, and every other kind of room, with
+/// the client's own exception types (<see cref="MultiplayerRules"/>).</item>
 /// </list>
 ///
 /// <para>Locking: one async gate per room, held across everything that room does, sends included, so
@@ -34,14 +45,22 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// <para>Restriction: a hub connection is checked only as it signs in, so creating and joining
 /// read the caller's restriction again (<see cref="IUserRestrictions"/>), exactly where the game's
 /// server does, and a player restricted mid-session is refused in its words.</para>
+///
+/// <para>Chat: each room has a channel (<see cref="IRoomChat"/>), opened as the room is made and
+/// followed by every join and leave, under the room's gate.</para>
 /// </summary>
-public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, IUserRestrictions restrictions, ILogger<MultiplayerRooms> logger)
+public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, IUserRestrictions restrictions, ILogger<MultiplayerRooms> logger, IRoomChat? chat = null)
 {
+    private readonly IRoomChat chat = chat ?? NoRoomChat.Instance;
+
     public const string ROOM_CLOSED_MESSAGE = "This room is no longer open.";
     public const string ALREADY_IN_ROOM_MESSAGE = "Can't join a room when already in another room.";
 
     /// <summary>The game's server's words, for both a create and a join.</summary>
     public const string RESTRICTED_MESSAGE = "Can't join a room when restricted.";
+
+    /// <summary>The game's server's words for a join past the participant limit.</summary>
+    public const string ROOM_FULL_MESSAGE = "Not eligible to join this room.";
 
     /// <summary>How long a started match waits for its players to load (the game's server's 30 seconds).</summary>
     public TimeSpan LoadTimeout { get; init; } = MultiplayerRules.LOAD_TIMEOUT;
@@ -80,7 +99,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         {
             roomId = await store.CreateRoomAsync(userId, settings);
 
-            var room = new Room(roomId) { Settings = settings };
+            var room = new Room(roomId) { Settings = settings, AppliedQueueMode = settings.QueueMode };
 
             foreach (var item in items)
             {
@@ -102,6 +121,9 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
                 room.Settings.PlaylistItemId = room.CurrentItem.ID;
 
                 var host = new Member(new MultiplayerRoomUser(userId), connectionId);
+                room.MatchState = createMatchState(room.Settings.MatchType);
+                updateSlotsFromSettings(room);
+                await handleUserJoinedMatchAsync(room, host, audience: Array.Empty<string>());
                 room.Users.Add(host);
                 room.Host = host;
 
@@ -118,6 +140,9 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
                     throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
 
                 await writeRowOrThrowAsync(room);
+
+                // Last, so that nothing after it can fail: a room that is not made opens no channel.
+                room.ChannelId = await chat.OpenAsync(roomId, settings.Name, userId);
 
                 logger.LogInformation("[room:{RoomId}] Created by user {UserId}.", roomId, userId);
 
@@ -165,6 +190,9 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
                 if (room.Closed)
                     throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
 
+                if (room.Settings.MaxParticipants is byte limit && room.Users.Count >= limit)
+                    throw new InvalidStateException(ROOM_FULL_MESSAGE);
+
                 if (room.Settings.Password.Length > 0 && !string.Equals(room.Settings.Password, password ?? string.Empty, StringComparison.Ordinal))
                     throw new InvalidPasswordException();
 
@@ -176,12 +204,16 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
                 // As the game's server: the others hear of the joiner before it is in the room, so the
                 // joiner's own state arrives in the snapshot it is returned rather than as an event.
                 await fanout.Connections(room.Connections).UserJoined(member.User.Clone());
+
+                // Its team and slot, told to the others only: the joiner reads them off its snapshot.
+                await handleUserJoinedMatchAsync(room, member, room.Connections);
                 room.Users.Add(member);
 
                 lock (members)
                     membership.RoomId = roomId;
 
                 await writeRowAsync(room);
+                await chat.JoinedAsync(roomId, userId);
 
                 logger.LogInformation("[room:{RoomId}] User {UserId} joined.", roomId, userId);
 
@@ -283,6 +315,12 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         await setHostAsync(room, targetId);
     });
 
+    /// <summary>
+    /// The game's server's <c>ChangeRoomSettings</c>: the host changes any setting while the room is
+    /// open. A new match type gives the room its new match state (teams for team versus) and every
+    /// user their place in it; a new queue mode reorders the queue; a participant limit gives every
+    /// user a slot. Then everyone is unreadied and hears the settings, and auto start may begin.
+    /// </summary>
     public Task ChangeSettingsAsync(int userId, string connectionId, MultiplayerRoomSettings requested) => withRoomAsync(userId, connectionId, async room =>
     {
         ArgumentNullException.ThrowIfNull(requested);
@@ -297,12 +335,26 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         // The server is authoritative over the current item.
         settings.PlaylistItemId = room.Settings.PlaylistItemId;
 
-        if (settings.Name == room.Settings.Name && settings.Password == room.Settings.Password)
+        if (settings.SameAs(room.Settings))
             return;
 
+        if (settings.MaxParticipants is byte limit && limit < room.Users.Count)
+            throw new InvalidStateException("There are more players currently in the room than your new requested max participant limit. Please kick some players first.");
+
+        var previous = room.Settings;
         room.Settings = settings;
         await writeRowAsync(room);
+
+        if (previous.MatchType != settings.MatchType)
+            await changeMatchTypeAsync(room);
+
+        await handleQueueModeChangedAsync(room);
+
+        if (updateSlotsFromSettings(room))
+            await fanout.Connections(room.Connections).MatchRoomStateChanged(room.MatchState.Clone());
+
         await handleSettingsChangedAsync(room, playlistItemChanged: false);
+        await updateRoomStateIfRequiredAsync(room);
     });
 
     public Task ChangeStateAsync(int userId, string connectionId, MultiplayerUserState newState) => withRoomAsync(userId, connectionId, async room =>
@@ -329,6 +381,11 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         ensureValidStateSwitch(room, user.User.State, newState);
 
         await changeUserStateAsync(room, user, newState);
+
+        // A user who starts spectating while a match is loading or playing is sent straight to it.
+        if (newState == MultiplayerUserState.Spectating && room.State is MultiplayerRoomState.WaitingForLoad or MultiplayerRoomState.Playing)
+            await fanout.Connection(user.ConnectionId).LoadRequested();
+
         await updateRoomStateIfRequiredAsync(room);
     });
 
@@ -343,85 +400,6 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         await changeAvailabilityAsync(room, user, availability);
     });
 
-    public Task AddPlaylistItemAsync(int userId, string connectionId, MultiplayerPlaylistItem requested) => withRoomAsync(userId, connectionId, async room =>
-    {
-        ArgumentNullException.ThrowIfNull(requested);
-        ensureHost(room, userId);
-
-        if (room.Playlist.Count(i => !i.Expired) >= MultiplayerRules.HOST_PLAYLIST_LIMIT)
-            throw new InvalidStateException($"Can't enqueue more than {MultiplayerRules.HOST_PLAYLIST_LIMIT} items at once.");
-
-        var item = requested.Clone();
-        await validateItemAsync(item, userId);
-        await addItemAsync(room, item);
-
-        if (room.State == MultiplayerRoomState.Open)
-            await updateCurrentItemAsync(room);
-    });
-
-    public Task EditPlaylistItemAsync(int userId, string connectionId, MultiplayerPlaylistItem requested) => withRoomAsync(userId, connectionId, async room =>
-    {
-        ArgumentNullException.ThrowIfNull(requested);
-        ensureHost(room, userId);
-
-        var item = requested.Clone();
-        await validateItemAsync(item, userId);
-
-        var existing = room.Playlist.SingleOrDefault(i => i.ID == item.ID)
-                       ?? throw new InvalidStateException("Attempted to change an item that doesn't exist.");
-
-        if (ReferenceEquals(existing, room.CurrentItem) && room.State != MultiplayerRoomState.Open)
-            throw new InvalidStateException("The current item in the room cannot be edited when currently being played.");
-
-        if (existing.Expired)
-            throw new InvalidStateException("Attempted to change an item which has already been played.");
-
-        item.PlaylistOrder = existing.PlaylistOrder;
-        item.Expired = false;
-        item.PlayedAt = null;
-
-        await store.UpdatePlaylistItemAsync(room.Id, item);
-
-        int index = room.Playlist.IndexOf(existing);
-        room.Playlist[index] = item;
-
-        await handlePlaylistItemChangedAsync(room, item, beatmapChanged: existing.BeatmapChecksum != item.BeatmapChecksum || existing.BeatmapID != item.BeatmapID);
-    });
-
-    public Task RemovePlaylistItemAsync(int userId, string connectionId, long playlistItemId) => withRoomAsync(userId, connectionId, async room =>
-    {
-        ensureHost(room, userId);
-
-        var item = room.Playlist.FirstOrDefault(i => i.ID == playlistItemId)
-                   ?? throw new InvalidStateException("Item does not exist in the room.");
-
-        if (ReferenceEquals(item, room.CurrentItem))
-        {
-            if (room.Upcoming.Count() == 1)
-                throw new InvalidStateException("The only item in the room cannot be removed.");
-
-            if (room.State != MultiplayerRoomState.Open)
-                throw new InvalidStateException("The current item in the room cannot be removed when currently being played.");
-        }
-
-        if (item.Expired || await store.AnyScoreTokenForAsync(playlistItemId))
-            throw new InvalidStateException("Attempted to remove an item which has already been played.");
-
-        await store.RemovePlaylistItemAsync(room.Id, playlistItemId);
-
-        room.Playlist.Remove(item);
-        room.CurrentIndex = room.Playlist.IndexOf(room.Upcoming.First());
-
-        if (room.State == MultiplayerRoomState.Open)
-        {
-            await updatePlaylistOrderAsync(room, announce: true);
-            await updateCurrentItemAsync(room);
-        }
-
-        // After the settings, so the current item id the clients hold always names an item they have.
-        await fanout.Connections(room.Connections).PlaylistItemRemoved(playlistItemId);
-    });
-
     // ---------------------------------------------------------------------------------------------
     // Gameplay.
     // ---------------------------------------------------------------------------------------------
@@ -430,34 +408,13 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     {
         ensureHost(room, userId);
 
-        if (room.Host!.User.State != MultiplayerUserState.Ready)
+        if (room.Host!.User.State is not (MultiplayerUserState.Ready or MultiplayerUserState.Spectating))
             throw new InvalidStateException("Can't start match when the host is not ready.");
 
         if (room.Users.All(u => u.User.State != MultiplayerUserState.Ready))
             throw new InvalidStateException("Can't start match when no users are ready.");
 
-        if (room.State != MultiplayerRoomState.Open)
-            throw new InvalidStateException("Can't start match when already in a running state.");
-
-        if (room.CurrentItem.Expired)
-            throw new InvalidStateException("Cannot start an expired playlist item.");
-
-        var loading = room.Users.Where(u => u.User.State == MultiplayerUserState.Ready && u.User.BeatmapAvailability.State == DownloadState.LocallyAvailable).ToArray();
-
-        if (loading.Length == 0)
-            throw new InvalidStateException("Can't start match when no ready users have the beatmap.");
-
-        foreach (var user in loading)
-            await changeUserStateAsync(room, user, MultiplayerUserState.WaitingForLoad);
-
-        await changeRoomStateAsync(room, MultiplayerRoomState.WaitingForLoad);
-
-        // Only to the users moved into gameplay, as the game's IMultiplayerClient promises: the client
-        // pushes a player loader for any LoadRequested, and one sent to an Idle user or one still on its
-        // results screen would trap it in a loader whose Loaded the server then drops.
-        await fanout.Connections(loading.Select(u => u.ConnectionId).ToArray()).LoadRequested();
-
-        armLoadTimeout(room);
+        await startMatchAsync(room);
     });
 
     public Task AbortMatchAsync(int userId, string connectionId) => withRoomAsync(userId, connectionId, async room =>
@@ -484,17 +441,6 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         await changeUserStateAsync(room, user, MultiplayerUserState.Idle);
         await updateRoomStateIfRequiredAsync(room);
     });
-
-    /// <summary>
-    /// An OUT feature: refused for a user in a room with <paramref name="message"/>, and with the
-    /// game's not-joined exception for one who is not, as every room method answers that first.
-    /// </summary>
-    public Task RefuseAsync(int userId, string connectionId, string message)
-        => withRoomAsync(userId, connectionId, _ => throw new InvalidStateException(message));
-
-    /// <summary>A no-op that still answers a caller in no room the way every room method does.</summary>
-    public Task AcceptNoOpAsync(int userId, string connectionId)
-        => withRoomAsync(userId, connectionId, _ => Task.CompletedTask);
 
     // ---------------------------------------------------------------------------------------------
     // What the REST side asks.
@@ -559,6 +505,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             return;
 
         room.Users.Remove(user);
+        await chat.LeftAsync(room.Id, userId, roomClosed: room.Users.Count == 0);
 
         // The leave stands whatever the state update runs into. Ending a match the leaver was the last
         // one playing writes its playlist item (and may add the next), and a write that throws there
@@ -567,6 +514,8 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         // truth; the host can add an item if the round's end did not get that far.
         try
         {
+            await checkVotesToSkipPassedAsync(room);
+            await clearUserSlotAsync(room, user);
             await updateRoomStateIfRequiredAsync(room);
         }
         catch (Exception e)
@@ -577,7 +526,7 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         if (room.Users.Count == 0)
         {
             room.Closed = true;
-            room.LoadTimer?.Cancel();
+            stopAllCountdownsQuietly(room);
             rooms.TryRemove(room.Id, out _);
             room.PublishUserIds();
 
@@ -641,6 +590,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         await fanout.Connections(room.Connections).RoomStateChanged(state);
     }
 
+    /// <summary>
+    /// The game's server's <c>unreadyAllUsers</c>: a destructive change (the settings, the current
+    /// item) unreadies everyone and stops the match start countdown.
+    /// </summary>
     private async Task unreadyAllAsync(Room room, bool resetAvailability)
     {
         foreach (var user in room.Users.Where(u => u.User.State == MultiplayerUserState.Ready).ToArray())
@@ -651,10 +604,13 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             foreach (var user in room.Users.ToArray())
                 await changeAvailabilityAsync(room, user, BeatmapAvailability.Unknown());
         }
+
+        await stopAllCountdownsAsync<MatchStartCountdown>(room);
     }
 
     private async Task handleSettingsChangedAsync(Room room, bool playlistItemChanged)
     {
+        await ensureAllUsersValidStyleAsync(room);
         await unreadyAllAsync(room, playlistItemChanged);
         await fanout.Connections(room.Connections).SettingsChanged(room.Settings.Clone());
     }
@@ -662,7 +618,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     private async Task handlePlaylistItemChangedAsync(Room room, MultiplayerPlaylistItem item, bool beatmapChanged)
     {
         if (item.ID == room.Settings.PlaylistItemId)
+        {
+            await ensureAllUsersValidStyleAsync(room);
             await unreadyAllAsync(room, beatmapChanged);
+        }
 
         await fanout.Connections(room.Connections).PlaylistItemChanged(item.Clone());
     }
@@ -671,6 +630,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
     {
         switch (room.State)
         {
+            case MultiplayerRoomState.Open:
+                await updateAutoStartAsync(room);
+                break;
+
             case MultiplayerRoomState.WaitingForLoad:
             {
                 int gameplayUsers = room.Users.Count(u => isGameplay(u.User.State));
@@ -706,10 +669,63 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         }
     }
 
+    /// <summary>
+    /// The game's server's <c>StartMatch</c>, once the caller's own checks have passed (the host's, or
+    /// a countdown's end): the users Ready with the beatmap available go to WaitingForLoad, they and
+    /// the room's spectators are sent <c>LoadRequested</c>, the room records what each of them plays,
+    /// and the forced start countdown begins. With nobody Ready (a countdown that ran out on an empty
+    /// room) the current item is skipped instead, as upstream skips it.
+    /// </summary>
+    private async Task startMatchAsync(Room room)
+    {
+        if (room.State != MultiplayerRoomState.Open)
+            throw new InvalidStateException("Can't start match when already in a running state.");
+
+        if (room.CurrentItem.Expired)
+            throw new InvalidStateException("Cannot start an expired playlist item.");
+
+        if (room.Users.All(u => u.User.State != MultiplayerUserState.Ready))
+        {
+            await handleGameplayCompletedAsync(room);
+            return;
+        }
+
+        var loading = room.Users.Where(u => u.User.State == MultiplayerUserState.Ready && u.User.BeatmapAvailability.State == DownloadState.LocallyAvailable).ToArray();
+
+        if (loading.Length == 0)
+            throw new InvalidStateException("Can't start match when no ready users have the beatmap.");
+
+        // A host starting by hand while a countdown runs: the countdown has nothing left to start.
+        await stopAllCountdownsAsync<MatchStartCountdown>(room);
+
+        // The first gameplay state of the match: nobody has voted to skip its intro yet.
+        foreach (var user in room.Users.ToArray())
+            await changeVoteToSkipIntroAsync(room, user, false);
+
+        foreach (var user in loading)
+        {
+            recordPlay(room, user);
+            await changeUserStateAsync(room, user, MultiplayerUserState.WaitingForLoad);
+        }
+
+        await changeRoomStateAsync(room, MultiplayerRoomState.WaitingForLoad);
+
+        // Only to the users moved into gameplay and the spectators, as the game's IMultiplayerClient
+        // promises: the client pushes a player loader (or, spectating, the spectator screen) for any
+        // LoadRequested, and one sent to an Idle user or one still on its results screen would trap
+        // it in a loader whose Loaded the server then drops.
+        var spectators = room.Users.Where(u => u.User.State == MultiplayerUserState.Spectating);
+        await fanout.Connections(loading.Concat(spectators).Select(u => u.ConnectionId).ToArray()).LoadRequested();
+
+        await startCountdownAsync(room, new ForceGameplayStartCountdown { TimeRemaining = LoadTimeout }, startOrStopGameplayAsync);
+    }
+
     private async Task startOrStopGameplayAsync(Room room)
     {
-        room.LoadTimer?.Cancel();
-        room.LoadTimer = null;
+        if (room.State != MultiplayerRoomState.WaitingForLoad)
+            return;
+
+        await stopAllCountdownsAsync<ForceGameplayStartCountdown>(room);
 
         bool anyPlaying = false;
 
@@ -735,110 +751,6 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         {
             await changeRoomStateAsync(room, MultiplayerRoomState.Open);
             await handleGameplayCompletedAsync(room);
-        }
-    }
-
-    private void armLoadTimeout(Room room)
-    {
-        var timer = new CancellationTokenSource();
-        room.LoadTimer = timer;
-        int match = ++room.MatchGeneration;
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(LoadTimeout, timer.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            await room.Gate.WaitAsync();
-
-            try
-            {
-                if (!room.Closed && room.State == MultiplayerRoomState.WaitingForLoad && room.MatchGeneration == match && !timer.IsCancellationRequested)
-                    await startOrStopGameplayAsync(room);
-            }
-            catch (Exception e)
-            {
-                logger.LogWarning(e, "[room:{RoomId}] The load timeout failed.", room.Id);
-            }
-            finally
-            {
-                room.Gate.Release();
-            }
-        });
-    }
-
-    /// <summary>The host-only queue's end of gameplay (<c>StandardMatchController.HandleGameplayCompleted</c>).</summary>
-    private async Task handleGameplayCompletedAsync(Room room)
-    {
-        var played = room.CurrentItem;
-        played.Expired = true;
-        played.PlayedAt = DateTimeOffset.UtcNow;
-
-        await store.UpdatePlaylistItemAsync(room.Id, played);
-        await handlePlaylistItemChangedAsync(room, played, beatmapChanged: true);
-        await updatePlaylistOrderAsync(room, announce: true);
-
-        // Host only: if nothing is left to play, the next round is a copy of the one just played.
-        if (room.Playlist.All(i => i.Expired))
-            await addItemAsync(room, played.Clone());
-
-        await updateCurrentItemAsync(room);
-    }
-
-    private async Task addItemAsync(Room room, MultiplayerPlaylistItem item)
-    {
-        item.PlaylistOrder = ushort.MaxValue;
-        item.Expired = false;
-        item.PlayedAt = null;
-        item.ID = await store.AddPlaylistItemAsync(room.Id, item);
-
-        room.Playlist.Add(item);
-        await fanout.Connections(room.Connections).PlaylistItemAdded(item.Clone());
-
-        if (room.State == MultiplayerRoomState.Open)
-            await updatePlaylistOrderAsync(room, announce: true);
-    }
-
-    private async Task updateCurrentItemAsync(Room room)
-    {
-        // The first unplayed item by order, or failing one the most recently played.
-        var next = room.Upcoming.FirstOrDefault() ?? room.Playlist.OrderByDescending(i => i.PlayedAt).First();
-
-        room.CurrentIndex = room.Playlist.IndexOf(next);
-
-        long last = room.Settings.PlaylistItemId;
-        room.Settings.PlaylistItemId = next.ID;
-
-        if (next.ID != last)
-        {
-            await writeRowAsync(room);
-            await handleSettingsChangedAsync(room, playlistItemChanged: true);
-        }
-    }
-
-    /// <summary>Host only orders the unplayed items by id.</summary>
-    private async Task updatePlaylistOrderAsync(Room room, bool announce)
-    {
-        var ordered = room.Playlist.Where(i => !i.Expired).OrderBy(i => i.ID).ToList();
-
-        for (int i = 0; i < ordered.Count; i++)
-        {
-            var item = ordered[i];
-
-            if (item.PlaylistOrder == i)
-                continue;
-
-            item.PlaylistOrder = (ushort)i;
-            await store.UpdatePlaylistItemAsync(room.Id, item);
-
-            if (announce)
-                await handlePlaylistItemChangedAsync(room, item, beatmapChanged: false);
         }
     }
 
@@ -879,9 +791,12 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
 
                 break;
 
-            // Multiplayer spectating is OUT.
+            // The spectate toggle, from the room screen only.
             case MultiplayerUserState.Spectating:
-                throw new InvalidStateException(MultiplayerRules.SPECTATE_REFUSAL);
+                if (oldState != MultiplayerUserState.Idle && oldState != MultiplayerUserState.Ready)
+                    throw new InvalidStateChangeException(oldState, newState);
+
+                break;
 
             // The server's own to set.
             default:
@@ -889,20 +804,22 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         }
     }
 
-    private async Task validateItemAsync(MultiplayerPlaylistItem item, int ownerId)
+    private async Task<ItemBeatmap> validateItemAsync(MultiplayerPlaylistItem item, int ownerId)
     {
         MultiplayerRules.ValidateItem(item);
 
-        var (starRating, mapLanguage) = await store.LookUpBeatmapAsync(item.BeatmapID, item.BeatmapChecksum ?? string.Empty);
+        var beatmap = await store.LookUpBeatmapAsync(item.BeatmapID, item.BeatmapChecksum ?? string.Empty);
 
-        foreach (var mod in item.RequiredMods)
+        foreach (var mod in item.RequiredMods.Concat(item.AllowedMods))
         {
-            if (Scoring.LocalOnlyMods.IsLocalOnlyOn(mod.Acronym, mapLanguage))
+            if (Scoring.LocalOnlyMods.IsLocalOnlyOn(mod.Acronym, beatmap.MapLanguage))
                 throw new InvalidStateException($"Incompatible mods were selected: {mod.Acronym}");
         }
 
         item.OwnerID = ownerId;
-        item.StarRating = starRating;
+        item.StarRating = beatmap.StarRating;
+
+        return beatmap;
     }
 
     private static void ensureHost(Room room, int userId)
@@ -945,7 +862,12 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             room.Host?.User.UserID ?? 0,
             room.State,
             room.Users.Count,
-            room.Settings.PlaylistItemId));
+            room.Settings.PlaylistItemId,
+            room.Settings.MatchType,
+            room.Settings.QueueMode,
+            room.Settings.AutoStartDuration,
+            room.Settings.AutoSkip,
+            room.Settings.MaxParticipants));
     }
 
     private async Task ensureNotRestrictedAsync(int userId)
@@ -980,10 +902,10 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
             Settings = room.Settings.Clone(),
             Users = users,
             Host = room.Host == null ? null : users.Single(u => u.UserID == room.Host.User.UserID),
-            MatchState = new StandardMatchRoomState { Locked = room.MatchState.Locked, Slots = room.MatchState.Slots },
+            MatchState = room.MatchState.Clone(),
             Playlist = room.Playlist.Select(i => i.Clone()).ToList(),
-            ActiveCountdowns = new List<MultiplayerCountdown>(),
-            ChannelID = 0,
+            ActiveCountdowns = activeCountdowns(room),
+            ChannelID = room.ChannelId,
         };
     }
 
@@ -1066,10 +988,28 @@ public sealed class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStor
         public readonly List<Member> Users = new List<Member>();
         public Member? Host;
         public readonly List<MultiplayerPlaylistItem> Playlist = new List<MultiplayerPlaylistItem>();
-        public readonly StandardMatchRoomState MatchState = new StandardMatchRoomState();
+
+        /// <summary>The match type's room state: <see cref="TeamVersusRoomState"/> for team versus, the standard one for head to head.</summary>
+        public StandardMatchRoomState MatchState = new StandardMatchRoomState();
+
+        /// <summary>The queue mode the playlist order was last built for (the game's server's controller field).</summary>
+        public QueueMode AppliedQueueMode;
+
         public int CurrentIndex;
-        public int MatchGeneration;
-        public CancellationTokenSource? LoadTimer;
+
+        /// <summary>The countdowns running, in start order (<c>MultiplayerRooms.Countdowns.cs</c>).</summary>
+        public readonly List<RunningCountdown> Countdowns = new List<RunningCountdown>();
+
+        public int LastCountdownId;
+
+        /// <summary>
+        /// What each player was sent to play, by item, as the match started: the REST side reads it
+        /// without the gate when it issues the player's room score token.
+        /// </summary>
+        public readonly ConcurrentDictionary<(long ItemId, int UserId), RecordedPlay> RecordedPlays = new ConcurrentDictionary<(long ItemId, int UserId), RecordedPlay>();
+
+        /// <summary>The room's chat channel (<see cref="IRoomChat.OpenAsync"/>), the payloads' channel id.</summary>
+        public int ChannelId;
 
         /// <summary>The users' ids (and how many are in gameplay) as last published, for the REST side, which reads without the gate.</summary>
         public readonly object UserIdsLock = new object();

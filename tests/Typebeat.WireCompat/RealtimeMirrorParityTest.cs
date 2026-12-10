@@ -114,6 +114,47 @@ public class RealtimeMirrorParityTest
         assertRoundTrip<MultiplayerRoomUser, ServerMultiplayer.MultiplayerRoomUser>(new MultiplayerRoomUser(3) { State = MultiplayerUserState.Results });
         assertRoundTrip<MultiplayerPlaylistItem, ServerMultiplayer.MultiplayerPlaylistItem>(new MultiplayerPlaylistItem { ID = 1, BeatmapID = 2, BeatmapChecksum = "x", RequiredMods = [new APIMod { Acronym = "EZ" }] });
         assertRoundTrip<MatchRoomState, ServerMultiplayer.MatchRoomState>(new StandardMatchRoomState());
+        assertRoundTrip<MatchRoomState, ServerMultiplayer.MatchRoomState>(new StandardMatchRoomState { Locked = true, Slots = [3, null, 7] });
+        assertRoundTrip<MatchRoomState, ServerMultiplayer.MatchRoomState>(TeamVersusRoomState.CreateDefault(4));
+        assertRoundTrip<MatchUserState, ServerMultiplayer.MatchUserState>(new TeamVersusUserState { TeamID = 1 });
+    }
+
+    [Test]
+    public void EveryMatchEvent_RoundTripsByteForByte()
+    {
+        MatchServerEvent[] events =
+        [
+            new CountdownStartedEvent(new MatchStartCountdown { ID = 4, TimeRemaining = TimeSpan.FromSeconds(30) }),
+            new CountdownStartedEvent(new ForceGameplayStartCountdown { ID = 5, TimeRemaining = TimeSpan.FromSeconds(30) }),
+            new CountdownStoppedEvent(4),
+            new RollEvent { UserID = 7, Max = 100, Result = 42 },
+        ];
+
+        foreach (var e in events)
+            assertRoundTrip<MatchServerEvent, ServerMultiplayer.MatchServerEvent>(e);
+    }
+
+    [Test]
+    public void TheServersRoomStatesAndEvents_ReadBackThroughTheGamesTypes()
+    {
+        var teams = ServerMultiplayer.TeamVersusRoomState.CreateDefault(4);
+        teams.Slots![2] = 9;
+
+        var state = (TeamVersusRoomState)MessagePackSerializer.Deserialize<MatchRoomState>(
+            MessagePackSerializer.Serialize<ServerMultiplayer.MatchRoomState>(teams, Server.SignalRUnionWorkaroundResolver.OPTIONS), GameOptions.OPTIONS);
+
+        var started = (CountdownStartedEvent)MessagePackSerializer.Deserialize<MatchServerEvent>(
+            MessagePackSerializer.Serialize<ServerMultiplayer.MatchServerEvent>(
+                new ServerMultiplayer.CountdownStartedEvent(new ServerMultiplayer.MatchStartCountdown { ID = 3, TimeRemaining = TimeSpan.FromSeconds(10) }),
+                Server.SignalRUnionWorkaroundResolver.OPTIONS), GameOptions.OPTIONS);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.Teams.Select(t => (t.ID, t.Name)), Is.EqualTo(TeamVersusRoomState.CreateDefault().Teams.Select(t => (t.ID, t.Name))), "the game's own default teams");
+            Assert.That(state.Slots, Is.EqualTo(new int?[] { null, null, 9, null }));
+            Assert.That(started.Countdown, Is.TypeOf<MatchStartCountdown>());
+            Assert.That((started.Countdown.ID, started.Countdown.TimeRemaining), Is.EqualTo((3, TimeSpan.FromSeconds(10))));
+        });
     }
 
     [Test]
@@ -153,6 +194,7 @@ public class RealtimeMirrorParityTest
             assertUnionSubset(typeof(ServerMultiplayer.MatchRoomState), typeof(MatchRoomState));
             assertUnionSubset(typeof(ServerMultiplayer.MatchUserState), typeof(MatchUserState));
             assertUnionSubset(typeof(ServerMultiplayer.MultiplayerCountdown), typeof(MultiplayerCountdown));
+            assertUnionSubset(typeof(ServerMultiplayer.MatchServerEvent), typeof(MatchServerEvent));
         });
     }
 

@@ -14,7 +14,7 @@ namespace Typebeat.Web.Tests.Realtime;
 /// The same flows through the real hubs, with the game's own types, are WireCompat's
 /// <c>MultiplayerHubWireTest</c>.
 /// </summary>
-public class MultiplayerRoomsTest
+public partial class MultiplayerRoomsTest
 {
     private const int host = 10;
     private const int guest = 20;
@@ -41,6 +41,10 @@ public class MultiplayerRoomsTest
         restrictions = new MemoryRestrictions();
         store.Beatmaps[map] = (map_checksum, 3.5);
         store.Beatmaps[other_map] = (other_checksum, 4.25);
+        store.Users.UnionWith([host, guest, third]);
+        fanout.Online[host] = host_conn;
+        fanout.Online[guest] = guest_conn;
+        fanout.Online[third] = third_conn;
         rooms = new MultiplayerRooms(fanout, store, restrictions, NullLogger<MultiplayerRooms>.Instance);
     }
 
@@ -414,7 +418,8 @@ public class MultiplayerRoomsTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(fanout.Methods(guest_conn), Is.EqualTo(new[] { "UserStateChanged", "UserStateChanged", "RoomStateChanged", "LoadRequested" }));
+            Assert.That(fanout.Methods(guest_conn), Is.EqualTo(new[] { "UserStateChanged", "UserStateChanged", "RoomStateChanged", "LoadRequested", "MatchEvent" }));
+            Assert.That(((CountdownStartedEvent)fanout.Calls(guest_conn).Last().Args[0]).Countdown, Is.InstanceOf<ForceGameplayStartCountdown>(), "the load is a forced start countdown, as upstream");
             Assert.That(store.Rooms[created.RoomID].Update?.State, Is.EqualTo(MultiplayerRoomState.WaitingForLoad));
         });
 
@@ -739,65 +744,36 @@ public class MultiplayerRoomsTest
         Assert.That(created, Is.Not.Null);
     }
 
-    [TestCase(nameof(MultiplayerRoomSettings.MatchType), MultiplayerRules.MATCH_TYPE_REFUSAL)]
-    [TestCase(nameof(MultiplayerRoomSettings.QueueMode), MultiplayerRules.QUEUE_MODE_REFUSAL)]
-    [TestCase(nameof(MultiplayerRoomSettings.AutoStartDuration), MultiplayerRules.AUTO_START_REFUSAL)]
-    [TestCase(nameof(MultiplayerRoomSettings.AutoSkip), MultiplayerRules.AUTO_SKIP_REFUSAL)]
-    [TestCase(nameof(MultiplayerRoomSettings.MaxParticipants), MultiplayerRules.MAX_PARTICIPANTS_REFUSAL)]
-    public async Task AnOutSetting_IsRefused_OnCreateAndOnChange(string setting, string message)
+    [TestCase(MatchType.Playlists)]
+    [TestCase(MatchType.Matchmaking)]
+    [TestCase(MatchType.RankedPlay)]
+    public async Task ANonRealtimeMatchType_IsRefused_OnCreateAndOnChange(MatchType type)
     {
-        var settings = outSetting(setting);
-
-        var onCreate = Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(settings: settings)));
-        Assert.That(onCreate!.Message, Is.EqualTo(message));
+        var onCreate = Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(settings: new MultiplayerRoomSettings { Name = "room", MatchType = type })));
+        Assert.That(onCreate!.Message, Is.EqualTo(MultiplayerRules.MATCH_TYPE_REFUSAL));
         Assert.That(store.Rooms, Is.Empty, "refused before anything is written");
 
         await rooms.CreateRoomAsync(host, host_conn, request());
-        var onChange = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeSettingsAsync(host, host_conn, outSetting(setting)));
-        Assert.That(onChange!.Message, Is.EqualTo(message));
+        var onChange = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeSettingsAsync(host, host_conn, new MultiplayerRoomSettings { Name = "room", MatchType = type }));
+        Assert.That(onChange!.Message, Is.EqualTo(MultiplayerRules.MATCH_TYPE_REFUSAL));
     }
 
     [Test]
-    public async Task AnOutItem_IsRefused()
+    public async Task TheMatchmakingRequests_AreRefusedInTheRoom_AndNotJoinedOutsideIt()
     {
-        var freeMods = item(map, map_checksum);
-        freeMods.AllowedMods = [new APIMod { Acronym = "HR" }];
-
-        var freestyle = item(map, map_checksum);
-        freestyle.Freestyle = true;
-
-        var otherRuleset = item(map, map_checksum);
-        otherRuleset.RulesetID = 1;
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(freeMods)))!.Message, Is.EqualTo(MultiplayerRules.FREE_MODS_REFUSAL));
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(freestyle)))!.Message, Is.EqualTo(MultiplayerRules.FREESTYLE_REFUSAL));
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(otherRuleset)))!.Message, Is.EqualTo(MultiplayerRules.RULESET_REFUSAL));
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(item(map, map_checksum, "ZZ"))))!.Message, Does.StartWith("Incompatible mods"));
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(item(999, map_checksum))))!.Message, Does.Contain("does not exist online"));
-            Assert.That(Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(host, host_conn, request(item(map, other_checksum))))!.Message, Does.Contain("modified"));
-            Assert.That(store.Rooms, Is.Empty);
-        });
-    }
-
-    [Test]
-    public async Task TheOtherOutFeatures_AreRefusedInTheRoom_AndNotJoinedOutsideIt()
-    {
-        Assert.ThrowsAsync<NotJoinedRoomException>(() => rooms.RefuseAsync(guest, guest_conn, MultiplayerRules.MATCH_REQUEST_REFUSAL));
+        Assert.ThrowsAsync<NotJoinedRoomException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, new RollRequest()));
 
         await joinedRoomAsync();
 
-        var spectate = Assert.ThrowsAsync<InvalidStateException>(() => rooms.ChangeStateAsync(guest, guest_conn, MultiplayerUserState.Spectating));
-        Assert.That(spectate!.Message, Is.EqualTo(MultiplayerRules.SPECTATE_REFUSAL));
-
-        var request = Assert.ThrowsAsync<InvalidStateException>(() => rooms.RefuseAsync(guest, guest_conn, MultiplayerRules.MATCH_REQUEST_REFUSAL));
-        Assert.That(request!.Message, Is.EqualTo(MultiplayerRules.MATCH_REQUEST_REFUSAL));
-        Assert.DoesNotThrowAsync(() => rooms.AcceptNoOpAsync(guest, guest_conn));
+        foreach (MatchUserRequest refused in new MatchUserRequest[] { new MatchmakingAvatarActionRequest(), new RankedPlayCardHandReplayRequest() })
+        {
+            var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, refused));
+            Assert.That(e!.Message, Is.EqualTo(MultiplayerRules.MATCH_REQUEST_REFUSAL), refused.GetType().Name);
+        }
     }
 
     [Test]
-    public void ThePlayedMods_MustBeExactlyTheRequiredOnes()
+    public void ThePlayedMods_MustBeExactlyTheRecordedOnes()
     {
         Assert.Multiple(() =>
         {
@@ -823,22 +799,6 @@ public class MultiplayerRoomsTest
         Settings = settings ?? new MultiplayerRoomSettings { Name = name, Password = password },
         Playlist = [playlistItem ?? item(map, map_checksum)],
     };
-
-    private static MultiplayerRoomSettings outSetting(string setting)
-    {
-        var settings = new MultiplayerRoomSettings { Name = "room" };
-
-        switch (setting)
-        {
-            case nameof(MultiplayerRoomSettings.MatchType): settings.MatchType = MatchType.TeamVersus; break;
-            case nameof(MultiplayerRoomSettings.QueueMode): settings.QueueMode = QueueMode.AllPlayers; break;
-            case nameof(MultiplayerRoomSettings.AutoStartDuration): settings.AutoStartDuration = TimeSpan.FromSeconds(30); break;
-            case nameof(MultiplayerRoomSettings.AutoSkip): settings.AutoSkip = true; break;
-            case nameof(MultiplayerRoomSettings.MaxParticipants): settings.MaxParticipants = 4; break;
-        }
-
-        return settings;
-    }
 
     /// <summary>A store hook that fails the one write it runs for, after clearing itself.</summary>
     private static Func<Task> failOnce(Action clear) => async () =>
@@ -940,6 +900,11 @@ public class MultiplayerRoomsTest
 
         public IMultiplayerClient Connections(IReadOnlyList<string> connectionIds) => new Recorder(this, connectionIds.ToArray());
 
+        /// <summary>Each user's multiplayer connection, as the hub's connection registry holds it.</summary>
+        public readonly Dictionary<int, string> Online = new();
+
+        public IMultiplayerClient? User(int userId) => Online.TryGetValue(userId, out string? connectionId) ? Connection(connectionId) : null;
+
         private void record(string[] targets, string method, object[] args)
         {
             lock (calls)
@@ -955,10 +920,17 @@ public class MultiplayerRoomsTest
             public Task UserJoined(MultiplayerRoomUser user) => send(nameof(UserJoined), user);
             public Task UserLeft(MultiplayerRoomUser user) => send(nameof(UserLeft), user);
             public Task UserKicked(MultiplayerRoomUser user) => send(nameof(UserKicked), user);
+            public Task Invited(int invitedBy, long roomID, string password) => send(nameof(Invited), invitedBy, roomID, password);
             public Task HostChanged(int userId) => send(nameof(HostChanged), userId);
             public Task SettingsChanged(MultiplayerRoomSettings newSettings) => send(nameof(SettingsChanged), newSettings);
             public Task UserStateChanged(int userId, MultiplayerUserState state) => send(nameof(UserStateChanged), userId, state);
+            public Task MatchUserStateChanged(int userId, MatchUserState? state) => send(nameof(MatchUserStateChanged), userId, state!);
             public Task MatchRoomStateChanged(MatchRoomState state) => send(nameof(MatchRoomStateChanged), state);
+            public Task MatchEvent(MatchServerEvent e) => send(nameof(MatchEvent), e);
+            public Task UserStyleChanged(int userId, int? beatmapId, int? rulesetId) => send(nameof(UserStyleChanged), userId, beatmapId!, rulesetId!);
+            public Task UserModsChanged(int userId, IEnumerable<APIMod> mods) => send(nameof(UserModsChanged), userId, mods);
+            public Task UserVotedToSkipIntro(int userId, bool voted) => send(nameof(UserVotedToSkipIntro), userId, voted);
+            public Task VoteToSkipIntroPassed() => send(nameof(VoteToSkipIntroPassed));
             public Task UserBeatmapAvailabilityChanged(int userId, BeatmapAvailability beatmapAvailability) => send(nameof(UserBeatmapAvailabilityChanged), userId, beatmapAvailability);
             public Task LoadRequested() => send(nameof(LoadRequested));
             public Task GameplayStarted() => send(nameof(GameplayStarted));
@@ -982,9 +954,17 @@ public class MultiplayerRoomsTest
     private sealed class MemoryStore : IMultiplayerStore
     {
         public readonly Dictionary<int, (string Checksum, double Stars)> Beatmaps = new();
+
+        /// <summary>Each beatmap's set; a beatmap not listed is a set of its own.</summary>
+        public readonly Dictionary<int, long> Sets = new();
         public readonly Dictionary<long, RoomRow> Rooms = new();
         public readonly SortedDictionary<long, MultiplayerPlaylistItem> Items = new();
         public readonly HashSet<long> ItemsWithTokens = new();
+
+        /// <summary>The accounts that exist.</summary>
+        public readonly HashSet<int> Users = new();
+
+        public Task<bool> UserExistsAsync(int userId) => Task.FromResult(Users.Contains(userId));
 
         private long nextId = 100;
 
@@ -994,7 +974,7 @@ public class MultiplayerRoomsTest
             public bool Ended;
         }
 
-        public Task<(double StarRating, string? MapLanguage)> LookUpBeatmapAsync(int beatmapId, string checksum)
+        public Task<ItemBeatmap> LookUpBeatmapAsync(int beatmapId, string checksum)
         {
             if (!Beatmaps.TryGetValue(beatmapId, out var row))
                 throw new InvalidStateException("Attempted to add a beatmap which does not exist online.");
@@ -1002,8 +982,11 @@ public class MultiplayerRoomsTest
             if (row.Checksum != checksum)
                 throw new InvalidStateException("Attempted to add a beatmap which has been modified.");
 
-            return Task.FromResult<(double, string?)>((row.Stars, null));
+            return Task.FromResult(new ItemBeatmap(row.Stars, null, Sets.GetValueOrDefault(beatmapId, beatmapId)));
         }
+
+        public Task<long?> SetOfBeatmapAsync(int beatmapId)
+            => Task.FromResult(Beatmaps.ContainsKey(beatmapId) ? Sets.GetValueOrDefault(beatmapId, beatmapId) : (long?)null);
 
         public Task<long> CreateRoomAsync(int hostId, MultiplayerRoomSettings settings)
         {

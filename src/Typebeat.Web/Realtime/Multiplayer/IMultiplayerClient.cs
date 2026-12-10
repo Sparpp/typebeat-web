@@ -2,11 +2,8 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/IMultiplayerClient.cs</c>, the part this server calls.
-/// SignalR sends each method by its name, so the names and the argument types are the wire. Left out,
-/// because nothing in the basic flow sends them: <c>Invited</c>, <c>MatchUserStateChanged</c>,
-/// <c>MatchEvent</c>, <c>UserStyleChanged</c>, <c>UserModsChanged</c>, <c>UserVotedToSkipIntro</c> and
-/// <c>VoteToSkipIntroPassed</c> (invites, team states, countdown events, freestyle, user mods and
-/// skip voting are all OUT).
+/// SignalR sends each method by its name, so the names and the argument types are the wire. Every
+/// callback is mirrored.
 /// </summary>
 public interface IMultiplayerClient : IStatefulUserHubClient
 {
@@ -18,15 +15,25 @@ public interface IMultiplayerClient : IStatefulUserHubClient
 
     Task UserKicked(MultiplayerRoomUser user);
 
+    Task Invited(int invitedBy, long roomID, string password);
+
     Task HostChanged(int userId);
 
     Task SettingsChanged(MultiplayerRoomSettings newSettings);
 
     Task UserStateChanged(int userId, MultiplayerUserState state);
 
+    Task MatchUserStateChanged(int userId, MatchUserState? state);
+
     Task MatchRoomStateChanged(MatchRoomState state);
 
+    Task MatchEvent(MatchServerEvent e);
+
     Task UserBeatmapAvailabilityChanged(int userId, BeatmapAvailability beatmapAvailability);
+
+    Task UserStyleChanged(int userId, int? beatmapId, int? rulesetId);
+
+    Task UserModsChanged(int userId, IEnumerable<APIMod> mods);
 
     Task LoadRequested();
 
@@ -41,4 +48,8 @@ public interface IMultiplayerClient : IStatefulUserHubClient
     Task PlaylistItemRemoved(long playlistItemId);
 
     Task PlaylistItemChanged(MultiplayerPlaylistItem item);
+
+    Task UserVotedToSkipIntro(int userId, bool voted);
+
+    Task VoteToSkipIntroPassed();
 }

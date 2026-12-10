@@ -4,8 +4,8 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/MatchUserState.cs</c>, the union base, with its one
-/// member. A head to head room gives no user a match state, so the server only ever sends null; the
-/// member is mirrored so a client's <see cref="MultiplayerRoomUser"/> still reads whole.
+/// member: a team versus room gives each player their team, a head to head room gives nobody a
+/// match state (null).
 /// </summary>
 [MessagePackObject]
 [Union(0, typeof(TeamVersusUserState))]
