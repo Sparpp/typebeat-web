@@ -59,7 +59,7 @@ public class WebsitePagesTest
     [TestCase("/flags/US.png", StaticAssetCaching.STABLE)]
     [TestCase("/media/og-default.png", null)]
     [TestCase("/css/site.css", null)]
-    [TestCase("/favicon.svg", null)]
+    [TestCase("/favicon.ico", null)]
     public async Task StaticAssets_CarryTheirCacheControl(string url, string? expected)
     {
         using var response = await WebsiteFixture.Client.GetAsync(url);
