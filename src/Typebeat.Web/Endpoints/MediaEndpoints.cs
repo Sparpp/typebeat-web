@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using Dapper;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
@@ -223,65 +222,87 @@ public static class MediaEndpoints
     }
 
     /// <summary>
-    /// Streams the latest assembled package. <c>?noVideo=1</c> streams the AUDIO-ONLY variant of
-    /// the same package: every entry except the video files, filtered live (see
-    /// <see cref="StreamAudioOnlyAsync"/>), never a second stored object.
+    /// Hands over the latest version's package. <c>?noVideo=1</c> asks for the AUDIO-ONLY variant of
+    /// it: every file except the videos, zipped live from the stored files (see
+    /// <see cref="streamAudioOnly"/>), never a second stored object.
     ///
     /// <para>The spelling is the game client's: DownloadBeatmapSetRequest has always appended
     /// exactly <c>?noVideo=1</c> to the /api/v2 alias when the player's "prefer downloads without
-    /// video" setting is on, and the server dropped it. So implementing this flag is also a live
-    /// behaviour change for the in-client download and update buttons of every player who has that
-    /// setting on, not only for the website card.</para>
+    /// video" setting is on, whatever the map is. So this arm is ordinary traffic, and most of it is
+    /// for maps with no video at all: such a request is a full download like any other.</para>
     ///
-    /// <para>The visibility gate and the counter bump both sit ABOVE the variant branch: the two
-    /// options are one download route with one gate, and neither can become a path around it.</para>
+    /// <para>The order is gate, then what there is to hand over, then the counter, then the answer,
+    /// for both options: they are one download route with one gate, neither can become a path around
+    /// it, and a set with nothing to hand over is a 404 that is not counted. The redirect is decided
+    /// before anything is opened, so a download the bucket serves never rebuilds the local package
+    /// (<see cref="PackageCache"/>).</para>
     /// </summary>
-    private static async Task<IResult> DownloadAsync(long setId, HttpContext ctx, Db db, IFileStore store, IPublicObjectStore publicStore)
+    private static async Task<IResult> DownloadAsync(
+        long setId, HttpContext ctx, Db db, IFileStore store, IPublicObjectStore publicStore, PackageCache packages)
     {
         var requester = ctx.SessionUser() ?? await ctx.ResolveBearerAsync();
 
-        await using var conn = await db.OpenAsync(ctx.RequestAborted);
+        DownloadRow? row;
 
-        var row = await conn.QuerySingleOrDefaultAsync<DownloadRow>(
-            """
-            SELECT s.status     AS status,
-                   s.owner_id   AS ownerId,
-                   s.artist     AS artist,
-                   s.title      AS title,
-                   v.package_key AS packageKey,
-                   v.public_key  AS publicKey
-            FROM beatmapsets s
-            LEFT JOIN set_versions v
-                   ON v.set_id = s.id
-                  AND v.version_no = (SELECT MAX(version_no) FROM set_versions WHERE set_id = s.id)
-            WHERE s.id = @setId
-            """,
-            new { setId });
+        // No connection is held past the query: opening the package can take a rebuild.
+        await using (var conn = await db.OpenAsync(ctx.RequestAborted))
+        {
+            row = await conn.QuerySingleOrDefaultAsync<DownloadRow>(
+                """
+                SELECT s.status     AS status,
+                       s.owner_id   AS ownerId,
+                       s.artist     AS artist,
+                       s.title      AS title,
+                       v.package_key AS packageKey,
+                       v.public_key  AS publicKey,
+                       v.id          AS versionId
+                FROM beatmapsets s
+                LEFT JOIN set_versions v
+                       ON v.set_id = s.id
+                      AND v.version_no = (SELECT MAX(version_no) FROM set_versions WHERE set_id = s.id)
+                WHERE s.id = @setId
+                """,
+                new { setId });
+        }
 
-        if (row is null || row.PackageKey is null
+        if (row is not { PackageKey: { } packageKey, VersionId: { } versionId }
             || (!BeatmapsetEndpoints.IsPublished(row.Status) && requester?.Id != row.OwnerId))
             return Results.NotFound();
 
-        var package = await store.OpenObjectReadAsync(row.PackageKey, ctx.RequestAborted);
-
-        if (package == null)
-            return Results.NotFound();
-
         bool noVideo = wantsNoVideo(ctx);
+        var audioOnly = noVideo ? await openAudioOnlyAsync(versionId, ctx, db, store) : null;
+
+        // Backlog 364: the full package of a PUBLISHED set with a bucket copy is handed off. The
+        // audio-only variant is made here and never redirects; a hidden set's owner keeps the local
+        // stream; a NULL key (no copy yet, or its upload failed) streams locally.
+        bool redirect = audioOnly == null && row.PublicKey != null && BeatmapsetEndpoints.IsPublished(row.Status) && wantsRedirect(ctx, publicStore);
+        Stream? package = null;
+
+        if (audioOnly == null && !redirect)
+        {
+            package = await packages.OpenAsync(versionId, packageKey, ctx.RequestAborted);
+
+            if (package == null)
+                return Results.NotFound();
+
+            ctx.Response.RegisterForDisposeAsync(package);
+        }
 
         // One logical download = one log row + one counter bump, for BOTH options.
         //
-        // On the full arm range processing is enabled below, so a download manager's 8-way
-        // segmented fetch or a browser resume issues many GETs for ONE download; only the request
-        // that covers the start of the file counts (no Range header, or a range starting at byte
-        // 0); continuations and resumes don't.
+        // A full download may come in ranges (the stream below and the bucket both serve them), so a
+        // download manager's 8-way segmented fetch or a browser resume issues many GETs for ONE
+        // download; only the request that covers the start of the file counts (no Range header, or
+        // a range starting at byte 0); continuations and resumes don't.
         //
-        // The audio-only arm carries no ranges at all (a live-filtered zip has no length and cannot
-        // seek, and its full-package fallback is served the same way so the two answers stay
-        // protocol-identical), so every request on it is a whole download and always counts. Two
-        // different routes to the same counter, deliberately: do not "simplify" this to one.
+        // A noVideo request carries no ranges (a zip made live has no length and cannot seek, and
+        // the full package in its place is served the same way), so every one of them is a whole
+        // download and always counts. Two different routes to the same counter, deliberately: do
+        // not "simplify" this to one.
         if (noVideo || countsAsDownload(ctx))
         {
+            await using var conn = await db.OpenAsync(ctx.RequestAborted);
+
             await conn.ExecuteAsync(
                 """
                 INSERT INTO beatmapset_downloads (user_id, set_id) VALUES (@userId, @setId);
@@ -290,120 +311,118 @@ public static class MediaEndpoints
                 new { userId = requester?.Id, setId });
         }
 
+        // AFTER the gate and the counter above, which is why the 302 carries no-store: an
+        // edge-cached redirect would skip both.
+        if (redirect)
+            return redirectTo(ctx, publicStore, row.PublicKey!);
+
         // .typb = the game's native package extension (registered by the client installer).
-        string filename = SanitizeFilename($"{row.Artist} - {row.Title}.typb");
+        if (audioOnly != null)
+            return streamAudioOnly(audioOnly, SanitizeFilename($"{row.Artist} - {row.Title} [no video].typb"), ctx);
 
-        if (noVideo)
-            return await StreamAudioOnlyAsync(package, row, filename, ctx);
+        return Results.Stream(package!, "application/octet-stream",
+            fileDownloadName: SanitizeFilename($"{row.Artist} - {row.Title}.typb"), enableRangeProcessing: !noVideo);
+    }
 
-        // Backlog 364: the full package of a PUBLISHED set with a bucket copy is handed off, AFTER
-        // the gate and the counter above (which is why the 302 carries no-store: an edge-cached
-        // redirect would skip both). The audio-only arm above is a live filter of the LOCAL
-        // package and never redirects; a hidden set's owner keeps the local stream; a NULL key (no
-        // copy yet, or its upload failed) streams locally as before.
-        if (row.PublicKey != null && BeatmapsetEndpoints.IsPublished(row.Status) && wantsRedirect(ctx, publicStore))
+    /// <summary>One file of an audio-only download, its content already open.</summary>
+    private sealed record OpenFile(PackageFileEntry Entry, Stream Content);
+
+    /// <summary>
+    /// Opens every file the audio-only variant of a version is made of, or null when there is no
+    /// such variant to make, and the request is a full download: no difficulty names a video the
+    /// set holds, the video is also the audio (<see cref="AudioOnlyPackage"/>), or a file is
+    /// missing. It is decided from the manifest and the stored .osu files alone, so this never needs
+    /// the assembled package.
+    ///
+    /// <para>They are all opened up front so that a file that cannot be read is known before the
+    /// download is counted or a byte of it sent. They close with the response.</para>
+    /// </summary>
+    private static async Task<IReadOnlyList<OpenFile>?> openAudioOnlyAsync(long versionId, HttpContext ctx, Db db, IFileStore store)
+    {
+        IReadOnlyList<PackageFileEntry> manifest;
+
+        await using (var conn = await db.OpenAsync(ctx.RequestAborted))
+            manifest = await PackageAssembler.ReadManifestAsync(conn, versionId);
+
+        var plan = await planAudioOnlyAsync(manifest, store, ctx.RequestAborted);
+        var kept = manifest.Where(f => !plan.Omits(f.Filename)).ToList();
+
+        if (kept.Count == manifest.Count)
+            return null;
+
+        var files = new List<OpenFile>(kept.Count);
+
+        try
         {
-            await package.DisposeAsync();
-            return redirectTo(ctx, publicStore, row.PublicKey);
+            foreach (var entry in kept)
+            {
+                var content = await store.OpenBlobReadAsync(entry.Sha256, ctx.RequestAborted);
+                ctx.Response.RegisterForDisposeAsync(content);
+                files.Add(new OpenFile(entry, content));
+            }
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
         }
 
-        return Results.Stream(package, "application/octet-stream", fileDownloadName: filename, enableRangeProcessing: true);
+        return files;
     }
 
     /// <summary>
-    /// The audio-only arm: re-streams the stored package minus its video entries, straight from the
-    /// store's (seekable) stream into the response body. Nothing is re-stored, so nothing has to
-    /// join the package pruning, and the .osu entries are copied byte for byte, which is what keeps
-    /// <c>beatmaps.checksum_md5</c>, and therefore every leaderboard on this set, intact.
+    /// What an audio-only download of these files leaves out, read off the stored .osu files.
+    /// Unavailable when one of them is missing: we cannot say what the video is then.
+    /// </summary>
+    private static async Task<AudioOnlyPlan> planAudioOnlyAsync(IReadOnlyList<PackageFileEntry> manifest, IFileStore store, CancellationToken ct)
+    {
+        var difficulties = new List<(string, byte[])>();
+
+        try
+        {
+            foreach (var file in manifest.Where(f => AudioOnlyPackage.IsDifficulty(f.Filename)))
+            {
+                await using var blob = await store.OpenBlobReadAsync(file.Sha256, ct);
+                using var buffer = new MemoryStream();
+                await blob.CopyToAsync(buffer, ct);
+                difficulties.Add((file.Filename, buffer.ToArray()));
+            }
+        }
+        catch (FileNotFoundException)
+        {
+            return AudioOnlyPlan.Unavailable;
+        }
+
+        return AudioOnlyPackage.Plan(difficulties);
+    }
+
+    /// <summary>
+    /// The audio-only arm: zips the opened files straight into the response body. Nothing is stored,
+    /// so nothing has to join the package pruning, and the .osu files are copied byte for byte,
+    /// which is what keeps <c>beatmaps.checksum_md5</c>, and therefore every leaderboard on this
+    /// set, intact.
     ///
-    /// <para>No range processing here: a live-filtered zip has no Content-Length and cannot seek
+    /// <para>No range processing here: a zip made live has no Content-Length and cannot seek
     /// backwards, so a Range header on this arm is simply ignored and the whole variant is returned
     /// with a 200 (which is also why <see cref="DownloadAsync"/> counts every request on it). The
     /// visible cost is no progress percentage and no resume for the small download; the big one
     /// keeps both.</para>
-    ///
-    /// <para>Every way out leads back to the FULL package rather than to an error, because the game
-    /// client sets this flag from a preference and a preference must never break a download: a
-    /// package whose audio file IS its video file (see the guard in <see cref="AudioOnlyPackage"/>),
-    /// a package with no video to leave out (the client sends the flag on every download when the
-    /// setting is on, and most sets have no video), and a stored object that cannot be read as a zip
-    /// (corrupt, or a stream a future non-local store hands back forward-only). All of them are
-    /// served rangeless like the filtered variant, so one noVideo request is one counted download
-    /// whichever body it gets.</para>
     /// </summary>
-    private static async Task<IResult> StreamAudioOnlyAsync(Stream package, DownloadRow row, string fullFilename, HttpContext ctx)
+    private static IResult streamAudioOnly(IReadOnlyList<OpenFile> files, string filename, HttpContext ctx)
     {
-        // Reading the archive's central directory needs to seek, which the local store's FileStream
-        // does. Anything else gets the package it would have got before this variant existed.
-        if (!package.CanSeek)
-            return Results.Stream(package, "application/octet-stream", fileDownloadName: fullFilename);
+        // ZipArchive writes the entry headers, the data descriptors and the whole central directory
+        // with SYNCHRONOUS Write calls on the stream it was handed (only the entry BODIES go through
+        // an async copy), and the response body refuses synchronous writes by default. This one
+        // response opts in rather than buffering the variant into memory or onto disk first.
+        var bodyControl = ctx.Features.Get<IHttpBodyControlFeature>();
 
-        ZipArchive? source = null;
+        if (bodyControl != null)
+            bodyControl.AllowSynchronousIO = true;
 
-        try
-        {
-            source = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
+        var content = files.ToDictionary(f => f.Entry, f => f.Content);
 
-            var plan = await AudioOnlyPackage.PlanAsync(source, ctx.RequestAborted);
-
-            if (!plan.Available)
-            {
-                source.Dispose();
-                source = null;
-                package.Position = 0;
-
-                return Results.Stream(package, "application/octet-stream", fileDownloadName: fullFilename);
-            }
-
-            string filename = SanitizeFilename($"{row.Artist} - {row.Title} [no video].typb");
-
-            // ZipArchive writes the entry headers, the data descriptors and the whole central
-            // directory with SYNCHRONOUS Write calls on the stream it was handed (only the entry
-            // BODIES go through the async copy below), and the response body refuses synchronous
-            // writes by default. This one response opts in rather than buffering the variant into
-            // memory or onto disk first, which is what "filter it live" means.
-            var bodyControl = ctx.Features.Get<IHttpBodyControlFeature>();
-
-            if (bodyControl != null)
-                bodyControl.AllowSynchronousIO = true;
-
-            var archive = source;
-            source = null; // ownership moves to the streaming callback below.
-
-            return Results.Stream(async output =>
-            {
-                await using (package)
-                using (archive)
-                using (var filtered = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
-                {
-                    foreach (var entry in archive.Entries)
-                    {
-                        if (plan.Omits(entry.FullName))
-                            continue;
-
-                        var copy = filtered.CreateEntry(entry.FullName, CompressionLevel.Optimal);
-
-                        await using var input = entry.Open();
-                        await using var target = copy.Open();
-                        await input.CopyToAsync(target, ctx.RequestAborted);
-                    }
-                }
-            }, "application/octet-stream", fileDownloadName: filename);
-        }
-        catch (InvalidDataException)
-        {
-            // Not a readable zip. Nothing to filter, but the stored bytes are still what the full
-            // download would hand over, so hand those over rather than failing this one request.
-            source?.Dispose();
-            source = null;
-            package.Position = 0;
-
-            return Results.Stream(package, "application/octet-stream", fileDownloadName: fullFilename);
-        }
-        finally
-        {
-            source?.Dispose();
-        }
+        return Results.Stream(
+            output => PackageAssembler.WriteAsync(output, content.Keys, (entry, _) => Task.FromResult(content[entry]), ctx.RequestAborted),
+            "application/octet-stream", fileDownloadName: filename);
     }
 
     /// <summary>
@@ -447,27 +466,7 @@ public static class MediaEndpoints
             return Results.NotFound();
 
         long full = manifest.Sum(f => f.Size);
-        var plan = AudioOnlyPlan.Unavailable;
-
-        try
-        {
-            var difficulties = new List<(string, byte[])>();
-
-            foreach (var file in manifest.Where(f => AudioOnlyPackage.IsDifficulty(f.Filename)))
-            {
-                await using var blob = await store.OpenBlobReadAsync(file.Sha256, ctx.RequestAborted);
-                using var buffer = new MemoryStream();
-                await blob.CopyToAsync(buffer, ctx.RequestAborted);
-                difficulties.Add((file.Filename, buffer.ToArray()));
-            }
-
-            plan = AudioOnlyPackage.Plan(difficulties);
-        }
-        catch (FileNotFoundException)
-        {
-            // A manifest row whose blob is missing: we cannot say what the video is, so we do not
-            // offer the variant. The download route makes the same call from the package itself.
-        }
+        var plan = await planAudioOnlyAsync(manifest, store, ctx.RequestAborted);
 
         long audioOnly = manifest.Where(f => !plan.Omits(f.Filename)).Sum(f => f.Size);
 
@@ -588,5 +587,5 @@ public static class MediaEndpoints
         return jpeg.ToArray();
     });
 
-    private sealed record DownloadRow(string Status, long OwnerId, string Artist, string Title, string? PackageKey, string? PublicKey);
+    private sealed record DownloadRow(string Status, long OwnerId, string Artist, string Title, string? PackageKey, string? PublicKey, long? VersionId);
 }

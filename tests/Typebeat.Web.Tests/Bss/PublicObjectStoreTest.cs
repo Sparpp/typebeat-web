@@ -303,13 +303,119 @@ public class PublicObjectStoreTest
     }
 
     [Test]
-    public async Task AudioOnlyDownload_NeverRedirects()
+    public async Task ARedirectedDownload_NeverBuildsThePackage()
     {
-        foreach (string path in new[] { $"/beatmapsets/{setId}/download?noVideo=1", $"/api/v2/beatmapsets/{setId}/download?noVideo=1" })
+        string package = localPackagePath(setId, 1);
+        byte[] original = await File.ReadAllBytesAsync(package);
+        File.Delete(package);
+
+        int before = await downloadCountAsync(setId);
+
+        foreach (string query in new[] { "", "?noVideo=1" })
         {
-            using var response = await BssFixture.Client.GetAsync(path);
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), path);
+            using var response = await BssFixture.Client.GetAsync($"/beatmapsets/{setId}/download{query}");
+            assertRedirect(response, publicKey);
         }
+
+        Assert.That(package, Does.Not.Exist);
+        Assert.That(await downloadCountAsync(setId), Is.EqualTo(before + 2));
+
+        // A direct host has to stream it, so there it is built again, the same bytes.
+        using (var direct = await BssFixture.Client.GetAsync($"{direct_host}/beatmapsets/{setId}/download"))
+            Assert.That(await direct.Content.ReadAsByteArrayAsync(), Is.EqualTo(original));
+
+        Assert.That(await File.ReadAllBytesAsync(package), Is.EqualTo(original));
+        Assert.That(await downloadCountAsync(setId), Is.EqualTo(before + 3));
+    }
+
+    [Test]
+    public async Task AVersionWithNoPackageToBeHad_Is404_AndIsNotCounted()
+    {
+        var (newSetId, diffId) = await createSetAsync();
+        bucket.Enabled = false;
+        await uploadAsync(newSetId, diffId, "Nothing Left", seconds: 1);
+
+        await using (var conn = await BssFixture.OpenDbAsync())
+        {
+            await conn.ExecuteAsync(
+                "DELETE FROM version_files WHERE version_id IN (SELECT id FROM set_versions WHERE set_id = @newSetId)", new { newSetId });
+        }
+
+        File.Delete(localPackagePath(newSetId, 1));
+
+        foreach (string query in new[] { "", "?noVideo=1" })
+        {
+            using var response = await BssFixture.Client.GetAsync($"/beatmapsets/{newSetId}/download{query}");
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), query);
+        }
+
+        Assert.That(await downloadCountAsync(newSetId), Is.Zero);
+    }
+
+    [Test]
+    public async Task Publishing_RebuildsAPackageTheBoxNoLongerHolds()
+    {
+        var (newSetId, diffId) = await createSetAsync();
+        bucket.Enabled = false;
+        await uploadAsync(newSetId, diffId, "Late To The Bucket", seconds: 1);
+        bucket.Enabled = true;
+
+        byte[] original = await File.ReadAllBytesAsync(localPackagePath(newSetId, 1));
+        File.Delete(localPackagePath(newSetId, 1));
+
+        long versionId;
+
+        await using (var conn = await BssFixture.OpenDbAsync())
+            versionId = await conn.ExecuteScalarAsync<long>("SELECT id FROM set_versions WHERE set_id = @newSetId", new { newSetId });
+
+        bool published = await BssFixture.Services.GetRequiredService<PackageIngest>().PublishPackageAsync(versionId, onlyIfMissing: true);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(published, Is.True);
+            Assert.That(bucket.Objects[(await publicKeyAsync(newSetId, 1))!].Bytes, Is.EqualTo(original));
+        });
+    }
+
+    /// <summary>
+    /// The audio-only variant is made on the box, so it never redirects. A set with no video has no
+    /// such variant, and the game sends the flag for every map, so there it is a full download:
+    /// redirected like one, and still one count per request, mid-file ranges included.
+    /// </summary>
+    [Test]
+    public async Task NoVideoDownload_RedirectsOnlyWhenThereIsNoVideoToLeaveOut()
+    {
+        var (videoSetId, diffId) = await createSetAsync();
+
+        using (var stream = SyntheticPackage.Zip(
+                   ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+                       title: "Moving Pictures", creator: username, beatmapId: diffId, beatmapSetId: videoSetId, video: "clip.mp4"))),
+                   ("audio.mp3", MakeWav(seconds: 1)),
+                   ("bg.jpg", SyntheticPackage.TinyPng()),
+                   ("clip.mp4", new byte[4096])))
+            await putPackageAsync(videoSetId, stream.ToArray());
+
+        Assert.That(await publicKeyAsync(videoSetId, 1), Is.Not.Null, "it qualifies for the redirect otherwise");
+
+        foreach (string prefix in new[] { "", "/api/v2" })
+        {
+            using var variant = await BssFixture.Client.GetAsync($"{prefix}/beatmapsets/{videoSetId}/download?noVideo=1");
+            using var full = await BssFixture.Client.GetAsync($"{prefix}/beatmapsets/{setId}/download?noVideo=1");
+
+            Assert.That(variant.StatusCode, Is.EqualTo(HttpStatusCode.OK), prefix);
+            assertRedirect(full, publicKey);
+        }
+
+        int before = await downloadCountAsync(setId);
+
+        using (var resume = new HttpRequestMessage(HttpMethod.Get, $"/beatmapsets/{setId}/download?noVideo=1"))
+        {
+            resume.Headers.Range = new RangeHeaderValue(100, null);
+            using var response = await BssFixture.Client.SendAsync(resume);
+            assertRedirect(response, publicKey);
+        }
+
+        Assert.That(await downloadCountAsync(setId), Is.EqualTo(before + 1));
     }
 
     [Test]

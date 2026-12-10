@@ -83,6 +83,10 @@ services:
       # pgdata and appdata share the root disk. Once pgdata moves to its own device, mount it
       # read-only on app (pgdata:/pgdata-probe:ro) and set this to /pgdata-probe (deploy/README.md).
       TYPEBEAT_PG_PROBE_PATH: "${TYPEBEAT_PG_PROBE_PATH:-}"
+      # How many GiB of assembled map downloads (/data/packages) the box keeps. They are a cache:
+      # past the cap the least recently used go, and one that is asked for again is rebuilt from
+      # /data/files. Empty = 2; 0 or below = keep them all (deploy/README.md, "Disk").
+      TYPEBEAT_PACKAGE_CACHE_GB: "${TYPEBEAT_PACKAGE_CACHE_GB:-}"
       # Hourly housekeeping (Ops/Housekeeping.cs): expired tokens, the download log past 365 days,
       # upload sessions, stale covers, and replay retention. The replay sweep is off|dryrun|on and is
       # on (S1-038): it prunes only replays outside every keep rule (a player's top 3 per map and

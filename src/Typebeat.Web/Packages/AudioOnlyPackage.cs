@@ -1,5 +1,3 @@
-using System.IO.Compression;
-
 namespace Typebeat.Web.Packages;
 
 /// <summary>
@@ -70,37 +68,14 @@ public static class AudioOnlyPackage
         if (videos.Overlaps(audio))
             return AudioOnlyPlan.Unavailable;
 
-        // No difficulty names a video, so there is nothing to leave out and the stored package
-        // already IS the audio-only one. Saying so here means the download route hands over the
-        // stored bytes (ranges and all) instead of re-zipping an identical archive, and the card
-        // never offers a choice between two identical downloads.
+        // No difficulty names a video, so there is nothing to leave out and the full package
+        // already IS the audio-only one. Saying so here means the download route hands that over
+        // instead of zipping an identical archive, and the card never offers a choice between two
+        // identical downloads.
         if (videos.Count == 0)
             return AudioOnlyPlan.Unavailable;
 
         return new AudioOnlyPlan(videos, available: true);
-    }
-
-    /// <summary>
-    /// <see cref="Plan(IEnumerable{ValueTuple{string, byte[]}})"/> over an already-open package
-    /// archive: reads the .osu entries out of it (they are small; everything else in the archive is
-    /// left alone) and hands back the plan for the same archive's entries.
-    /// </summary>
-    public static async Task<AudioOnlyPlan> PlanAsync(ZipArchive package, CancellationToken ct = default)
-    {
-        var difficulties = new List<(string, byte[])>();
-
-        foreach (var entry in package.Entries)
-        {
-            if (!IsDifficulty(entry.FullName))
-                continue;
-
-            await using var stream = entry.Open();
-            using var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer, ct);
-            difficulties.Add((BeatmapPackageParser.NormalizeFilename(entry.FullName), buffer.ToArray()));
-        }
-
-        return Plan(difficulties);
     }
 }
 

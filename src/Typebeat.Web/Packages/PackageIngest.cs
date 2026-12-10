@@ -51,6 +51,9 @@ namespace Typebeat.Web.Packages;
 /// its content-unique key means the copy can never be a stale edge entry of a different attempt.
 /// It is best-effort like the pruning: a failure leaves <c>set_versions.public_key</c> NULL and
 /// the download route streams the local package as it always did.
+///
+/// Once a version is committed its local package is only a cache (<see cref="PackageCache"/>): the
+/// cache sweep may delete it, and whoever asks for it next gets it rebuilt from the blobs.
 /// </summary>
 public sealed class PackageIngest(
     Db db,
@@ -58,8 +61,11 @@ public sealed class PackageIngest(
     CoverGenerator coverGenerator,
     PreviewGenerator previewGenerator,
     ILogger<PackageIngest> logger,
-    IPublicObjectStore? publicStore = null)
+    IPublicObjectStore? publicStore = null,
+    PackageCache? packages = null)
 {
+    private readonly PackageCache packages = packages ?? new PackageCache(db, fileStore);
+
     /// <summary>
     /// The weighted search-vector expression. MUST stay in sync with the backfill UPDATE in
     /// Data/Migrations/002_website_uploads.sql. Parameters: none beyond the row aliases
@@ -216,12 +222,10 @@ public sealed class PackageIngest(
                 // Repair path: versions recorded before the assemble-before-commit invariant
                 // existed (or damaged by operator error) can have a package_key with no object
                 // behind it. An identical resubmission is the mapper's natural "it's broken,
-                // re-upload" action, so verify and reassemble from the stored manifest here
-                // rather than letting the download 404 forever.
-                string packageKeyForLatest = StoreKeys.Package(setId, latestVersion.VersionNo);
-
-                if (!await fileStore.ObjectExistsAsync(packageKeyForLatest, ct))
-                    await assemblePackageAsync(packageKeyForLatest, currentFiles, ct);
+                // re-upload" action, so reassemble from the stored manifest here when it is gone.
+                await using (await packages.OpenAsync(latestVersion.VersionId, StoreKeys.Package(setId, latestVersion.VersionNo), ct))
+                {
+                }
 
                 await scope.CommitAsync(ct);
 
@@ -563,7 +567,7 @@ public sealed class PackageIngest(
         //      transaction, so cover_key/preview_key can never point at artifacts of a version
         //      that did not commit. ----
 
-        await assemblePackageAsync(packageKey, package.Files, ct);
+        await PackageAssembler.StoreAsync(fileStore, packageKey, package.Files, ct);
 
         string coverStatus = await generateCoversAsync(conn, package, primary, setId, versionNo, ct);
         string previewStatus = await generatePreviewAsync(conn, package, primary, setId, ct);
@@ -589,6 +593,8 @@ public sealed class PackageIngest(
 
         await prunePackagesBeyondLatestTwoAsync(setId, versionNo, ct);
         await pruneCoversBeyondLatestTwoAsync(conn, setId, versionNo, ct);
+
+        packages.RequestSweep();
 
         return new IngestResult(setId, versionNo, true, package.Files, coverStatus, previewStatus);
     }
@@ -666,7 +672,8 @@ public sealed class PackageIngest(
     ///
     /// <para>Never throws for a store or database failure: it logs and returns false, leaving the
     /// column as it was, and the download route streams locally for a NULL key. A no-op returning
-    /// false when the store is disabled, the version is gone, or its local package is missing.
+    /// false when the store is disabled, the version is gone, or it has no package and none can be
+    /// rebuilt.
     /// <paramref name="onlyIfMissing"/> skips a version that already has a key (the repair path and
     /// the backfill); the fresh-version path always uploads.</para>
     ///
@@ -702,21 +709,11 @@ public sealed class PackageIngest(
             if (onlyIfMissing && version.PublicKey != null)
                 return true;
 
-            await using var local = await fileStore.OpenObjectReadAsync(version.PackageKey, ct);
+            await using var content = await packages.OpenAsync(versionId, version.PackageKey, ct);
 
-            if (local == null)
+            if (content == null)
                 return false;
 
-            // The local store hands back a seekable FileStream; anything else is buffered so the
-            // hash pass and the upload can both read it from the start.
-            await using var buffered = local.CanSeek ? null : new MemoryStream();
-
-            if (buffered != null)
-                await local.CopyToAsync(buffered, ct);
-
-            Stream content = buffered ?? local;
-
-            content.Position = 0;
             byte[] sha256 = await SHA256.HashDataAsync(content, ct);
             content.Position = 0;
 
@@ -966,31 +963,6 @@ public sealed class PackageIngest(
             new { setId });
 
         return rows.Select(r => new PackageFileEntry(r.Sha256, r.Size, r.Filename)).ToList();
-    }
-
-    /// <summary>
-    /// Assembles the downloadable package zip from the stored blobs (NOT the upload bytes: the
-    /// PATCH flow has no full incoming archive, so blob reassembly is the one path that always
-    /// works, and it proves the blobs round-trip).
-    /// </summary>
-    private async Task assemblePackageAsync(string packageKey, IReadOnlyList<PackageFileEntry> files, CancellationToken ct)
-    {
-        using var buffer = new MemoryStream();
-
-        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach (var file in files)
-            {
-                var entry = zip.CreateEntry(file.Filename, CompressionLevel.Optimal);
-
-                await using var entryStream = entry.Open();
-                await using var blob = await fileStore.OpenBlobReadAsync(file.Sha256, ct);
-                await blob.CopyToAsync(entryStream, ct);
-            }
-        }
-
-        buffer.Position = 0;
-        await fileStore.WriteObjectAsync(packageKey, buffer, ct);
     }
 
     private async Task<string> generateCoversAsync(

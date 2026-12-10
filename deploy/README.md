@@ -163,6 +163,8 @@ caches keep serving until you finish all four steps:
    docker exec typebeat-web-app-1 sh -c \
      "rm -rf /data/covers/<SET_ID> /data/previews/<SET_ID>.mp3 /data/packages/<SET_ID>"
    ```
+   The uploader is the one person who can still download a removed set, and the package is rebuilt
+   from the blobs if they do; nobody else can reach it.
 3. Purge the Cloudflare cache for the set's media URLs (dashboard → Caching → Purge by URL:
    `https://typebeat.sh/covers/<SET_ID>/*` and `/previews/<SET_ID>.mp3`), or purge
    everything for a single-set site. Covers/previews are served with `max-age=86400`, so even
@@ -407,16 +409,33 @@ automatically now, and the parts that still need you.
 
 | What | On 2026-09-04 | Held down by |
 |---|---|---|
+| `/data/packages` (assembled map downloads, a copy of what `/data/files` holds) | 18 GB by 2026-12 | a cache capped at `TYPEBEAT_PACKAGE_CACHE_GB`, below |
 | `/data/downloads/releases/*.nupkg` (Velopack update feed) | 44 GB | the ship path prunes the box after every upload; with R2 configured the app's releases mirror deletes the pruned files from the bucket (backlog 380) |
 | docker build cache | 7 GB | `docker builder prune -af`, last step of every CI deploy |
 | dangling `<none>` app images, one per deploy | not measured | `docker image prune -f`, added after the SECOND fill, below |
 | container json logs (caddy's alone) | 352 MB | `logging:` caps in `compose.prod.yml`, 10m x 3 per service |
 | systemd journal | 488 MB | a ONE-TIME manual cap, below |
 
-Uploaded beatmap packages are not on that list and never were: `PackageIngest` already keeps only
-the latest 2 assembled packages per set (see Backups above). That prune is per SET and about
-re-submissions; the release prune below is per CHANNEL and about client builds. They are unrelated,
-and neither covers the other.
+`PackageIngest` also keeps only the latest 2 assembled packages per set (see Backups above). That
+prune is per SET and about re-submissions; the release prune below is per CHANNEL and about client
+builds. They are unrelated, and neither covers the other.
+
+**The assembled packages are a cache** (`Packages/PackageCache.cs`). After the startup sweeps, soon
+after each upload or rebuild, and hourly, while `/data/packages` totals more than
+`TYPEBEAT_PACKAGE_CACHE_GB` (2 by default; 0 or below keeps everything) the least recently used ones
+are deleted. One that is downloaded again is rebuilt from `/data/files`, which costs a second or so
+before the download starts. A package is only deleted if it can be rebuilt: a set version names it
+and all its files are stored. Nothing is lost when one goes, and most downloads never notice,
+because with the R2 bucket configured the bucket serves them and the local copy is not opened at
+all. While the disk guard refuses uploads (below) rebuilt packages are not kept.
+
+```
+docker logs typebeat-web-app-1 | grep 'Package cache'
+```
+
+The first start with this in it deletes whatever is over the cap at once. Packages assembled before
+it are not byte for byte what a rebuild makes (the maps inside are), so a download of one that was
+paused across that first deletion may have to be started again; later rebuilds are identical.
 
 **What has NO retention at all**, so it grows with use and no code here will ever shrink it:
 
@@ -822,13 +841,13 @@ the download counter:
 |---|---|---|
 | `/download/game`, `-linux`, `-macos` | the bucket holds the installer | `downloads/<name>` |
 | `/releases/*.nupkg` | the bucket holds the file (since backlog 380; a stat cached about a minute) | `downloads/releases/<name>` |
-| `/beatmapsets/<id>/download` and the `/api/v2` alias | the set is published and `set_versions.public_key` is set; never for `?noVideo=1` | `packages/<id>/<v>-<hash16>.typb` |
+| `/beatmapsets/<id>/download` and the `/api/v2` alias | the set is published and `set_versions.public_key` is set; with `?noVideo=1` only when the map has no video to leave out | `packages/<id>/<v>-<hash16>.typb` |
 
 The direct-origin hosts (`bss.typebeat.sh`, `bss.typebeat.mingda.sh`, override with
 `TYPEBEAT_R2_DIRECT_HOSTS`) never redirect: they exist for players whose transfers stall on the
 Cloudflare path, which the bucket's domain is on too. Manifests (`RELEASES`, `releases.*.json`,
 `assets.*.json`), `bundled-*.typb`, covers, previews and `/play` audio always stay on the box. The
-box keeps every byte it has today; the bucket only holds COPIES and is not a backup.
+bucket only holds COPIES and is not a backup: the box can rebuild every package from its own files.
 
 Packages reach the bucket from `PackageIngest` after each commit (a failure is logged and the
 download streams locally), the ingest's prune deletes the bucket copies of versions it prunes, and a

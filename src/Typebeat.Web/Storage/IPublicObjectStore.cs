@@ -4,9 +4,10 @@ namespace Typebeat.Web.Storage;
 /// A PUBLIC object bucket (Cloudflare R2 behind a custom domain) that the large download bytes
 /// can be handed off to with a 302, so the box's uplink stops carrying them (backlog 364).
 ///
-/// <para>Deliberately PARALLEL to <see cref="IFileStore"/>, not a replacement for it. The local
-/// store keeps every byte it holds today: the audio-only download needs a seekable local package,
-/// the startup sweeps read every blob, the /download page and the landing CTA ask it about
+/// <para>Deliberately PARALLEL to <see cref="IFileStore"/>, not a replacement for it. Everything
+/// here is served from the local store too, which can do without this one: the audio-only download
+/// and a package not in the cache are made from its blobs, the startup sweeps read them, the
+/// /download page and the landing CTA ask it about
 /// installers, and the direct-origin bss.* hosts keep streaming from it (DUAL-HOME). This store
 /// only ever holds COPIES, and only of what is safe to hand to an unauthenticated CDN: release
 /// feed packages, the installers and the latest package of each set under a content-unique key.

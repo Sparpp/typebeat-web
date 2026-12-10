@@ -86,7 +86,11 @@ if (keyPath is not null)
 
 // Upload/package pipeline (M3). File root: TYPEBEAT_FILE_ROOT (prod: the /data volume; dev
 // default ./data). Everything under it is content-addressed or set-scoped; see StoreKeys.
-builder.Services.AddSingleton<IFileStore>(_ => LocalFileStore.FromConfiguration(builder.Configuration));
+builder.Services.AddSingleton(_ => LocalFileStore.FromConfiguration(builder.Configuration));
+builder.Services.AddSingleton<IFileStore>(sp => sp.GetRequiredService<LocalFileStore>());
+// The assembled packages are a capped cache over the blobs (TYPEBEAT_PACKAGE_CACHE_GB).
+builder.Services.AddSingleton<PackageCache>();
+builder.Services.AddHostedService<PackageCacheSweep>();
 // The boot-time backfill sweeps (backlog 368), a hosted service so the app listens as soon as the
 // migrations are applied; registered ahead of the public package backfill, which waits on the gate.
 builder.Services.AddSingleton<StartupSweepGate>();

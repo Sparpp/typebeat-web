@@ -95,7 +95,7 @@ public static class OpsStemEndpoints
         return Results.Stream(stream, "application/octet-stream", fileDownloadName: MediaEndpoints.SanitizeFilename(filename));
     }
 
-    private static async Task<IResult> Attach(long setId, HttpContext ctx, Db db, IFileStore store, IConfiguration config, DiskGuard disk, ILoggerFactory loggerFactory)
+    private static async Task<IResult> Attach(long setId, HttpContext ctx, Db db, IFileStore store, IConfiguration config, DiskGuard disk, PackageCache packages, ILoggerFactory loggerFactory)
     {
         if (!BuddyEndpoints.Authorised(ctx, config, out IResult? failure))
             return failure!;
@@ -138,6 +138,7 @@ public static class OpsStemEndpoints
         try
         {
             var result = await StemBackfill.AttachVocalsStemAsync(db, store, setId, content, ctx.RequestAborted);
+            packages.RequestSweep();
 
             loggerFactory.CreateLogger("StemBackfill").LogInformation(
                 "Attached {Filename} ({Sha256}, {Bytes} bytes) to set {SetId} as v{VersionNo} (new version: {Cut}).",

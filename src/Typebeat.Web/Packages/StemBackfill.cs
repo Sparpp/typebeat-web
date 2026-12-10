@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Security.Cryptography;
 using Dapper;
 using Npgsql;
@@ -135,7 +134,7 @@ public static class StemBackfill
 
                 if (!manifests.TryGetValue(first.VersionId, out var manifest))
                 {
-                    manifest = await ReadManifestAsync(conn, first.VersionId, ct);
+                    manifest = await PackageAssembler.ReadManifestAsync(conn, first.VersionId);
                     manifests[first.VersionId] = manifest;
                 }
 
@@ -258,7 +257,7 @@ public static class StemBackfill
         if (latest is not { } latestVersion)
             throw new StemBackfillException($"Beatmap set {setId} has no uploaded version to attach a stem to.");
 
-        var manifest = await ReadManifestAsync(conn, latestVersion.Id, ct, tx);
+        var manifest = await PackageAssembler.ReadManifestAsync(conn, latestVersion.Id, tx);
 
         // Already has a stem: nothing to do, and telling the caller the version it is on keeps a
         // re-run of the whole backfill a no-op rather than a version-cutting loop.
@@ -337,31 +336,11 @@ public static class StemBackfill
         // ---- assemble the download package from the blobs BEFORE the commit, so the new version
         //      row is never durable with a package_key that has no object behind it. ----
 
-        await assemblePackageAsync(fileStore, packageKey, newFiles, ct);
+        await PackageAssembler.StoreAsync(fileStore, packageKey, newFiles, ct);
 
         await tx.CommitAsync(ct);
 
         return new AttachResult(setId, versionNo, true, Convert.ToHexStringLower(sha), filename);
-    }
-
-    /// <summary>
-    /// The latest version's manifest as <see cref="PackageFileEntry"/>s, read on <paramref name="tx"/>
-    /// when inside the critical section and on the bare connection otherwise.
-    /// </summary>
-    private static async Task<IReadOnlyList<PackageFileEntry>> ReadManifestAsync(
-        NpgsqlConnection conn, long versionId, CancellationToken ct, NpgsqlTransaction? tx = null)
-    {
-        var rows = await conn.QueryAsync<(byte[] Sha256, long Size, string Filename)>(
-            """
-            SELECT vf.sha256 AS Sha256, f.size AS Size, vf.filename AS Filename
-            FROM version_files vf
-            JOIN files f ON f.sha256 = vf.sha256
-            WHERE vf.version_id = @versionId
-            ORDER BY vf.filename
-            """,
-            new { versionId }, tx);
-
-        return rows.Select(r => new PackageFileEntry(r.Sha256, r.Size, r.Filename)).ToList();
     }
 
     /// <summary>The audio a difficulty points at, read from its stored .osu, or null when the .osu
@@ -395,31 +374,5 @@ public static class StemBackfill
         }
 
         return GameplayFingerprint.Resolve(manifest, diff.AudioFilename);
-    }
-
-    /// <summary>
-    /// Assembles the downloadable package zip for a version from the stored blobs (mirrors
-    /// <see cref="PackageIngest"/>'s private assemble step: the manifest is the authority, and the
-    /// download route opens <c>package_key</c>, so a version cut here needs its package object too).
-    /// </summary>
-    private static async Task assemblePackageAsync(
-        IFileStore fileStore, string packageKey, IReadOnlyList<PackageFileEntry> files, CancellationToken ct)
-    {
-        using var buffer = new MemoryStream();
-
-        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach (var file in files)
-            {
-                var entry = zip.CreateEntry(file.Filename, CompressionLevel.Optimal);
-
-                await using var entryStream = entry.Open();
-                await using var blob = await fileStore.OpenBlobReadAsync(file.Sha256, ct);
-                await blob.CopyToAsync(entryStream, ct);
-            }
-        }
-
-        buffer.Position = 0;
-        await fileStore.WriteObjectAsync(packageKey, buffer, ct);
     }
 }

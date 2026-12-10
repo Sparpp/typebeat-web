@@ -743,6 +743,10 @@ public class BssSubmissionFlowTest
 
         int before = await VideoSetDownloadCountAsync();
 
+        // It is made from the set's stored files: the assembled package has no part in it.
+        string package = Path.Combine(BssFixture.FileRoot, "packages", $"{videoSetId}", "1.typb");
+        File.Delete(package);
+
         using (var request = new HttpRequestMessage(HttpMethod.Get, $"/beatmapsets/{videoSetId}/download?noVideo=1"))
         {
             request.Headers.Range = new RangeHeaderValue(100, null);
@@ -759,6 +763,7 @@ public class BssSubmissionFlowTest
             });
         }
 
+        Assert.That(package, Does.Not.Exist);
         Assert.That(await VideoSetDownloadCountAsync(), Is.EqualTo(before + 1),
             "one request = one logical download on the arm that cannot be resumed");
 
