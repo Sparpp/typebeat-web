@@ -257,7 +257,10 @@ public static class BuddyEndpoints
                    -- the sum is the count under either era's key and no row is double counted.
                    COALESCE((s.maximum_statistics->>'perfect')::int, 0)
                      + COALESCE((s.maximum_statistics->>'great')::int, 0) AS Notes,
-                   COALESCE((s.statistics->>'miss')::int, 0)          AS MissCount,
+                   -- Misses as the site shows them (JudgementDisplay.MissColumn): dropped cells plus
+                   -- cells left holding a wrong character, which are stored under 'good'.
+                   GREATEST(COALESCE((s.statistics->>'miss')::int, 0), 0)
+                     + GREATEST(COALESCE((s.statistics->>'good')::int, 0), 0) AS MissCount,
                    s.mods::text                                     AS ModsJson,
                    s.ranked                                         AS Ranked,
                    s.ended_at                                       AS EndedAt,
