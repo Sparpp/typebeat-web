@@ -182,8 +182,7 @@
     <div class="card settings-card settings-danger">
         <h2 class="card-title">Delete account</h2>
         <p class="muted">
-            This permanently deletes your account and personal data. Your maps and scores stay,
-            without your name. <strong>This cannot be undone.</strong>
+            This permanently deletes your account and personal data. <strong>This cannot be undone.</strong>
         </p>
         <form method="post" asp-page-handler="Delete" onsubmit="return confirm('Delete your account? This cannot be undone.');">
             @Html.AntiForgeryToken()
