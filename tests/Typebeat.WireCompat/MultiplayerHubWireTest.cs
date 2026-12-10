@@ -32,7 +32,7 @@ namespace Typebeat.WireCompat;
 /// passes the host, and the last leave closes the room. An OUT feature is refused in the game's words.
 /// </summary>
 [TestFixture]
-public class MultiplayerHubWireTest
+public partial class MultiplayerHubWireTest
 {
     private static readonly TimeSpan wait = TimeSpan.FromSeconds(15);
 
@@ -371,7 +371,7 @@ public class MultiplayerHubWireTest
     }
 
     [Test]
-    public async Task AnOutFeature_IsRefusedInTheGamesWords()
+    public async Task WhatIsStillOut_IsRefusedInTheGamesWords()
     {
         var hostUser = await RealtimeHarness.CreateUserAsync();
         long beatmapId = await RealtimeHarness.CreateBeatmapAsync("Multiplayer Wire Refusals");
@@ -384,27 +384,21 @@ public class MultiplayerHubWireTest
         var notJoined = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.SendMatchRequest), (MatchUserRequest)new StartMatchCountdownRequest { Duration = TimeSpan.FromSeconds(10) }));
         Assert.That(notJoined!.GetHubExceptionMessage(), Is.EqualTo(new NotJoinedRoomException().Message));
 
-        // A team versus room is refused before it is made.
-        var teams = roomRequest(beatmapId, checksum);
-        teams.Settings.MatchType = MatchType.TeamVersus;
-        var noTeams = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), teams));
-        Assert.That(noTeams!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.MATCH_TYPE_REFUSAL));
+        // A playlists room (or matchmaking, or ranked play) is refused before it is made.
+        var playlistsType = roomRequest(beatmapId, checksum);
+        playlistsType.Settings.MatchType = MatchType.Playlists;
+        var noPlaylists = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), playlistsType));
+        Assert.That(noPlaylists!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.MATCH_TYPE_REFUSAL));
 
         await host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), roomRequest(beatmapId, checksum));
 
-        // A countdown request (the game's own type, through its union) reaches the hub to be refused.
-        var countdown = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.SendMatchRequest), (MatchUserRequest)new StartMatchCountdownRequest { Duration = TimeSpan.FromSeconds(10) }));
-        Assert.That(countdown!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.MATCH_REQUEST_REFUSAL));
+        // A matchmaking request (the game's own type, through its union) reaches the hub to be refused.
+        var matchmaking = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.SendMatchRequest),
+            (MatchUserRequest)new typebeat.Game.Online.Matchmaking.Events.MatchmakingAvatarActionRequest()));
+        Assert.That(matchmaking!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.MATCH_REQUEST_REFUSAL));
 
-        var spectate = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.ChangeState), MultiplayerUserState.Spectating));
-        Assert.That(spectate!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.SPECTATE_REFUSAL));
-
-        var userMods = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.ChangeUserMods), (IEnumerable<APIMod>)new List<APIMod> { new APIMod { Acronym = "HR" } }));
-        Assert.That(userMods!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.USER_MODS_REFUSAL));
-        Assert.DoesNotThrowAsync(() => host.InvokeAsync(nameof(IMultiplayerServer.ChangeUserMods), (IEnumerable<APIMod>)new List<APIMod>()), "no mods is no change");
-
-        var autoStart = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.ChangeSettings), new MultiplayerRoomSettings { Name = "x", AutoStartDuration = TimeSpan.FromSeconds(30) }));
-        Assert.That(autoStart!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.AUTO_START_REFUSAL));
+        var invite = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), hostUser.Id));
+        Assert.That(invite!.GetHubExceptionMessage(), Is.EqualTo(ServerRules.INVITE_REFUSAL));
 
         // A playlist is made through REST, and playlists are OUT.
         using var playlists = ServerFixture.Authed(HttpMethod.Post, "/api/v2/rooms");
@@ -422,6 +416,7 @@ public class MultiplayerHubWireTest
         string checksum = await RealtimeHarness.ChecksumOf(beatmapId);
 
         await using var host = RealtimeHarness.Connect("signalr/multiplayer", hostUser.Token);
+        var hostInbox = Inbox.For(host);
         await host.StartAsync();
 
         var request = roomRequest(beatmapId, checksum);
@@ -433,6 +428,16 @@ public class MultiplayerHubWireTest
         using (var strangerToken = tokenRequest(stranger.Token, room.RoomID, itemId, beatmapId, checksum))
         using (var refusedToken = await ServerFixture.Client.SendAsync(strangerToken))
             Assert.That(refusedToken.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+
+        // In the room but not sent to play the item: no token either.
+        using (var early = tokenRequest(hostUser.Token, room.RoomID, itemId, beatmapId, checksum))
+        using (var refusedEarly = await ServerFixture.Client.SendAsync(early))
+        {
+            Assert.That(refusedEarly.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(await refusedEarly.Content.ReadAsStringAsync(), Does.Contain("You are not playing this item."));
+        }
+
+        await startAloneAsync(host, hostInbox);
 
         long token = await createRoomTokenAsync(hostUser.Token, room.RoomID, itemId, beatmapId, checksum);
 

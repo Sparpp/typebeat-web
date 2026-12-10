@@ -3,10 +3,9 @@ using MessagePack;
 namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
-/// MIRROR of the game's <c>Online/Multiplayer/MultiplayerRoomSettings.cs</c>, keys 0 to 7. Of these
-/// the server accepts a change to the name and the password only; the playlist item id is the
-/// server's own, and every other field must keep its default (head to head, host only, no auto
-/// start, no auto skip, no participant limit), see <see cref="MultiplayerRules"/>.
+/// MIRROR of the game's <c>Online/Multiplayer/MultiplayerRoomSettings.cs</c>, keys 0 to 7. The host
+/// sets every field but the playlist item id, which is the server's own; what each may be is
+/// <see cref="MultiplayerRules.ValidateSettings"/>.
 /// </summary>
 [MessagePackObject]
 public class MultiplayerRoomSettings
@@ -35,5 +34,14 @@ public class MultiplayerRoomSettings
     [Key(7)]
     public byte? MaxParticipants { get; set; }
 
+    /// <summary>The game's <c>AutoStartEnabled</c>.</summary>
+    [IgnoreMember]
+    public bool AutoStartEnabled => AutoStartDuration != TimeSpan.Zero;
+
     public MultiplayerRoomSettings Clone() => (MultiplayerRoomSettings)MemberwiseClone();
+
+    /// <summary>Every field, as the game's <c>MultiplayerRoomSettings.Equals</c> compares them.</summary>
+    public bool SameAs(MultiplayerRoomSettings other)
+        => Name == other.Name && PlaylistItemId == other.PlaylistItemId && Password == other.Password && MatchType == other.MatchType
+           && QueueMode == other.QueueMode && AutoStartDuration == other.AutoStartDuration && AutoSkip == other.AutoSkip && MaxParticipants == other.MaxParticipants;
 }

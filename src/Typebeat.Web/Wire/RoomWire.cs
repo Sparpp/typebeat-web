@@ -4,7 +4,7 @@ namespace Typebeat.Web.Wire;
 
 /// <summary>
 /// The client's <c>Online/Rooms/Room.cs</c> as the REST side serves it (<c>GET rooms</c>, <c>GET
-/// rooms/{id}</c>): a head to head, host-only realtime room. The lounge listing carries the current
+/// rooms/{id}</c>): a realtime room, head to head or team versus, in any of the three queue modes. The lounge listing carries the current
 /// item; a single room carries the whole playlist. The password is never sent, only whether there
 /// is one, as osu-web sends it.
 /// </summary>
@@ -71,7 +71,7 @@ public sealed class RoomWire
     public RoomDifficultyRangeWire DifficultyRange { get; init; } = new RoomDifficultyRangeWire();
 }
 
-/// <summary>The client's <c>Online/Rooms/PlaylistItem.cs</c>: no allowed mods and no freestyle here, ever.</summary>
+/// <summary>The client's <c>Online/Rooms/PlaylistItem.cs</c>: under freestyle the allowed mods are empty, as the client expects.</summary>
 public sealed class PlaylistItemWire
 {
     [JsonProperty("id")]

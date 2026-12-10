@@ -3,8 +3,8 @@ using MessagePack;
 namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
-/// MIRROR of the game's <c>Online/Rooms/MultiplayerPlaylistItem.cs</c>, keys 0 to 11. The server
-/// serves only ruleset 0, no allowed (free) mods and no freestyle, see <see cref="MultiplayerRules"/>.
+/// MIRROR of the game's <c>Online/Rooms/MultiplayerPlaylistItem.cs</c>, keys 0 to 11. Ruleset 0 only;
+/// the required and allowed (free) mods and freestyle are held to <see cref="MultiplayerRules.ValidateItem"/>.
 /// </summary>
 [MessagePackObject]
 public class MultiplayerPlaylistItem

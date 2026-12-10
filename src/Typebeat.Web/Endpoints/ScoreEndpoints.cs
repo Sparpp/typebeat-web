@@ -101,14 +101,16 @@ public static class ScoreEndpoints
     // Response is APIScoreToken { "id": <long> }.
     // ---------------------------------------------------------------------------------------------
     private static Task<IResult> CreateToken(long beatmapId, HttpContext ctx, Db db, DiskGuard disk)
-        => IssueTokenAsync(beatmapId, ctx, db, disk, playlistItemId: null);
+        => IssueTokenAsync(beatmapId, ctx, db, disk, playlistItemId: null, roomMods: null);
 
     /// <summary>
     /// The token half of a submission, for a solo play (<paramref name="playlistItemId"/> null) or a
     /// room play (Endpoints/RoomEndpoints.cs, which has already held the room's own rules and passes
-    /// the item, so the token names it as osu-web's does). Every check and every write is the same.
+    /// the item, so the token names it as osu-web's does, and the acronyms of the mods the room
+    /// recorded for the player, which the room submit holds the play to). Every check and every write
+    /// is the same.
     /// </summary>
-    internal static async Task<IResult> IssueTokenAsync(long beatmapId, HttpContext ctx, Db db, DiskGuard disk, long? playlistItemId)
+    internal static async Task<IResult> IssueTokenAsync(long beatmapId, HttpContext ctx, Db db, DiskGuard disk, long? playlistItemId, IReadOnlyList<string>? roomMods)
     {
         var user = ctx.AuthedUser();
 
@@ -180,11 +182,20 @@ public static class ScoreEndpoints
 
         long tokenId = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id, playlist_item_id)
-            VALUES (@userId, @beatmapId, @rulesetId, @beatmapHash, @buildId, @playlistItemId)
+            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id, playlist_item_id, room_mods)
+            VALUES (@userId, @beatmapId, @rulesetId, @beatmapHash, @buildId, @playlistItemId, CAST(@roomMods AS jsonb))
             RETURNING id
             """,
-            new { userId = user.Id, beatmapId, rulesetId, beatmapHash, buildId = build.Id, playlistItemId });
+            new
+            {
+                userId = user.Id,
+                beatmapId,
+                rulesetId,
+                beatmapHash,
+                buildId = build.Id,
+                playlistItemId,
+                roomMods = roomMods is null ? null : JsonConvert.SerializeObject(roomMods),
+            });
 
         // APIScoreToken { "id": <long> } (APIScoreToken.cs:10-11).
         return WireJson.Ok(new { id = tokenId });
@@ -200,8 +211,10 @@ public static class ScoreEndpoints
     /// <summary>
     /// The room a play was for: what the room submit (Endpoints/RoomEndpoints.cs) adds to the solo
     /// path, as osu-web's <c>ScoreLink::complete</c> adds it to its solo score. The play must carry
-    /// exactly the item's required mods, the score is always preserved, and a link row names the
-    /// room and the item. Everything else, validation and storage, boards and pp, is the solo path.
+    /// exactly the mods the room recorded for the player on its token (the item's required mods plus
+    /// the player's own; a token from before 064 carries none, and is held to the required mods
+    /// alone), the score is always preserved, and a link row names the room and the item.
+    /// Everything else, validation and storage, boards and pp, is the solo path.
     /// </summary>
     internal sealed record RoomPlay(long RoomId, long PlaylistItemId, IReadOnlyList<string> RequiredModAcronyms);
 
@@ -248,7 +261,7 @@ public static class ScoreEndpoints
         var token = await conn.QuerySingleOrDefaultAsync<TokenRow>(
             """
             SELECT id, user_id AS userId, beatmap_id AS beatmapId, build_id AS buildId,
-                   score_id AS scoreId, created_at AS createdAt, playlist_item_id AS playlistItemId
+                   score_id AS scoreId, created_at AS createdAt, playlist_item_id AS playlistItemId, room_mods::text AS roomMods
             FROM score_tokens
             WHERE id = @tokenId
             FOR UPDATE
@@ -314,9 +327,9 @@ public static class ScoreEndpoints
         // The mods as they will be stored and priced: acronym + clamped rate, everything else dropped.
         var mods = NormalizeMods(submission.Mods);
 
-        // A room play carries exactly the item's required mods (ScoreLink::complete): refused, before
-        // anything is written, as osu-web refuses it.
-        if (room is not null && MultiplayerRules.PlayedModsRefusal(room.RequiredModAcronyms, mods.Select(m => m.Acronym)) is { } modRefusal)
+        // A room play carries exactly the mods the room recorded for the player (ScoreLink::complete):
+        // refused, before anything is written, as osu-web refuses it.
+        if (room is not null && MultiplayerRules.PlayedModsRefusal(token.RoomMods is { } recorded ? JsonConvert.DeserializeObject<List<string>>(recorded) ?? [] : room.RequiredModAcronyms, mods.Select(m => m.Acronym)) is { } modRefusal)
         {
             logger.LogInformation("Score token {TokenId}: room play mods do not match the item, refusing.", tokenId);
             return WireJson.Error(status_unprocessable, modRefusal);
@@ -985,7 +998,7 @@ public static class ScoreEndpoints
 
     // timestamptz arrives from Npgsql as UTC DateTime; DateTimeOffset ctor params break
     // Dapper's constructor matching at runtime ("no matching signature").
-    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt, long? PlaylistItemId);
+    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt, long? PlaylistItemId, string? RoomMods);
 
     private sealed record LeaderboardRow(
         long ScoreId,

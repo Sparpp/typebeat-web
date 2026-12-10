@@ -15,8 +15,8 @@ public interface IMultiplayerLoungeServer
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/IMultiplayerRoomServer.cs</c>, every method, because a
-/// client may call any of them: the OUT ones (user styles and mods, match requests, skip voting,
-/// invites) are served only to be refused with the client's own exception types.
+/// client may call any of them. Invites, and the matchmaking and ranked play match requests, are
+/// served only to be refused with the client's own exception types.
 /// </summary>
 public interface IMultiplayerRoomServer
 {

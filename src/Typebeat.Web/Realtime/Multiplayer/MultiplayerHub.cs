@@ -50,23 +50,15 @@ public sealed class MultiplayerHub(UserConnections connections, MultiplayerRooms
 
     public Task RemovePlaylistItem(long playlistItemId) => rooms.RemovePlaylistItemAsync(UserId, connection, playlistItemId);
 
-    // ---- OUT: refused with the client's own exception types ----
+    public Task ChangeUserStyle(int? beatmapId, int? rulesetId) => rooms.ChangeUserStyleAsync(UserId, connection, beatmapId, rulesetId);
 
-    /// <summary>Freestyle is OUT; clearing a style (both null) is what a client sends when it has none, and is accepted.</summary>
-    public Task ChangeUserStyle(int? beatmapId, int? rulesetId)
-        => beatmapId == null && rulesetId == null
-            ? rooms.AcceptNoOpAsync(UserId, connection)
-            : rooms.RefuseAsync(UserId, connection, MultiplayerRules.USER_STYLE_REFUSAL);
+    public Task ChangeUserMods(IEnumerable<APIMod> newMods) => rooms.ChangeUserModsAsync(UserId, connection, newMods);
 
-    /// <summary>User mods are OUT; an empty selection is what a client holds when it has none, and is accepted.</summary>
-    public Task ChangeUserMods(IEnumerable<APIMod> newMods)
-        => newMods == null || !newMods.Any()
-            ? rooms.AcceptNoOpAsync(UserId, connection)
-            : rooms.RefuseAsync(UserId, connection, MultiplayerRules.USER_MODS_REFUSAL);
+    public Task SendMatchRequest(MatchUserRequest request) => rooms.SendMatchRequestAsync(UserId, connection, request);
 
-    public Task SendMatchRequest(MatchUserRequest request) => rooms.RefuseAsync(UserId, connection, MultiplayerRules.MATCH_REQUEST_REFUSAL);
+    public Task VoteToSkipIntro() => rooms.VoteToSkipIntroAsync(UserId, connection);
 
-    public Task VoteToSkipIntro() => rooms.RefuseAsync(UserId, connection, MultiplayerRules.SKIP_VOTE_REFUSAL);
+    // ---- refused with the client's own exception types: invites need presence, which is OUT ----
 
     public Task InvitePlayer(int userId) => rooms.RefuseAsync(UserId, connection, MultiplayerRules.INVITE_REFUSAL);
 
