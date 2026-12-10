@@ -78,10 +78,9 @@
         <form method="post" asp-page-handler="Country">
             @Html.AntiForgeryToken()
             <div class="field">
-                <label for="Country">Shown next to your name</label>
                 <div class="settings-country">
                     <partial name="_Flag" model="Model.Country" />
-                    <select class="input" id="Country" name="Country">
+                    <select class="input" id="Country" name="Country" aria-label="Country">
                         <option value="@Typebeat.Web.Countries.Unknown" selected="@(Model.Country == Typebeat.Web.Countries.Unknown)">No country</option>
                         @foreach (var country in Typebeat.Web.Countries.Names.OrderBy(c => c.Value, StringComparer.Ordinal))
                         {
@@ -89,10 +88,6 @@
                         }
                     </select>
                 </div>
-                @if (!Model.CountryChosen)
-                {
-                    <div class="field-hint">Detected when you signed up.</div>
-                }
             </div>
             <button type="submit" class="btn btn-primary btn-small">Save country</button>
         </form>

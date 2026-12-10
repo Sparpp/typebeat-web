@@ -52,9 +52,6 @@ public sealed class IndexModel(
     /// </summary>
     [BindProperty] public string? Country { get; set; }
 
-    /// <summary>False while the country on the account is the detected one (or none was detected).</summary>
-    public bool CountryChosen { get; private set; }
-
     /// <summary>Preferences &gt; show a map's original (non-romanized) title/artist instead of romanized.</summary>
     [BindProperty] public bool PreferOriginalMetadata { get; set; }
 
@@ -400,7 +397,6 @@ public sealed class IndexModel(
         PreferOriginalMetadata = row.PreferOriginalMetadata;
         HasPassword = row.HasPassword;
         Country ??= Countries.IsCountry(row.CountryCode) ? row.CountryCode : Countries.Unknown;
-        CountryChosen = row.CountryChosen;
         (GoogleLinked, GoogleEmail) = await ExternalLogins.GetGoogleLinkAsync(conn, id);
     }
 }
