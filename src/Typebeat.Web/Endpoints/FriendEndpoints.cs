@@ -1,8 +1,10 @@
+using System.Globalization;
 using Dapper;
 using Newtonsoft.Json;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
+using Typebeat.Web.Scoring;
 using Typebeat.Web.Social;
 using Typebeat.Web.Wire;
 
@@ -18,7 +20,17 @@ namespace Typebeat.Web.Endpoints;
 ///
 /// <para>
 /// A relation is <c>mutual</c> when the target follows the caller back. Restricted accounts are delisted on both
-/// sides, as on the website: they are not listed, and cannot be followed.
+/// sides, as on the website: they are not listed, and cannot be followed; a restricted caller's bearer resolves to
+/// nobody, so it cannot add either. Adding is limited by <see cref="Friends"/> (a list of at most
+/// <see cref="Friends.MAX_FRIENDS"/>, and <see cref="Friends.ADDS_PER_WINDOW"/> new friends per
+/// <see cref="Friends.ADD_WINDOW"/>), refused with osu-web's 422 for a full list and a 429 for the rate, each with
+/// an <c>error</c> the game shows.
+/// </para>
+///
+/// <para>
+/// Each relation's <c>target</c> is the compact user of osu-web's list includes, as the dashboard's friend panels
+/// read it: the cover they draw behind the card, <c>last_visit</c> (their default sort) and the pp rank (their
+/// rank sort and the rank they print), beside the id, name, country and avatar every compact user carries.
 /// </para>
 /// </summary>
 public static class FriendEndpoints
@@ -58,6 +70,15 @@ public static class FriendEndpoints
         if (!followable)
             return WireJson.Error(StatusCodes.Status404NotFound, "user not found");
 
+        switch (await Friends.CheckAddAsync(conn, user.Id, targetId, ctx.RequestAborted))
+        {
+            case Friends.AddRefusal.TooMany:
+                return WireJson.Error(StatusCodes.Status422UnprocessableEntity, Friends.TOO_MANY_MESSAGE);
+
+            case Friends.AddRefusal.RateLimited:
+                return WireJson.Error(StatusCodes.Status429TooManyRequests, Friends.RATE_LIMITED_MESSAGE);
+        }
+
         await Follows.SetAsync(conn, user.Id, targetId, Follows.UserKind, on: true, ctx.RequestAborted);
 
         var relation = (await relationsAsync(conn, user.Id, targetId, ctx.RequestAborted)).Single();
@@ -75,30 +96,48 @@ public static class FriendEndpoints
     /// <summary>The caller's follows (or the one to <paramref name="targetId"/>), with whether each follows back.</summary>
     private static async Task<List<RelationRow>> relationsAsync(NpgsqlConnection conn, long userId, long? targetId, CancellationToken ct)
         => (await conn.QueryAsync<RelationRow>(new CommandDefinition(
-            """
-            SELECT u.id AS TargetId, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey,
-                   EXISTS (SELECT 1 FROM user_follows back
-                           WHERE back.follower_id = u.id AND back.followee_id = @userId AND back.kind = 'user') AS Mutual
-            FROM user_follows f
-            JOIN users u ON u.id = f.followee_id
-            WHERE f.follower_id = @userId AND f.kind = 'user' AND NOT u.restricted AND u.deleted_at IS NULL
-              AND (@targetId::bigint IS NULL OR u.id = @targetId)
-            ORDER BY f.created_at DESC, u.id
-            """,
-            new { userId, targetId }, cancellationToken: ct))).ToList();
+            relations_sql, new { userId, targetId }, cancellationToken: ct))).ToList();
 
-    private static RelationWire toWire(RelationRow r, HttpContext ctx) => new()
+    /// <summary>
+    /// The pp rank is <see cref="PpRanking.RankedTotalsSql"/>'s, the one the profile serves, joined from outside so
+    /// its window ranks the whole board (as the users batch does).
+    /// </summary>
+    private static readonly string relations_sql =
+        $"""
+         SELECT u.id AS TargetId, u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey,
+                u.cover_key AS CoverKey, u.last_visit AS LastVisit, r.global_rank AS GlobalRank,
+                EXISTS (SELECT 1 FROM user_follows back
+                        WHERE back.follower_id = u.id AND back.followee_id = @userId AND back.kind = 'user') AS Mutual
+         FROM user_follows f
+         JOIN users u ON u.id = f.followee_id
+         LEFT JOIN ({PpRanking.RankedTotalsSql}) r ON r.user_id = u.id
+         WHERE f.follower_id = @userId AND f.kind = 'user' AND NOT u.restricted AND u.deleted_at IS NULL
+           AND (@targetId::bigint IS NULL OR u.id = @targetId)
+         ORDER BY f.created_at DESC, u.id
+         """;
+
+    private static RelationWire toWire(RelationRow r, HttpContext ctx)
     {
-        TargetId = r.TargetId,
-        Mutual = r.Mutual,
-        Target = new ScoreUserWire
+        string scheme = ctx.Request.Scheme, host = ctx.Request.Host.Value ?? string.Empty;
+        string? cover = r.CoverKey is null ? null : $"{scheme}://{host}/{r.CoverKey}";
+
+        return new RelationWire
         {
-            Id = r.TargetId,
-            Username = r.Username,
-            CountryCode = r.CountryCode,
-            AvatarUrl = UserWire.AvatarUrl(ctx.Request.Scheme, ctx.Request.Host.Value ?? string.Empty, r.AvatarKey),
-        },
-    };
+            TargetId = r.TargetId,
+            Mutual = r.Mutual,
+            Target = new FriendUserWire
+            {
+                Id = r.TargetId,
+                Username = r.Username,
+                CountryCode = r.CountryCode,
+                AvatarUrl = UserWire.AvatarUrl(scheme, host, r.AvatarKey),
+                CoverUrl = cover ?? string.Empty,
+                Cover = new FriendUserWire.CoverWire { Url = cover, CustomUrl = cover },
+                LastVisit = r.LastVisit is { } seen ? DateTime.SpecifyKind(seen, DateTimeKind.Utc).ToString("o", CultureInfo.InvariantCulture) : null,
+                Statistics = UserWire.RulesetStatistics(r.GlobalRank),
+            },
+        };
+    }
 
     private sealed class RelationRow
     {
@@ -106,6 +145,9 @@ public static class FriendEndpoints
         public string Username { get; set; } = string.Empty;
         public string CountryCode { get; set; } = "XX";
         public string? AvatarKey { get; set; }
+        public string? CoverKey { get; set; }
+        public DateTime? LastVisit { get; set; }
+        public long? GlobalRank { get; set; }
         public bool Mutual { get; set; }
     }
 }
@@ -124,5 +166,50 @@ public sealed class RelationWire
     public bool Mutual { get; init; }
 
     [JsonProperty("target")]
-    public ScoreUserWire? Target { get; init; }
+    public FriendUserWire? Target { get; init; }
+}
+
+/// <summary>
+/// A friend as the client's APIUser reads it in the friends list: the compact user plus osu-web's list includes
+/// this server has (cover, last visit, the ruleset statistics' rank). No presence here: that is the metadata hub's.
+/// </summary>
+public sealed class FriendUserWire
+{
+    [JsonProperty("id")]
+    public long Id { get; init; }
+
+    [JsonProperty("username")]
+    public string Username { get; init; } = string.Empty;
+
+    [JsonProperty("country_code")]
+    public string CountryCode { get; init; } = "XX";
+
+    [JsonProperty("avatar_url")]
+    public string? AvatarUrl { get; init; }
+
+    /// <summary>As the profile sends it: the client reads <see cref="Cover"/> over this, so both carry the banner.</summary>
+    [JsonProperty("cover_url")]
+    public string CoverUrl { get; init; } = string.Empty;
+
+    [JsonProperty("cover")]
+    public CoverWire Cover { get; init; } = new();
+
+    [JsonProperty("last_visit")]
+    public string? LastVisit { get; init; }
+
+    /// <summary><see cref="UserWire.RulesetStatistics"/>: the pp rank and whether there is one.</summary>
+    [JsonProperty("statistics")]
+    public object? Statistics { get; init; }
+
+    public sealed class CoverWire
+    {
+        [JsonProperty("url")]
+        public string? Url { get; init; }
+
+        [JsonProperty("custom_url")]
+        public string? CustomUrl { get; init; }
+
+        [JsonProperty("id")]
+        public string? Id { get; init; }
+    }
 }
