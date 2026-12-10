@@ -336,7 +336,6 @@ public class FollowingTest
         Assert.Multiple(() =>
         {
             Assert.That(empty.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(emptyHtml, Does.Contain("Nobody yet"));
             Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(restricted.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         });

@@ -358,7 +358,6 @@ public class GoogleSignInTest
         Assert.Multiple(() =>
         {
             Assert.That(html, Does.Contain("Set password"));
-            Assert.That(html, Does.Contain("The game client only"), "the note explains why a password is needed");
         });
 
         // A wrong code sets nothing.

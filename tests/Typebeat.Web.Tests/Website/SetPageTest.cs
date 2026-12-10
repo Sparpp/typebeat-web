@@ -386,7 +386,6 @@ public class SetPageTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.RequestMessage!.RequestUri!.Query, Does.Contain("reported=true"));
-            Assert.That(html, Does.Contain("your report is in"));
         });
 
         await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);

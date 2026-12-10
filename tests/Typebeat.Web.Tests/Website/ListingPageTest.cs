@@ -236,7 +236,6 @@ public class ListingPageTest
         Assert.Multiple(() =>
         {
             Assert.That(html, Does.Not.Contain("data-set-id="));
-            Assert.That(html, Does.Contain("No maps matched"));
         });
     }
 

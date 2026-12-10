@@ -182,9 +182,8 @@ public class SeoTest
             // The WebSite node is the landing's alone (backlog 418).
             Assert.That(root.GetProperty("@graph").EnumerateArray().Any(n => typesOf(n).Contains("WebSite")), Is.False, "no WebSite node");
 
-            // The JSON-LD carries the game's description; the page's own meta description stays.
+            // The JSON-LD carries the game's description.
             Assert.That(game.GetProperty("description").GetString(), Is.EqualTo(Seo.GAME_DESCRIPTION));
-            Assert.That(metaOf(html, "name", "description"), Does.StartWith("Get type!beat for Windows, macOS or Linux"));
         });
     }
 

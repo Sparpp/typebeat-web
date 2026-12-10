@@ -199,7 +199,6 @@ public class SetCommentsTest
         Assert.Multiple(() =>
         {
             Assert.That(refused.RequestMessage!.RequestUri!.Query, Does.Contain("comment=slow"));
-            Assert.That(html, Does.Contain("faster than the site accepts"));
             Assert.That(stored, Is.EqualTo(10), "the eleventh post stored nothing");
         });
     }

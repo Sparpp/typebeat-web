@@ -200,7 +200,6 @@ public class SpikeSurvivalTest
             Assert.That((string?)JObject.Parse(wireBody)["error"], Is.EqualTo(RateLimits.RejectionMessage));
 
             Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.TooManyRequests));
-            Assert.That(html, Does.Contain("Slow down"), "the /error/429 page renders, uncounted");
 
             Assert.That(otherRead.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         });

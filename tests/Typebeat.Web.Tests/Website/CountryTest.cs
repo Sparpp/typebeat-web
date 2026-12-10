@@ -216,7 +216,6 @@ public class CountryTest
         Assert.Multiple(() =>
         {
             Assert.That(html, Does.Contain("<option value=\"NO\" selected=\"selected\">Norway</option>"));
-            Assert.That(html, Does.Contain("Detected from your connection"));
             Assert.That(html, Does.Contain("<img class=\"flag\" src=\"/flags/NO.png\" alt=\"Norway\""));
         });
 

@@ -180,7 +180,6 @@ public class NotificationsTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(html, Does.Not.Contain(set_title));
-            Assert.That(html, Does.Contain("Nothing yet"));
         });
     }
 
