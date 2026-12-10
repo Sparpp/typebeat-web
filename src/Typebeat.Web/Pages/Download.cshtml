@@ -2,8 +2,7 @@
 @model DownloadModel
 @{
     ViewData["Title"] = "Download";
-    ViewData["MetaDescription"] = "Get type!beat for Windows, macOS or Linux, the free rhythm game "
-        + "where the lyrics are the notes and your keyboard is the instrument.";
+    ViewData["MetaDescription"] = "Download type!beat, the free lyric typing rhythm game, for Windows, macOS or Linux.";
     // The landing's graph, ids and all, so both pages name the same game (backlog 417).
     ViewData["JsonLd"] = Seo.GameJsonLd();
 }
@@ -24,7 +23,7 @@
     }
     else
     {
-        <p class="hero-sub">The desktop build is <strong>coming soon</strong>, we're tuning the last few notes.</p>
+        <p class="hero-sub">No downloads available right now.</p>
         <div class="hero-actions">
             @if (Model.CurrentUser is null)
             {
@@ -32,6 +31,5 @@
             }
             <a class="btn btn-ghost btn-big" href="/play">Play in browser</a>
         </div>
-        <p class="hero-note">Grab an account now and be ready on day one.</p>
     }
 </section>

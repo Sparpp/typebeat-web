@@ -53,7 +53,7 @@
                 {
                     @* Pre-M3 set: live diffs but no uploaded package, a Download link would 404. *@
                     <span class="icon-btn icon-btn--disabled" role="img"
-                          title="Available in-game only: this map predates website downloads, grab it from the in-game listing."
+                          title="Available in-game only"
                           aria-label="available in-game only">
                         <svg class="icon-btn__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14"/></svg>
                     </span>
@@ -101,7 +101,7 @@
                         @* osu-web's rule: a WIP map cannot be nominated or qualified. The mapper
                            re-submits it as Pending when it is ready, and the Rank lever appears then.
                            Respected stays available, as osu-web lets any not-yet-approved map be loved. *@
-                        <span class="review-controls__note">Work in progress: the mapper has to submit it as Pending before it can be ranked.</span>
+                        <span class="review-controls__note">Work in progress, can't be ranked yet.</span>
                     }
                     @if (Model.Set.Status == "pending")
                     {
@@ -158,7 +158,7 @@
                 <summary>Report this beatmap</summary>
                 @if (Model.Reported)
                 {
-                    <p class="report-box__thanks">Thanks, your report is in. A human will look at it.</p>
+                    <p class="report-box__thanks">Report sent.</p>
                 }
                 else
                 {
@@ -261,14 +261,12 @@
                     @* Polyglot (backlog 332): the difficulty carries its lyrics in their original
                        script, so the desktop client's Polyglot mod can play it. Since PR 43 it is a
                        ranked mod at 1.0x, except on a Chinese or Korean map, where it stays local
-                       only, which the title says, because a player looking for a board there will
+                       only, which the row says, because a player looking for a board there will
                        not find one. *@
                     @if (Model.Diff.HasOriginals)
                     {
-                        string polyglotTitle = Model.Set.Language is "chinese" or "korean"
-                            ? "Type this difficulty in its original script with the Polyglot mod in the desktop client. On a Chinese or Korean map Polyglot plays stay on your device: no submission, no leaderboard."
-                            : "Type this difficulty in its original script with the Polyglot mod in the desktop client. Polyglot plays are ranked, at 1.0x.";
-                        <div class="stat-row stat-row--polyglot" data-polyglot-available><span class="stat-row__label">Polyglot</span><span class="stat-row__value" title="@polyglotTitle">available</span></div>
+                        string polyglot = Model.Set.Language is "chinese" or "korean" ? "available (unranked)" : "available";
+                        <div class="stat-row stat-row--polyglot" data-polyglot-available><span class="stat-row__label">Polyglot</span><span class="stat-row__value">@polyglot</span></div>
                     }
                     <div class="stat-row">
                         <span class="stat-row__label">Stars</span>
@@ -352,11 +350,11 @@
             }
             @if (Model.DescriptionTooLong)
             {
-                <p class="description-box__error">That description is over 2000 characters, so nothing was saved. Trim it down and try again.</p>
+                <p class="description-box__error">Not saved: the limit is 2000 characters.</p>
             }
             <form method="post" asp-page-handler="Description" asp-route-id="@Model.Set.Id">
                 <div class="field">
-                    <label for="set-description-input">Plain text; line breaks survive, markup never renders.</label>
+                    <label for="set-description-input">Description</label>
                     <textarea class="input" id="set-description-input" name="description" rows="6"
                               maxlength="2000">@Model.Set.Description</textarea>
                 </div>
@@ -403,7 +401,7 @@
            client shows it) until it is submitted as Pending. *@
         <div class="empty-state">
             <h3>Work in progress</h3>
-            <p>The mapper is still working on this map, so it has no leaderboard yet.</p>
+            <p>No leaderboard yet.</p>
         </div>
     }
     else if (Model.Set.Status == "unranked")
@@ -411,7 +409,7 @@
         @* The creator marked this map not-for-ranking; it takes plays but will never rank. *@
         <div class="empty-state">
             <h3>Unranked</h3>
-            <p>The creator marked this map as not intended for ranking, so it has no leaderboard.</p>
+            <p>No leaderboard.</p>
         </div>
     }
     else if (Model.Set.Status is not ("ranked" or "loved"))
@@ -426,14 +424,12 @@
     {
         <div class="empty-state">
             <h3>No unranked scores</h3>
-            <p>No completed play here used an unranked mod (Mashing, Wind Up/Down) or a non-default rate.</p>
         </div>
     }
     else if (Model.Scores.Count == 0)
     {
         <div class="empty-state">
             <h3>No scores yet</h3>
-            <p>Nobody has typed this one, the #1 spot is wide open.</p>
         </div>
     }
     else
@@ -609,11 +605,11 @@
     <h2>Comments (@Model.CommentCount.ToString("N0", CultureInfo.InvariantCulture))</h2>
     @if (Model.CommentFlag == "slow")
     {
-        <p class="set-comments__notice">You're commenting faster than the site accepts. Give it a few minutes.</p>
+        <p class="set-comments__notice">You're commenting too fast. Try again in a few minutes.</p>
     }
     else if (Model.CommentFlag == "long")
     {
-        <p class="set-comments__notice">That comment is over 2000 characters, so nothing was posted. Trim it down and try again.</p>
+        <p class="set-comments__notice">Not posted: the limit is 2000 characters.</p>
     }
     @if (Model.Comments.Count > 0)
     {

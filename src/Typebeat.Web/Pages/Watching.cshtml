@@ -23,7 +23,7 @@
         @if (Model.Notes.Count == 0)
         {
             <p class="profile-empty muted">
-                Nothing here yet. Notifications start when a mapper you watch publishes a new map.
+                No notifications yet.
             </p>
         }
         else
@@ -41,11 +41,8 @@
 @if (Model.WatchedCount == 0)
 {
     <div class="empty-state">
-        <h3>No bells rung yet.</h3>
-        <p>
-            Find a mapper you like on the <a href="/beatmapsets">beatmap listing</a>, open their
-            profile, and hit the bell. Their uploads show up here.
-        </p>
+        <h3>Not watching anyone</h3>
+        <p>Press the bell on a mapper's profile to get their new maps here.</p>
     </div>
 }
 else
@@ -65,7 +62,7 @@ else
         @if (Model.Sets.Count == 0)
         {
             <p class="profile-empty muted">
-                @(Model.HasPrevious ? "Nothing further back than this." : "Nothing uploaded yet. The bell is armed.")
+                @(Model.HasPrevious ? "No more uploads." : "No uploads yet.")
             </p>
         }
         else

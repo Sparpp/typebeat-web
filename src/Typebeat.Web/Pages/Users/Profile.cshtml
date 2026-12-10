@@ -155,7 +155,7 @@
         </div>
         @if (Model.BestScores.Count == 0)
         {
-            <p class="profile-empty muted">No scores yet, the keyboard is waiting.</p>
+            <p class="profile-empty muted">No scores yet.</p>
         }
         else
         {
@@ -409,10 +409,10 @@
             <div class="profile-rank">
                 <span class="profile-rank__label">Performance rank</span>
                 <span class="profile-rank__value">@(Model.PpRank is long ppRank ? "#" + ppRank.ToString("N0", CultureInfo.InvariantCulture) : "Unranked")</span>
-                <span class="profile-rank__pp" title="total performance points; your best play on each ranked song, weighted">@Model.TotalPp.ToString("N0", CultureInfo.InvariantCulture)pp</span>
+                <span class="profile-rank__pp">@Model.TotalPp.ToString("N0", CultureInfo.InvariantCulture)pp</span>
                 @if (Model.Wpm is double wpm)
                 {
-                    <span class="profile-rank__wpm" title="the pace your @ProfileWpm.Count fastest songs prove, at @((ProfileWpm.AccuracyFloor * 100).ToString("N0", CultureInfo.InvariantCulture))% accuracy or better: each map's hardest 30 seconds, at the play's rate, weighted by its accuracy, averaged">@wpm.ToString("N0", CultureInfo.InvariantCulture) WPM</span>
+                    <span class="profile-rank__wpm">@wpm.ToString("N0", CultureInfo.InvariantCulture) WPM</span>
                 }
             </div>
             <div class="stat-row"><span class="stat-row__label">Score rank</span><span class="stat-row__value">@(Model.GlobalRank is long rank ? "#" + rank.ToString("N0", CultureInfo.InvariantCulture) : "Unranked")</span></div>
@@ -420,10 +420,10 @@
             <div class="stat-row"><span class="stat-row__label">Total score</span><span class="stat-row__value">@Model.TotalScore.ToString("N0", CultureInfo.InvariantCulture)</span></div>
             <div class="stat-row"><span class="stat-row__label">Play count</span><span class="stat-row__value">@Model.PlayCount.ToString("N0", CultureInfo.InvariantCulture)</span></div>
             <div class="stat-row"><span class="stat-row__label">First places</span><span class="stat-row__value">@Model.FirstPlaceCount.ToString("N0", CultureInfo.InvariantCulture)</span></div>
-            <div class="stat-row" title="how many times other players watched this player's replays; their own downloads never count"><span class="stat-row__label">Replays watched by others</span><span class="stat-row__value">@Model.ReplayViewCount.ToString("N0", CultureInfo.InvariantCulture)</span></div>
+            <div class="stat-row"><span class="stat-row__label">Replays watched by others</span><span class="stat-row__value">@Model.ReplayViewCount.ToString("N0", CultureInfo.InvariantCulture)</span></div>
             <div class="stat-row"><span class="stat-row__label">Play time</span><span class="stat-row__value">@ProfileModel.FormatPlayTime(Model.PlayTimeS)</span></div>
             <div class="stat-row"><span class="stat-row__label">Accuracy</span><span class="stat-row__value">@(Model.Accuracy is double acc ? (acc * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%" : "-")</span></div>
-            <div class="grade-counts" title="per-map best grades">
+            <div class="grade-counts">
                 <div class="grade-count"><span class="grade grade--ss">SS</span><span class="grade-count__num">@Model.Grades.Ss</span></div>
                 <div class="grade-count"><span class="grade grade--s">S</span><span class="grade-count__num">@Model.Grades.S</span></div>
                 <div class="grade-count"><span class="grade grade--a">A</span><span class="grade-count__num">@Model.Grades.A</span></div>

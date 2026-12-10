@@ -37,14 +37,14 @@
         }
     </div>
     <span class="grade @Model.GradeClass">@Model.GradeLabel</span>
-    <span class="score-row__completion" title="completion: the % of the map typed; what the grade is awarded on">@((Model.Completion * 100).ToString("0.00", CultureInfo.InvariantCulture))%</span>
-    <span class="score-row__acc" title="accuracy: timing quality">@((Model.Accuracy * 100).ToString("0.00", CultureInfo.InvariantCulture))%</span>
+    <span class="score-row__completion" title="completion">@((Model.Completion * 100).ToString("0.00", CultureInfo.InvariantCulture))%</span>
+    <span class="score-row__acc" title="accuracy">@((Model.Accuracy * 100).ToString("0.00", CultureInfo.InvariantCulture))%</span>
     @* pp, opt-in per row (only the Best scores section sets this today; see ScoreRowModel.Pp),
        and on that section the row's headline figure, since it is what the section is ordered by.
        0 is an honest value (a custom-rate or not-yet-priced play), it still renders, just quieter. *@
     @if (Model.Pp is double pp)
     {
-        <span class="score-row__pp @(pp <= 0 ? "score-row__pp--zero" : "")" title="performance points">@pp.ToString("N0", CultureInfo.InvariantCulture)pp</span>
+        <span class="score-row__pp @(pp <= 0 ? "score-row__pp--zero" : "")">@pp.ToString("N0", CultureInfo.InvariantCulture)pp</span>
     }
     <partial name="_ModIcons" model="Model.Mods" />
     <span class="score-row__score">@Model.TotalScore.ToString("N0", CultureInfo.InvariantCulture)</span>
@@ -53,7 +53,7 @@
        rendered as nothing at all, so the ordinary score row keeps exactly the columns it had. *@
     @if (Model.ReplayViews > 0)
     {
-        <span class="score-row__views" title="times other players watched this replay">@Model.ReplayViews.ToString("N0", CultureInfo.InvariantCulture) @(Model.ReplayViews == 1 ? "view" : "views")</span>
+        <span class="score-row__views">@Model.ReplayViews.ToString("N0", CultureInfo.InvariantCulture) @(Model.ReplayViews == 1 ? "view" : "views")</span>
     }
     @* Replays only exist for plays whose client uploaded one; the slot is reserved either way so
        rows with and without a replay stay aligned. *@

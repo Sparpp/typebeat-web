@@ -21,19 +21,18 @@ public sealed class ErrorModel : TypebeatPageModel
 
     public string Headline => Code switch
     {
-        404 => "This page skipped a beat.",
-        403 => "That verse isn't yours to sing.",
-        429 => "Slow down, you're typing ahead of the beat.",
-        >= 500 => "We dropped the mic, something broke on our side.",
-        _ => "That request fell out of rhythm.",
+        404 => "Page not found.",
+        403 => "You can't view this page.",
+        429 => "Too many requests.",
+        >= 500 => "Something went wrong.",
+        _ => "Something went wrong.",
     };
 
-    public string Detail => Code switch
+    /// <summary>What to do about it, or null when there is nothing to add.</summary>
+    public string? Detail => Code switch
     {
-        404 => "The page may have been removed, renamed, or never existed at all.",
-        429 => "Too many requests from here in a short time. Wait a minute and try again.",
-        >= 500 => "It's been noted. Try again in a moment.",
-        _ => "Head back and try another route.",
+        429 or >= 500 => "Try again in a minute.",
+        _ => null,
     };
 
     public void OnGet(int code)

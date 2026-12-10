@@ -16,9 +16,9 @@
     ViewData["Title"] = "Rankings";
     ViewData["MetaDescription"] = Model.Board switch
     {
-        IndexModel.ScoreBoard => "type!beat global rankings: cumulative best scores across every ranked map.",
-        IndexModel.PlaysBoard => "type!beat global rankings: the biggest performance-point plays ever set.",
-        _ => "type!beat global rankings: performance points across every ranked map.",
+        IndexModel.ScoreBoard => "type!beat global rankings by total score.",
+        IndexModel.PlaysBoard => "The top type!beat plays by pp.",
+        _ => "type!beat global rankings by pp.",
     };
     // A player search is internal results, like a /beatmapsets search (backlog 417).
     if (Model.IsSearch)
@@ -52,22 +52,19 @@
     {
         <div class="empty-state">
             <h3>No player matches &ldquo;@Model.Query&rdquo;</h3>
-            <p>@(plays ? "No play on this board was set by a player with that name." : "Nobody on this board has that in their name.")
-                <a href="@Model.ClearSearchUrl">Clear the search</a></p>
+            <p><a href="@Model.ClearSearchUrl">Clear the search</a></p>
         </div>
     }
     else if (Model.IsEmpty && plays)
     {
         <div class="empty-state">
             <h3>No plays yet</h3>
-            <p>Nothing has earned pp yet. Clear a ranked map and the top of this board is yours.</p>
         </div>
     }
     else if (Model.IsEmpty)
     {
         <div class="empty-state">
             <h3>No scores yet</h3>
-            <p>Set a score on any ranked map and this board is yours.</p>
         </div>
     }
     else if (performance)
@@ -79,7 +76,7 @@
                     <th>Rank</th>
                     <th>Player</th>
                     <th>pp</th>
-                    <th title="ranked songs this player has banked pp on: their best play on each counts once, whichever difficulty it was set on">Ranked plays</th>
+                    <th>Ranked plays</th>
                     <th>Cumulative score</th>
                 </tr>
                 </thead>
@@ -115,7 +112,7 @@
                        shows the rating the pp beside it came from. Since the 2026-09-06 amendment
                        that holds for Half Time too: the mirror penalty it used to take on top is
                        gone, so no rate is priced by anything but the rating in this column. *@
-                    <th title="star rating at the play's clock rate: the rating its pp was priced from (see docs/pp.md)">Stars</th>
+                    <th>Stars</th>
                     <th>pp</th>
                     <th>Grade</th>
                     <th>Completion</th>

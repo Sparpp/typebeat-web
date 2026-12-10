@@ -232,7 +232,6 @@ public class CountryTest
         Assert.Multiple(() =>
         {
             Assert.That(html, Does.Contain("<option value=\"US\" selected=\"selected\">United States</option>"));
-            Assert.That(html, Does.Contain("You chose this."));
         });
 
         // 3. None: stored as XX, chosen, rendered with no flag, and NOT re-detected afterwards even

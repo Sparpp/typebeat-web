@@ -8,8 +8,7 @@
     <h1>Choose a username</h1>
 
     <p class="muted">
-        You're creating a type!beat account with the Google account <strong>@Model.Email</strong>.
-        Pick the name other players will see.
+        Signing up as <strong>@Model.Email</strong>.
     </p>
 
     @if (Model.Error is not null)
@@ -36,8 +35,7 @@
     </form>
 
     <p class="card-note">
-        The game client signs in with a username or email and a password. Once you're in, set a
-        password in Settings to play there.
+        To play on desktop, set a password in Settings after signing up.
     </p>
-    <p class="card-note">Changed your mind? <a href="/login">Back to sign in</a>.</p>
+    <p class="card-note"><a href="/login">Back to sign in</a></p>
 </div>

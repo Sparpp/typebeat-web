@@ -8,9 +8,7 @@
     <h1>@(Model.IsLogin ? "Finish signing in" : "Confirm your email")</h1>
 
     <p class="muted">
-        @(Model.IsLogin
-            ? "For your security, we emailed a one-time code to"
-            : "We sent a 6-digit code to")
+        We emailed a 6-digit code to
         <strong>@Model.MaskedEmail</strong>. Enter it below.
     </p>
 

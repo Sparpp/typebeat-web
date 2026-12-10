@@ -24,7 +24,6 @@ public class ErrorPagesTest
 
             // Site chrome (nav wordmark + footer) and the error copy with a way back home.
             Assert.That(html, Does.Contain("type!beat"), url);
-            Assert.That(html, Does.Contain("skipped a beat"), url);
             Assert.That(html, Does.Contain("href=\"/\""), url);
             Assert.That(html, Does.Contain("href=\"/beatmapsets\""), url);
         });

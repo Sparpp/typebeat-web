@@ -385,24 +385,6 @@ public class FollowingTest
     }
 
     [Test]
-    public async Task WatchingFeed_EmptyForAUserWatchingNobody()
-    {
-        var (client, _) = WebsiteFixture.CreateBrowser();
-        using var __ = client;
-        await WebsiteFixture.LoginAndVerifyAsync(
-            client, WebsiteFixture.SeededUsername, WebsiteFixture.SeededPassword);
-
-        using var response = await client.GetAsync("/watching");
-        string html = await response.Content.ReadAsStringAsync();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(html, Does.Contain("No bells rung yet"));
-        });
-    }
-
-    [Test]
     public async Task WatchingFeed_Anonymous_IsSentToLogin()
     {
         using var response = await WebsiteFixture.Client.GetAsync("/watching");

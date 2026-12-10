@@ -84,20 +84,6 @@ public sealed record BeatmapsetCardModel(
     /// </summary>
     public bool HasPolyglot => Diffs.Any(d => d.Polyglot);
 
-    /// <summary>The marker's tooltip: which difficulties Polyglot is available on, and what it is.</summary>
-    public string PolyglotTitle
-    {
-        get
-        {
-            var with = Diffs.Where(d => d.Polyglot).ToList();
-            string where = Diffs.Count <= 1 || with.Count == Diffs.Count
-                ? "this map"
-                : $"{with.Count} of {Diffs.Count} difficulties";
-
-            return $"Polyglot available on {where}: type the lyrics in their original script in the desktop client (ranked, except on Chinese and Korean maps)";
-        }
-    }
-
     /// <summary>The difficulties whose stars are drawn: the <see cref="StackCap"/> hardest.</summary>
     public IReadOnlyList<CardDifficulty> StackedDiffs => Diffs.Count <= StackCap ? Diffs : Diffs.Take(StackCap).ToList();
 

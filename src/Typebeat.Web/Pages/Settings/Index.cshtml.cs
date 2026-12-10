@@ -96,10 +96,10 @@ public sealed class IndexModel(
             "banner" => "Banner updated.",
             "preferences" => "Preferences saved.",
             "country" => "Country saved.",
-            "google-linked" => "Google account linked. You can now sign in with Google.",
+            "google-linked" => "Google account linked.",
             "google-unlinked" => "Google account unlinked.",
             "password-code" => "We emailed you a code. Enter it below with your new password.",
-            "password" => "Password set. You can now sign in to the game client with it.",
+            "password" => "Password set.",
             _ => null,
         };
 

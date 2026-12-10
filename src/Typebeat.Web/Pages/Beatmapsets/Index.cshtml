@@ -14,27 +14,7 @@
 <form method="get" action="/beatmapsets" class="listing-search" role="search">
     <input class="input" type="search" name="q" value="@Model.Query"
            placeholder="search: try title, artist, or star:&gt;4 length:&lt;2:00&hellip;"
-           aria-label="Search beatmaps" aria-describedby="search-info-tip search-guide" />
-    <span class="search-info">
-        <button type="button" class="search-info__trigger" aria-label="How to search"
-                aria-describedby="search-info-tip">
-            <span aria-hidden="true">&#9432;</span>
-        </button>
-        <span class="search-info__tip" role="tooltip" id="search-info-tip">
-            <p>Type filters right in the box as <code>key:value</code>. Stack several and they all
-                have to match. Plain words search title, artist and mapper.</p>
-            <p>
-                <code>star:&gt;4</code> &nbsp; <code>wpm:&gt;120</code> &nbsp;
-                <code>length:&lt;2:30</code> &nbsp; <code>creator:neon</code> &nbsp;
-                <code>bpm:120-140</code> &nbsp; <code>lyrics:love</code> &nbsp;
-                <code>lang:japanese</code>
-            </p>
-            <p>Numbers take <code>&gt;</code> <code>&lt;</code> or a <code>4-6</code> range;
-                <code>length</code> also reads <code>mm:ss</code>. The game's
-                <code>stars&gt;4</code> <code>stars&lt;=4</code> <code>stars=4.07</code> work too.
-                Full list in the guide below.</p>
-        </span>
-    </span>
+           aria-label="Search beatmaps" aria-describedby="search-guide" />
     @if (Model.Sort != "newest")
     {
         <input type="hidden" name="s" value="@Model.Sort" />
@@ -51,25 +31,25 @@
 </form>
 
 <details class="search-guide" id="search-guide">
-    <summary>Search filters: type <code>key:value</code> right in the box</summary>
+    <summary>Search filters</summary>
     <div class="search-guide__body">
         <table class="search-guide__table">
             <tbody>
-                <tr><td><code>title:</code></td><td>set title</td><td><code>title:rhapsody</code></td></tr>
-                <tr><td><code>artist:</code></td><td>track artist</td><td><code>artist:"daft punk"</code></td></tr>
-                <tr><td><code>creator:</code></td><td>mapper (also <code>mapper:</code>)</td><td><code>creator:neon</code></td></tr>
+                <tr><td><code>title:</code></td><td>title</td><td><code>title:rhapsody</code></td></tr>
+                <tr><td><code>artist:</code></td><td>artist</td><td><code>artist:"daft punk"</code></td></tr>
+                <tr><td><code>creator:</code></td><td>mapper</td><td><code>creator:neon</code></td></tr>
                 <tr><td><code>source:</code></td><td>source</td><td><code>source:anime</code></td></tr>
                 <tr><td><code>tag:</code></td><td>tags</td><td><code>tag:vocaloid</code></td></tr>
-                <tr><td><code>lyrics:</code></td><td>words sung in the map; every word must appear</td><td><code>lyrics:"neon night"</code></td></tr>
-                <tr><td><code>language:</code></td><td>song language, matching any of a set's languages (also <code>lang:</code>); takes short codes too</td><td><code>lang:jp</code></td></tr>
-                <tr><td><code>star:</code></td><td>difficulty stars (also <code>stars</code>, <code>sr</code>)</td><td><code>star:4-6</code> &nbsp; <code>stars&gt;4</code> &nbsp; <code>stars=4.07</code></td></tr>
-                <tr><td><code>target:</code></td><td>target WPM: the average pace of the fastest fifth of the map's lyric lines of three words or more</td><td><code>target:&gt;120</code></td></tr>
-                <tr><td><code>wpm:</code></td><td>average words per minute, five keystrokes to the word</td><td><code>wpm:&gt;120</code></td></tr>
-                <tr><td><code>cpm:</code></td><td>the same stored average in characters, exactly five times <code>wpm:</code>; no longer shown on pages</td><td><code>cpm:&gt;600</code></td></tr>
-                <tr><td><code>length:</code></td><td>seconds, or <code>mm:ss</code></td><td><code>length:&gt;1:30</code></td></tr>
-                <tr><td><code>bpm:</code></td><td>beats per minute</td><td><code>bpm:120-140</code></td></tr>
-                <tr><td><code>date:</code></td><td>submitted (year / month / day)</td><td><code>date:&gt;2026-01-01</code></td></tr>
-                <tr><td><code>explicit:</code></td><td>explicit content, yes or no (also <code>nsfw:</code>)</td><td><code>explicit:no</code></td></tr>
+                <tr><td><code>lyrics:</code></td><td>lyrics</td><td><code>lyrics:"neon night"</code></td></tr>
+                <tr><td><code>language:</code></td><td>song language</td><td><code>lang:jp</code></td></tr>
+                <tr><td><code>star:</code></td><td>star rating</td><td><code>star:4-6</code> &nbsp; <code>stars&gt;4</code> &nbsp; <code>stars=4.07</code></td></tr>
+                <tr><td><code>target:</code></td><td>target WPM</td><td><code>target:&gt;120</code></td></tr>
+                <tr><td><code>wpm:</code></td><td>average WPM</td><td><code>wpm:&gt;120</code></td></tr>
+                <tr><td><code>cpm:</code></td><td>average characters per minute</td><td><code>cpm:&gt;600</code></td></tr>
+                <tr><td><code>length:</code></td><td>length</td><td><code>length:&gt;1:30</code></td></tr>
+                <tr><td><code>bpm:</code></td><td>BPM</td><td><code>bpm:120-140</code></td></tr>
+                <tr><td><code>date:</code></td><td>date submitted</td><td><code>date:&gt;2026-01-01</code></td></tr>
+                <tr><td><code>explicit:</code></td><td>explicit content</td><td><code>explicit:no</code></td></tr>
             </tbody>
         </table>
     </div>
@@ -120,17 +100,10 @@
 else
 {
     <div class="empty-state">
-        <h3>&hellip;and the crowd goes silent.</h3>
-        <p>
-            No maps matched that.
-            @if (Model.Query.Length > 0)
-            {
-                <text>Try fewer words, or </text><a href="/beatmapsets">browse everything</a><text>.</text>
-            }
-            else
-            {
-                <text>Fire up the in-game editor and put the first one on stage.</text>
-            }
-        </p>
+        <h3>No maps found</h3>
+        @if (Model.Query.Length > 0)
+        {
+            <p><a href="/beatmapsets">Browse all maps</a></p>
+        }
     </div>
 }

@@ -33,7 +33,7 @@ public class CardDiffStackTest
         string expected =
             "            <span class=\"chip\">\n" +
             $"                <span class=\"chip-value\" style=\"color:{colour}\">&#9733; 5.0</span>\n" +
-            "                    <span class=\"chip-label\" title=\"target words per minute: the average WPM across the fastest fifth of the map's lyric lines of three words or more\">125 WPM</span>\n" +
+            "                    <span class=\"chip-label\">125 WPM</span>\n" +
             "            </span>\n" +
             "        </span>\n";
 

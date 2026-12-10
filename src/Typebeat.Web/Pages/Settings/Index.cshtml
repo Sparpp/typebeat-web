@@ -53,7 +53,7 @@
         }
         <form method="post" asp-page-handler="Banner" enctype="multipart/form-data" class="settings-upload">
             @Html.AntiForgeryToken()
-            <p class="faint">A wide image works best (3:1, e.g. 1500&times;500). It's cropped to fit.</p>
+            <p class="faint">Recommended size: 1500&times;500</p>
             <input class="input" type="file" name="banner" aria-label="Banner image" accept="image/png,image/jpeg,image/webp" required />
             <button type="submit" class="btn btn-primary btn-small">Upload banner</button>
         </form>
@@ -78,7 +78,7 @@
         <form method="post" asp-page-handler="Country">
             @Html.AntiForgeryToken()
             <div class="field">
-                <label for="Country">Shown as a flag beside your name on the site and in the game</label>
+                <label for="Country">Shown next to your name</label>
                 <div class="settings-country">
                     <partial name="_Flag" model="Model.Country" />
                     <select class="input" id="Country" name="Country">
@@ -89,16 +89,10 @@
                         }
                     </select>
                 </div>
-                <div class="field-hint">
-                    @if (Model.CountryChosen)
-                    {
-                        <text>You chose this. It will not change unless you change it here.</text>
-                    }
-                    else
-                    {
-                        <text>Detected from your connection when you signed up. Only the country is kept, never your IP address.</text>
-                    }
-                </div>
+                @if (!Model.CountryChosen)
+                {
+                    <div class="field-hint">Detected when you signed up.</div>
+                }
             </div>
             <button type="submit" class="btn btn-primary btn-small">Save country</button>
         </form>
@@ -112,7 +106,6 @@
                 <input type="checkbox" asp-for="PreferOriginalMetadata" />
                 <span class="settings-toggle__text">
                     Show original (non-romanized) title &amp; artist
-                    <span class="faint">Displays a map's original-script title and artist where available, instead of the romanized version.</span>
                 </span>
             </label>
             <button type="submit" class="btn btn-primary btn-small">Save preferences</button>
@@ -124,8 +117,7 @@
         <div class="card settings-card">
             <h2 class="card-title">Password</h2>
             <p class="muted">
-                Your account signs in with Google and has no password yet. The game client only
-                signs in with a username or email and a password, so set one here to play there.
+                Set a password to sign in to the desktop game.
             </p>
             <form method="post" asp-page-handler="SendPasswordCode">
                 @Html.AntiForgeryToken()
@@ -163,8 +155,7 @@
             @if (Model.GoogleLinked)
             {
                 <p class="muted">
-                    Linked to <strong>@(Model.GoogleEmail ?? "a Google account")</strong>. You can sign in
-                    with Google instead of your password and emailed code.
+                    Linked to <strong>@(Model.GoogleEmail ?? "a Google account")</strong>
                 </p>
                 @if (Model.HasPassword)
                 {
@@ -175,12 +166,11 @@
                 }
                 else
                 {
-                    <p class="faint">Set a password above before unlinking; without one you'd have no way to sign in.</p>
+                    <p class="faint">Set a password before unlinking.</p>
                 }
             }
             else
             {
-                <p class="muted">Link a Google account to sign in with Google instead of your password and emailed code.</p>
                 <form method="post" asp-page-handler="LinkGoogle">
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-ghost btn-small">Link Google account</button>
@@ -192,10 +182,8 @@
     <div class="card settings-card settings-danger">
         <h2 class="card-title">Delete account</h2>
         <p class="muted">
-            This permanently erases your personal data: email, password, avatar, banner,
-            description and country. Your username becomes an anonymous placeholder. Maps you've
-            uploaded stay online (other players' scores depend on them), and your scores remain but
-            are no longer tied to you. <strong>This cannot be undone.</strong>
+            This permanently deletes your account and personal data. Your maps and scores stay,
+            without your name. <strong>This cannot be undone.</strong>
         </p>
         <form method="post" asp-page-handler="Delete" onsubmit="return confirm('Delete your account? This cannot be undone.');">
             @Html.AntiForgeryToken()
