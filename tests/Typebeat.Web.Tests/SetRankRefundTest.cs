@@ -604,7 +604,7 @@ public class SetRankRefundVersionTest
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
                 title: title, titleUnicode: title, artist: artist, artistUnicode: artist, version: version, tags: tags,
                 beatmapId: mapId, beatmapSetId: setId, lyrics: lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8(audio)),
+            ("audio.mp3", SyntheticPackage.Audio(audio)),
             ("bg.jpg", SyntheticPackage.TinyPng()),
         ];
 

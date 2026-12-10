@@ -335,5 +335,16 @@ public sealed class ParsedPackage
     /// <summary>Compressed package size in bytes (the upload body).</summary>
     public required long PackageSize { get; init; }
 
+    /// <summary>
+    /// What each file named by a difficulty's AudioFilename holds (<see cref="AudioFormatProbe"/>),
+    /// keyed by its normalized archive path, case-insensitively like the version manifest.
+    /// <see cref="BeatmapPackageParser.Parse"/> probes every such file that is in the archive, so
+    /// an upload always carries them; <see cref="PackageValidator"/> refuses one the game cannot
+    /// decode. A package built by hand carries none, and then nothing is checked: the absence
+    /// means "not probed", never "fine".
+    /// </summary>
+    public IReadOnlyDictionary<string, AudioProbeResult> AudioProbes { get; init; }
+        = new Dictionary<string, AudioProbeResult>(StringComparer.OrdinalIgnoreCase);
+
     public bool HasVideo => Difficulties.Any(d => d.VideoFilename != null);
 }

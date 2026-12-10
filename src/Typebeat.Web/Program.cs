@@ -11,6 +11,7 @@ using Typebeat.Web.Email;
 using Typebeat.Web.Endpoints;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Realtime;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Social;
 using Typebeat.Web.Storage;
@@ -20,16 +21,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Error tracking: enabled only when a DSN is configured (TYPEBEAT_SENTRY_DSN), so local dev and
 // tests run without it. Captures unhandled exceptions + failed requests; no tracing (cost/noise).
+// The options themselves, a hub refusal's filter included, are ErrorTracking.Configure.
 string? sentryDsn = builder.Configuration["TYPEBEAT_SENTRY_DSN"];
 if (!string.IsNullOrEmpty(sentryDsn))
-{
-    builder.WebHost.UseSentry(o =>
-    {
-        o.Dsn = sentryDsn;
-        o.TracesSampleRate = 0;
-        o.SendDefaultPii = false;
-    });
-}
+    builder.WebHost.UseSentry(o => ErrorTracking.Configure(o, sentryDsn));
 
 string connectionString = Db.ResolveConnectionString(builder.Configuration);
 
@@ -157,6 +152,10 @@ builder.Services.AddAntiforgery(o =>
 builder.Services.AddTypebeatOutputCache();
 builder.Services.AddTypebeatRateLimiter();
 
+// The realtime hubs, spectator first (Realtime/RealtimeExtensions.cs): SignalR in this process,
+// state in memory, MessagePack only, bearer-authenticated by UseRealtimeAuth below.
+builder.Services.AddTypebeatRealtime();
+
 var app = builder.Build();
 
 // Backlog 368: only the extensions (above) and the migrations (here) run before the app listens.
@@ -238,7 +237,7 @@ app.UseSecurityHeaders();
 
 // Styled error/status pages for the WEBSITE's navigable surface only: GET/HEAD requests
 // outside every wire prefix. Scoped with UseWhen so the wire surfaces, /api/*, /bss/*,
-// /oauth/*, /ws, /health, /menu-content.json, /debug and the game-client registration
+// /oauth/*, /ws, /signalr, /health, /menu-content.json, /debug and the game-client registration
 // POST /users (all POSTs are excluded by the method gate), keep their exact envelopes,
 // status codes and empty bodies (the client string-matches some of them;
 // ApiRegressionGuardTest pins this). Website POST flows (login/favourite/report forms) also
@@ -303,6 +302,10 @@ app.UseSessionCookieAuth();
 // rather than the bare header; handlers reuse the answer (AuthExtensions.ResolveBearerAsync).
 app.UseBearerResolution();
 
+// The hubs under /signalr: a bearer from the header or the access_token query, refused with a 401
+// before any hub code runs. Before the sign-in history and the limiter, so both see the user.
+app.UseRealtimeAuth();
+
 // Where signed-in accounts are used from (Auth/SignInHistory.cs); reads the user both resolved.
 app.UseSignInHistory();
 
@@ -365,10 +368,12 @@ CommentEndpoints.Map(app);
 FriendEndpoints.Map(app);
 StubEndpoints.Map(app);
 NotificationsSocket.Map(app);
+app.MapTypebeatRealtime();
 BeatmapLookupEndpoints.Map(app);
 BeatmapsetEndpoints.Map(app);
 BeatmapsetSearchEndpoints.Map(app);
 ScoreEndpoints.Map(app);
+RoomEndpoints.Map(app);
 ReplayEndpoints.Map(app);
 
 // M3: lazer-compatible submission service (/bss/*) + stored media/package serving. The two
@@ -425,6 +430,7 @@ static bool IsWireRoute(HttpContext ctx)
            || path.StartsWithSegments("/bss")
            || path.StartsWithSegments("/oauth")
            || path.StartsWithSegments("/ws")
+           || path.StartsWithSegments(RealtimeAuth.PathPrefix)
            || path.StartsWithSegments("/health")
            || path.StartsWithSegments("/debug")
            || path == "/menu-content.json"

@@ -34,8 +34,8 @@ public static class MeEndpoints
         await LastVisit.TouchAsync(db, user.Id, ctx.RequestAborted);
 
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
-        object statistics = await UserStatisticsWire.ForUserAsync(conn, user.Id, ctx.RequestAborted);
+        var ranking = await UserStatisticsWire.ForUserAsync(conn, user.Id, DateTimeOffset.UtcNow, ctx.RequestAborted);
 
-        return WireJson.Ok(UserWire.Me(user, ctx.Request.Scheme, ctx.Request.Host.Value ?? string.Empty, statistics));
+        return WireJson.Ok(UserWire.Me(user, ctx.Request.Scheme, ctx.Request.Host.Value ?? string.Empty, ranking));
     }
 }

@@ -159,6 +159,44 @@ public sealed class MultiplayerScoreWire
 
     [JsonProperty("beatmap_id")]
     public long BeatmapId { get; init; }
+
+    // A room score's neighbours on its playlist item (osu-web's scores_around), for the room's
+    // results screen. Never set on a solo response, and then not written at all.
+    [JsonProperty("scores_around", NullValueHandling = NullValueHandling.Ignore)]
+    public MultiplayerScoresAroundWire? ScoresAround { get; init; }
+}
+
+/// <summary>The client's <c>MultiplayerScores</c>: a page of an item's scores. There is never a further page here.</summary>
+public class MultiplayerScoresWire
+{
+    [JsonProperty("scores")]
+    public List<MultiplayerScoreWire> Scores { get; init; } = new List<MultiplayerScoreWire>();
+
+    [JsonProperty("params")]
+    public Dictionary<string, object> Params { get; init; } = new Dictionary<string, object> { ["limit"] = 50, ["sort"] = "score_desc" };
+
+    [JsonProperty("cursor")]
+    public object? Cursor { get; init; }
+}
+
+/// <summary>The client's <c>IndexedMultiplayerScores</c>: an item's scores plus the caller's own.</summary>
+public sealed class IndexedMultiplayerScoresWire : MultiplayerScoresWire
+{
+    [JsonProperty("total")]
+    public long Total { get; init; }
+
+    [JsonProperty("user_score")]
+    public MultiplayerScoreWire? UserScore { get; init; }
+}
+
+/// <summary>The client's <c>MultiplayerScoresAround</c>.</summary>
+public sealed class MultiplayerScoresAroundWire
+{
+    [JsonProperty("higher")]
+    public MultiplayerScoresWire? Higher { get; init; }
+
+    [JsonProperty("lower")]
+    public MultiplayerScoresWire? Lower { get; init; }
 }
 
 /// <summary>APIScoreWithPosition: the caller's own score plus its leaderboard position.</summary>

@@ -16,20 +16,23 @@
 #
 # /health and /health/ready are NEVER held: the CI health check (and the automatic rollback that
 # hangs off it) and the uptime monitor must keep seeing the app itself. Turning maintenance on
-# before a push therefore does not fail the deploy.
+# before a push therefore does not fail the deploy. Nor is /api/v2/realtime/status (anonymous,
+# counts only, no database): ship-website.ps1 reads it to warn before a deploy ends live matches,
+# and the hubs' connections opened before the flag keep running through maintenance, so it is
+# exactly then that the check must still see them.
 
 @maintenance {
 	file {
 		root /etc/caddy/deploy
 		try_files maintenance.on
 	}
-	not path /health /health/*
+	not path /health /health/* /api/v2/realtime/status
 }
 
 @maintenance_page {
 	method GET HEAD
 	header Accept *text/html*
-	not path /api/* /bss/* /oauth/* /ws/* /releases/* /health /health/*
+	not path /api/* /bss/* /oauth/* /ws/* /signalr/* /releases/* /health /health/*
 }
 
 handle @maintenance {
@@ -60,7 +63,7 @@ handle_errors {
 		expression {err.status_code} == 502
 		method GET HEAD
 		header Accept *text/html*
-		not path /api/* /bss/* /oauth/* /ws/* /releases/* /health /health/*
+		not path /api/* /bss/* /oauth/* /ws/* /signalr/* /releases/* /health /health/*
 	}
 
 	handle @restarting_page {

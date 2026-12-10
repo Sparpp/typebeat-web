@@ -135,7 +135,7 @@ public class PackageIngestDbTest
     private (string Name, byte[] Content)[] packageV1() =>
     [
         ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: 1001, beatmapSetId: setId, lyrics: fixture_lyrics))),
-        ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+        ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
         ("bg.jpg", SyntheticPackage.TinyPng()),
     ];
 
@@ -331,7 +331,7 @@ public class PackageIngestDbTest
         var entries = new (string, byte[])[]
         {
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: "Neon Nights", titleUnicode: "Neon Nights", beatmapId: 1001, beatmapSetId: setId, previewTime: 1500, lyrics: fixture_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()),
             ("storyboard/extra.txt", SyntheticPackage.Utf8("new file")),
         };
@@ -411,7 +411,7 @@ public class PackageIngestDbTest
         {
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: "Neon Nights", titleUnicode: "Neon Nights", beatmapId: 1001, beatmapSetId: setId, previewTime: 2500, lyrics: fixture_lyrics))),
             ("map2.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: "Neon Nights", titleUnicode: "Neon Nights", version: "Hard", beatmapId: 1002, beatmapSetId: setId, lyrics: mixedCaseLyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
         };
 
         var result = await ingestAsync(entries);
@@ -651,7 +651,7 @@ public class PackageIngestDbTest
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
                 title: "Neon Nights", titleUnicode: "Neon Nights", beatmapId: 1001, beatmapSetId: setId,
                 language: "Japanese", previewTime: 3500, lyrics: fixture_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
         };
 
         await ingestAsync(withLanguage);
@@ -667,7 +667,7 @@ public class PackageIngestDbTest
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
                 title: "Neon Nights", titleUnicode: "Neon Nights", beatmapId: 1001, beatmapSetId: setId,
                 previewTime: 4500, lyrics: fixture_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
         };
 
         await ingestAsync(withoutLanguage);
@@ -684,7 +684,7 @@ public class PackageIngestDbTest
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
                 title: "Neon Nights", titleUnicode: "Neon Nights", beatmapId: 1001, beatmapSetId: setId,
                 language: "japanese", languages: "english,japanese", previewTime: 3500, lyrics: fixture_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
         });
 
         Assert.Multiple(async () =>
@@ -705,7 +705,7 @@ public class PackageIngestDbTest
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
                 title: "Neon Nights", titleUnicode: "Neon Nights", beatmapId: 1001, beatmapSetId: setId,
                 language: "japanese", previewTime: 5500, lyrics: fixture_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
         });
 
         Assert.Multiple(async () =>
@@ -1140,7 +1140,7 @@ public class PackageIngestDbTest
             ("a.osu", SyntheticPackage.Utf8(lyrics is null
                 ? SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id)
                 : SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         await conn.ExecuteAsync(
@@ -1188,7 +1188,7 @@ public class PackageIngestDbTest
             var entries = new List<(string, byte[])>
             {
                 ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: title, titleUnicode: title, beatmapId: diff, beatmapSetId: id))),
-                ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+                ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             };
 
             if (withBackground)
@@ -1278,7 +1278,7 @@ public class PackageIngestDbTest
         // comparison, and the single most gameplay-affecting edit a mapper can make.
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: retimed_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("pending"), "a retimed ranked map goes back for re-review");
@@ -1317,7 +1317,7 @@ public class PackageIngestDbTest
 
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: retimed_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         string? status = await statusOfAsync(id);
@@ -1348,7 +1348,7 @@ public class PackageIngestDbTest
                 version: "insane", source: "Some Album", tags: "retimed nothing at all",
                 language: "Japanese", background: "bg2.jpg", video: "clip.mp4", previewTime: 7500,
                 beatmapId: a, beatmapSetId: id))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg2.jpg", SyntheticPackage.TinyPng()),
             ("clip.mp4", SyntheticPackage.Utf8("not really a video")),
             ("extra.txt", SyntheticPackage.Utf8("liner notes")));
@@ -1377,7 +1377,7 @@ public class PackageIngestDbTest
         // soundtracks the main-menu intro. The server draws the line in the same place.
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: beatdrop_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("ranked"));
@@ -1397,7 +1397,7 @@ public class PackageIngestDbTest
         // would keep the rank on timings that no longer match the song.
         await ingestRankedAsync(
             ("a.osu", unchangedOsu),
-            ("audio.mp3", SyntheticPackage.Utf8("a completely different recording")),
+            ("audio.mp3", SyntheticPackage.Audio("a completely different recording")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         await using (var conn = await db.OpenAsync())
@@ -1421,7 +1421,7 @@ public class PackageIngestDbTest
         // new filename is the cosmetic edit it looks like.
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, audioFilename: "song.mp3"))),
-            ("song.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("song.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("ranked"));
@@ -1437,7 +1437,7 @@ public class PackageIngestDbTest
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id))),
             ("b.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(version: "hard", beatmapId: b, beatmapSetId: id, lyrics: second_diff_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("pending"),
@@ -1455,7 +1455,7 @@ public class PackageIngestDbTest
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id))),
             ("b.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(version: "hard", beatmapId: b, beatmapSetId: id, lyrics: second_diff_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         await using (var conn = await db.OpenAsync())
@@ -1471,7 +1471,7 @@ public class PackageIngestDbTest
 
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("pending"), "a removed difficulty takes a ranked leaderboard offline");
@@ -1497,7 +1497,7 @@ public class PackageIngestDbTest
 
             await ingestRankedAsync(
                 ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: retimed_lyrics))),
-                ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+                ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
                 ("bg.jpg", SyntheticPackage.TinyPng()));
 
             Assert.That(await statusOfAsync(id), Is.EqualTo(status), $"a '{status}' set has no rank to lose");
@@ -1523,7 +1523,7 @@ public class PackageIngestDbTest
 
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: retimed_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("pending"));
@@ -1578,7 +1578,7 @@ public class PackageIngestDbTest
 
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: "Backfilled", beatmapId: a, beatmapSetId: id))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("ranked"));
@@ -1666,7 +1666,7 @@ public class PackageIngestDbTest
         [
             ("plain.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: plain, beatmapSetId: id))),
             ("free.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(version: "freestyle", beatmapId: free, beatmapSetId: id, lyrics: freestyle_lyrics))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()),
         ];
 
@@ -1753,7 +1753,7 @@ public class PackageIngestDbTest
         await upload(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
                 beatmapId: mapId, beatmapSetId: id, lyricFont: "Blocky Pixels", lyricFontFile: "lyricfont.ttf"))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("lyricfont.ttf", SyntheticPackage.Utf8("fake font bytes")));
 
         Assert.That(await fontOf(), Is.EqualTo("Blocky Pixels"), "ingest stores the family the .osu names");
@@ -1772,7 +1772,7 @@ public class PackageIngestDbTest
         // a font is set, so absence is a statement rather than an old client's silence.
         await upload(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: mapId, beatmapSetId: id))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")));
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")));
 
         Assert.That(await fontOf(), Is.Null, "an upload without the key clears the stored font");
     }
@@ -1819,7 +1819,7 @@ public class PackageIngestDbTest
 
         await ingestRankedAsync(
             ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: respelled))),
-            ("audio.mp3", SyntheticPackage.Utf8("fake audio bytes")),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
             ("bg.jpg", SyntheticPackage.TinyPng()));
 
         Assert.That(await statusOfAsync(id), Is.EqualTo("ranked"), "an originals-only edit is not a gameplay change");
@@ -2039,7 +2039,7 @@ public class PackageIngestDbTest
         Assert.Multiple(() =>
         {
             Assert.That(listed.AudioFilename, Is.EqualTo("audio.mp3"));
-            Assert.That(listed.AudioSha256Hex, Is.EqualTo(Convert.ToHexStringLower(SHA256.HashData(SyntheticPackage.Utf8("fake audio bytes")))));
+            Assert.That(listed.AudioSha256Hex, Is.EqualTo(Convert.ToHexStringLower(SHA256.HashData(SyntheticPackage.Audio("fake audio bytes")))));
             Assert.That(listed.LiveDiffs, Is.EqualTo(1));
         });
 
@@ -2066,7 +2066,7 @@ public class PackageIngestDbTest
 
         using var buffer = new MemoryStream();
         await audio!.CopyToAsync(buffer);
-        Assert.That(buffer.ToArray(), Is.EqualTo(SyntheticPackage.Utf8("fake audio bytes")));
+        Assert.That(buffer.ToArray(), Is.EqualTo(SyntheticPackage.Audio("fake audio bytes")));
     }
 
     [Test]

@@ -147,8 +147,40 @@ public static class BeatmapPackageParser
                 Files = files,
                 Difficulties = difficulties,
                 PackageSize = packageSize,
+                AudioProbes = probeAudio(archive, difficulties),
             };
         }
+    }
+
+    /// <summary>
+    /// Probes the content of every file a difficulty names as its AudioFilename
+    /// (<see cref="AudioFormatProbe"/>), reopening the entry so the probe reads the decompressing
+    /// stream forward and only as far as it needs. Never throws: the probe answers Unsupported for
+    /// anything it cannot read, and it is <see cref="PackageValidator"/> that turns that into a
+    /// refusal, so only an upload (which validates) is ever refused for it.
+    /// </summary>
+    private static Dictionary<string, AudioProbeResult> probeAudio(ZipArchive archive, IReadOnlyList<ParsedDifficulty> difficulties)
+    {
+        var probes = new Dictionary<string, AudioProbeResult>(StringComparer.OrdinalIgnoreCase);
+        var wanted = new HashSet<string>(
+            difficulties.Where(d => d.AudioFilename.Length > 0).Select(d => NormalizeFilename(d.AudioFilename)),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (wanted.Count == 0)
+            return probes;
+
+        foreach (var entry in archive.Entries)
+        {
+            string filename = NormalizeFilename(entry.FullName);
+
+            if (!wanted.Contains(filename) || probes.ContainsKey(filename))
+                continue;
+
+            using var entryStream = entry.Open();
+            probes[filename] = AudioFormatProbe.Probe(entryStream);
+        }
+
+        return probes;
     }
 
     /// <summary>

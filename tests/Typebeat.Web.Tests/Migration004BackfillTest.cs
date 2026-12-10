@@ -188,6 +188,8 @@ public class Migration004BackfillTest
             "059_wip_status.sql",
             "060_sign_ins.sql",
             "061_anticheat_schema.sql",
+            "062_rank_history.sql",
+            "063_multiplayer_rooms.sql",
         }));
     }
 

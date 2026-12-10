@@ -345,7 +345,7 @@ public class BssDeltaAndConcurrencyTest
                 creator: creator, version: $"diff {i + 1}", beatmapId: ids[i], beatmapSetId: setId, previewTime: previewTime))));
         }
 
-        entries.Add(("audio.mp3", SyntheticPackage.Utf8($"fake audio for set {setId}")));
+        entries.Add(("audio.mp3", SyntheticPackage.Audio($"fake audio for set {setId}")));
         entries.Add(("bg.jpg", SyntheticPackage.TinyPng()));
 
         return entries.ToArray();

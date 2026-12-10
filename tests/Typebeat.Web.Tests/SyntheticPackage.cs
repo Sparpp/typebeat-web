@@ -195,6 +195,47 @@ public static class SyntheticPackage
 
     public static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
 
+    /// <summary>
+    /// The smallest audio file an upload accepts (<see cref="AudioFormatProbe"/>): an ID3v2.3 tag
+    /// whose body is <paramref name="tag"/>, then three silent MPEG1 Layer III frames (128 kbps,
+    /// 44.1 kHz, 417 bytes each). The tag is what keeps two fixtures' audio apart, so a test that
+    /// needs a DIFFERENT recording passes a different string, as it used to pass different
+    /// placeholder text.
+    /// </summary>
+    public static byte[] Audio(string tag = "audio")
+    {
+        byte[] body = Utf8(tag);
+        int size = body.Length;
+
+        var bytes = new List<byte>
+        {
+            (byte)'I', (byte)'D', (byte)'3', 3, 0, 0,
+            (byte)((size >> 21) & 0x7F), (byte)((size >> 14) & 0x7F), (byte)((size >> 7) & 0x7F), (byte)(size & 0x7F),
+        };
+
+        bytes.AddRange(body);
+        bytes.AddRange(Mp3Frames(3));
+        return bytes.ToArray();
+    }
+
+    /// <summary>
+    /// <paramref name="count"/> silent MPEG1 Layer III frames: header FF FB 90 00 (128 kbps,
+    /// 44.1 kHz, no padding), so each frame is 144 * 128000 / 44100 = 417 bytes.
+    /// </summary>
+    public static byte[] Mp3Frames(int count)
+    {
+        byte[] frames = new byte[count * 417];
+
+        for (int i = 0; i < count; i++)
+        {
+            frames[i * 417] = 0xFF;
+            frames[i * 417 + 1] = 0xFB;
+            frames[i * 417 + 2] = 0x90;
+        }
+
+        return frames;
+    }
+
     /// <summary>A decodable 64x48 PNG for cover-generation paths.</summary>
     public static byte[] TinyPng()
     {

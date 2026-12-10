@@ -3,6 +3,7 @@ using Dapper;
 using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 
 namespace Typebeat.Web.Ops;
@@ -99,6 +100,10 @@ public sealed record HousekeepingReport
 
     /// <summary>The ids pruned (or that would be), so a test can name them.</summary>
     public IReadOnlyList<long> ReplayScoreIds { get; init; } = [];
+
+    /// <summary>The daily rank snapshot step (<see cref="RankHistory.SnapshotAsync"/>); not taken on
+    /// every pass after the first of a UTC day.</summary>
+    public RankHistory.SnapshotResult RankSnapshot { get; init; }
 }
 
 /// <summary>Last completed pass, for GET /api/v2/ops/disk. Registered whether or not the service runs.</summary>
@@ -137,6 +142,11 @@ public sealed class HousekeepingStatus
 /// <item>Replay retention, under <see cref="ReplaySweepMode"/>, ON by default (it was a dry run
 /// until S1-038): see <see cref="sweepReplaysAsync"/>.</item>
 /// </list>
+///
+/// <para>It also WRITES one thing: the daily rank history snapshot (backlog 516,
+/// <see cref="RankHistory.SnapshotAsync"/>), taken by the first pass of each UTC day and a no-op on
+/// every later one, which also prunes the history rows the served 90-day window no longer reaches.
+/// It is the pass's first step, so no sweep failing after it can skip a day.</para>
 ///
 /// <para>Content-addressed blobs are left alone (they are shared across versions and sets). No
 /// VACUUM FULL here: that takes an exclusive lock and belongs in a maintenance window.</para>
@@ -217,6 +227,17 @@ public sealed class Housekeeping(
 
         try
         {
+            // FIRST, ahead of every sweep: it is database only and commits in its own transaction,
+            // so a sweep that throws later (a file store fault, which the hourly loop only logs)
+            // can no longer cost the day its snapshot, which would be served as 0 for good.
+            var rankSnapshot = await RankHistory.SnapshotAsync(conn, utcNow, ct);
+
+            if (rankSnapshot.Taken)
+            {
+                logger?.LogInformation("Housekeeping: rank history snapshot for {Day}, {Players} ranked players, {Pruned} rows past the window pruned.",
+                    rankSnapshot.Day, rankSnapshot.Players, rankSnapshot.Pruned);
+            }
+
             var tokenCutoff = utcNow.AddDays(-options.TokenMarginDays);
 
             int oauth = await deleteBatchedAsync(conn, "oauth_tokens", "id",
@@ -255,6 +276,7 @@ public sealed class Housekeeping(
                 ReplayBytes = replayBytes,
                 ReplayScoreIds = replayIds,
                 StoredReplayBytes = storedReplayBytes,
+                RankSnapshot = rankSnapshot,
             };
 
             logger?.LogInformation(
