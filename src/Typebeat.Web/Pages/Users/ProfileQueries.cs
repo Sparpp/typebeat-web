@@ -224,12 +224,13 @@ public static class ProfileQueries
              """,
             new { id })).ToList();
 
-    /// <summary>The user's own maps as cards; <paramref name="ownProfile"/> adds their hidden and removed sets (never an upload placeholder).</summary>
+    /// <summary>The user's own maps as cards; <paramref name="ownProfile"/> adds their hidden and removed sets (never an upload placeholder, nor a set they deleted).</summary>
     public static async Task<List<BeatmapsetCardModel>> MapsAsync(NpgsqlConnection conn, long id, bool ownProfile, long viewerId, int limit)
         => (await conn.QueryAsync<BeatmapsetCardModel>(
             $"""
              {BeatmapsetCardSql.Select}
              WHERE s.owner_id = @id AND (s.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved') OR @ownProfile)
+               AND s.status <> 'deleted'
                AND (s.status <> 'hidden' OR EXISTS (SELECT 1 FROM beatmaps lb WHERE lb.set_id = s.id AND lb.filename IS NOT NULL))
              ORDER BY s.submitted_at DESC, s.id DESC
              LIMIT {limit}

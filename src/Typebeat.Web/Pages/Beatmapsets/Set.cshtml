@@ -154,24 +154,46 @@
                     </form>
                 </details>
             }
-            <details class="report-box" @(Model.Reported ? "open" : null)>
-                <summary>Report this beatmap</summary>
-                @if (Model.Reported)
-                {
-                    <p class="report-box__thanks">Report sent</p>
-                }
-                else
-                {
-                    <form method="post" asp-page-handler="Report" asp-route-id="@Model.Set.Id">
-                        <div class="field">
-                            <label for="report-reason">Reason</label>
-                            <textarea class="input" id="report-reason" name="reason" rows="3" required
-                                      maxlength="4000"></textarea>
-                        </div>
-                        <button type="submit" class="btn btn-ghost btn-small">Send report</button>
+            @if (Model.CanRestore)
+            {
+                <div class="review-controls">
+                    <span class="review-controls__label">map review</span>
+                    <form method="post" asp-page-handler="Restore" asp-route-id="@Model.Set.Id">
+                        <button type="submit" class="btn btn-ghost btn-small">Restore this map</button>
                     </form>
-                }
-            </details>
+                </div>
+            }
+            else if (Model.CanDelete)
+            {
+                <details class="report-box">
+                    <summary>Delete this beatmap</summary>
+                    <form method="post" asp-page-handler="Delete" asp-route-id="@Model.Set.Id">
+                        <p>This takes down the map and its leaderboards. You can't undo it</p>
+                        <button type="submit" class="btn btn-danger btn-small">Delete beatmap</button>
+                    </form>
+                </details>
+            }
+            else
+            {
+                <details class="report-box" @(Model.Reported ? "open" : null)>
+                    <summary>Report this beatmap</summary>
+                    @if (Model.Reported)
+                    {
+                        <p class="report-box__thanks">Report sent</p>
+                    }
+                    else
+                    {
+                        <form method="post" asp-page-handler="Report" asp-route-id="@Model.Set.Id">
+                            <div class="field">
+                                <label for="report-reason">Reason</label>
+                                <textarea class="input" id="report-reason" name="reason" rows="3" required
+                                          maxlength="4000"></textarea>
+                            </div>
+                            <button type="submit" class="btn btn-ghost btn-small">Send report</button>
+                        </form>
+                    }
+                </details>
+            }
         </div>
         <aside class="set-stats">
             @* The two tabs are RADIO INPUTS, and the panels below are both rendered server-side:

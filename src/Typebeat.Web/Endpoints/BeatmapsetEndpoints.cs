@@ -14,7 +14,8 @@ namespace Typebeat.Web.Endpoints;
 ///  - GET /api/v2/beatmapsets/{id}: GetBeatmapSetRequest (Target "beatmapsets/{id}"), the
 ///    submission wizard's status preselect on update and the post-submit result card. Shape is
 ///    APIBeatmapSet with nested beatmaps[] (Wire/BeatmapWire.cs). Optional auth: public sets
-///    are visible to everyone; 'hidden'/'removed' sets 404 for everyone but the owner.
+///    are visible to everyone; 'hidden'/'removed' sets 404 for everyone but the owner, and
+///    'deleted' ones for everyone.
 ///  - GET /api/v2/beatmapsets/lookup?beatmap_id={id}: GetBeatmapSetRequest with
 ///    BeatmapSetLookupType.BeatmapId, osu-web's set lookup by one of its difficulties. The client
 ///    calls it from a listing card's difficulty link (OsuGame.ShowBeatmap → BeatmapSetOverlay
@@ -89,7 +90,7 @@ public static class BeatmapsetEndpoints
         var set = await conn.QuerySingleOrDefaultAsync<(string Status, long OwnerId)?>(
             "SELECT status, owner_id FROM beatmapsets WHERE id = @setId", new { setId });
 
-        if (set is not { } s || (!IsPublished(s.Status) && s.OwnerId != user.Id))
+        if (set is not { } s || !IsVisibleTo(s.Status, s.OwnerId, user.Id))
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
 
         await Social.Favourites.SetAsync(conn, user.Id, setId, on, ctx.RequestAborted);
@@ -111,7 +112,7 @@ public static class BeatmapsetEndpoints
             FROM beatmapsets WHERE id=@setId
             """, new { setId, userId = requester?.Id });
         ctx.Response.Headers.CacheControl = "private, no-store";
-        if (state is null || (!IsPublished(state.Status) && state.OwnerId != requester?.Id))
+        if (state is null || !IsVisibleTo(state.Status, state.OwnerId, requester?.Id))
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
         return WireJson.Ok(new { metadata_revision = state.MetadataRevision, package_revision = state.PackageRevision,
             status = StatusString(state.Status), last_updated = state.UpdatedAt, has_favourited = state.HasFavourited });
@@ -181,7 +182,7 @@ public static class BeatmapsetEndpoints
             """,
             new { setId });
 
-        if (set is null || (!IsPublished(set.Status) && requester?.Id != set.OwnerId))
+        if (set is null || !IsVisibleTo(set.Status, set.OwnerId, requester?.Id))
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
 
         // Only a published set is world-readable; its owner's view of a hidden one is not.
@@ -325,6 +326,14 @@ public static class BeatmapsetEndpoints
     /// cover and preview.
     /// </summary>
     public static bool IsPublished(string dbStatus) => dbStatus is "pending" or "wip" or "unranked" or "ranked" or "loved";
+
+    /// <summary>
+    /// Whether a set and its files may be served to <paramref name="viewerId"/> (null: signed out).
+    /// A set that is not <see cref="IsPublished"/> is its owner's alone, and one its owner deleted
+    /// (backlog 533) is nobody's, so that deleting a map means the same to them as to everyone else.
+    /// </summary>
+    public static bool IsVisibleTo(string dbStatus, long ownerId, long? viewerId)
+        => IsPublished(dbStatus) || (dbStatus != "deleted" && viewerId == ownerId);
 
     /// <summary>
     /// <see cref="IsPublished"/> as a SQL list, for <c>status IN {PublishedSql}</c> filters. The two

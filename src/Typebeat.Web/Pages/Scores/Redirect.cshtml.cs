@@ -9,7 +9,7 @@ namespace Typebeat.Web.Pages.Scores;
 /// "Copy Link" context-menu item copies {WebsiteUrl}/scores/{OnlineID}; the website has no
 /// per-score page, so shared score links land on the score's set page (where the leaderboard
 /// lives). Unknown scores 404; scores on hidden/removed sets follow the set page's own
-/// visibility rules (hidden: owner only; removed: owner or admin) so nothing leaks through
+/// visibility rules (hidden: owner only; removed: owner or admin; deleted: admin) so nothing leaks through
 /// the redirect that the destination would refuse to show. A RESTRICTED player's score 404s
 /// as well, whoever asks: it is on no board (<c>BeatmapLeaderboard.PlayerListed</c>) and its
 /// player's profile 404s, so the link has nothing left to point at. Read per request, so
@@ -42,6 +42,7 @@ public sealed class RedirectModel(Db db) : TypebeatPageModel
 
         if ((target.OwnerRestricted && !isOwner)
             || (target.Status == "removed" && !isOwner && !isAdmin)
+            || (target.Status == "deleted" && !isAdmin)
             || (target.Status == "hidden" && !isOwner))
         {
             return NotFound();

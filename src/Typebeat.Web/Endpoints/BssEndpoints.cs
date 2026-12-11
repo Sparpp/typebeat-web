@@ -840,7 +840,7 @@ public static class BssEndpoints
         return await loadOwnedSetForSubmissionAsync(conn, setId, user);
     }
 
-    /// <summary>404 unknown set, 403 not the owner, 422 taken down; null when submittable.</summary>
+    /// <summary>404 unknown set, 403 not the owner, 422 taken down or deleted; null when submittable.</summary>
     private static async Task<IResult?> loadOwnedSetForSubmissionAsync(NpgsqlConnection conn, long setId, AuthedUser user)
     {
         var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
@@ -857,6 +857,10 @@ public static class BssEndpoints
         // not resurrect the set (only the publish flip from 'hidden' ever changes status here).
         if (row.Status == "removed")
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map was removed");
+
+        // Deleted by its mapper (backlog 533): only an administrator's restore brings it back.
+        if (row.Status == "deleted")
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map was deleted");
 
         return null;
     }

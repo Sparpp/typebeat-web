@@ -44,6 +44,53 @@ public static class BuddyEndpoints
     {
         app.MapGet("/api/v2/scores/recent", RecentAsync);
         app.MapGet("/api/v2/beatmapsets/newly-ranked", NewlyRankedAsync);
+        app.MapGet("/api/v2/reports/recent", ReportsAsync);
+    }
+
+    /// <summary>
+    /// Maps reported since the caller's cursor (<c>reports.id</c>), newest last (backlog 534). The bot
+    /// sends each to the operator alone: a row says who reported whom, so it never goes to a channel.
+    /// </summary>
+    private static async Task<IResult> ReportsAsync(HttpContext ctx, Db db, IConfiguration config)
+    {
+        if (!Authorised(ctx, config, out IResult? failure))
+            return failure!;
+
+        long afterId = 0;
+        if (long.TryParse(ctx.Request.Query["after_id"], NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedAfter))
+            afterId = Math.Max(0, parsedAfter);
+
+        int limit = default_limit;
+        if (int.TryParse(ctx.Request.Query["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedLimit))
+            limit = Math.Clamp(parsedLimit, 1, max_limit);
+
+        await using var conn = await db.OpenAsync(ctx.RequestAborted);
+
+        var list = (await conn.QueryAsync<ReportRow>(
+            """
+            SELECT r.id              AS Id,
+                   bs.id             AS SetId,
+                   bs.artist         AS Artist,
+                   bs.title          AS Title,
+                   owner.username    AS Creator,
+                   reporter.username AS Reporter,
+                   r.reason          AS Reason
+            FROM reports r
+            JOIN beatmapsets bs      ON bs.id = r.set_id
+            JOIN users owner         ON owner.id = bs.owner_id
+            LEFT JOIN users reporter ON reporter.id = r.reporter_id
+            WHERE r.id > @afterId
+            ORDER BY r.id
+            LIMIT @limit
+            """,
+            new { afterId, limit })).ToList();
+
+        return WireJson.Ok(new
+        {
+            cursor = list.Count > 0 ? list[^1].Id : afterId,
+            count = list.Count,
+            reports = list,
+        });
     }
 
     /// <summary>
@@ -140,6 +187,32 @@ public static class BuddyEndpoints
 
         failure = null;
         return true;
+    }
+
+    /// <summary>Mapped by NAME, as with <see cref="RecentScoreRow"/>.</summary>
+    public sealed class ReportRow
+    {
+        [JsonProperty("id")]
+        public long Id { get; set; }
+
+        [JsonProperty("setId")]
+        public long SetId { get; set; }
+
+        [JsonProperty("artist")]
+        public string? Artist { get; set; }
+
+        [JsonProperty("title")]
+        public string? Title { get; set; }
+
+        [JsonProperty("creator")]
+        public string? Creator { get; set; }
+
+        /// <summary>Null for a report sent signed out.</summary>
+        [JsonProperty("reporter")]
+        public string? Reporter { get; set; }
+
+        [JsonProperty("reason")]
+        public string? Reason { get; set; }
     }
 
     /// <summary>Mapped by NAME, as with <see cref="RecentScoreRow"/>.</summary>

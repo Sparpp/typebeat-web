@@ -29,7 +29,8 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// Hidden sets are visible to their owner only. Removed sets 404 for the public but stay
 /// viewable by their owner and by admins (the owner's profile deliberately lists them, and a
 /// DMCA'd mapper deserves to see the Removed pill instead of a dead link; the download
-/// endpoint already granted the owner the same access).
+/// endpoint already granted the owner the same access). A set its mapper deleted (backlog 533) 404s
+/// for everyone but admins, who get its Restore button.
 ///
 /// <para>Backlog 366: this page is NOT output-cached (an anonymous view renders the report form,
 /// whose antiforgery token is per visitor; owner decision 2026-10-01). The "report" rate-limit
@@ -37,7 +38,7 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// policy itself counts only the Report POST.</para>
 /// </summary>
 [EnableRateLimiting(RateLimits.Report)]
-public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
+public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion deletion) : TypebeatPageModel
 {
     public long MetadataRevision { get; private set; }
     public int PackageRevision { get; private set; }
@@ -108,6 +109,11 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
     public bool CanEditDescription
         => CurrentUser is not null && (CurrentUser.Id == Set.OwnerId || CurrentUser.CanReviewMaps);
 
+    /// <summary>Whether the delete form takes the report form's place: the mapper, on a map they may still delete.</summary>
+    public bool CanDelete => CurrentUser?.Id == Set.OwnerId && BeatmapsetDeletion.IsDeletable(Set.Status);
+
+    public bool CanRestore => CurrentUser?.IsAdmin == true && Set.Status == "deleted";
+
     /// <summary>Whether this viewer may delete this comment: its author, the set's owner, or a
     /// reviewer. Mirrors <see cref="BeatmapsetComments.SoftDeleteAsync"/>'s WHERE clause.</summary>
     public bool CanDeleteComment(CommentRowModel comment)
@@ -161,6 +167,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
         if (set is null
             || (set.OwnerRestricted && !isOwner)
             || (set.Status == "removed" && !isOwner && !isAdmin)
+            || (set.Status == "deleted" && !isAdmin)
             || (set.Status == "hidden" && !isOwner))
         {
             return NotFound();
@@ -226,7 +233,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
 
         string? status = await SetQueries.StatusAsync(conn, id);
 
-        if (status is null or "removed")
+        if (status is null or "removed" or "deleted")
             return NotFound();
 
         bool favourited = await Favourites.ToggleAsync(conn, CurrentUser.Id, id, HttpContext.RequestAborted);
@@ -321,7 +328,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
 
         string? status = await SetQueries.StatusAsync(conn, id);
 
-        if (status is null or "removed")
+        if (status is null or "removed" or "deleted")
             return NotFound();
 
         // After the checks, so a 404 or an over-long refusal never burns comment budget.
@@ -363,6 +370,23 @@ public sealed class SetModel(Db db, BeatmapsetReview review) : TypebeatPageModel
 
         return Redirect($"/beatmapsets/{id}#comments");
     }
+
+    // ---- deleting a map (its mapper) and restoring it (admin only) ----
+
+    public async Task<IActionResult> OnPostDeleteAsync(long id)
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        return await deletion.DeleteAsync(CurrentUser, id, HttpContext.RequestAborted)
+            ? Redirect($"/users/{CurrentUser.Id}")
+            : NotFound();
+    }
+
+    public async Task<IActionResult> OnPostRestoreAsync(long id)
+        => await deletion.RestoreAsync(CurrentUser, id, HttpContext.RequestAborted)
+            ? Redirect($"/beatmapsets/{id}")
+            : NotFound();
 
     // ---- reviewer controls (map_reviewer or admin only) ----
 

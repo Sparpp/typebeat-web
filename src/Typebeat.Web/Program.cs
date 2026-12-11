@@ -133,6 +133,9 @@ builder.Services.AddSingleton<AlignJobStore>();
 // (Social/BeatmapsetReview.cs).
 builder.Services.AddSingleton<BeatmapsetReview>();
 
+// A mapper deleting their own map and an administrator restoring it (Social/BeatmapsetDeletion.cs).
+builder.Services.AddSingleton<BeatmapsetDeletion>();
+
 // The website (M3): server-rendered Razor Pages under Pages/, HTML only; every APIv2/BSS JSON
 // response keeps going through WireJson (Newtonsoft), untouched by this. AddRazorPages also
 // registers antiforgery, which the page pipeline validates on every POST handler (400 on a

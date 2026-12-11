@@ -138,10 +138,10 @@ public static class SetQueries
         => conn.ExecuteScalarAsync<int>(
             "SELECT favourite_count FROM beatmapsets WHERE id = @id", new { id });
 
-    /// <summary>Whether the set exists and is not removed, the only sets a report may name.</summary>
+    /// <summary>Whether the set exists and is neither removed nor deleted, the only sets a report may name.</summary>
     public static Task<bool> ReportableAsync(NpgsqlConnection conn, long id)
         => conn.ExecuteScalarAsync<bool>(
-            "SELECT EXISTS (SELECT 1 FROM beatmapsets WHERE id = @id AND status <> 'removed')", new { id });
+            "SELECT EXISTS (SELECT 1 FROM beatmapsets WHERE id = @id AND status NOT IN ('removed', 'deleted'))", new { id });
 
     /// <summary>reporter_id is nullable by design (001_init.sql): anonymous reports are accepted.</summary>
     public static Task InsertReportAsync(NpgsqlConnection conn, long id, long? reporterId, string reason)

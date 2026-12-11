@@ -266,7 +266,7 @@ public static class MediaEndpoints
         }
 
         if (row is not { PackageKey: { } packageKey, VersionId: { } versionId }
-            || (!BeatmapsetEndpoints.IsPublished(row.Status) && requester?.Id != row.OwnerId))
+            || !BeatmapsetEndpoints.IsVisibleTo(row.Status, row.OwnerId, requester?.Id))
             return Results.NotFound();
 
         bool noVideo = wantsNoVideo(ctx);
@@ -534,7 +534,7 @@ public static class MediaEndpoints
             return true;
 
         var requester = ctx.SessionUser() ?? await ctx.ResolveBearerAsync();
-        return requester?.Id == row.OwnerId;
+        return BeatmapsetEndpoints.IsVisibleTo(row.Status, row.OwnerId, requester?.Id);
     }
 
     /// <summary>Strips characters that are invalid in filenames (and CR/LF for header safety).</summary>

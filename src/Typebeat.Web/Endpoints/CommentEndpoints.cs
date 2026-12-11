@@ -59,7 +59,7 @@ public static class CommentEndpoints
 
         var set = await findSetAsync(conn, setId, ctx.RequestAborted);
 
-        if (set is null || (!BeatmapsetEndpoints.IsPublished(set.Status) && set.OwnerId != user.Id))
+        if (set is null || !BeatmapsetEndpoints.IsVisibleTo(set.Status, set.OwnerId, user.Id))
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
 
         // After the checks, so a 404 or a refused body never burns comment budget (the website's order).

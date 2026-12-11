@@ -732,7 +732,7 @@ public static class PlayEndpoints
         CachePolicies.DoNotStore(ctx);
 
         var requester = ctx.SessionUser() ?? await ctx.ResolveBearerAsync();
-        return requester?.Id == row.OwnerId;
+        return BeatmapsetEndpoints.IsVisibleTo(row.Status, row.OwnerId, requester?.Id);
     }
 
     /// <summary>

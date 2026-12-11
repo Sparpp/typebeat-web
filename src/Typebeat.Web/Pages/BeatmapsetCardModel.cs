@@ -195,12 +195,14 @@ public static class BeatmapsetDisplay
         "loved" => "Respected",
         "hidden" => "Hidden",
         "removed" => "Removed",
+        "deleted" => "Deleted",
         _ => status,
     };
 
     public static string PillClass(string status) => status switch
     {
         "ranked" or "pending" or "wip" or "unranked" or "loved" or "hidden" or "removed" => $"pill--{status}",
+        "deleted" => "pill--removed",
         _ => string.Empty,
     };
 }

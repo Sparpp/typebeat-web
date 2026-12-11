@@ -608,7 +608,7 @@ public sealed class PackageIngest(
     /// </summary>
     private async Task prunePackagesBeyondLatestTwoAsync(long setId, int latestVersionNo, CancellationToken ct)
     {
-        await prunePublicPackagesAsync(setId, latestVersionNo, ct);
+        await deletePublicPackagesAsync(setId, latestVersionNo - 2, ct);
 
         try
         {
@@ -628,8 +628,15 @@ public sealed class PackageIngest(
         }
     }
 
-    /// <summary>The bucket half of the prune: every version at or below latest-2 that still has a public copy.</summary>
-    private async Task prunePublicPackagesAsync(long setId, int latestVersionNo, CancellationToken ct)
+    /// <summary>
+    /// Deletes every public copy of a set's packages, for a set that stops being public. Never throws
+    /// for a store or database failure. The stored package itself is not touched, and
+    /// <see cref="PublicPackageBackfill"/> uploads the copy again once the set is published.
+    /// </summary>
+    public Task UnpublishPackagesAsync(long setId, CancellationToken ct = default) => deletePublicPackagesAsync(setId, int.MaxValue, ct);
+
+    /// <summary>Deletes the public copy of every version at or below <paramref name="cutoff"/> that still has one.</summary>
+    private async Task deletePublicPackagesAsync(long setId, int cutoff, CancellationToken ct)
     {
         if (publicStore is not { Enabled: true })
             return;
@@ -645,7 +652,7 @@ public sealed class PackageIngest(
                 WHERE set_id = @setId AND version_no <= @cutoff AND public_key IS NOT NULL
                 ORDER BY version_no
                 """,
-                new { setId, cutoff = latestVersionNo - 2 })).ToList();
+                new { setId, cutoff })).ToList();
 
             foreach (var version in stale)
             {
@@ -658,7 +665,7 @@ public sealed class PackageIngest(
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            logger.LogWarning(e, "Public package pruning failed for set {SetId} (latest v{VersionNo}).", setId, latestVersionNo);
+            logger.LogWarning(e, "Deleting the public packages of set {SetId} up to v{VersionNo} failed.", setId, cutoff);
         }
     }
 

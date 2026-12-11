@@ -592,6 +592,16 @@ public class BssSubmissionFlowTest
                 Assert.That(owned.StatusCode, Is.EqualTo(HttpStatusCode.OK), $"the owner still downloads their own '{unpublished}' set");
         }
 
+        // Deleted by its mapper (backlog 533): gone for them too, and uploading it again is refused.
+        await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'deleted' WHERE id = @unrankedSetId", new { unrankedSetId });
+        await BssFixture.EvictAllAsync();
+
+        using (var deleted = await SendAsync(HttpMethod.Get, $"/beatmapsets/{unrankedSetId}/download", bearer))
+            Assert.That(deleted.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "the owner downloading their deleted set");
+
+        using (var reupload = await SendAsync(HttpMethod.Put, $"/bss/beatmapsets/{unrankedSetId}", bearer, PackageBody([])))
+            Assert.That(reupload.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity), "re-uploading a deleted set");
+
         await conn.ExecuteAsync(
             "UPDATE beatmapsets SET status = 'unranked' WHERE id = @unrankedSetId", new { unrankedSetId });
     }

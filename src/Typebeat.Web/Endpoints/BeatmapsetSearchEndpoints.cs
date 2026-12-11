@@ -82,7 +82,7 @@ public static class BeatmapsetSearchEndpoints
             "graveyard" => "s.status = 'unranked'",
             "favourites" when signedIn => $"{published} AND EXISTS (SELECT 1 FROM favourites f WHERE f.set_id = s.id AND f.user_id = @viewerId)",
             // The viewer's own maps, including the hidden ones only they can open.
-            "mine" when signedIn => "s.owner_id = @viewerId AND s.status <> 'removed'",
+            "mine" when signedIn => "s.owner_id = @viewerId AND s.status NOT IN ('removed', 'deleted')",
             // There is no qualification step; nothing is qualified.
             "qualified" => "false",
             _ => published,
