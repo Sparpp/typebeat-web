@@ -86,14 +86,12 @@
        component rule. A call site reading `var(--radius-md)` is therefore not a leftover, it is a
        box opting into whatever the site's box radius currently is, which is none.
 
-       --radius-full is NOT a box radius and is deliberately untouched: it is the capsule value that
-       status pills, filter/tab pills, count badges and progress-bar ends need in order to stay
-       round. Zeroing it would square off things that were never rounded squares. Circles (avatars,
-       the preview disc, the unread dot) set 50% directly and are likewise untouched. */
+       There is no capsule value either: what used to sit in a pill (statuses, tags, filters, tabs,
+       page numbers, counts) is plain coloured text, and bars have square ends. Circles (avatars,
+       the preview disc, the unread dot) set 50% directly. */
     --radius-sm: 0;
     --radius-md: 0;
     --radius-lg: 0;
-    --radius-full: 999px;
 
     /* THE ONE DELIBERATE EXCEPTION to the flat rule above: the top toolbar (.site-nav) keeps a
        softened hit area on its nav links, so the bar reads as a distinct layer of chrome sitting
@@ -101,7 +99,7 @@
        flattening pass: do NOT fold it back into --radius-sm.
 
        Scoped to chrome that ONLY the toolbar has. Shared controls that merely appear in the bar
-       (.btn on sign in/settings, .bell-btn, the .user-chip capsule, the avatar circle) stay on the
+       (.btn on sign in/settings, .bell-btn, the .user-chip, the avatar circle) stay on the
        site-wide treatment, because each has a twin elsewhere on the site and the two must not
        drift apart, .bell-btn especially: the nav bell and the profile bell are one control. */
     --radius-nav: 5px;
@@ -276,19 +274,12 @@ img { max-width: 100%; }
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 3px var(--space-3) 3px 3px;
-    border: 1px solid var(--line-bright);
-    border-radius: var(--radius-full);
-    background: var(--surface);
     color: var(--text);
     font-weight: 700;
 }
 
-.user-chip:hover {
-    border-color: var(--violet);
-    text-decoration: none;
-    box-shadow: var(--glow-violet);
-}
+.user-chip:hover,
+.user-menu[open] > .user-chip { color: var(--violet-bright); }
 
 .user-chip__avatar {
     width: 26px;
@@ -328,11 +319,6 @@ img { max-width: 100%; }
 }
 
 .user-menu > summary::-webkit-details-marker { display: none; }
-
-.user-menu[open] > .user-chip {
-    border-color: var(--violet);
-    box-shadow: var(--glow-violet);
-}
 
 .user-menu__panel {
     position: absolute;
@@ -504,70 +490,41 @@ img { max-width: 100%; }
     margin: 0 0 var(--space-3);
 }
 
-/* ---- Status pill ---- */
+/* ---- Status text (and tags): coloured small caps, no box ---- */
 
 .pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px var(--space-3);
-    border-radius: var(--radius-full);
     font-size: var(--text-xs);
     font-weight: 800;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    background: var(--surface-2);
     color: var(--text-muted);
 }
 
-.pill--loved {
-    background: rgba(255, 102, 170, 0.14);
-    color: #ff66aa;
-}
+.pill--loved { color: #ff66aa; }
 
-.pill--ranked {
-    background: rgba(74, 222, 128, 0.14);
-    color: var(--good);
-}
+.pill--ranked { color: var(--good); }
 
 /* Published-but-awaiting-review: amber so it reads "in the pipeline", clearly apart from
    ranked's lime and removed's coral (all can sit beside each other on an owner's profile). */
-.pill--pending {
-    background: rgba(242, 193, 77, 0.16);
-    color: var(--warn);
-}
+.pill--pending { color: var(--warn); }
 
 /* Published but still being worked on (backlog 476): the game's WIP orange (OsuColour's ff9966),
    warmer than pending's amber so the two read as neighbouring steps of the same pipeline. */
-.pill--wip {
-    background: rgba(255, 153, 102, 0.16);
-    color: #ff9966;
-}
+.pill--wip { color: #ff9966; }
 
-.pill--hidden {
-    background: rgba(233, 234, 228, 0.10);
-    color: var(--text-muted);
-}
+.pill--hidden { color: var(--text-muted); }
 
 /* Deliberately not for ranking: muted slate, published (unlike hidden) but plainly outside the
    ranked pipeline, distinct from pending's amber. */
-.pill--unranked {
-    background: rgba(148, 163, 184, 0.16);
-    color: #b6c0cf;
-}
+.pill--unranked { color: #b6c0cf; }
 
-.pill--removed {
-    background: rgba(255, 106, 90, 0.16);
-    color: var(--bad);
-}
+.pill--removed { color: var(--bad); }
 
-.pill--accent {
-    background: rgba(201, 242, 77, 0.16);
-    color: var(--violet-bright);
-}
+.pill--accent { color: var(--violet-bright); }
 
 /* ---- Explicit-content badge ----
-   osu's marker, ported to Caret: a small SQUARISH chip (deliberately not the rounded status
-   pill, so it never reads as a lifecycle state) in small caps, sitting beside a set title. Muted
+   osu's marker, ported to Caret: a small SQUARISH chip (deliberately boxed, unlike the status
+   text, so it never reads as a lifecycle state) in small caps, sitting beside a set title. Muted
    coral on a dark wash: unmistakable at a glance, never louder than the title itself. */
 
 .explicit-badge {
@@ -1441,7 +1398,7 @@ img { max-width: 100%; }
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-2);
+    gap: var(--space-2) var(--space-4);
     margin-bottom: var(--space-2);
 }
 
@@ -1455,8 +1412,7 @@ img { max-width: 100%; }
 }
 
 .filter-pill {
-    padding: 2px var(--space-3);
-    border-radius: var(--radius-full);
+    padding: 2px 0;
     color: var(--text-muted);
     font-size: var(--text-sm);
     font-weight: 700;
@@ -1466,26 +1422,22 @@ img { max-width: 100%; }
 
 /* Phone width: the pills wrap onto further lines INSIDE the row (never past the viewport), and the
    row hangs its label in the left gutter so a wrapped line lines up under the first pill instead of
-   under the label. 64px = the 56px label + the 8px gap. Desktop is untouched. */
+   under the label. 72px = the 56px label + the 16px gap. Desktop is untouched. */
 @media (max-width: 640px) {
     .filter-row {
         min-width: 0;
-        padding-left: 64px;
+        padding-left: 72px;
     }
 
-    .filter-row > .filter-label { margin-left: -64px; }
+    .filter-row > .filter-label { margin-left: -72px; }
 }
 
 .filter-pill:hover {
     color: var(--text);
-    background: var(--surface-2);
     text-decoration: none;
 }
 
-.filter-pill.is-active {
-    background: rgba(201, 242, 77, 0.16);
-    color: var(--violet-bright);
-}
+.filter-pill.is-active { color: var(--violet-bright); }
 
 .show-more {
     display: flex;
@@ -1493,8 +1445,7 @@ img { max-width: 100%; }
     margin-top: var(--space-5);
 }
 
-/* Numbered pagination (rankings): plain links in the filter-pill capsule language, the
-   current page wearing the same lime fill as an active pill. */
+/* Numbered pagination (rankings): plain links, the current page in the accent. */
 .pager {
     display: flex;
     flex-wrap: wrap;
@@ -1507,7 +1458,6 @@ img { max-width: 100%; }
 .pager-item {
     min-width: 2rem;
     padding: 2px var(--space-2);
-    border-radius: var(--radius-full);
     text-align: center;
     color: var(--text-muted);
     font-size: var(--text-sm);
@@ -1516,14 +1466,10 @@ img { max-width: 100%; }
 
 a.pager-item:hover {
     color: var(--text);
-    background: var(--surface-2);
     text-decoration: none;
 }
 
-.pager-item.is-current {
-    background: rgba(201, 242, 77, 0.16);
-    color: var(--violet-bright);
-}
+.pager-item.is-current { color: var(--violet-bright); }
 
 .pager-item.is-disabled { color: var(--text-faint); }
 
@@ -1743,7 +1689,7 @@ a.pager-item:hover {
 }
 
 /* Heading + the Stats/WPM tab pair on one row, like .set-leaderboard__head does for the board
-   toggle. The tabs themselves are .lb-tab's smaller sibling, same capsule, same accent. */
+   toggle. The tabs themselves are .lb-tab's smaller sibling, same accent. */
 .set-stats__head {
     display: flex;
     align-items: baseline;
@@ -1752,18 +1698,17 @@ a.pager-item:hover {
     gap: var(--space-2);
 }
 
-.stat-tabs { display: inline-flex; gap: var(--space-1); }
+.stat-tabs { display: inline-flex; gap: var(--space-3); }
 
 .stat-tab {
-    padding: 2px var(--space-2);
-    border-radius: var(--radius-full);
+    padding: 2px 0;
     color: var(--text-muted);
     font-size: var(--text-xs);
     font-weight: 700;
     cursor: pointer;
 }
 
-.stat-tab:hover { color: var(--text); background: var(--surface-2); }
+.stat-tab:hover { color: var(--text); }
 
 /* The state itself. Hidden but FOCUSABLE (not display:none, which would drop them out of the tab
    order): the panel swap is one :checked ~ sibling rule, so the tabs need no JavaScript and a
@@ -1780,7 +1725,6 @@ a.pager-item:hover {
 
 #set-stats-tab-stats:checked ~ .set-stats__head .stat-tab--stats,
 #set-stats-tab-pace:checked ~ .set-stats__head .stat-tab--pace {
-    background: rgba(201, 242, 77, 0.16);
     color: var(--violet-bright);
 }
 
@@ -1860,14 +1804,12 @@ a.pager-item:hover {
 .meter {
     height: 8px;
     margin-top: var(--space-2);
-    border-radius: var(--radius-full);
     background: rgba(255, 255, 255, 0.10);
     overflow: hidden;
 }
 
 .meter__fill {
     height: 100%;
-    border-radius: inherit;
     background: var(--grad-primary);
 }
 
@@ -1886,10 +1828,10 @@ a.pager-item:hover {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--space-2);
+    gap: var(--space-2) var(--space-3);
 }
 
-a.pill:hover { text-decoration: none; filter: brightness(1.2); }
+a.pill:hover { color: var(--text); text-decoration: none; }
 
 /* ---- Set page: lyrics (below the leaderboard) ---- */
 
@@ -2018,19 +1960,18 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
     gap: var(--space-3);
 }
 
-.lb-tabs { display: inline-flex; gap: var(--space-2); }
+.lb-tabs { display: inline-flex; gap: var(--space-4); }
 
 .lb-tab {
-    padding: 2px var(--space-3);
-    border-radius: var(--radius-full);
+    padding: 2px 0;
     color: var(--text-muted);
     font-size: var(--text-sm);
     font-weight: 700;
 }
 
-.lb-tab:hover { color: var(--text); background: var(--surface-2); text-decoration: none; }
+.lb-tab:hover { color: var(--text); text-decoration: none; }
 
-.lb-tab.is-active { background: rgba(201, 242, 77, 0.16); color: var(--violet-bright); }
+.lb-tab.is-active { color: var(--violet-bright); }
 
 /* Rankings: board tabs left, player search right, one row; the search drops under the tabs
    and takes the full width on a phone. */
@@ -2186,12 +2127,11 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
 .download-card--soon { opacity: 0.72; }
 
 .download-card__badge {
+    /* In the card's top padding, so the featured card's contents stay level with its neighbour's. */
     position: absolute;
-    top: calc(-1 * var(--space-2));
-    right: var(--space-3);
-    padding: 2px var(--space-2);
-    border-radius: var(--radius-full);
-    background: rgba(201, 242, 77, 0.16);
+    top: var(--space-1);
+    left: 0;
+    right: 0;
     color: var(--violet-bright);
     font-size: var(--text-xs);
     font-weight: 800;
@@ -2905,8 +2845,8 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
 .tb-hud-val { font-size: var(--text-2xl); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .tb-hud-lbl { font-size: var(--text-xs); color: var(--text-muted); text-transform: lowercase; }
 
-.tb-health { height: 4px; border-radius: var(--radius-full); background: var(--surface-2); overflow: hidden; margin: var(--space-3) 0 0; }
-.tb-health-fill { height: 100%; width: 100%; background: var(--violet); border-radius: inherit; transition: width .08s linear; }
+.tb-health { height: 4px; background: var(--surface-2); overflow: hidden; margin: var(--space-3) 0 0; }
+.tb-health-fill { height: 100%; width: 100%; background: var(--violet); transition: width .08s linear; }
 .tb-health-fill.tb-health-danger { background: var(--bad); }
 
 .tb-stage {
@@ -3327,21 +3267,20 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
     /* It is a <button> so the skip is reachable by pointer as well as by Space; the resets keep
-       it looking exactly like the chip it was while it has nothing to do. */
+       it looking like plain text. */
     appearance: none;
-    border: 1px solid transparent;
-    border-radius: var(--radius-full);
+    border: 0;
     background: none;
     font-family: inherit;
     padding: 3px 10px;
 }
 .tb-gap:disabled { cursor: default; }
 .tb-gap-on { visibility: visible; }
-.tb-gap-ready { color: var(--text); border-color: var(--line); cursor: pointer; }
-.tb-gap-ready:hover { border-color: var(--violet); }
+.tb-gap-ready { color: var(--text); cursor: pointer; }
+.tb-gap-ready:hover { color: var(--violet-bright); }
 .tb-gap-skip { font-weight: 700; color: var(--violet); }
 .tb-gap:disabled .tb-gap-skip { display: none; }
-.tb-gap-track { width: 120px; height: 3px; border-radius: var(--radius-full); background: var(--surface-2); overflow: hidden; }
+.tb-gap-track { width: 120px; height: 3px; background: var(--surface-2); overflow: hidden; }
 .tb-gap-fill { display: block; height: 100%; width: 0; background: var(--tb-sung); }
 
 /* ---- the /play difficulty step ----
@@ -3354,8 +3293,8 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
 .tb-diff { appearance: none; font-family: inherit; cursor: pointer; }
 .tb-diff .diff-pill__wpm { color: var(--text-muted); font-size: var(--text-xs); }
 
-.tb-progress { height: 4px; border-radius: var(--radius-full); background: var(--surface-2); overflow: hidden; }
-.tb-progress-fill { height: 100%; width: 0; background: var(--violet-deep); border-radius: inherit; }
+.tb-progress { height: 4px; background: var(--surface-2); overflow: hidden; }
+.tb-progress-fill { height: 100%; width: 0; background: var(--violet-deep); }
 /* Elapsed and remaining song time under the bar (SongProgressInfo). */
 .tb-progress-time { display: flex; justify-content: space-between; margin-top: var(--space-1); font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
@@ -3662,24 +3601,18 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
 
 /* Reuses .bell-btn wholesale (the profile bell): same square, same dim-until-lit treatment, so
    the two bells on the site read as the same control. is-on = you have unread. */
-.notif-bell__btn { position: relative; }
+.notif-bell__btn {
+    width: auto;
+    min-width: 34px;
+    padding-inline: 8px;
+    gap: 6px;
+}
 
-/* Unread count, pinned to the bell's top-right corner. Rendered only when non-zero, so there is
-   no "hidden at zero" state to keep in sync. */
+/* Unread count, beside the bell. Rendered only when non-zero, so there is no "hidden at zero"
+   state to keep in sync. */
 .notif-bell__badge {
-    position: absolute;
-    top: -6px;
-    right: -6px;
-    min-width: 18px;
-    height: 18px;
-    padding-inline: 5px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-full);
-    background: var(--violet);
-    color: var(--on-accent);
-    font-size: 11px;
+    color: var(--violet-bright);
+    font-size: var(--text-sm);
     font-weight: 700;
     line-height: 1;
     /* The badge only ever renders when the count is non-zero, which is exactly when the bell
@@ -3879,10 +3812,6 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
     transform: translateX(-50%);
     display: none;
     align-items: center; gap: var(--space-2);
-    padding: var(--space-1) var(--space-3);
-    border-radius: var(--radius-full);
-    background: var(--surface);
-    border: 1px solid var(--line-bright);
     color: var(--text-muted);
     font-size: var(--text-sm);
     z-index: 5;
@@ -3890,7 +3819,7 @@ a.pill:hover { text-decoration: none; filter: brightness(1.2); }
 }
 .tb-hold-on { display: flex; }
 .tb-hold-label { letter-spacing: .04em; }
-.tb-hold-track { width: 80px; height: 3px; border-radius: var(--radius-full); background: var(--surface-2); overflow: hidden; }
+.tb-hold-track { width: 80px; height: 3px; background: var(--surface-2); overflow: hidden; }
 .tb-hold-fill { display: block; height: 100%; width: 0; background: var(--violet); }
 .tb-hold-on .tb-hold-fill { animation: tbHoldFill .2s ease-out forwards; }
 .tb-hold-quit .tb-hold-fill { background: var(--text); }
