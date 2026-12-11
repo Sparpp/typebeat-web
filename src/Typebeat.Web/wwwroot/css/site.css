@@ -2126,19 +2126,6 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 .download-card--soon { opacity: 0.72; }
 
-.download-card__badge {
-    /* In the card's top padding, so the featured card's contents stay level with its neighbour's. */
-    position: absolute;
-    top: var(--space-1);
-    left: 0;
-    right: 0;
-    color: var(--violet-bright);
-    font-size: var(--text-xs);
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-}
-
 .download-card__os { margin: 0; }
 
 .download-card__meta { color: var(--text-muted); font-size: var(--text-sm); margin: 0; }

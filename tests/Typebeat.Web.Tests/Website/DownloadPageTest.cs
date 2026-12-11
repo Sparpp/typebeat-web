@@ -113,7 +113,7 @@ public class DownloadPageTest
     }
 
     /// <summary>
-    /// DownloadModel.DetectOs only picks which card wears the "Your system" badge, but getting it
+    /// DownloadModel.DetectOs only picks which card is highlighted, but getting it
     /// wrong is user-visible on every visit, and the mobile exclusions are the easy thing to break:
     /// Android UAs contain "Linux", and iPhone/iPad UAs contain "Mac OS X". Neither has a build.
     /// </summary>

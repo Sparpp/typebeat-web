@@ -6,10 +6,6 @@
 }
 
 <div class="download-card card @(featured ? "download-card--featured" : "") @(p.Available ? "" : "download-card--soon")">
-    @if (featured)
-    {
-        <span class="download-card__badge">Your system</span>
-    }
     <h3 class="download-card__os">@label</h3>
     @if (p.Available)
     {
