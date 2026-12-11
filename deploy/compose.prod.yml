@@ -86,7 +86,9 @@ services:
       # How many GiB of assembled map downloads (/data/packages) the box keeps. They are a cache:
       # past the cap the least recently used go, and one that is asked for again is rebuilt from
       # /data/files. Empty = 2; 0 or below = keep them all (deploy/README.md, "Disk").
-      TYPEBEAT_PACKAGE_CACHE_GB: "${TYPEBEAT_PACKAGE_CACHE_GB:-}"
+      # Held at 0 for the first deploy that carries it: an older image cannot rebuild a package, so
+      # a rollback needs them all. Back to empty once that deploy has settled.
+      TYPEBEAT_PACKAGE_CACHE_GB: "${TYPEBEAT_PACKAGE_CACHE_GB:-0}"
       # Hourly housekeeping (Ops/Housekeeping.cs): expired tokens, the download log past 365 days,
       # upload sessions, stale covers, and replay retention. The replay sweep is off|dryrun|on and is
       # on (S1-038): it prunes only replays outside every keep rule (a player's top 3 per map and
