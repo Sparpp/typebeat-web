@@ -943,7 +943,7 @@ previews, replays, avatars and the game's own downloads are not part of it and s
 the weekly tar, which can only hold what the box has. If the object is deleted there, by a leaked
 token, a wrong click, or the account being closed, the map it belongs to is broken for good. So:
 
-- **Do not set `TYPEBEAT_BLOB_CACHE_GB` before the bucket lock is in place.** The lock is what stops
+- **Do not turn eviction on before the bucket lock is in place.** The lock is what stops
   an object being deleted or overwritten, by anyone, the app's own token included. The app never
   deletes from this bucket and expects to be refused.
 - The lock does not cover Cloudflare itself: losing access to the account loses the files. The way
@@ -973,7 +973,7 @@ Turning eviction on, and whether to keep a second copy first, is the owner's dec
    TYPEBEAT_BLOBS_R2_ACCESS_KEY_ID=...
    TYPEBEAT_BLOBS_R2_SECRET_ACCESS_KEY=...
    ```
-   Leave `TYPEBEAT_BLOB_CACHE_GB` out for now.
+   And `TYPEBEAT_BLOB_CACHE_GB=0` for now: left out, it is 4 (`compose.prod.yml`), which is step 2.
 5. **Check it is on.** The first line says where the files are kept, the second counts them once the
    startup sweeps are through:
    ```
@@ -996,11 +996,12 @@ log (`grep 'Blob mirror'`) names it.
 
 ### Step 2: evict
 
-Only with the lock in place and `pending` at 0 (see "Read this before step 2"). In `deploy/.env`, then
+On in production since 2026-12-11, at the 4 GiB `compose.prod.yml` defaults to. Only with the lock in
+place (see "Read this before step 2"). To choose another size, in `deploy/.env`, then
 `./deploy/up.sh up -d app`:
 
 ```
-TYPEBEAT_BLOB_CACHE_GB=4
+TYPEBEAT_BLOB_CACHE_GB=8
 ```
 
 Hourly, while `/data/files` is larger than that, the least recently used files are deleted from the
@@ -1016,11 +1017,11 @@ evicted, do not roll back to one without pulling them back first (below).
 
 ### Going back
 
-**Stop evicting:** empty `TYPEBEAT_BLOB_CACHE_GB` and `./deploy/up.sh up -d app`. Nothing more is
+**Stop evicting:** set `TYPEBEAT_BLOB_CACHE_GB=0` and `./deploy/up.sh up -d app`. Nothing more is
 deleted, and files come back one by one as they are used.
 
 **Back to the disk alone.** Never remove the four keys while files are missing from the box: those
-maps would be broken until the keys are back. First empty `TYPEBEAT_BLOB_CACHE_GB` as above, make
+maps would be broken until the keys are back. First set `TYPEBEAT_BLOB_CACHE_GB=0` as above, make
 sure the disk has room for all of them, and pull the rest back:
 
 ```

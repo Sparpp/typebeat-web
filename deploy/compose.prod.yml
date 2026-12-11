@@ -86,9 +86,7 @@ services:
       # How many GiB of assembled map downloads (/data/packages) the box keeps. They are a cache:
       # past the cap the least recently used go, and one that is asked for again is rebuilt from
       # /data/files. Empty = 2; 0 or below = keep them all (deploy/README.md, "Disk").
-      # Held at 0 for the first deploy that carries it: an older image cannot rebuild a package, so
-      # a rollback needs them all. Back to empty once that deploy has settled.
-      TYPEBEAT_PACKAGE_CACHE_GB: "${TYPEBEAT_PACKAGE_CACHE_GB:-0}"
+      TYPEBEAT_PACKAGE_CACHE_GB: "${TYPEBEAT_PACKAGE_CACHE_GB:-}"
       # Hourly housekeeping (Ops/Housekeeping.cs): expired tokens, the download log past 365 days,
       # upload sessions, stale covers, and replay retention. The replay sweep is off|dryrun|on and is
       # on (S1-038): it prunes only replays outside every keep rule (a player's top 3 per map and
@@ -135,13 +133,13 @@ services:
       # (deploy/README.md, "Uploaded files on a private R2 bucket"). All four of the first group set
       # = on; any one empty = off, and the files live on this disk alone. A bucket of its own, with
       # its own token: the app refuses TYPEBEAT_R2_BUCKET's. TYPEBEAT_BLOB_CACHE_GB is how many GiB
-      # of those files this disk keeps: empty, 0 or below = all of them. Do not set it before the
-      # bucket has its lock, because from then on that bucket holds the only copy of some of them.
+      # of those files this disk keeps, once the bucket holds them: empty = 4, 0 or below = all of
+      # them. The bucket must keep its lock: it holds the only copy of the rest.
       TYPEBEAT_BLOBS_R2_ENDPOINT: "${TYPEBEAT_BLOBS_R2_ENDPOINT:-}"
       TYPEBEAT_BLOBS_R2_BUCKET: "${TYPEBEAT_BLOBS_R2_BUCKET:-}"
       TYPEBEAT_BLOBS_R2_ACCESS_KEY_ID: "${TYPEBEAT_BLOBS_R2_ACCESS_KEY_ID:-}"
       TYPEBEAT_BLOBS_R2_SECRET_ACCESS_KEY: "${TYPEBEAT_BLOBS_R2_SECRET_ACCESS_KEY:-}"
-      TYPEBEAT_BLOB_CACHE_GB: "${TYPEBEAT_BLOB_CACHE_GB:-}"
+      TYPEBEAT_BLOB_CACHE_GB: "${TYPEBEAT_BLOB_CACHE_GB:-4}"
       # Shared key for the Discord bot's private score feed (GET /api/v2/scores/recent).
       # Unset = the endpoint 404s and the feature is simply off, so this is safe to leave blank.
       TYPEBEAT_BUDDY_KEY: "${TYPEBEAT_BUDDY_KEY:-}"
