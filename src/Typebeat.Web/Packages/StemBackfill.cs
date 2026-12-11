@@ -298,11 +298,8 @@ public static class StemBackfill
                     $"sha256 collision: stored size {storedSize} != incoming {content.LongLength} for {Convert.ToHexStringLower(sha)}.");
         }
 
-        if (!await fileStore.BlobExistsAsync(sha, ct))
-        {
-            using var buffer = new MemoryStream(content, writable: false);
+        using (var buffer = new MemoryStream(content, writable: false))
             await fileStore.WriteBlobIfAbsentAsync(sha, buffer, ct);
-        }
 
         // ---- cut the new immutable version: the previous files PLUS the stem. ----
 

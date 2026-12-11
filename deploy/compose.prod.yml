@@ -129,6 +129,17 @@ services:
       TYPEBEAT_R2_SECRET_ACCESS_KEY: "${TYPEBEAT_R2_SECRET_ACCESS_KEY:-}"
       TYPEBEAT_R2_PUBLIC_BASE_URL: "${TYPEBEAT_R2_PUBLIC_BASE_URL:-}"
       TYPEBEAT_R2_DIRECT_HOSTS: "${TYPEBEAT_R2_DIRECT_HOSTS:-}"
+      # The PRIVATE Cloudflare R2 bucket that keeps a copy of every uploaded file in /data/files
+      # (deploy/README.md, "Uploaded files on a private R2 bucket"). All four of the first group set
+      # = on; any one empty = off, and the files live on this disk alone. A bucket of its own, with
+      # its own token: the app refuses TYPEBEAT_R2_BUCKET's. TYPEBEAT_BLOB_CACHE_GB is how many GiB
+      # of those files this disk keeps: empty, 0 or below = all of them. Do not set it before the
+      # bucket has its lock, because from then on that bucket holds the only copy of some of them.
+      TYPEBEAT_BLOBS_R2_ENDPOINT: "${TYPEBEAT_BLOBS_R2_ENDPOINT:-}"
+      TYPEBEAT_BLOBS_R2_BUCKET: "${TYPEBEAT_BLOBS_R2_BUCKET:-}"
+      TYPEBEAT_BLOBS_R2_ACCESS_KEY_ID: "${TYPEBEAT_BLOBS_R2_ACCESS_KEY_ID:-}"
+      TYPEBEAT_BLOBS_R2_SECRET_ACCESS_KEY: "${TYPEBEAT_BLOBS_R2_SECRET_ACCESS_KEY:-}"
+      TYPEBEAT_BLOB_CACHE_GB: "${TYPEBEAT_BLOB_CACHE_GB:-}"
       # Shared key for the Discord bot's private score feed (GET /api/v2/scores/recent).
       # Unset = the endpoint 404s and the feature is simply off, so this is safe to leave blank.
       TYPEBEAT_BUDDY_KEY: "${TYPEBEAT_BUDDY_KEY:-}"

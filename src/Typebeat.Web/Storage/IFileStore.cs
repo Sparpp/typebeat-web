@@ -25,6 +25,7 @@ public interface IFileStore
 
     /// <summary>Opens a content-addressed blob for sequential reading.</summary>
     /// <exception cref="FileNotFoundException">No blob with this hash is stored.</exception>
+    /// <exception cref="IOException">Any other: it could not be read just now.</exception>
     Task<Stream> OpenBlobReadAsync(byte[] sha256, CancellationToken ct = default);
 
     /// <summary>Creates or replaces a named object.</summary>

@@ -132,6 +132,10 @@ Limits, read them before relying on it:
   (the backfill compares versions with NOT LIKE, both ways), and the next good deploy sweeps it
   again. Package ingest is held for both sweeps. Pace and pp versions use `<` and are untouched by
   a rollback.
+- **Files evicted from the disk stay gone** for an older image. One from before the package cache
+  (backlog 530) cannot rebuild a map download, and one from before the private bucket (531) cannot
+  fetch an uploaded file; rolled back to, it answers 404 for those. See "The assembled packages are
+  a cache" under Disk for how to keep the way back open on the first deploy.
 - **The Caddyfile is not rolled back**: a broken Caddyfile fails the reload step (caddy keeps the
   old config) and needs a fix forward.
 - `:previous` is whatever was RUNNING, so after a deploy that went red without rolling back (a
@@ -164,7 +168,8 @@ caches keep serving until you finish all four steps:
      "rm -rf /data/covers/<SET_ID> /data/previews/<SET_ID>.mp3 /data/packages/<SET_ID>"
    ```
    The uploader is the one person who can still download a removed set, and the package is rebuilt
-   from the blobs if they do; nobody else can reach it.
+   from the blobs if they do; nobody else can reach it. If a notice requires the files themselves
+   gone, see "Deleting one file for good" under "Uploaded files on a private R2 bucket".
 3. Purge the Cloudflare cache for the set's media URLs (dashboard → Caching → Purge by URL:
    `https://typebeat.sh/covers/<SET_ID>/*` and `/previews/<SET_ID>.mp3`), or purge
    everything for a single-set site. Covers/previews are served with `max-age=86400`, so even
@@ -370,13 +375,18 @@ a read-only mount, see the `discord-buddybot` README). Resize it in the Hetzner 
 fires, then `resize2fs /dev/sdb`: the weekly uploads archive aborts once it cannot find ~1.1x the
 uploads folder free.
 
-`deploy/backup.sh`: LOCAL only (offsite/R2 copy is a follow-up):
+`deploy/backup.sh`, which also copies each finished archive to the backups bucket on R2 when the
+`R2_*` keys are in `deploy/.env`:
 
 - `backup.sh db`: compressed `pg_dump`, meant nightly, 14-day retention.
 - `backup.sh appdata`: tar of the `/data` uploads volume, meant WEEKLY, newest 2 tars kept
   (count-based, so skipped weeks never age out the only copies). The assembled map downloads
   (`data/packages`) and the game's installers and update packages are left out: the app rebuilds
   the first from the blobs, and a client ship uploads the second.
+  **Once eviction is on** (`TYPEBEAT_BLOB_CACHE_GB`, "Uploaded files on a private R2 bucket" below)
+  the tar holds only the uploaded files this disk still has, so it gets smaller, and it is no longer
+  a whole backup by itself: for the rest, the private bucket and its lock ARE the copy. Restoring
+  then takes the database dump, the tar, and that bucket with its four keys set.
 - Both modes skip (and log) instead of running when the backup filesystem has <10 GB free;
   the 75 GB disk is shared with Postgres, and a skipped backup beats a wedged database.
 - Assembled per-version download packages are pruned by the server itself (PackageIngest
@@ -410,6 +420,7 @@ automatically now, and the parts that still need you.
 | What | On 2026-09-04 | Held down by |
 |---|---|---|
 | `/data/packages` (assembled map downloads, a copy of what `/data/files` holds) | 18 GB by 2026-12 | a cache capped at `TYPEBEAT_PACKAGE_CACHE_GB`, below |
+| `/data/files` (the uploaded files themselves) | 15 GB by 2026-12 | nothing, until `TYPEBEAT_BLOB_CACHE_GB` is set, below |
 | `/data/downloads/releases/*.nupkg` (Velopack update feed) | 44 GB | the ship path prunes the box after every upload; with R2 configured the app's releases mirror deletes the pruned files from the bucket (backlog 380) |
 | docker build cache | 7 GB | `docker builder prune -af`, last step of every CI deploy |
 | dangling `<none>` app images, one per deploy | not measured | `docker image prune -f`, added after the SECOND fill, below |
@@ -437,11 +448,19 @@ The first start with this in it deletes whatever is over the cap at once. Packag
 it are not byte for byte what a rebuild makes (the maps inside are), so a download of one that was
 paused across that first deletion may have to be started again; later rebuilds are identical.
 
+An app image from before this cannot rebuild a package: rolled back to one, the site answers 404 for
+every download whose package has been deleted. To keep that way back open while a new version
+settles, set `TYPEBEAT_PACKAGE_CACHE_GB=0` in `deploy/.env` before the deploy that first carries
+this, and take it out again later.
+
 **What has NO retention at all**, so it grows with use and no code here will ever shrink it:
 
-- `/data/files/` content-addressed blobs. Write-once by design (`IFileStore`: "Blobs are write-once
-  and never deleted here"), which is what makes old package versions reconstructible. It grows with
-  every distinct uploaded file, forever, and a takedown deliberately leaves the blobs behind.
+- `/data/files/` content-addressed blobs (15 GB by 2026-12). Write-once by design (`IFileStore`:
+  "Blobs are write-once and never deleted here"), which is what makes old package versions
+  reconstructible. It grows with every distinct uploaded file, forever, and a takedown deliberately
+  leaves the blobs behind. This is the one that can be moved off the disk: with a private R2 bucket
+  set up and `TYPEBEAT_BLOB_CACHE_GB` set, it becomes a cache of that size ("Uploaded files on a
+  private R2 bucket").
 - `/data/replays/{scoreId}.osr`, one per score, capped at 5 MB each (`ReplayEndpoints.MaxReplayBytes`).
   Housekeeping's replay retention (below) prunes the ones outside its keep rules (on by default
   since S1-038); the keepers, a player's best plays among them, grow with use like everything else.
@@ -693,7 +712,7 @@ reading, a pure function of the numbers and not an edge, so the "no server-side 
 `pgFreeBytes` (only when the Postgres probe is distinct, otherwise null), `replayBytes` (the sum of
 stored replay sizes, null if the database cannot answer) and `lastSweepAt` (the last completed
 housekeeping pass, null before the first). The bot reads with `.get`, so it ignores them until it is
-taught a second edge on `level`.
+taught a second edge on `level`. `blobs` came later ("Uploaded files on a private R2 bucket").
 
 **Housekeeping** (`src/Typebeat.Web/Ops/Housekeeping.cs`), the app's first background service, on
 when `TYPEBEAT_HOUSEKEEPING=true` (compose's default), first pass two minutes after boot, then
@@ -710,7 +729,7 @@ hourly, under a Postgres advisory lock. Each pass deletes, in batches of 5000:
 - cover jpegs of set versions below latest - 1, except the version `cover_key` names. The ingest now
   also prunes the version that just left the window, so after the first pass this is a catch-up only.
 
-Content-addressed blobs under `/data/files/` are still never deleted. The pass never runs VACUUM:
+Housekeeping never deletes content-addressed blobs under `/data/files/`. The pass never runs VACUUM:
 after the FIRST pass on the box, run `VACUUM (ANALYZE) oauth_tokens, score_tokens, email_tokens;`
 by hand, and keep `VACUUM FULL` for a maintenance window.
 
@@ -902,6 +921,128 @@ a size match is accepted (counted as `unverified`) rather than re-uploading ever
 
 The game polls `bss.typebeat.sh/releases` FIRST and `typebeat.sh/releases` only as a fallback, so
 update egress only moves to R2 once a client release swaps that order (a separate client change).
+
+## Uploaded files on a private R2 bucket
+
+Every file of every uploaded map lives once in `/data/files`, named by its hash, and nothing ever
+deletes one. This section moves the bulk of them off the box, in two steps that are switched on
+separately:
+
+1. **Mirror.** A private R2 bucket gets a copy of every file. The box still keeps them all, so this
+   step changes nothing anyone can see and can be undone by emptying one key.
+2. **Evict.** The box then keeps only the most recently used ones, up to a size you choose, and
+   fetches any other from the bucket when somebody needs it. This is the step that frees the disk.
+
+Off until all four of `TYPEBEAT_BLOBS_R2_ENDPOINT`, `TYPEBEAT_BLOBS_R2_BUCKET`,
+`TYPEBEAT_BLOBS_R2_ACCESS_KEY_ID` and `TYPEBEAT_BLOBS_R2_SECRET_ACCESS_KEY` are set. Covers,
+previews, replays, avatars and the game's own downloads are not part of it and stay on the box.
+
+### Read this before step 2
+
+**With eviction on, an evicted file exists only in that one R2 bucket.** Not on the box, and not in
+the weekly tar, which can only hold what the box has. If the object is deleted there, by a leaked
+token, a wrong click, or the account being closed, the map it belongs to is broken for good. So:
+
+- **Do not set `TYPEBEAT_BLOB_CACHE_GB` before the bucket lock is in place.** The lock is what stops
+  an object being deleted or overwritten, by anyone, the app's own token included. The app never
+  deletes from this bucket and expects to be refused.
+- The lock does not cover Cloudflare itself: losing access to the account loses the files. The way
+  to be covered for that too is a **second copy of `files/` outside Cloudflare** (another provider's
+  object storage, or a storage box), kept up by something like a weekly `rclone copy` from the
+  bucket. Files never change once written, so each run only copies the new ones. This repo does not
+  set one up.
+
+Turning eviction on, and whether to keep a second copy first, is the owner's decision. Mirroring
+(step 1) needs no such decision and can stay on by itself for as long as you like.
+
+### Step 1: mirror
+
+1. **The bucket.** Cloudflare dashboard, R2 object storage, Create bucket, for example
+   `typebeat-files`. Leave it private: no custom domain, and the `r2.dev` URL off. It has to be a
+   bucket of its own. The app refuses the public downloads bucket (`TYPEBEAT_R2_BUCKET`), and the
+   backups bucket has lifecycle rules that would delete the files.
+2. **The lock.** In the bucket's Settings, Bucket lock rules, Add rule: prefix `files/` (or every
+   object), retention Indefinite. No lifecycle rules on this bucket, ever.
+3. **The token.** R2, Manage API tokens, Create: permission **Object Read & Write**, and apply it to
+   **this bucket only**. Keep the Access Key ID, the Secret Access Key, and the S3 endpoint it shows
+   (`https://<ACCOUNT_ID>.r2.cloudflarestorage.com`).
+4. **The keys.** In `deploy/.env` on the box, then `./deploy/up.sh up -d app`:
+   ```
+   TYPEBEAT_BLOBS_R2_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+   TYPEBEAT_BLOBS_R2_BUCKET=typebeat-files
+   TYPEBEAT_BLOBS_R2_ACCESS_KEY_ID=...
+   TYPEBEAT_BLOBS_R2_SECRET_ACCESS_KEY=...
+   ```
+   Leave `TYPEBEAT_BLOB_CACHE_GB` out for now.
+5. **Check it is on.** The first line says where the files are kept, the second counts them once the
+   startup sweeps are through:
+   ```
+   docker logs typebeat-web-app-1 | grep -E 'Stored files:|Blob mirror:'
+   ```
+6. **Wait for the first copy.** Until `pending` is 0:
+   ```
+   curl -sS -H "X-Buddy-Key: $TYPEBEAT_BUDDY_KEY" https://typebeat.sh/api/v2/ops/disk
+   ```
+   `blobs` in the answer is `mode` (`off`, `mirror` or `evict`), how many files are on this disk
+   (`local`), in the bucket (`mirrored`) and still to upload (`pending`), when the two were last
+   compared (`lastFullCheckAt`), and the last thing that failed (`lastError`, `lastErrorAt`; it stays
+   after it stops failing, so read it with its time). `pending` is null, not 0, until the first
+   comparison: null means not checked yet.
+
+New uploads are copied within moments of arriving, and the two are compared in full every six hours.
+The bucket being down never fails or slows an upload to the site; the copy waits and is tried again
+every few minutes. A `pending` that stays above 0 for a day is a file that cannot be copied, and the
+log (`grep 'Blob mirror'`) names it.
+
+### Step 2: evict
+
+Only with the lock in place and `pending` at 0 (see "Read this before step 2"). In `deploy/.env`, then
+`./deploy/up.sh up -d app`:
+
+```
+TYPEBEAT_BLOB_CACHE_GB=4
+```
+
+Hourly, while `/data/files` is larger than that, the least recently used files are deleted from the
+box. Each one is first looked up in the bucket, and only deleted if it is there at the same size. Not
+touched at all: files under 1 MiB, the maps' `.osu` files, and anything uploaded in the last 24
+hours. So the folder can stay somewhat above the number. `docker logs typebeat-web-app-1 | grep
+'Blob cache'` says what each pass did.
+
+The first listen, download or edit of a map whose files are gone waits for the fetch, a second or
+so. While R2 is down those maps fail (a 500, never a wrong "not found") and the rest of the site is
+unaffected. An app image from before all this cannot fetch anything, so once files have been
+evicted, do not roll back to one without pulling them back first (below).
+
+### Going back
+
+**Stop evicting:** empty `TYPEBEAT_BLOB_CACHE_GB` and `./deploy/up.sh up -d app`. Nothing more is
+deleted, and files come back one by one as they are used.
+
+**Back to the disk alone.** Never remove the four keys while files are missing from the box: those
+maps would be broken until the keys are back. First empty `TYPEBEAT_BLOB_CACHE_GB` as above, make
+sure the disk has room for all of them, and pull the rest back:
+
+```
+docker run --rm -v typebeat-web_appdata:/data \
+  -e RCLONE_CONFIG_R2_TYPE=s3 -e RCLONE_CONFIG_R2_PROVIDER=Cloudflare \
+  -e RCLONE_CONFIG_R2_ACCESS_KEY_ID=... -e RCLONE_CONFIG_R2_SECRET_ACCESS_KEY=... \
+  -e RCLONE_CONFIG_R2_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com \
+  -e RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true \
+  rclone/rclone:1.68.2 copy r2:<BUCKET>/files /data/files --size-only
+```
+
+Then the same command with `check` for `copy` and `--one-way` added, which must report 0
+differences. Only then empty the four keys and `./deploy/up.sh up -d app`. The bucket can stay as it
+is; the lock keeps it.
+
+### Deleting one file for good
+
+If a file has to be destroyed (a legal notice, say), deleting it from `/data/files` is not enough
+while the mirror is on: the next request for it fetches it back. Remove the lock rule, delete
+`files/<sha256>` from the bucket and from `/data/files`, and put the lock rule back. Check first that
+no other map uses the same file (`SELECT version_id, filename FROM version_files WHERE sha256 =
+decode('<sha256>', 'hex')`).
 
 ## Enabling "Continue with Google"
 

@@ -284,11 +284,8 @@ public sealed class PackageIngest(
                     throw new InvalidOperationException($"sha256 collision: stored size {storedSize} != incoming {file.Size} for {file.Sha256Hex}.");
             }
 
-            if (!await fileStore.BlobExistsAsync(file.Sha256, ct))
-            {
-                await using var entryStream = openEntry(archive, file.Filename);
-                await fileStore.WriteBlobIfAbsentAsync(file.Sha256, entryStream, ct);
-            }
+            await using var entryStream = openEntry(archive, file.Filename);
+            await fileStore.WriteBlobIfAbsentAsync(file.Sha256, entryStream, ct);
         }
 
         // ---- cut the new immutable version + manifest. ----

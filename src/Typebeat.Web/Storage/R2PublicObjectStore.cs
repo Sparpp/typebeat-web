@@ -1,4 +1,3 @@
-using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 
@@ -12,8 +11,7 @@ namespace Typebeat.Web.Storage;
 ///
 /// <para>Two R2-specific settings matter. The payload is signed whole rather than aws-chunked
 /// (<c>UseChunkEncoding = false</c>; every caller hands over a seekable stream), and the SDK's
-/// CRC32 checksum trailers are set to WHEN_REQUIRED on both directions, because R2 rejects the
-/// trailer the 2025 SDKs started sending by default.</para>
+/// checksum trailers are off (<see cref="R2Client"/>).</para>
 /// </summary>
 public sealed class R2PublicObjectStore : IPublicObjectStore, IDisposable
 {
@@ -21,16 +19,7 @@ public sealed class R2PublicObjectStore : IPublicObjectStore, IDisposable
     private readonly IAmazonS3 client;
 
     public R2PublicObjectStore(PublicObjectStoreOptions options)
-        : this(options, new AmazonS3Client(
-            new BasicAWSCredentials(options.AccessKeyId, options.SecretAccessKey),
-            new AmazonS3Config
-            {
-                ServiceURL = options.Endpoint,
-                ForcePathStyle = true,
-                AuthenticationRegion = "auto",
-                RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
-                ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
-            }))
+        : this(options, R2Client.Create(options.Endpoint, options.AccessKeyId, options.SecretAccessKey))
     {
     }
 

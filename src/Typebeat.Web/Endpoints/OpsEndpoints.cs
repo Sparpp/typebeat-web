@@ -54,6 +54,12 @@ namespace Typebeat.Web.Endpoints;
 /// sizes; null when the database cannot answer, since a disk alert must not fail because the
 /// database is the thing in trouble) and <c>lastSweepAt</c> (the last completed housekeeping pass,
 /// null when it has not run).</para>
+///
+/// <para>Backlog 531 added <c>blobs</c>, the private bucket's mirror (<see cref="BlobMirrorState"/>):
+/// <c>mode</c> ("off", "mirror" or "evict"), the blobs on this disk (<c>local</c>), in the bucket
+/// (<c>mirrored</c>) and still to upload (<c>pending</c>), the last two null until the first full
+/// check, then <c>lastFullCheckAt</c>, <c>lastError</c> and <c>lastErrorAt</c>. Counts and kinds of
+/// failure only.</para>
 /// </summary>
 public static class OpsEndpoints
 {
@@ -110,7 +116,9 @@ public static class OpsEndpoints
         });
     }
 
-    private static async Task<IResult> Disk(HttpContext ctx, IConfiguration config, DiskGuard disk, Db db, HousekeepingStatus housekeeping)
+    private static async Task<IResult> Disk(
+        HttpContext ctx, IConfiguration config, DiskGuard disk, Db db, HousekeepingStatus housekeeping,
+        LocalFileStore local, IBlobBucket bucket, BlobMirrorState mirror)
     {
         // Same gate as the score feed: unset key = the whole feature is off and 404s.
         if (!BuddyEndpoints.Authorised(ctx, config, out IResult? failure))
@@ -162,6 +170,7 @@ public static class OpsEndpoints
             pgFreeBytes = status.PgProbeDistinct ? status.Postgres?.FreeBytes : null,
             replayBytes,
             lastSweepAt = housekeeping.LastSweepAt?.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            blobs = FileStores.Readout(bucket, config, mirror, local.List(BlobMirror.Prefix).Count),
         });
     }
 

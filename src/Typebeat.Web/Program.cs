@@ -86,8 +86,9 @@ if (keyPath is not null)
 
 // Upload/package pipeline (M3). File root: TYPEBEAT_FILE_ROOT (prod: the /data volume; dev
 // default ./data). Everything under it is content-addressed or set-scoped; see StoreKeys.
-builder.Services.AddSingleton(_ => LocalFileStore.FromConfiguration(builder.Configuration));
-builder.Services.AddSingleton<IFileStore>(sp => sp.GetRequiredService<LocalFileStore>());
+// With every TYPEBEAT_BLOBS_R2_* key set the blobs are kept in a private R2 bucket too
+// (backlog 531, Storage/FileStores.cs); otherwise it is the local disk alone.
+builder.Services.AddFileStore(builder.Configuration);
 // The assembled packages are a capped cache over the blobs (TYPEBEAT_PACKAGE_CACHE_GB).
 builder.Services.AddSingleton<PackageCache>();
 builder.Services.AddHostedService<PackageCacheSweep>();
@@ -185,6 +186,16 @@ else
     app.Logger.LogInformation("Email sender: {Sender}", emailSender.GetType().Name);
 
 app.Logger.LogInformation("Public object store: {Mode}", app.Services.GetRequiredService<IPublicObjectStore>().Description);
+
+// The same for the stored files. A warning when a bucket was asked for and is not in use (a key is
+// missing, or it names the public bucket).
+{
+    var blobBucket = app.Services.GetRequiredService<IBlobBucket>();
+    bool asked = !string.IsNullOrWhiteSpace(app.Configuration[BlobBucketOptions.BucketKey]);
+
+    app.Logger.Log(asked && !blobBucket.Enabled ? LogLevel.Warning : LogLevel.Information,
+        "Stored files: {Mode}", FileStores.Describe(blobBucket, app.Configuration));
+}
 
 // How full the disk is, once, at boot. The box filled twice (2026-09-04 and 2026-09-26) and both
 // times the first symptom was the site being gone: the alert chain added after the first fill needs
