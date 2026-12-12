@@ -91,9 +91,11 @@ public static class SetRankRefund
         CandidateFilterSql: "true",
         // No historical bound is tested (this is not a gate correction), so both read the CURRENT
         // one. The audit row therefore records the bound the play actually had to clear, twice.
-        // The span is the submit paths' own (PlayTimeGate.SpanSeconds, backlog 554).
-        OldRequiredSeconds: row => PlayTimeGate.RequiredSeconds(row.GateSpanSeconds, row.SkippableS, row.Rate),
-        NewRequiredSeconds: row => PlayTimeGate.RequiredSeconds(row.GateSpanSeconds, row.SkippableS, row.Rate),
+        // The span is the submit paths' own (PlayTimeGate.SpanSeconds, backlog 554) for a play of
+        // the early-finish era, and the drain for one that ended before it, when every play ran to
+        // the end of the map (CandidateRow.EraSpanSeconds).
+        OldRequiredSeconds: row => PlayTimeGate.RequiredSeconds(row.EraSpanSeconds, row.SkippableS, row.Rate),
+        NewRequiredSeconds: row => PlayTimeGate.RequiredSeconds(row.EraSpanSeconds, row.SkippableS, row.Rate),
         AppliesTo: _ => true,
         Summary: "the set was pending at submit time and is ranked now",
         Standing: true,

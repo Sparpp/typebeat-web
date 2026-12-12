@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -135,13 +136,39 @@ public class EarlyFinishGateSpanTest
             Assert.That(diff.GateSpanS, Is.EqualTo(4).Within(1e-9), "5 s, the start of 'and another', less the first line's 1 s");
         });
     }
+
+    [Test]
+    public void SetRankRefund_HoldsAPlayFromBeforeEarlyFinish_ToTheDrain()
+    {
+        // A pending-era play on the reported map, 39.3 s at 1x: clean for the early-finish era,
+        // too fast for a day when every play ran to the end of the map.
+        GateRefund.CandidateRow rowEndingAt(DateTime endedAt) => new(
+            ScoreId: 1, UserId: 1, TotalScore: 400000, MaxCombo: 10,
+            StatisticsJson: """{"great": 10}""", MaximumStatisticsJson: """{"great": 10}""", ModsJson: "[]",
+            ElapsedS: 39.3, DrainLengthS: ReportedDrainS, SkippableS: 0, BuildBlocked: false,
+            SetId: 1, BeatmapId: 1, CurrentChecksum: "c", CurrentVersion: 1, PlayedHash: "c",
+            BuildHash: "clean-build", GateSpanS: ReportedGateSpanS, EndedAt: endedAt);
+
+        var before = rowEndingAt(PlayTimeGate.EarlyFinishSince.AddHours(-12));
+        var after = rowEndingAt(PlayTimeGate.EarlyFinishSince.AddHours(12));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(before.EraSpanSeconds, Is.EqualTo(ReportedDrainS), "the drain was the bound of its day");
+            Assert.That(SetRankRefund.QualifiesForRefund(before), Is.False, "under 90% of the drain");
+            Assert.That(after.EraSpanSeconds, Is.EqualTo(ReportedGateSpanS - PlayTimeGate.ENTRY_LEAD_S).Within(1e-9));
+            Assert.That(SetRankRefund.QualifiesForRefund(after), Is.True, "clean for the early-finish era");
+        });
+    }
 }
 
 /// <summary>
 /// The column and the passes around it, against a fully migrated database: ingest writes
 /// <c>beatmaps.gate_span_s</c>, <see cref="GateSpanBackfill"/> fills a NULL row from the stored
 /// .osu and is a no-op afterwards, and <see cref="EarlyFinishGateRefund"/> re-ranks a clean play
-/// the old bound refused while leaving every other unranked row exactly as it was.
+/// the old bound refused while leaving every other unranked row exactly as it was: a play from
+/// outside the early-finish era at either end, one made before a reviewer ranked or loved its set,
+/// and one on a version whose gameplay has changed since.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -152,6 +179,12 @@ public class EarlyFinishGateRefundTest
     private static readonly string connection_string = TestDatabase.ConnectionStringFor(database_name);
 
     private const string dt_one_and_a_half = """[{"acronym": "DT", "settings": {"speed_change": 1.5}}]""";
+
+    /// <summary>
+    /// Inside the early-finish era: after 2026-10-04 and before 067 was applied, which in this
+    /// fixture is the moment the database was migrated.
+    /// </summary>
+    private static readonly DateTimeOffset in_era = new(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
 
     private NpgsqlDataSource dataSource = null!;
     private Db db = null!;
@@ -167,6 +200,10 @@ public class EarlyFinishGateRefundTest
     private long rankedMapId;
     private long lovedMapId;
     private long unmeasuredMapId;
+    private long reviewedBeforeMapId;
+    private long rankedAfterMapId;
+    private long lovedAfterMapId;
+    private long changedMapId;
 
     private double? ingestedSpan;
     private double? backfilledSpan;
@@ -177,6 +214,7 @@ public class EarlyFinishGateRefundTest
     private long cleanAtOneId;
     private long cleanAtOneAndAHalfId;
     private long cleanOnLovedId;
+    private long rankedBeforePlayId;  // its set was ranked by a reviewer before the play ended
 
     // Unranked for a reason the correction does not touch. None may move.
     private long browserId;        // a browser play: stored unranked by design
@@ -185,11 +223,19 @@ public class EarlyFinishGateRefundTest
     private long beforeEarlyFinishId; // ended before the game could finish early
     private long clearedOldBoundId;   // the old bound was not what unranked it
     private long unmeasuredId;     // its map has no gate span, so the old bound still stands
+    private long afterGateSpanId;  // ended after 067 was applied: the corrected gate judged it
+    private long rankedAfterId;    // its set was pending when it was played and ranked since
+    private long lovedAfterId;     // the same, onto a loved board
+    private long changedVersionId; // played on a version whose gameplay has changed since
+    private long tokenlessId;      // nothing names the version it was played on
 
     // Re-ranked by hand already (the production manual refund): never a candidate.
     private long alreadyRankedId;
 
     private int refunded;
+
+    // Every score's pp_version just before the pass ran (the re-upload hands its map's back to 0).
+    private Dictionary<long, int> ppVersionBefore = null!;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
@@ -220,6 +266,10 @@ public class EarlyFinishGateRefundTest
 
         rankedMapId = await newSetAsync("ranked");
         lovedMapId = await newSetAsync("loved");
+        reviewedBeforeMapId = await newSetAsync("ranked");
+        rankedAfterMapId = await newSetAsync("ranked");
+        lovedAfterMapId = await newSetAsync("loved");
+        changedMapId = await newSetAsync("pending");
 
         await using (var conn = await db.OpenAsync())
         {
@@ -253,6 +303,10 @@ public class EarlyFinishGateRefundTest
             cleanAtOneAndAHalfId = await insertScoreAsync(conn, rankedMapId, elapsed: 26.6, cleanBuildId, modsJson: dt_one_and_a_half);
             cleanOnLovedId = await insertScoreAsync(conn, lovedMapId, elapsed: 39.3, cleanBuildId);
 
+            // Ranked by a reviewer a fortnight before the play: the play was on the ranked board.
+            await reviewAsync(conn, reviewedBeforeMapId, "rank", in_era.AddDays(-14));
+            rankedBeforePlayId = await insertScoreAsync(conn, reviewedBeforeMapId, elapsed: 39.3, cleanBuildId);
+
             // ---- everything else ----
             browserId = await insertScoreAsync(conn, rankedMapId, elapsed: 39.3, browserBuildId);
             relaxId = await insertScoreAsync(conn, rankedMapId, elapsed: 39.3, cleanBuildId, modsJson: """[{"acronym": "RX"}]""");
@@ -261,11 +315,40 @@ public class EarlyFinishGateRefundTest
                 endedAt: new DateTimeOffset(2026, 10, 3, 12, 0, 0, TimeSpan.Zero));
             clearedOldBoundId = await insertScoreAsync(conn, rankedMapId, elapsed: 41, cleanBuildId);
             unmeasuredId = await insertScoreAsync(conn, unmeasuredMapId, elapsed: 39.3, cleanBuildId);
+            afterGateSpanId = await insertScoreAsync(conn, rankedMapId, elapsed: 39.3, cleanBuildId, endedAt: DateTimeOffset.UtcNow);
+            tokenlessId = await insertScoreAsync(conn, rankedMapId, elapsed: 39.3, cleanBuildId, withToken: false);
+
+            // Played while the set was pending, then ranked or loved by a reviewer: the set
+            // unranked these, not the gate.
+            rankedAfterId = await insertScoreAsync(conn, rankedAfterMapId, elapsed: 39.3, cleanBuildId);
+            await reviewAsync(conn, rankedAfterMapId, "rank", in_era.AddDays(5));
+            lovedAfterId = await insertScoreAsync(conn, lovedAfterMapId, elapsed: 39.3, cleanBuildId);
+            await reviewAsync(conn, lovedAfterMapId, "love", in_era.AddDays(5));
+
+            // Played on version 1 of a pending set, whose timing the mapper then moved; the set
+            // was ranked by hand in SQL, so no review row speaks for it and the version rule must.
+            changedVersionId = await insertScoreAsync(conn, changedMapId, elapsed: 39.3, cleanBuildId);
 
             alreadyRankedId = await insertScoreAsync(conn, rankedMapId, elapsed: 39.3, cleanBuildId, ranked: true, ppVersion: PerformancePoints.VERSION);
         }
 
-        refunded = await EarlyFinishGateRefund.RunAsync(db, NullLogger.Instance);
+        long changedSetId;
+
+        await using (var conn = await db.OpenAsync())
+            changedSetId = await conn.ExecuteScalarAsync<long>("SELECT set_id FROM beatmaps WHERE id = @changedMapId", new { changedMapId });
+
+        await uploadAsync(changedSetId, changedMapId, shifted(EarlyFinishGateSpanTest.ReportedLyrics, 100));
+
+        await using (var conn = await db.OpenAsync())
+            await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'ranked' WHERE id = @changedSetId", new { changedSetId });
+
+        await using (var conn = await db.OpenAsync())
+        {
+            ppVersionBefore = (await conn.QueryAsync<(long Id, int PpVersion)>("SELECT id, pp_version FROM scores"))
+                .ToDictionary(r => r.Id, r => r.PpVersion);
+        }
+
+        refunded = await EarlyFinishGateRefund.RunAsync(db, fileStore, NullLogger.Instance);
     }
 
     [OneTimeTearDown]
@@ -305,6 +388,7 @@ public class EarlyFinishGateRefundTest
             (cleanAtOneId, "39.3 s at 1x: refused by 40.9 s, clears 29.5 s"),
             (cleanAtOneAndAHalfId, "26.6 s at 1.5x: refused by 27.3 s, clears 19.6 s"),
             (cleanOnLovedId, "a loved board is a ranked board to the gate as well"),
+            (rankedBeforePlayId, "a review that ranked the set before the play does not exclude it"),
         };
 
         var states = new List<(string Why, bool Ranked, int PpVersion)>();
@@ -341,21 +425,26 @@ public class EarlyFinishGateRefundTest
             (beforeEarlyFinishId, "ended before the game could finish a play early"),
             (clearedOldBoundId, "the old bound already passed it, so the gate is not what unranked it"),
             (unmeasuredId, "no gate span, so the old bound stands"),
+            (afterGateSpanId, "ended after 067 was applied, so the corrected gate already judged it"),
+            (rankedAfterId, "played while its set was pending; SetRankRefund's to carry, not this pass's"),
+            (lovedAfterId, "played while its set was pending, and loved since"),
+            (changedVersionId, "played on timing that is not the timing that was ranked"),
+            (tokenlessId, "nothing names the version it was played on"),
         };
 
-        var states = new List<(string Why, bool Ranked, int PpVersion)>();
+        var states = new List<(string Why, bool Ranked, int PpVersion, int Before)>();
 
         foreach (var (id, why) in reasons)
-            states.Add((why, await rankedOf(conn, id), await ppVersionOf(conn, id)));
+            states.Add((why, await rankedOf(conn, id), await ppVersionOf(conn, id), ppVersionBefore[id]));
 
         int alreadyRankedVersion = await ppVersionOf(conn, alreadyRankedId);
 
         Assert.Multiple(() =>
         {
-            foreach (var (why, ranked, ppVersion) in states)
+            foreach (var (why, ranked, ppVersion, before) in states)
             {
                 Assert.That(ranked, Is.False, why);
-                Assert.That(ppVersion, Is.EqualTo(20), why + ": left exactly as it was");
+                Assert.That(ppVersion, Is.EqualTo(before), why + ": left exactly as it was");
             }
 
             Assert.That(alreadyRankedVersion, Is.EqualTo(PerformancePoints.VERSION), "a row re-ranked by hand is not a candidate");
@@ -370,7 +459,7 @@ public class EarlyFinishGateRefundTest
         var before = (await conn.QueryAsync<(long Id, bool Ranked, int PpVersion)>(
             "SELECT id, ranked, pp_version FROM scores ORDER BY id")).ToList();
 
-        int again = await EarlyFinishGateRefund.RunAsync(db, NullLogger.Instance);
+        int again = await EarlyFinishGateRefund.RunAsync(db, fileStore, NullLogger.Instance);
 
         var after = (await conn.QueryAsync<(long Id, bool Ranked, int PpVersion)>(
             "SELECT id, ranked, pp_version FROM scores ORDER BY id")).ToList();
@@ -398,28 +487,44 @@ public class EarlyFinishGateRefundTest
                 "INSERT INTO beatmaps (set_id, checksum_md5) VALUES (@setId, md5(random()::text)) RETURNING id", new { setId });
         }
 
-        (string Name, byte[] Content)[] entries =
-        [
-            ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: mapId, beatmapSetId: setId, lyrics: EarlyFinishGateSpanTest.ReportedLyrics))),
-            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
-            ("bg.jpg", SyntheticPackage.TinyPng()),
-        ];
-
-        using (var zip = SyntheticPackage.Zip(entries))
-        {
-            var parsed = BeatmapPackageParser.Parse(zip);
-
-            PackageValidator.Validate(parsed, setId, [mapId], "uploader");
-
-            await using var scope = await ingest.BeginSetScopeAsync(setId);
-            await ingest.IngestAsync(scope, zip, parsed, setId, uploaderId);
-        }
+        await uploadAsync(setId, mapId, EarlyFinishGateSpanTest.ReportedLyrics);
 
         await using (var conn = await db.OpenAsync())
             await conn.ExecuteAsync("UPDATE beatmapsets SET status = @status WHERE id = @setId", new { status, setId });
 
         return mapId;
     }
+
+    private async Task uploadAsync(long setId, long mapId, string lyrics)
+    {
+        (string Name, byte[] Content)[] entries =
+        [
+            ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: mapId, beatmapSetId: setId, lyrics: lyrics))),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+            ("bg.jpg", SyntheticPackage.TinyPng()),
+        ];
+
+        using var zip = SyntheticPackage.Zip(entries);
+        var parsed = BeatmapPackageParser.Parse(zip);
+
+        PackageValidator.Validate(parsed, setId, [mapId], "uploader");
+
+        await using var scope = await ingest.BeginSetScopeAsync(setId);
+        await ingest.IngestAsync(scope, zip, parsed, setId, uploaderId);
+    }
+
+    /// <summary>The same lyric with every time moved by <paramref name="ms"/>: a gameplay change.</summary>
+    private static string shifted(string lyrics, int ms)
+        => Regex.Replace(lyrics, """("(?:song_end|start|end)_ms":)(\d+)""", m => m.Groups[1].Value + (int.Parse(m.Groups[2].Value) + ms));
+
+    /// <summary>A reviewer's status move, as the set page records it.</summary>
+    private Task reviewAsync(NpgsqlConnection conn, long mapId, string action, DateTimeOffset at)
+        => conn.ExecuteAsync(
+            """
+            INSERT INTO moderation_actions (actor_id, set_id, action, note, created_at)
+            SELECT @uploaderId, b.set_id, @action, '', @at FROM beatmaps b WHERE b.id = @mapId
+            """,
+            new { uploaderId, mapId, action, at });
 
     private async Task<long> insertScoreAsync(
         NpgsqlConnection conn,
@@ -429,8 +534,10 @@ public class EarlyFinishGateRefundTest
         string modsJson = "[]",
         bool ranked = false,
         int ppVersion = 20,
-        DateTimeOffset? endedAt = null)
-        => await conn.ExecuteScalarAsync<long>(
+        DateTimeOffset? endedAt = null,
+        bool withToken = true)
+    {
+        long id = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO scores
                 (user_id, beatmap_id, total_score, accuracy, completion, max_combo, rank, passed, ranked,
@@ -441,7 +548,15 @@ public class EarlyFinishGateRefundTest
                  @ended - make_interval(secs => @elapsed), @ended, 0, @ppVersion)
             RETURNING id
             """,
-            new { typistId, beatmapId, ranked, modsJson, buildId, elapsed, ppVersion, ended = endedAt ?? DateTimeOffset.UtcNow });
+            new { typistId, beatmapId, ranked, modsJson, buildId, elapsed, ppVersion, ended = endedAt ?? in_era });
+
+        // The token both submit paths write, issued for the map's .osu as it is now, which is what
+        // names the version the play was on.
+        if (withToken)
+            await SetRankRefundTest.insertTokenAsync(conn, typistId, beatmapId, buildId, id);
+
+        return id;
+    }
 
     private static Task<double?> spanOf(NpgsqlConnection conn, long id)
         => conn.ExecuteScalarAsync<double?>("SELECT gate_span_s FROM beatmaps WHERE id = @id", new { id });

@@ -114,7 +114,7 @@ public sealed class StartupSweepGate
 /// then this runs every sweep in the original order, in the background, and opens
 /// <see cref="StartupSweepGate"/> when it is through. The order is load-bearing and unchanged:
 /// Pace, then Fingerprint, then JudgedCell and HitLength (independent of the rest), GateSpan, then Language (reads the
-/// lyric text Pace fills), SetRank, EarlyFinishGateRefund (backlog 554, reads the gate span), SetRankClassicMark (backlog 398: the version rule pointed down,
+/// lyric text Pace fills), EarlyFinishGateRefund (backlog 554, reads the gate span), SetRank, SetRankClassicMark (backlog 398: the version rule pointed down,
 /// after the carry-up so the two cannot fight over a row), and Pp LAST (reads sr_dt / sr_ht and the ranked flags the refund may
 /// have just flipped). The one-shot repairs that used to sit in it (the 016 and 017 gate refunds,
 /// the 046 score reweight) ran in production and were deleted (S1-026); their migrations stay. The whole chain is caught: a failing sweep is logged as an error
@@ -170,18 +170,20 @@ public sealed class StartupSweeps(Db db, IFileStore fileStore, StartupSweepGate 
             stage = nameof(LanguageBackfill);
             await LanguageBackfill.RunAsync(db, logger, stoppingToken);
 
+            // One-shot (backlog 554): re-rank the clean plays the gate refused for measuring to the
+            // song end after the game began finishing a play on its last typed word. After the gate
+            // span backfill it reads; before SetRankRefund, so a gate victim on a ranked set is
+            // audited under this pass's own key rather than carried as a pending-era play; and
+            // before PpBackfill, which prices what it flips. Its candidates are plays that ended
+            // before 067 was applied, so the set is closed: a later boot only reconsiders rows it
+            // already declined, and moves one only if the world has changed under it.
+            stage = nameof(EarlyFinishGateRefund);
+            await EarlyFinishGateRefund.RunAsync(db, fileStore, logger, stoppingToken);
+
             // Standing sweep (backlog 270): re-rank honest scores stored unranked only because their
             // set was still pending. Before PpBackfill, which prices what it flips. The rank button runs the same pass scoped to its set; this is the safety net.
             stage = nameof(SetRankRefund);
             await SetRankRefund.RunAsync(db, fileStore, logger, stoppingToken);
-
-            // One-shot (backlog 554): re-rank the clean plays the gate refused for measuring to the
-            // song end after the game began finishing a play on its last typed word. After the gate
-            // span backfill it reads, before the Classic mark (which marks any of them played on an
-            // older version) and before PpBackfill, which prices what it flips. Guarded by its own
-            // score_refunds key, so every boot after the first is a no-op.
-            stage = nameof(EarlyFinishGateRefund);
-            await EarlyFinishGateRefund.RunAsync(db, logger, stoppingToken);
 
             // Standing sweep (backlog 398): the version rule pointed DOWNWARD. A score whose played
             // version is not the current gameplay of its (re-ranked) map (its token is missing,

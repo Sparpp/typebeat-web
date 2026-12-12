@@ -220,7 +220,8 @@ public static class GateRefund
                    bs.current_version                                AS currentVersion,
                    t.beatmap_hash                                    AS playedHash,
                    bd.version_hash                                   AS buildHash,
-                   b.gate_span_s                                     AS gateSpanS
+                   b.gate_span_s                                     AS gateSpanS,
+                   s.ended_at                                        AS endedAt
             FROM scores s
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
@@ -395,7 +396,8 @@ public static class GateRefund
         int CurrentVersion,
         string? PlayedHash,
         string? BuildHash = null,
-        double? GateSpanS = null)
+        double? GateSpanS = null,
+        DateTime? EndedAt = null)
     {
         private IReadOnlyList<StoredMod>? parsedMods;
 
@@ -414,6 +416,16 @@ public static class GateRefund
         /// or the drain while the gate span is NULL.
         /// </summary>
         public double GateSpanSeconds => PlayTimeGate.SpanSeconds(DrainLengthS, GateSpanS);
+
+        /// <summary>
+        /// The span an honest play of THIS row's era can be held to: <see cref="GateSpanSeconds"/>
+        /// for a play that ended on or after <see cref="PlayTimeGate.EarlyFinishSince"/>, and the
+        /// drain for one that ended before it, when every play ran to the end of the map and the
+        /// shorter span would accept one that was too fast for its day. A row with no end time is
+        /// read as current.
+        /// </summary>
+        public double EraSpanSeconds
+            => EndedAt is { } ended && ended.ToUniversalTime() < PlayTimeGate.EarlyFinishSince ? DrainLengthS : GateSpanSeconds;
     }
 
     private static Dictionary<string, int> ParseCounts(string? json)

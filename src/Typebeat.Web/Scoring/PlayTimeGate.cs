@@ -62,6 +62,13 @@ namespace Typebeat.Web.Scoring;
 /// can legally remove (<c>beatmaps.skippable_s</c>, written at ingest and by the pace backfill from
 /// the stored .osu). The allowance covers the whole map, so a gap after the final line (only
 /// possible when trailing lines carry nothing typeable) comes off too; that only lowers the bound.
+/// So does the part of the final line's own skip window that lies past the span's end: that
+/// window closes <c>SKIP_LEAD_MS</c> before the line's <c>ActivationTime</c>, which sits after
+/// the line's start when its first vocal comes more than the cue lead late, so on a hand-timed
+/// map whose final line opens on a long silence the allowance can exceed the skippable time
+/// inside the span. Accepted rather than clipped: it only ever loosens the bound, never
+/// tightens it, and it is zero on a contiguous aligner map, where the first vocal sits at the
+/// line's start (every real fixture in WireCompat's <c>DrainLengthParityTest</c>).
 /// </para>
 ///
 /// <para>
@@ -93,6 +100,15 @@ public static class PlayTimeGate
 {
     /// <summary>Fraction of the skip-adjusted span a play must have taken.</summary>
     public const double MINIMUM_FRACTION = 0.9;
+
+    /// <summary>
+    /// When the game began ending a play the moment its final line is typed correctly (game commit
+    /// 938e254d, 2026-10-04, UTC midnight). A play that ended before it ran to the end of the map,
+    /// so the drain, not <see cref="SpanSeconds"/>'s shorter span, is the bound an honest play of
+    /// that day cleared; the refund passes that reconsider old rows read it through
+    /// <see cref="GateRefund.CandidateRow.EraSpanSeconds"/>.
+    /// </summary>
+    public static readonly DateTime EarlyFinishSince = new(2026, 10, 4, 0, 0, 0, DateTimeKind.Utc);
 
     /// <summary>
     /// How long before the final line's start a caret may already be typing on it, in seconds of
