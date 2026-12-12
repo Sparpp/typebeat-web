@@ -263,6 +263,29 @@ public sealed class ParsedDifficulty
     public double DrainLengthS => Lines.Count > 0 ? (Lines[^1].EndTime - Lines[0].StartTime) / 1000 : 0;
 
     /// <summary>
+    /// First lyric line start -> the START of the final line, seconds: the earliest point the
+    /// game can end a clean play, since it finishes the run the moment the final line is typed
+    /// correctly (backlog 554). The final line is the last one with anything typeable on it
+    /// (<see cref="InstrumentalGaps.FirstTypeableTarget"/>), because a line with nothing to type
+    /// cannot finish early and so cannot end a play before its own seal. Zero for a map with one
+    /// line, or none with anything typeable. Stored as <c>beatmaps.gate_span_s</c>
+    /// (067_gate_span.sql), the play-time gate's span (<see cref="Scoring.PlayTimeGate.SpanSeconds"/>).
+    /// </summary>
+    public double GateSpanS
+    {
+        get
+        {
+            for (int i = Lines.Count - 1; i > 0; i--)
+            {
+                if (InstrumentalGaps.FirstTypeableTarget(Lines[i]) != null)
+                    return Math.Max(0, (Lines[i].StartTime - Lines[0].StartTime) / 1000);
+            }
+
+            return 0;
+        }
+    }
+
+    /// <summary>
     /// The map's drain, seconds: gameplay time only, the span above minus every qualifying
     /// instrumental stretch (<see cref="InstrumentalGaps.DrainLengthMs"/>, mirrored by the game's
     /// song select). Stored as <c>beatmaps.hit_length_s</c> (051_hit_length.sql) and served as the

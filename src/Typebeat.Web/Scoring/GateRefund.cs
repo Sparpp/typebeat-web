@@ -14,7 +14,9 @@ namespace Typebeat.Web.Scoring;
 /// <item>RateGateRefund (017): the gate ignored the play's rate mod.</item>
 /// </list>
 /// Both ran in production and were deleted with their boot sweeps (S1-026); the one-shot mode
-/// (<see cref="Plan.Standing"/> false) is what they used.
+/// (<see cref="Plan.Standing"/> false) is what they used, and what the third gate correction,
+/// <see cref="EarlyFinishGateRefund"/> (backlog 554: the gate measured to the song end after the
+/// game began finishing a play on its last typed word), uses too.
 ///
 /// <para>
 /// SINCE BACKLOG 270 IT ALSO CARRIES A THIRD KIND OF PASS, <see cref="SetRankRefund"/>, which is
@@ -135,6 +137,13 @@ public static class GateRefund
     /// since. Applied after every other check, so blobs are only ever read for a row that would
     /// otherwise be re-ranked.
     /// </param>
+    /// <param name="LovedToo">
+    /// TRUE when the pass also reconsiders rows on a set that is LOVED now, not only ranked. Both
+    /// boards are ranked boards to the submit path (a passed play on a loved set is stored ranked,
+    /// and <see cref="Packages.PpBackfill"/> settles it at pp 0), so a gate correction that was
+    /// wrong on both must refund on both. Off by default, which keeps the passes that predate it
+    /// exactly as they were.
+    /// </param>
     public sealed record Plan(
         string MigrationKey,
         string CandidateFilterSql,
@@ -143,7 +152,8 @@ public static class GateRefund
         Func<CandidateRow, bool> AppliesTo,
         string Summary,
         bool Standing = false,
-        bool VersionRule = false);
+        bool VersionRule = false,
+        bool LovedToo = false);
 
     /// <summary>
     /// Runs one pass. <paramref name="setId"/> narrows the candidates to one set's rows (the rank
@@ -181,9 +191,10 @@ public static class GateRefund
             ? ""
             : "AND NOT EXISTS (SELECT 1 FROM score_refunds r WHERE r.migration = @migration AND r.score_id = s.id)";
 
-        // Candidates: unranked, passed, on a currently-ranked set, with an anchored elapsed time,
-        // not already refunded by THIS pass, plus whatever the plan narrows to (and, for a scoped
-        // run, on the one set). Everything else is decided per row below.
+        // Candidates: unranked, passed, on a currently-ranked set (or a loved one, for a
+        // Plan.LovedToo pass), with an anchored elapsed time, not already refunded by THIS pass,
+        // plus whatever the plan narrows to (and, for a scoped run, on the one set). Everything
+        // else is decided per row below.
         //
         // The token's beatmap_hash rides along for the version rule. It is joined as ONE
         // pre-grouped scan rather than a correlated lookup per row, because score_tokens has no
@@ -208,7 +219,8 @@ public static class GateRefund
                    b.checksum_md5                                    AS currentChecksum,
                    bs.current_version                                AS currentVersion,
                    t.beatmap_hash                                    AS playedHash,
-                   bd.version_hash                                   AS buildHash
+                   bd.version_hash                                   AS buildHash,
+                   b.gate_span_s                                     AS gateSpanS
             FROM scores s
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
@@ -220,12 +232,12 @@ public static class GateRefund
             WHERE NOT s.ranked
               AND s.passed
               AND s.started_at IS NOT NULL
-              AND bs.status = 'ranked'
+              AND (bs.status = 'ranked' OR (@lovedToo AND bs.status = 'loved'))
               AND (@setId::bigint IS NULL OR b.set_id = @setId)
               AND {plan.CandidateFilterSql}
               {alreadyRefunded}
             """,
-            new { migration = plan.MigrationKey, setId })).ToList();
+            new { migration = plan.MigrationKey, setId, lovedToo = plan.LovedToo })).ToList();
 
         if (candidates.Count == 0)
             return 0;
@@ -382,7 +394,8 @@ public static class GateRefund
         string CurrentChecksum,
         int CurrentVersion,
         string? PlayedHash,
-        string? BuildHash = null)
+        string? BuildHash = null,
+        double? GateSpanS = null)
     {
         private IReadOnlyList<StoredMod>? parsedMods;
 
@@ -394,6 +407,13 @@ public static class GateRefund
         /// 1.0 with no rate mod, the slowest submitted speed_change otherwise.
         /// </summary>
         public double Rate => RateMods.EffectiveRate(Mods.Select(m => (m.Acronym, m.SpeedChange)));
+
+        /// <summary>
+        /// The span the play-time gate measures this row against TODAY, read exactly as both submit
+        /// paths read it (<see cref="PlayTimeGate.SpanSeconds"/>): the gate span less the entry lead,
+        /// or the drain while the gate span is NULL.
+        /// </summary>
+        public double GateSpanSeconds => PlayTimeGate.SpanSeconds(DrainLengthS, GateSpanS);
     }
 
     private static Dictionary<string, int> ParseCounts(string? json)

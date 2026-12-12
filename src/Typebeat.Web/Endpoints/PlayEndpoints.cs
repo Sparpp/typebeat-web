@@ -352,7 +352,8 @@ public static class PlayEndpoints
             ? await conn.QuerySingleOrDefaultAsync<BeatmapRow>(
                 $"""
                 SELECT b.id, b.checksum_md5 AS checksumMd5, b.drain_length_s AS drainLengthS, b.skippable_s AS skippableS,
-                       b.difficulty_rating AS baseStars, b.ratings::text AS ratings, b.played_duration_s AS playedDurationS
+                       b.difficulty_rating AS baseStars, b.ratings::text AS ratings, b.played_duration_s AS playedDurationS,
+                       b.gate_span_s AS gateSpanS
                 FROM beatmaps b
                 JOIN beatmapsets bs ON bs.id = b.set_id
                 WHERE b.id = @beatmapId
@@ -364,7 +365,8 @@ public static class PlayEndpoints
             : await conn.QuerySingleOrDefaultAsync<BeatmapRow>(
                 $"""
                 SELECT b.id, b.checksum_md5 AS checksumMd5, b.drain_length_s AS drainLengthS, b.skippable_s AS skippableS,
-                       b.difficulty_rating AS baseStars, b.ratings::text AS ratings, b.played_duration_s AS playedDurationS
+                       b.difficulty_rating AS baseStars, b.ratings::text AS ratings, b.played_duration_s AS playedDurationS,
+                       b.gate_span_s AS gateSpanS
                 FROM beatmaps b
                 JOIN beatmapsets bs ON bs.id = b.set_id
                 WHERE b.set_id = @setId AND bs.status IN {BeatmapsetEndpoints.PublishedSql}
@@ -476,7 +478,8 @@ public static class PlayEndpoints
         var beatmap = await conn.QuerySingleOrDefaultAsync<BeatmapRow>(
             """
             SELECT id, checksum_md5 AS checksumMd5, drain_length_s AS drainLengthS, skippable_s AS skippableS,
-                   difficulty_rating AS baseStars, ratings::text AS ratings, played_duration_s AS playedDurationS
+                   difficulty_rating AS baseStars, ratings::text AS ratings, played_duration_s AS playedDurationS,
+                   gate_span_s AS gateSpanS
             FROM beatmaps WHERE id = @beatmapId
             """,
             new { beatmapId }, tx);
@@ -515,7 +518,8 @@ public static class PlayEndpoints
         var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, submission.MaxCombo);
         bool withinBounds = ScoringContract.TotalScoreWithinBounds(submission.TotalScore, recomputed);
 
-        // At least 90% of the map's SKIP-ADJUSTED drain length, in real time at the play's rate,
+        // At least 90% of the map's SKIP-ADJUSTED gate span (to where a clean play can end, read
+        // through PlayTimeGate.SpanSeconds exactly as the game route reads it), in real time at the play's rate,
         // must have elapsed since the token was created; the allowance is what the skip button may
         // legally remove (see PlayTimeGate).
         //
@@ -527,7 +531,8 @@ public static class PlayEndpoints
         const double rate = 1.0;
 
         double elapsedSeconds = (DateTimeOffset.UtcNow - token.CreatedAt).TotalSeconds;
-        bool playTimeOk = PlayTimeGate.Passes(elapsedSeconds, beatmap.DrainLengthS, beatmap.SkippableS, rate);
+        double gateSpanS = PlayTimeGate.SpanSeconds(beatmap.DrainLengthS, beatmap.GateSpanS);
+        bool playTimeOk = PlayTimeGate.Passes(elapsedSeconds, gateSpanS, beatmap.SkippableS, rate);
 
         bool passed = submission.Passed;
         bool fullyJudged = recomputed.AccuracyProgress >= 1;
@@ -545,9 +550,9 @@ public static class PlayEndpoints
         double storedAccuracy = passed && fullyJudged ? recomputed.Accuracy : recomputed.JudgedAccuracy;
 
         if (!playTimeOk)
-            logger.LogInformation("Play token {TokenId}: elapsed {Elapsed:0.0}s < required {Required:0.0}s (drain {Drain:0.0}s, skippable {Skippable:0.0}s, rate {Rate:0.00}x), storing unranked.",
-                token.Id, elapsedSeconds, PlayTimeGate.RequiredSeconds(beatmap.DrainLengthS, beatmap.SkippableS, rate),
-                beatmap.DrainLengthS, beatmap.SkippableS, rate);
+            logger.LogInformation("Play token {TokenId}: elapsed {Elapsed:0.0}s < required {Required:0.0}s (span {Span:0.0}s, skippable {Skippable:0.0}s, rate {Rate:0.00}x), storing unranked.",
+                token.Id, elapsedSeconds, PlayTimeGate.RequiredSeconds(gateSpanS, beatmap.SkippableS, rate),
+                gateSpanS, beatmap.SkippableS, rate);
         if (!recomputed.StatisticsValid || !withinBounds)
             logger.LogInformation("Play token {TokenId}: out of bounds (statisticsValid={Valid}, totalWithinBounds={Within}), storing unranked.",
                 token.Id, recomputed.StatisticsValid, withinBounds);
@@ -938,11 +943,12 @@ public static class PlayEndpoints
     // 020_performance_points.sql addition; this player never sends rate mods, so sr_dt/sr_ht are
     // not read here).
     // Appended, never reordered: Dapper maps positional records by position (Ratings is the
-    // 034_ratings_matrix.sql addition). Every query that materialises this row must select all of
-    // its columns. A map with holds (055_uses_word_objects.sql) needs no column here: the browser
+    // 034_ratings_matrix.sql addition, GateSpanS the 067_gate_span.sql one). Every query that
+    // materialises this row must select all of its columns. A map with holds
+    // (055_uses_word_objects.sql) needs no column here: the browser
     // plays holds, and its claimed maximum is held to the map's judged cells, which count every
     // hold's tail and ticks, exactly as the game route holds the desktop's.
-    private sealed record BeatmapRow(long Id, string ChecksumMd5, double DrainLengthS, double SkippableS, double BaseStars, string? Ratings, double? PlayedDurationS);
+    private sealed record BeatmapRow(long Id, string ChecksumMd5, double DrainLengthS, double SkippableS, double BaseStars, string? Ratings, double? PlayedDurationS, double? GateSpanS);
 
     private sealed record BuildRow(long Id, bool Blocked);
 

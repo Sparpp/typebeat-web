@@ -384,7 +384,7 @@ public sealed class PackageIngest(
                      peak_wpm, peak_cpm, target_wpm, wpm_curve, gameplay_fingerprint, freestyle_cell_count,
                      ratings, lyric_font, lyrics_original, judged_cells, judged_cells_literate, judged_cells_version,
                      hit_length_s, hit_length_version, uses_word_objects, judged_cells_shorthand, judged_cells_shorthand_literate,
-                     judged_cells_spaceless, judged_cells_spaceless_literate)
+                     judged_cells_spaceless, judged_cells_spaceless_literate, gate_span_s)
                 VALUES
                     (@id, @setId, @versionName, 0, @checksumMd5, @totalLengthS, @drainLengthS,
                      @difficultyRating, @filename, @wordCount, @charCount, @wpm, @paceVersion, @skippableS, @lyrics,
@@ -392,7 +392,7 @@ public sealed class PackageIngest(
                      @peakWpm, @peakCpm, @targetWpm, @wpmCurve, @gameplayFingerprint, @freestyleCellCount,
                      @ratings::jsonb, @lyricFont, @lyricsOriginal, @judgedCells, @judgedCellsLiterate, @judgedCellsVersion,
                      @hitLengthS, @hitLengthVersion, @usesWordObjects, @judgedCellsShorthand, @judgedCellsShorthandLiterate,
-                     @judgedCellsSpaceless, @judgedCellsSpacelessLiterate)
+                     @judgedCellsSpaceless, @judgedCellsSpacelessLiterate, @gateSpanS)
                 ON CONFLICT (id) DO UPDATE
                 SET set_id = EXCLUDED.set_id,
                     version_name = EXCLUDED.version_name,
@@ -430,7 +430,8 @@ public sealed class PackageIngest(
                     judged_cells_shorthand = EXCLUDED.judged_cells_shorthand,
                     judged_cells_shorthand_literate = EXCLUDED.judged_cells_shorthand_literate,
                     judged_cells_spaceless = EXCLUDED.judged_cells_spaceless,
-                    judged_cells_spaceless_literate = EXCLUDED.judged_cells_spaceless_literate;
+                    judged_cells_spaceless_literate = EXCLUDED.judged_cells_spaceless_literate,
+                    gate_span_s = EXCLUDED.gate_span_s;
 
                 -- A re-upload can move this difficulty's star ratings, and the stored per-score pp
                 -- is a function of them, so hand every score set on this map back to PpBackfill
@@ -531,6 +532,9 @@ public sealed class PackageIngest(
                     // drain_length_s, the full span, above.
                     hitLengthS = diff.HitLengthS,
                     hitLengthVersion = InstrumentalGaps.DRAIN_VERSION,
+                    // The play-time gate's span (067_gate_span.sql): first line start to the start
+                    // of the final line, where a clean play can end (Scoring/PlayTimeGate).
+                    gateSpanS = diff.GateSpanS,
                 });
         }
 

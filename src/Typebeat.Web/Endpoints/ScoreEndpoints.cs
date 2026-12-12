@@ -148,7 +148,8 @@ public static class ScoreEndpoints
             SELECT b.id, b.checksum_md5 AS checksumMd5, b.drain_length_s AS drainLengthS, b.skippable_s AS skippableS,
                    b.difficulty_rating AS baseStars, b.sr_dt AS srDt, b.sr_ht AS srHt,
                    b.sr_literate AS srLiterate, b.sr_literate_dt AS srLiterateDt, b.sr_literate_ht AS srLiterateHt,
-                   b.ratings::text AS ratings, b.played_duration_s AS playedDurationS, bs.language AS setLanguage
+                   b.ratings::text AS ratings, b.played_duration_s AS playedDurationS, bs.language AS setLanguage,
+                   b.gate_span_s AS gateSpanS
             FROM beatmaps b
             JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId AND bs.status IN {BeatmapsetEndpoints.PublishedSql}
@@ -280,7 +281,8 @@ public static class ScoreEndpoints
             SELECT b.id, b.checksum_md5 AS checksumMd5, b.drain_length_s AS drainLengthS, b.skippable_s AS skippableS,
                    b.difficulty_rating AS baseStars, b.sr_dt AS srDt, b.sr_ht AS srHt,
                    b.sr_literate AS srLiterate, b.sr_literate_dt AS srLiterateDt, b.sr_literate_ht AS srLiterateHt,
-                   b.ratings::text AS ratings, b.played_duration_s AS playedDurationS, bs.language AS setLanguage
+                   b.ratings::text AS ratings, b.played_duration_s AS playedDurationS, bs.language AS setLanguage,
+                   b.gate_span_s AS gateSpanS
             FROM beatmaps b
             JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId
@@ -400,8 +402,9 @@ public static class ScoreEndpoints
                             // lands below the base; the cap is only an upper bound.
                             && submission.TotalScore <= modCeiling;
 
-        // Minimum-play-time gate: at least 90% of the map's SKIP-ADJUSTED drain length, converted
-        // from map time into real time by the play's RATE, must have elapsed since the token was
+        // Minimum-play-time gate: at least 90% of the map's SKIP-ADJUSTED gate span (to where a
+        // clean play can end, read through PlayTimeGate.SpanSeconds like every other caller),
+        // converted from map time into real time by the play's RATE, must have elapsed since the token was
         // created (created_at is the server wall-clock anchor, 001_init.sql:126). The allowance is
         // what the in-game skip button may legally remove from this map; the rate is the submitted
         // speed_change of DT/NC/HT/DC, read from the very same normalized stack that prices the score
@@ -410,7 +413,8 @@ public static class ScoreEndpoints
         // and store it unranked.
         double elapsedSeconds = (DateTimeOffset.UtcNow - token.CreatedAt).TotalSeconds;
         double rate = RateMods.EffectiveRate(mods.Select(m => ((string?)m.Acronym, m.SpeedChange)));
-        bool playTimeOk = PlayTimeGate.Passes(elapsedSeconds, beatmap.DrainLengthS, beatmap.SkippableS, rate);
+        double gateSpanS = PlayTimeGate.SpanSeconds(beatmap.DrainLengthS, beatmap.GateSpanS);
+        bool playTimeOk = PlayTimeGate.Passes(elapsedSeconds, gateSpanS, beatmap.SkippableS, rate);
 
         // The build may have been blocked after the token was issued.
         bool buildBlocked = await conn.ExecuteScalarAsync<bool>(
@@ -447,9 +451,9 @@ public static class ScoreEndpoints
         double storedAccuracy = passed && fullyJudged ? recomputed.Accuracy : recomputed.JudgedAccuracy;
 
         if (!playTimeOk)
-            logger.LogInformation("Score token {TokenId}: elapsed {Elapsed:0.0}s < required {Required:0.0}s (drain {Drain:0.0}s, skippable {Skippable:0.0}s, rate {Rate:0.00}x), storing unranked.",
-                tokenId, elapsedSeconds, PlayTimeGate.RequiredSeconds(beatmap.DrainLengthS, beatmap.SkippableS, rate),
-                beatmap.DrainLengthS, beatmap.SkippableS, rate);
+            logger.LogInformation("Score token {TokenId}: elapsed {Elapsed:0.0}s < required {Required:0.0}s (span {Span:0.0}s, skippable {Skippable:0.0}s, rate {Rate:0.00}x), storing unranked.",
+                tokenId, elapsedSeconds, PlayTimeGate.RequiredSeconds(gateSpanS, beatmap.SkippableS, rate),
+                gateSpanS, beatmap.SkippableS, rate);
         if (!recomputed.StatisticsValid || !withinBounds)
             logger.LogInformation("Score token {TokenId}: out of bounds (statisticsValid={Valid}, totalWithinBounds={Within}), storing unranked.",
                 tokenId, recomputed.StatisticsValid, withinBounds);
@@ -978,12 +982,13 @@ public static class ScoreEndpoints
     // are the 020_performance_points.sql additions, the three SrLiterate* the 029_literate_stars.sql
     // ones, Ratings the 034_ratings_matrix.sql one). The six ratings are no longer read by the
     // pricing path below, which reads the matrix alone; they stay on the row because the response
-    // this endpoint builds still reports the play's own rating to the client.
+    // this endpoint builds still reports the play's own rating to the client. GateSpanS is the
+    // 067_gate_span.sql play-time gate span, NULL until measured (PlayTimeGate.SpanSeconds).
     private sealed record BeatmapRow(
         long Id, string ChecksumMd5, double DrainLengthS, double SkippableS,
         double BaseStars, double? SrDt, double? SrHt,
         double? SrLiterate, double? SrLiterateDt, double? SrLiterateHt,
-        string? Ratings, double? PlayedDurationS, string? SetLanguage)
+        string? Ratings, double? PlayedDurationS, string? SetLanguage, double? GateSpanS)
     {
         /// <summary>
         /// The language Polyglot's local-only verdict reads (PR 43): the difficulty's own declared
