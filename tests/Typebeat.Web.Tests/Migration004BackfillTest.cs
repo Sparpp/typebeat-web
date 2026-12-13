@@ -196,6 +196,7 @@ public class Migration004BackfillTest
             "067_gate_span.sql",
             "068_map_reviews.sql",
             "069_map_review_activity.sql",
+            "070_beatmap_filename_lookup.sql",
         }));
     }
 

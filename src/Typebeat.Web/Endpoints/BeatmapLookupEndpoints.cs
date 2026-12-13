@@ -1,6 +1,7 @@
 using System.Globalization;
 using Dapper;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
@@ -15,10 +16,20 @@ namespace Typebeat.Web.Endpoints;
 /// "beatmaps/lookup"). The request carries up to three query params, added only when set:
 ///   checksum = the local .osu MD5 (primary identity), id = OnlineID, filename = the .osu path.
 ///
-/// We resolve by checksum first (so the echoed checksum equals the client's local hash and
-/// MatchesOnlineVersion holds), then by id. filename-only lookups have no column to resolve
-/// against in our schema, so they 404, which the client handles gracefully: a Failed request
-/// leaves onlineMetadata null and the map is simply treated as not-online (no logout, no crash).
+/// Resolved in osu-web's order, each step only when the one before found nothing:
+///   1. checksum: the difficulty whose CURRENT checksum it is (any row of a visible set, as
+///      before), so the echoed checksum equals the client's local hash and MatchesOnlineVersion holds;
+///   2. filename: the one live difficulty (beatmaps.filename, the .osu's path in the current
+///      version) with that name. Every upload overwrites a difficulty's checksum in place
+///      (PackageIngest), so a copy of an earlier version is found here, and is answered with the
+///      CURRENT checksum, which is how the client learns it is behind and offers UPDATE. Where
+///      more than one live difficulty has the name (one mapper's two sets of a song with the same
+///      difficulty name; the upload validator holds Creator to the uploader), this step does not
+///      guess and falls through;
+///   3. id: that live difficulty. The game sends its copy's online id beside the checksum, so this
+///      is what settles a filename two difficulties share.
+/// Nothing found is a 404, which the client reads as "not online": it clears the map's online
+/// state (no logout, no crash).
 ///
 /// Published sets ('pending', 'wip', 'unranked', 'ranked' or 'loved') are visible, and the REAL status is reported:
 /// "ranked" unlocks leaderboards client-side, "pending" keeps them locked until a map
@@ -58,40 +69,77 @@ public static class BeatmapLookupEndpoints
     private static async Task<IResult> HandleAsync(HttpContext ctx, Db db)
     {
         string? checksum = trimmed(ctx.Request.Query["checksum"]);
-        // filename is accepted (the client sends it) but our schema stores no per-map path, so it
-        // is not a resolvable key on its own; present only so an id/checksum-less call still 404s.
-        _ = trimmed(ctx.Request.Query["filename"]);
+        // Normalised as the package parser stores beatmaps.filename, then compared exactly (case
+        // included): the client sends its copy's path, which is the stored name verbatim.
+        string? filename = trimmed(ctx.Request.Query["filename"]) is { } sent ? BeatmapPackageParser.NormalizeFilename(sent) : null;
 
         bool hasId = int.TryParse(ctx.Request.Query["id"], out int id) && id > 0;
 
-        // Resolve by checksum first, then by online id. Neither present → nothing to look up.
-        // A FOUND row is memoised for CacheEviction.LookupMemoTtl (backlog 366): a pack import
-        // asks for the same handful of maps again on every metadata refresh, and every upload or
-        // rank change drops the whole memo. A miss is never memoised, so a map published a second
-        // ago is found at once.
+        // A FOUND row of the checksum or id step is memoised for CacheEviction.LookupMemoTtl
+        // (backlog 366): a pack import asks for the same handful of maps again on every metadata
+        // refresh, and every upload or rank change drops the whole memo. A miss is never memoised,
+        // so a map published a second ago is found at once. The filename step is not memoised
+        // either: it only answers copies of an earlier version, and its answer turns on how many
+        // live difficulties share the name.
         var eviction = ctx.RequestServices.GetRequiredService<CacheEviction>();
-        string? memoKey = checksum is not null ? eviction.LookupKey("c", checksum)
-            : hasId ? eviction.LookupKey("i", id.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            : null;
 
-        LookupRow? row = null;
-        if (memoKey is not null && !eviction.Memo.TryGetValue(memoKey, out row))
-        {
-            await using var conn = await db.OpenAsync(ctx.RequestAborted);
-
-            row = checksum is not null
-                ? await conn.QuerySingleOrDefaultAsync<LookupRow>(baseQuery + "AND b.checksum_md5 = @checksum", new { checksum })
-                : await conn.QuerySingleOrDefaultAsync<LookupRow>(baseQuery + "AND b.id = @id", new { id });
-
-            if (row is not null)
-                eviction.Memo.Set(memoKey, row, CacheEviction.LookupMemoTtl);
-        }
+        LookupRow? row = await resolveAsync();
 
         if (row is null)
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
 
         string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
         return WireJson.Ok(responseFor(row, urlBase, await manifestAsync(db, row.BeatmapSetId, ctx.RequestAborted)));
+
+        async Task<LookupRow?> resolveAsync()
+        {
+            // Opened by the first step that has to read, and closed before the response is built.
+            NpgsqlConnection? conn = null;
+
+            try
+            {
+                if (checksum is not null && await memoisedAsync(eviction.LookupKey("c", checksum), "AND b.checksum_md5 = @checksum", new { checksum }) is { } current)
+                    return current;
+
+                if (filename is not null)
+                {
+                    var named = (await (await connection()).QueryAsync<LookupRow>(new CommandDefinition(
+                        baseQuery + "AND b.filename = @filename\nLIMIT 2", new { filename }, cancellationToken: ctx.RequestAborted))).ToList();
+
+                    if (named.Count == 1)
+                        return named[0];
+                }
+
+                if (hasId)
+                {
+                    return await memoisedAsync(eviction.LookupKey("i", id.ToString(CultureInfo.InvariantCulture)),
+                        "AND b.id = @id AND b.filename IS NOT NULL", new { id });
+                }
+
+                return null;
+            }
+            finally
+            {
+                if (conn is not null)
+                    await conn.DisposeAsync();
+            }
+
+            async Task<NpgsqlConnection> connection() => conn ??= await db.OpenAsync(ctx.RequestAborted);
+
+            async Task<LookupRow?> memoisedAsync(string memoKey, string identity, object parameters)
+            {
+                if (eviction.Memo.TryGetValue(memoKey, out LookupRow? found))
+                    return found;
+
+                found = await (await connection()).QuerySingleOrDefaultAsync<LookupRow>(new CommandDefinition(
+                    baseQuery + identity, parameters, cancellationToken: ctx.RequestAborted));
+
+                if (found is not null)
+                    eviction.Memo.Set(memoKey, found, CacheEviction.LookupMemoTtl);
+
+                return found;
+            }
+        }
     }
 
     /// <summary>

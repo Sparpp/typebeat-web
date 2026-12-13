@@ -240,11 +240,12 @@ public class ServerFixture
             """,
             new { ownerId = OwnerUserId });
 
+        // Live, as an ingested difficulty is (filename set): the lookup's id step answers live difficulties only.
         PendingBeatmapId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO beatmaps
-                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            VALUES (@setId, 'type!beat', 0, '22222222222222222222222222222222', 60, 30, 1.5)
+                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'type!beat', 0, '22222222222222222222222222222222', 60, 30, 1.5, 'Harness - Wire Compat Pending (owner) [type!beat].osu')
             RETURNING id
             """,
             new { setId = pendingSetId });
