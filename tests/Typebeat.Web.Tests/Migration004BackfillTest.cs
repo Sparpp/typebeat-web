@@ -195,6 +195,7 @@ public class Migration004BackfillTest
             "066_deleted_status.sql",
             "067_gate_span.sql",
             "068_map_reviews.sql",
+            "069_map_review_activity.sql",
         }));
     }
 

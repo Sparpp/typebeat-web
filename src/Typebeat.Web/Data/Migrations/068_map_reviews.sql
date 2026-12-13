@@ -55,11 +55,6 @@ CREATE INDEX ix_map_reviews_reviewer ON map_reviews (reviewer_id);
 --
 -- Withdrawal is soft (withdrawn_at) so the per-review cap on flag rows counts withdrawn ones, and
 -- the batch numbering restarts only from live flags.
---
--- created_at is stamped by the submission once it holds its locks (MapReviews.StampAsync), the same
--- instant for the review row it opens and every flag it adds, rather than left to now(): now() is
--- the transaction's START, and a submission can wait on the set's ingest lock behind an upload, so
--- its rows could commit long after the time they carry and slip behind the owner's activity cursor.
 CREATE TABLE map_review_flags
 (
     id              bigserial        PRIMARY KEY,
@@ -163,10 +158,3 @@ CREATE INDEX ix_map_review_flags_review_live ON map_review_flags (review_id, id)
 -- Every flag row of a review, withdrawn ones included: the cap on rows per review, and the daily
 -- budget (a reviewer's reviews, then their flags since a time).
 CREATE INDEX ix_map_review_flags_review ON map_review_flags (review_id, created_at);
-
--- The live flags placed in a stretch of time, across every set: the owner's activity feed
--- (backlog 556, MapReviews.ActivityAsync), which the game polls every few minutes for the flags
--- placed since its last answer. beatmapsets has no index on owner_id, so the feed starts from the
--- few flags of that stretch and joins up to the review and the set by primary key.
-CREATE INDEX ix_map_review_flags_live_created ON map_review_flags (created_at)
-    WHERE withdrawn_at IS NULL;
