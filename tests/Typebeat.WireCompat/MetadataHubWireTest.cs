@@ -92,6 +92,7 @@ public class MetadataHubWireTest
             new UserActivity.EditingBeatmap { BeatmapID = 6, BeatmapDisplayTitle = "Edited" },
             new UserActivity.ModdingBeatmap { BeatmapID = 6, BeatmapDisplayTitle = "Modded" },
             new UserActivity.TestingBeatmap { BeatmapID = 6, BeatmapDisplayTitle = "Tested" },
+            new UserActivity.ReviewingBeatmap { BeatmapID = 6, BeatmapDisplayTitle = "Reviewed" },
             new UserActivity.InDailyChallengeLobby(),
             new UserActivity.PlayingDailyChallenge { BeatmapID = 9, BeatmapDisplayTitle = "Daily", RulesetID = 0, RulesetPlayingVerb = "Typing" },
         ];

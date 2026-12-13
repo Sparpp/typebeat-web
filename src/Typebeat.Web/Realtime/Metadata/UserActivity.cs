@@ -26,6 +26,7 @@ namespace Typebeat.Web.Realtime.Metadata;
 [Union(41, typeof(EditingBeatmap))]
 [Union(42, typeof(ModdingBeatmap))]
 [Union(43, typeof(TestingBeatmap))]
+[Union(44, typeof(ReviewingBeatmap))]
 [Union(51, typeof(InDailyChallengeLobby))]
 [Union(52, typeof(PlayingDailyChallenge))]
 public abstract class UserActivity
@@ -126,6 +127,11 @@ public abstract class UserActivity
 
     [MessagePackObject]
     public class ModdingBeatmap : EditingBeatmap
+    {
+    }
+
+    [MessagePackObject]
+    public class ReviewingBeatmap : EditingBeatmap
     {
     }
 
