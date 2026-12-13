@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
@@ -14,7 +15,8 @@ namespace Typebeat.Web.Social;
 /// <para>
 /// A review belongs to one ROUND, the set's latest version with an uploader (<see cref="RoundAsync"/>); an admin
 /// stem cut does not start one, and neither does a status change. Only a review of the current round takes new
-/// flags, withdrawals or answers. Nothing here writes a notification: reviews reach nobody but the editor.
+/// flags, withdrawals or answers. Nothing here writes a notification row: reviews reach the editor, and the set's
+/// owner hears of new ones only because their own game asks (<see cref="ActivityAsync"/>, backlog 556).
 /// </para>
 ///
 /// <para>
@@ -105,6 +107,34 @@ public static class MapReviews
 
     /// <summary>Hiding and deleting share one budget.</summary>
     public static readonly FixedWindowLimiter ManageLimiter = new(60, TimeSpan.FromMinutes(5));
+
+    /// <summary>
+    /// The owner's activity feed. The game asks once at sign-in and then every five minutes, a few pages at a time
+    /// when it is catching up, so this is far above what one game spends.
+    /// </summary>
+    public static readonly FixedWindowLimiter ActivityLimiter = new(120, TimeSpan.FromMinutes(5));
+
+    // ---- the owner's activity feed (backlog 556) ----
+
+    /// <summary>An activity item for a review its author started after the cursor.</summary>
+    public const string ActivityReview = "review";
+
+    /// <summary>An activity item for flags added after the cursor to a review started before it.</summary>
+    public const string ActivityFlags = "flags";
+
+    /// <summary>
+    /// Submissions one activity answer covers, oldest first. A review's submissions are merged into one item, so an
+    /// answer has at most this many items; past it the answer says there is more.
+    /// </summary>
+    public const int MaxActivitySubmissions = 50;
+
+    /// <summary>
+    /// How far behind the database clock an activity answer ends. A submission stamps its rows once it holds its
+    /// locks (<see cref="StampAsync"/>) and commits a moment later, so by the time the clock is this far past a stamp
+    /// the rows carrying it are visible. Ending every answer here means a row can never become visible behind a
+    /// cursor that has already gone past it, at the cost of hearing of a review this much later.
+    /// </summary>
+    public static readonly TimeSpan ActivitySettle = TimeSpan.FromSeconds(30);
 
     // ---- what the player reads when a request is refused ----
 
@@ -559,26 +589,40 @@ public static class MapReviews
             """,
             new { reviewerId }, transaction: tx, cancellationToken: ct));
 
-    public static Task<long> CreateReviewAsync(NpgsqlConnection conn, long setId, long reviewerId, int round, NpgsqlTransaction tx, CancellationToken ct)
+    /// <summary>
+    /// The time a submission's rows carry, read from the database clock once the submission holds its locks: the
+    /// same instant for the review it opens and every flag it adds. Not <c>now()</c>, which is the transaction's
+    /// START and can be long before the commit when the set's ingest lock was waited for, so a row stamped with it
+    /// could become visible behind the owner's activity cursor (<see cref="ActivitySettle"/>).
+    /// </summary>
+    public static Task<DateTime> StampAsync(NpgsqlConnection conn, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteScalarAsync<DateTime>(new CommandDefinition("SELECT clock_timestamp()", transaction: tx, cancellationToken: ct));
+
+    /// <param name="stamp">The submission's <see cref="StampAsync"/>.</param>
+    public static Task<long> CreateReviewAsync(
+        NpgsqlConnection conn, long setId, long reviewerId, int round, DateTime stamp, NpgsqlTransaction tx, CancellationToken ct)
         => conn.ExecuteScalarAsync<long>(new CommandDefinition(
             """
-            INSERT INTO map_reviews (set_id, reviewer_id, version_no)
-            VALUES (@setId, @reviewerId, @round)
+            INSERT INTO map_reviews (set_id, reviewer_id, version_no, created_at, updated_at)
+            VALUES (@setId, @reviewerId, @round, @stamp, @stamp)
             RETURNING id
             """,
-            new { setId, reviewerId, round }, transaction: tx, cancellationToken: ct));
+            new { setId, reviewerId, round, stamp }, transaction: tx, cancellationToken: ct));
 
     /// <summary>
     /// Stores flags that passed <see cref="Refusal"/> and <see cref="DifficultyRefusal"/>, all in one batch, and
     /// touches the review. A whole-set or setting flag stores no difficulty and no checksum.
     /// </summary>
+    /// <param name="stamp">The submission's <see cref="StampAsync"/>, which every flag of the batch carries.</param>
     public static async Task AddFlagsAsync(
-        NpgsqlConnection conn, long reviewId, int batch, IReadOnlyList<MapReviewFlagInput> flags, NpgsqlTransaction tx, CancellationToken ct)
+        NpgsqlConnection conn, long reviewId, int batch, IReadOnlyList<MapReviewFlagInput> flags, DateTime stamp, NpgsqlTransaction tx,
+        CancellationToken ct)
     {
         var rows = flags.Select(f => new
         {
             reviewId,
             batch,
+            stamp,
             beatmapId = NamesNoDifficulty(f.Scope) ? null : f.BeatmapId,
             beatmapMd5 = NamesNoDifficulty(f.Scope) ? null : f.BeatmapMd5!.ToLowerInvariant(),
             kind = f.Kind,
@@ -608,20 +652,21 @@ public static class MapReviews
             INSERT INTO map_review_flags
                 (review_id, batch, beatmap_id, beatmap_md5, kind, severity, scope, line_index, line_count, unit_index, part,
                  boundary_index, line_text, word_text, anchor_ms, word_start_ms, word_end_ms, target_ms, target_count,
-                 target_split, detail_text, setting_screen, setting_key, setting_label)
+                 target_split, detail_text, setting_screen, setting_key, setting_label, created_at)
             VALUES
                 (@reviewId, @batch, @beatmapId, @beatmapMd5, @kind, @severity, @scope, @lineIndex, @lineCount, @unitIndex, @part,
                  @boundaryIndex, @lineText, @wordText, @anchorMs, @wordStartMs, @wordEndMs, @targetMs, @targetCount,
-                 @targetSplit, @text, @settingScreen, @settingKey, @settingLabel)
+                 @targetSplit, @text, @settingScreen, @settingKey, @settingLabel, @stamp)
             """,
             rows, transaction: tx, cancellationToken: ct));
 
         await touchAsync(conn, reviewId, tx, ct);
     }
 
+    /// <summary>Marks the review changed, on the clock rather than <c>now()</c>, so it is never earlier than a <see cref="StampAsync"/>.</summary>
     private static Task touchAsync(NpgsqlConnection conn, long reviewId, NpgsqlTransaction tx, CancellationToken ct)
         => conn.ExecuteAsync(new CommandDefinition(
-            "UPDATE map_reviews SET updated_at = now() WHERE id = @reviewId",
+            "UPDATE map_reviews SET updated_at = clock_timestamp() WHERE id = @reviewId",
             new { reviewId }, transaction: tx, cancellationToken: ct));
 
     // ---- flags: withdraw and resolve ----
@@ -740,7 +785,142 @@ public static class MapReviews
             """,
             new { setId, reviewId, actorId, moderator }, transaction: tx, cancellationToken: ct)) > 0;
 
+    // ---- the owner's activity feed (backlog 556) ----
+
+    /// <summary>
+    /// Reads the cursor the game sends back as <c>since</c>, an ISO-8601 time; null when it is absent or unreadable.
+    /// The feed treats null as "start from now" rather than refusing, so a game holding a damaged cursor recovers
+    /// with its next answer instead of failing every few minutes.
+    /// </summary>
+    public static DateTime? ParseActivityCursor(string? since)
+        => DateTimeOffset.TryParse(since, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+            ? parsed.UtcDateTime
+            : null;
+
+    /// <summary>
+    /// A cursor as the feed sends it: UTC to the microsecond, the database's own precision, so it reads back as
+    /// exactly the instant it was written from.
+    /// </summary>
+    public static string FormatActivityCursor(DateTime utc)
+        => DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToString(@"yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'ffffff'Z'", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The review activity on the sets <paramref name="ownerId"/> owns after <paramref name="since"/>, oldest first,
+    /// which their game turns into notifications (<c>GET /api/v2/me/map-review-activity</c>).
+    ///
+    /// <para>
+    /// One item per review: <see cref="ActivityReview"/> when the review was started after the cursor (its live
+    /// flags counted), <see cref="ActivityFlags"/> when flags were added after the cursor to a review started before
+    /// it (those flags counted). Withdrawn flags never count, and a review that has none left in the window is not an
+    /// item. Left out entirely: deleted reviews, reviews the owner has hidden from their tray (they asked not to see
+    /// it, so its later flags are not pushed at them either), reviews by a restricted author (the listing's
+    /// delisting), deleted sets (which the owner can no longer open) and any review by the owner themself.
+    /// </para>
+    ///
+    /// <para>
+    /// The window ends <see cref="ActivitySettle"/> before the database clock and the answer carries the cursor for
+    /// the next ask: the window's end, or, when more than <see cref="MaxActivitySubmissions"/> submissions fall in
+    /// it, the time of the last one sent, with <c>more</c> set so the game asks again from there. Without a cursor
+    /// (or with one that cannot be read, or that lies in the future) there are no items, only a cursor from now, so a
+    /// game's first ask never floods its owner with old reviews unless it chooses to send an early cursor.
+    /// </para>
+    /// </summary>
+    public static async Task<MapReviewActivityWire> ActivityAsync(NpgsqlConnection conn, long ownerId, DateTime? since, CancellationToken ct)
+    {
+        DateTime now = DateTime.SpecifyKind(
+            await conn.ExecuteScalarAsync<DateTime>(new CommandDefinition("SELECT now()", cancellationToken: ct)), DateTimeKind.Utc);
+        DateTime until = now - ActivitySettle;
+
+        if (since is not { } after || after > now)
+            return new MapReviewActivityWire { Cursor = FormatActivityCursor(until) };
+
+        // Only a clock stepping back puts a cursor inside the settle margin: nothing yet, and the cursor stays where
+        // it was rather than moving back over what was already sent.
+        if (after >= until)
+            return new MapReviewActivityWire { Cursor = FormatActivityCursor(after) };
+
+        // One row per submission: a submission is one batch of one review, all stamped alike, and the live flags of a
+        // (review, batch) are always one submission's (a batch number is reused only once every flag that carried it
+        // is withdrawn). The extra row says whether there is more.
+        var submissions = (await conn.QueryAsync<ActivitySubmissionRow>(new CommandDefinition(
+            $"""
+             SELECT r.id AS ReviewId, f.batch AS Batch, max(f.created_at) AS StampedAt, count(*)::int AS Flags,
+                    r.created_at AS ReviewCreatedAt, r.set_id AS SetId, s.artist AS Artist, s.title AS Title,
+                    r.reviewer_id AS ReviewerId, u.username::text AS Username
+             FROM map_review_flags f
+             JOIN map_reviews r ON r.id = f.review_id
+             JOIN beatmapsets s ON s.id = r.set_id
+             JOIN users u ON u.id = r.reviewer_id
+             WHERE f.withdrawn_at IS NULL AND f.created_at > @after AND f.created_at <= @until
+               AND s.owner_id = @ownerId AND s.status <> 'deleted' AND r.reviewer_id <> @ownerId
+               AND r.hidden_at IS NULL AND {listed_predicate}
+             GROUP BY r.id, f.batch, s.id, u.id
+             ORDER BY StampedAt, r.id, f.batch
+             LIMIT @take
+             """,
+            new { ownerId, after, until, take = MaxActivitySubmissions + 1 }, cancellationToken: ct))).ToList();
+
+        bool more = submissions.Count > MaxActivitySubmissions;
+        var page = submissions;
+
+        if (more)
+        {
+            // The answer ends before the first submission it leaves out, and every submission stamped at that same
+            // instant goes to the next answer with it, since a cursor cannot fall between them. Only if more than a
+            // whole answer's worth share one microsecond (no player can submit that fast) is the answer sent anyway,
+            // losing the rest of that microsecond.
+            DateTime next = submissions[MaxActivitySubmissions].StampedAt;
+            page = submissions.Take(MaxActivitySubmissions).Where(s => s.StampedAt < next).ToList();
+
+            if (page.Count == 0)
+                page = submissions.Take(MaxActivitySubmissions).ToList();
+        }
+
+        // GroupBy keeps the order in which each review first appears, so items stay oldest first.
+        var items = page.GroupBy(s => s.ReviewId).Select(g =>
+        {
+            var first = g.First();
+
+            return new MapReviewActivityItemWire
+            {
+                Kind = utc(first.ReviewCreatedAt) > after ? ActivityReview : ActivityFlags,
+                SetId = first.SetId,
+                Artist = first.Artist,
+                Title = first.Title,
+                ReviewId = first.ReviewId,
+                ReviewerId = first.ReviewerId,
+                ReviewerUsername = first.Username,
+                Flags = g.Sum(s => s.Flags),
+                At = new DateTimeOffset(utc(g.Max(s => s.StampedAt))),
+            };
+        }).ToList();
+
+        return new MapReviewActivityWire
+        {
+            Cursor = FormatActivityCursor(more ? page[^1].StampedAt : until),
+            More = more,
+            Items = items,
+        };
+
+        static DateTime utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    }
+
     // ---- rows ----
+
+    /// <summary>One submission in the owner's activity window (<see cref="ActivityAsync"/>).</summary>
+    private sealed class ActivitySubmissionRow
+    {
+        public long ReviewId { get; set; }
+        public int Batch { get; set; }
+        public DateTime StampedAt { get; set; }
+        public int Flags { get; set; }
+        public DateTime ReviewCreatedAt { get; set; }
+        public long SetId { get; set; }
+        public string Artist { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public long ReviewerId { get; set; }
+        public string Username { get; set; } = string.Empty;
+    }
 
     private sealed class ReviewRow
     {

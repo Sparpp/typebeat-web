@@ -171,6 +171,63 @@ public sealed class MapReviewFlagWire
     public string? SettingLabel { get; init; }
 }
 
+/// <summary>
+/// The review activity on the caller's own sets (<c>GET /api/v2/me/map-review-activity?since=</c>), read into the
+/// game's <c>APIMapReviewActivity</c>, which notifies the owner from it (backlog 556). See
+/// <see cref="Social.MapReviews.ActivityAsync"/> for what counts.
+/// </summary>
+public sealed class MapReviewActivityWire
+{
+    /// <summary>
+    /// What to send as <c>since</c> next time: an ISO-8601 UTC time to the microsecond. Opaque to the game, which keeps
+    /// it and sends it back unchanged.
+    /// </summary>
+    [JsonProperty("cursor")]
+    public string Cursor { get; init; } = string.Empty;
+
+    /// <summary>Whether more activity follows the cursor already, so the game should ask again straight away.</summary>
+    [JsonProperty("more")]
+    public bool More { get; init; }
+
+    /// <summary>Oldest first, one per review.</summary>
+    [JsonProperty("items")]
+    public List<MapReviewActivityItemWire> Items { get; init; } = [];
+}
+
+/// <summary>One review's activity, read into the game's <c>APIMapReviewActivityItem</c>.</summary>
+public sealed class MapReviewActivityItemWire
+{
+    /// <summary><c>review</c> (started after the cursor) or <c>flags</c> (flags added to an earlier review).</summary>
+    [JsonProperty("kind")]
+    public string Kind { get; init; } = string.Empty;
+
+    [JsonProperty("set_id")]
+    public long SetId { get; init; }
+
+    [JsonProperty("artist")]
+    public string Artist { get; init; } = string.Empty;
+
+    [JsonProperty("title")]
+    public string Title { get; init; } = string.Empty;
+
+    [JsonProperty("review_id")]
+    public long ReviewId { get; init; }
+
+    [JsonProperty("reviewer_id")]
+    public long ReviewerId { get; init; }
+
+    [JsonProperty("reviewer_username")]
+    public string ReviewerUsername { get; init; } = string.Empty;
+
+    /// <summary>The live flags it brought: all of a new review's, or the ones just added.</summary>
+    [JsonProperty("flags")]
+    public int Flags { get; init; }
+
+    /// <summary>When its latest flags were placed.</summary>
+    [JsonProperty("at")]
+    public DateTimeOffset At { get; init; }
+}
+
 /// <summary>The answer to deleting a review: <c>{"deleted": true}</c>.</summary>
 public sealed class MapReviewDeletedWire
 {

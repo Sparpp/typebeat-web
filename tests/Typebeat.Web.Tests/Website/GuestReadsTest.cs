@@ -45,6 +45,7 @@ public class GuestReadsTest
         "GET /bss/upload-sessions/{sessionId}",
         "GET /api/v2/typebeat/server-align/{id}",
         "GET /api/v2/beatmapsets/{setId:long}/reviews",
+        "GET /api/v2/me/map-review-activity",
     ];
 
     /// <summary>

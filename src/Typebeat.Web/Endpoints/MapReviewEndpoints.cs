@@ -17,19 +17,25 @@ namespace Typebeat.Web.Endpoints;
 ///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/flags/{flagId}</c> (WithdrawMapReviewFlagRequest): withdraw an open flag;
 ///  - <c>POST /api/v2/beatmapsets/{setId}/reviews/flags/{flagId}/resolve</c> (ResolveMapReviewFlagRequest): the owner's answer;
 ///  - <c>POST /api/v2/beatmapsets/{setId}/reviews/{reviewId}/hide</c> (HideMapReviewRequest): the owner's tray;
-///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/{reviewId}</c> (DeleteMapReviewRequest): the author or a moderator.
+///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/{reviewId}</c> (DeleteMapReviewRequest): the author or a moderator;
+///  - <c>GET /api/v2/me/map-review-activity?since=</c> (GetMapReviewActivityRequest): new reviews and flags on the
+///    caller's own sets, which the game turns into notifications for the owner (backlog 556).
 ///
 /// <para>
-/// Game only (bearer), never output-cached, and shown nowhere on the website. Every route first answers 404 unless
-/// the set exists and the caller may see it (the set GET's rule), and a target the caller may not act on is a 404
-/// too: never 401 or 403, which sign the game out. A state conflict is 409, a bad body 422, a limit 429, each with a
-/// message the game shows the player as it is. No route writes a notification.
+/// Game only (bearer), never output-cached, and shown nowhere on the website. Every set route first answers 404
+/// unless the set exists and the caller may see it (the set GET's rule), and a target the caller may not act on is a
+/// 404 too: never 401 or 403, which sign the game out. A state conflict is 409, a bad body 422, a limit 429, each with
+/// a message the game shows the player as it is. No route writes a notification: the activity feed is read by the
+/// owner's own game, which posts them locally.
 /// </para>
 /// </summary>
 public static class MapReviewEndpoints
 {
     public static void Map(IEndpointRouteBuilder app)
     {
+        // A literal segment, so it is matched ahead of MeEndpoints' "/api/v2/me/{ruleset}".
+        app.MapGet("/api/v2/me/map-review-activity", ActivityAsync).RequireBearer();
+
         app.MapGet("/api/v2/beatmapsets/{setId:long}/reviews", ListAsync).RequireBearer();
         app.MapPost("/api/v2/beatmapsets/{setId:long}/reviews", SubmitAsync).RequireBearer().WithSubmitBodyLimit();
         app.MapDelete("/api/v2/beatmapsets/{setId:long}/reviews/flags/{flagId:long}", WithdrawAsync).RequireBearer();
@@ -153,8 +159,11 @@ public static class MapReviewEndpoints
         if (!allow(MapReviews.SubmitLimiter, user))
             return tooFast();
 
-        long reviewId = review?.Id ?? await MapReviews.CreateReviewAsync(conn, setId, user.Id, round, tx, ct);
-        await MapReviews.AddFlagsAsync(conn, reviewId, (review?.LastBatch ?? 0) + 1, flags.Select(f => f!).ToList(), tx, ct);
+        // Stamped now that every lock is held, so the rows carry a time just before their commit (StampAsync).
+        DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
+
+        long reviewId = review?.Id ?? await MapReviews.CreateReviewAsync(conn, setId, user.Id, round, stamp, tx, ct);
+        await MapReviews.AddFlagsAsync(conn, reviewId, (review?.LastBatch ?? 0) + 1, flags.Select(f => f!).ToList(), stamp, tx, ct);
 
         await tx.CommitAsync(ct);
 
@@ -319,6 +328,25 @@ public static class MapReviewEndpoints
         await tx.CommitAsync(ct);
 
         return WireJson.Ok(new MapReviewDeletedWire());
+    }
+
+    /// <summary>
+    /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>). Every
+    /// signed-in caller gets an answer, one who owns nothing an empty one, and a missing or unreadable <c>since</c> is
+    /// "start from now", never a refusal: the game asks in the background and keeps whatever cursor it is given.
+    /// </summary>
+    private static async Task<IResult> ActivityAsync(HttpContext ctx, Db db)
+    {
+        var user = ctx.AuthedUser();
+        var ct = ctx.RequestAborted;
+
+        if (!allow(MapReviews.ActivityLimiter, user))
+            return tooFast();
+
+        DateTime? since = MapReviews.ParseActivityCursor(ctx.Request.Query["since"].ToString());
+
+        await using var conn = await db.OpenAsync(ct);
+        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, ct));
     }
 
     /// <summary>
