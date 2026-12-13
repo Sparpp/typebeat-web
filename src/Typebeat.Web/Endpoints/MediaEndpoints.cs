@@ -86,15 +86,19 @@ public static class MediaEndpoints
 
         // The game-client release artifacts (downloads/{TYPEBEAT_GAME_DOWNLOAD}, the Velopack
         // Windows Setup.exe; downloads/{TYPEBEAT_GAME_DOWNLOAD_LINUX}, the Linux AppImage;
-        // downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS}, the macOS .pkg installer). The /download page
-        // links here per-platform. 404 when the platform's build is unconfigured or unstored.
-        // Anonymous: anyone can grab the game.
+        // downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS}, the Apple Silicon macOS .pkg installer;
+        // downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL}, the Intel Mac one, backlog 555). The
+        // /download page links here per-platform, the macOS card to whichever Mac build the browser
+        // detects. 404 when the platform's build is unconfigured or unstored. Anonymous: anyone can
+        // grab the game.
         app.MapGet("/download/game", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
             => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.Windows));
         app.MapGet("/download/game-linux", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
             => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.Linux));
         app.MapGet("/download/game-macos", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
             => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.Macos));
+        app.MapGet("/download/game-macos-intel", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
+            => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.MacosIntel));
 
         // The Velopack update feed (downloads/releases/{file}): the release manifest + full
         // package the installed client's VelopackUpdateManager polls (SimpleWebSource at

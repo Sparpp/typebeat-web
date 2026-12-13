@@ -4,8 +4,8 @@ using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
-/// GET /download/game, /download/game-linux, /download/game-macos: the per-platform artifact
-/// streams. The main fixture host has none of the TYPEBEAT_GAME_DOWNLOAD* keys ⇒ 404 on all
+/// GET /download/game, /download/game-linux, /download/game-macos, /download/game-macos-intel: the
+/// per-platform artifact streams. The main fixture host has none of the TYPEBEAT_GAME_DOWNLOAD* keys ⇒ 404 on all
 /// three; a second host with two of the keys + real files in {TYPEBEAT_FILE_ROOT}/downloads
 /// exercises the attachment stream and the third platform's independent 404.
 ///
@@ -17,6 +17,7 @@ public class DownloadEndpointTest
 {
     private const string file_name = "typebeat-win-x64.zip";
     private const string macos_file = "typebeat-macos.pkg";
+    private const string macos_intel_file = "typebeat-macos-intel.pkg";
 
     [Test]
     public async Task DownloadGame_WithoutConfiguredFile_Is404()
@@ -33,6 +34,7 @@ public class DownloadEndpointTest
     [TestCase("/download/game")]
     [TestCase("/download/game-linux")]
     [TestCase("/download/game-macos")]
+    [TestCase("/download/game-macos-intel")]
     public async Task DownloadGame_PerPlatformRoute_IsMappedAnd404sWhenUnconfigured(string route)
     {
         using var response = await WebsiteFixture.Client.GetAsync(route);
@@ -63,10 +65,16 @@ public class DownloadEndpointTest
             pkgPayload[i] = (byte)(i % 241);
         await File.WriteAllBytesAsync(Path.Combine(root, "downloads", macos_file), pkgPayload);
 
+        byte[] intelPayload = new byte[131_072];
+        for (int i = 0; i < intelPayload.Length; i++)
+            intelPayload[i] = (byte)(i % 239);
+        await File.WriteAllBytesAsync(Path.Combine(root, "downloads", macos_intel_file), intelPayload);
+
         using var factory = WebsiteFixture.CreateSecondaryHost(builder =>
         {
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD", file_name);
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_MACOS", macos_file);
+            builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL", macos_intel_file);
             // TYPEBEAT_GAME_DOWNLOAD_LINUX deliberately unset.
             builder.UseSetting("TYPEBEAT_FILE_ROOT", root);
         });
@@ -80,6 +88,9 @@ public class DownloadEndpointTest
 
             using var macDownload = await client.GetAsync("/download/game-macos");
             byte[] macBody = await macDownload.Content.ReadAsByteArrayAsync();
+
+            using var intelDownload = await client.GetAsync("/download/game-macos-intel");
+            byte[] intelBody = await intelDownload.Content.ReadAsByteArrayAsync();
 
             using var linuxDownload = await client.GetAsync("/download/game-linux");
 
@@ -98,6 +109,11 @@ public class DownloadEndpointTest
                 Assert.That(macDownload.Content.Headers.ContentDisposition?.DispositionType, Is.EqualTo("attachment"));
                 Assert.That(macDownload.Content.Headers.ContentDisposition?.FileName?.Trim('"'), Is.EqualTo(macos_file));
                 Assert.That(macBody, Is.EqualTo(pkgPayload));
+
+                // The Intel Mac installer has its own route and its own file (backlog 555).
+                Assert.That(intelDownload.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+                Assert.That(intelDownload.Content.Headers.ContentDisposition?.FileName?.Trim('"'), Is.EqualTo(macos_intel_file));
+                Assert.That(intelBody, Is.EqualTo(intelPayload));
 
                 // An unconfigured platform still 404s while its neighbours serve.
                 Assert.That(linuxDownload.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));

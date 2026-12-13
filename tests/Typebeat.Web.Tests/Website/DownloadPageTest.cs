@@ -22,6 +22,7 @@ public class DownloadPageTest
     private const string windows_file = "typebeat-win-x64.zip";
     private const string linux_file = "typebeat-linux-x86_64.AppImage";
     private const string macos_file = "typebeat-macos.pkg";
+    private const string macos_intel_file = "typebeat-macos-intel.pkg";
 
     [Test]
     public async Task Download_WithoutConfiguredBuilds_HasNoLinks()
@@ -51,12 +52,14 @@ public class DownloadPageTest
         await File.WriteAllBytesAsync(Path.Combine(root, "downloads", windows_file), new byte[1_572_864]);
         await File.WriteAllBytesAsync(Path.Combine(root, "downloads", linux_file), new byte[3_145_728]);
         await File.WriteAllBytesAsync(Path.Combine(root, "downloads", macos_file), new byte[6_291_456]);
+        await File.WriteAllBytesAsync(Path.Combine(root, "downloads", macos_intel_file), new byte[6_291_456]);
 
         using var factory = WebsiteFixture.CreateSecondaryHost(builder =>
         {
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD", windows_file);
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_LINUX", linux_file);
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_MACOS", macos_file);
+            builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL", macos_intel_file);
             builder.UseSetting("TYPEBEAT_FILE_ROOT", root);
         });
 
@@ -83,6 +86,17 @@ public class DownloadPageTest
                 Assert.That(html, Does.Contain("href=\"https://bss.typebeat.sh/download/game-linux\""));
                 Assert.That(html, Does.Contain("href=\"https://bss.typebeat.sh/download/game-macos\""));
                 Assert.That(html, Does.Contain("direct mirror"));
+
+                // One macOS card for both Macs (backlog 555): it links the Apple Silicon build and
+                // carries the Intel one for js/download-arch.js to swap in, on its button and on its
+                // mirror link, and no other card carries one.
+                Assert.That(html, Does.Contain("href=\"/download/game-macos\" data-intel-href=\"/download/game-macos-intel\""));
+                Assert.That(html, Does.Contain("data-intel-href=\"https://bss.typebeat.sh/download/game-macos-intel\""));
+                Assert.That(html.Split("data-intel-href=").Length - 1, Is.EqualTo(2));
+                // Only beside the Apple Silicon link, never a link of its own (data-intel-href's own
+                // "href=" is preceded by a dash, a link's by a space).
+                Assert.That(html, Does.Not.Contain(" href=\"/download/game-macos-intel\""));
+                Assert.That(html, Does.Contain("js/download-arch.js"));
 
                 // Card order IS the L-shaped layout (two-column grid, macOS last so it lands under
                 // Windows). Pin it: a reorder silently reshapes the page.

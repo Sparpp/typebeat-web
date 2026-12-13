@@ -7,7 +7,16 @@
 
 <div class="download-card card @(featured ? "download-card--featured" : "") @(p.Available ? "" : "download-card--soon")">
     <h3 class="download-card__os">@label</h3>
-    @if (p.Available)
+    @if (p.Available && p.IntelHref is not null)
+    {
+        @* macOS with an Intel build stored too (backlog 555): js/download-arch.js moves both links
+           onto data-intel-href on an Intel Mac; without JavaScript they stay on the Apple Silicon
+           build. A branch of its own because Razor renders a null data-* attribute as an empty one
+           rather than leaving it out. *@
+        <a class="btn @(featured ? "btn-primary" : "btn-ghost") btn-big" href="@p.Href" data-intel-href="@p.IntelHref" download>Download for @label</a>
+        <p class="download-card__mirror"><a href="@DownloadModel.MirrorHref(p.Href!)" data-intel-href="@DownloadModel.MirrorHref(p.IntelHref)" download>Download stalling? Try the direct mirror</a></p>
+    }
+    else if (p.Available)
     {
         <a class="btn @(featured ? "btn-primary" : "btn-ghost") btn-big" href="@p.Href" download>Download for @label</a>
         <p class="download-card__mirror"><a href="@DownloadModel.MirrorHref(p.Href!)" download>Download stalling? Try the direct mirror</a></p>

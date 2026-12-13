@@ -471,13 +471,15 @@ this, and take it out again later.
 
 `ship-client.ps1` runs `Invoke-ReleasePrune` on the box after it uploads, so `/data/downloads/releases`
 can no longer grow without bound (every ship used to add a full package of roughly 200 MB plus a
-delta, on three channels, forever). What it keeps, in order of authority:
+delta, on every channel, forever). What it keeps, in order of authority:
 
 1. every file advertised by a live feed (`releases.win.json`, `releases.linux.json`,
-   `releases.osx.json`), because deleting one breaks an update already in flight. A channel whose
-   feed cannot be fetched is skipped entirely.
-2. every manifest (`RELEASES`, `releases.*.json`, `assets.*.json`). Only `*.nupkg` is ever deleted.
-3. the packages of the **3 newest versions per channel** (win/linux/osx).
+   `releases.osx.json`, and since backlog 555 the Intel Mac channel's `releases.osx-x64.json`),
+   because deleting one breaks an update already in flight. A channel whose feed cannot be fetched
+   is skipped entirely.
+2. every manifest (`RELEASES`, `RELEASES-<channel>`, `releases.*.json`, `assets.*.json`). Only
+   `*.nupkg` is ever deleted.
+3. the packages of the **3 newest versions per channel** (win/linux/osx/osx-x64).
 4. anything it cannot classify, kept and printed so you can look.
 
 3 is a judgement call from the recovery, not a derived number. Nothing breaks for a client older
@@ -835,10 +837,19 @@ un-versioned names, so their keys are set once and never change:
 |-----|------|------------------------------|
 | `TYPEBEAT_GAME_DOWNLOAD` | Windows | (whatever the Windows installer is named) |
 | `TYPEBEAT_GAME_DOWNLOAD_LINUX` | Linux | `typebeat-linux.AppImage` |
-| `TYPEBEAT_GAME_DOWNLOAD_MACOS` | macOS | `typebeat-macos.pkg` |
+| `TYPEBEAT_GAME_DOWNLOAD_MACOS` | macOS (Apple Silicon) | `typebeat-macos.pkg` |
+| `TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL` | macOS (Intel), no `.env` line needed | `typebeat-macos-intel.pkg` |
 
-All three must be declared in `compose.prod.yml`'s `environment:` block: compose does not forward
+All of them must be declared in `compose.prod.yml`'s `environment:` block: compose does not forward
 undeclared host env vars, so an `.env` entry with no matching declaration is silently ignored.
+
+The Intel Mac key (backlog 555) is the exception to "set it once in `.env`": `compose.prod.yml`
+defaults it to `typebeat-macos-intel.pkg`, the name `build-macos.yml` always deploys, and the page
+offers it only once that file exists. It has no card of its own. Every Mac browser's User-Agent says
+"Intel Mac OS X", Apple Silicon included, so the macOS card links the Apple Silicon installer and
+`wwwroot/js/download-arch.js` moves its button and mirror link onto `/download/game-macos-intel`
+when the browser shows an Intel Mac (the architecture client hint in Chromium browsers; the WebGL
+renderer, or the GPU's texture formats in Safari). Unsure means Apple Silicon.
 
 With R2 configured the app's releases mirror ALSO copies the installers to the bucket
 (`downloads/<name>`, Cache-Control `no-cache` because the names are stable, so the edge revalidates

@@ -5,11 +5,18 @@ namespace Typebeat.Web.Pages;
 /// <summary>
 /// Game download page (/download). Presents the per-platform installers: Windows (Velopack
 /// Setup.exe, downloads/{TYPEBEAT_GAME_DOWNLOAD}), Linux (AppImage,
-/// downloads/{TYPEBEAT_GAME_DOWNLOAD_LINUX}) and macOS (Velopack .pkg,
-/// downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS}), and highlights the visitor's own OS. The actual
-/// bytes stream from the /download/game, /download/game-linux and /download/game-macos endpoints
+/// downloads/{TYPEBEAT_GAME_DOWNLOAD_LINUX}) and macOS (Velopack .pkg: Apple Silicon at
+/// downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS}, Intel at downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL}),
+/// and highlights the visitor's own OS. The actual bytes stream from the /download/game* endpoints
 /// (MediaEndpoints); this page only decides which buttons to show and their sizes. A platform
 /// with no configured or stored build renders a "coming soon" state instead of a dead link.
+///
+/// macOS has ONE card for both Macs (backlog 555). Every Mac browser's User-Agent says
+/// "Intel Mac OS X", Apple Silicon ones included, so the server cannot tell them apart: the card
+/// links the Apple Silicon build, carries the Intel link beside it
+/// (<see cref="PlatformDownload.IntelHref"/>), and js/download-arch.js swaps the two in the browser
+/// when it finds the visitor is on an Intel Mac. Unsure means Apple Silicon, what every Mac got
+/// before there was an Intel build.
 ///
 /// Existence and size come from <see cref="GameInstallers"/>: the local store, or with the public
 /// bucket configured (backlog 364) the bucket's copy first (cached about a minute, since this page
@@ -44,7 +51,21 @@ public sealed class DownloadModel(GameInstallers installers, IConfiguration conf
 
         Windows = await resolve("windows", GameDownloadKeys.Windows, "/download/game");
         Linux = await resolve("linux", GameDownloadKeys.Linux, "/download/game-linux");
-        Macos = await resolve("macos", GameDownloadKeys.Macos, "/download/game-macos");
+        Macos = macosCard(
+            await resolve("macos", GameDownloadKeys.Macos, "/download/game-macos"),
+            await resolve("macos", GameDownloadKeys.MacosIntel, "/download/game-macos-intel"));
+    }
+
+    /// <summary>
+    /// The one macOS card: the Apple Silicon build, with the Intel one offered beside it for the
+    /// browser to switch to. If only the Intel build is stored, the card is simply that build.
+    /// </summary>
+    private static PlatformDownload macosCard(PlatformDownload appleSilicon, PlatformDownload intel)
+    {
+        if (!appleSilicon.Available)
+            return intel;
+
+        return intel.Available ? appleSilicon with { IntelHref = intel.Href } : appleSilicon;
     }
 
     private async Task<PlatformDownload> resolve(string os, string configKey, string href)
@@ -90,7 +111,10 @@ public sealed class DownloadModel(GameInstallers installers, IConfiguration conf
         return null;
     }
 
-    public sealed record PlatformDownload(string Os, bool Available, string? FileName, long SizeBytes, string? Href)
+    /// <param name="IntelHref">macOS only: the Intel Mac build's route, when one is stored beside
+    /// the Apple Silicon build in <paramref name="Href"/>. The card renders it as data-intel-href
+    /// for js/download-arch.js.</param>
+    public sealed record PlatformDownload(string Os, bool Available, string? FileName, long SizeBytes, string? Href, string? IntelHref = null)
     {
         public static PlatformDownload Unavailable(string os) => new(os, false, null, 0, null);
     }

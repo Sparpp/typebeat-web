@@ -112,6 +112,12 @@ services:
       # repo's build-macos.yml workflow always deploys the installer under the stable name
       # typebeat-macos.pkg, so set TYPEBEAT_GAME_DOWNLOAD_MACOS once in deploy/.env.
       TYPEBEAT_GAME_DOWNLOAD_MACOS: "${TYPEBEAT_GAME_DOWNLOAD_MACOS:-}"
+      # The Intel Mac installer (backlog 555), served by /download/game-macos-intel and picked by
+      # the macOS card's button on an Intel Mac. build-macos.yml deploys it beside the Apple Silicon
+      # one, always as typebeat-macos-intel.pkg, so unlike its siblings it DEFAULTS to that name
+      # here and needs no deploy/.env line. Harmless before the first Intel build lands: the page
+      # and the mirror only offer an installer whose file exists.
+      TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL: "${TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL:-typebeat-macos-intel.pkg}"
       # The public Cloudflare R2 bucket (backlog 364, DUAL-HOME). With all five set, the installers,
       # the feed's *.nupkg and published beatmap packages answer a request on the Cloudflare hosts
       # with a 302 to TYPEBEAT_R2_PUBLIC_BASE_URL (an https custom domain such as
