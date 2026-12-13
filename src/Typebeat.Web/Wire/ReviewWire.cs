@@ -1,0 +1,288 @@
+using Newtonsoft.Json;
+
+namespace Typebeat.Web.Wire;
+
+/// <summary>
+/// A set's map reviews as the editor reads them (<c>GET /api/v2/beatmapsets/{id}/reviews</c>), into the game's
+/// <c>APIMapReviewList</c>: who owns the set, whether it can be reviewed now, the round, the live difficulties with
+/// the checksum a local copy must match, and the reviews (Endpoints/MapReviewEndpoints.cs).
+/// </summary>
+public sealed class MapReviewListWire
+{
+    [JsonProperty("set_id")]
+    public long SetId { get; init; }
+
+    [JsonProperty("owner_id")]
+    public long OwnerId { get; init; }
+
+    [JsonProperty("reviewable")]
+    public bool Reviewable { get; init; }
+
+    /// <summary>Whether the caller may delete anyone's review on this set.</summary>
+    [JsonProperty("can_moderate")]
+    public bool CanModerate { get; init; }
+
+    /// <summary>The round version, 0 when the set has none.</summary>
+    [JsonProperty("version_no")]
+    public int VersionNo { get; init; }
+
+    [JsonProperty("beatmaps")]
+    public List<MapReviewBeatmapWire> Beatmaps { get; init; } = [];
+
+    [JsonProperty("reviews")]
+    public List<MapReviewWire> Reviews { get; init; } = [];
+}
+
+/// <summary>One live difficulty of the set, read into the game's <c>APIMapReviewBeatmap</c>.</summary>
+public sealed class MapReviewBeatmapWire
+{
+    [JsonProperty("id")]
+    public long Id { get; init; }
+
+    /// <summary>The difficulty name.</summary>
+    [JsonProperty("version")]
+    public string Version { get; init; } = string.Empty;
+
+    /// <summary>The md5 of the difficulty file, lowercase hex.</summary>
+    [JsonProperty("checksum")]
+    public string Checksum { get; init; } = string.Empty;
+}
+
+/// <summary>One player's review of one round of a set, read into the game's <c>APIMapReview</c>.</summary>
+public sealed class MapReviewWire
+{
+    [JsonProperty("id")]
+    public long Id { get; init; }
+
+    [JsonProperty("version_no")]
+    public int VersionNo { get; init; }
+
+    /// <summary>Whether <see cref="VersionNo"/> is still the set's round.</summary>
+    [JsonProperty("current")]
+    public bool Current { get; init; }
+
+    [JsonProperty("user_id")]
+    public long UserId { get; init; }
+
+    [JsonProperty("user")]
+    public ScoreUserWire? User { get; init; }
+
+    [JsonProperty("created_at")]
+    public DateTimeOffset CreatedAt { get; init; }
+
+    [JsonProperty("updated_at")]
+    public DateTimeOffset UpdatedAt { get; init; }
+
+    /// <summary>Whether the set's owner hid it from their tray; only ever true in the owner's own answers.</summary>
+    [JsonProperty("hidden")]
+    public bool Hidden { get; init; }
+
+    /// <summary>The live flags; withdrawn ones are never sent.</summary>
+    [JsonProperty("flags")]
+    public List<MapReviewFlagWire> Flags { get; init; } = [];
+}
+
+/// <summary>One live flag, read into the game's <c>APIMapReviewFlag</c>. Enumerations travel as strings.</summary>
+public sealed class MapReviewFlagWire
+{
+    [JsonProperty("id")]
+    public long Id { get; init; }
+
+    [JsonProperty("beatmap_id")]
+    public long? BeatmapId { get; init; }
+
+    [JsonProperty("kind")]
+    public string Kind { get; init; } = string.Empty;
+
+    [JsonProperty("severity")]
+    public string Severity { get; init; } = string.Empty;
+
+    [JsonProperty("scope")]
+    public string Scope { get; init; } = string.Empty;
+
+    [JsonProperty("line_index")]
+    public int? LineIndex { get; init; }
+
+    [JsonProperty("line_count")]
+    public int? LineCount { get; init; }
+
+    [JsonProperty("unit_index")]
+    public int? UnitIndex { get; init; }
+
+    [JsonProperty("part")]
+    public string? Part { get; init; }
+
+    [JsonProperty("boundary_index")]
+    public int? BoundaryIndex { get; init; }
+
+    [JsonProperty("line_text")]
+    public string? LineText { get; init; }
+
+    [JsonProperty("word_text")]
+    public string? WordText { get; init; }
+
+    [JsonProperty("anchor_ms")]
+    public double? AnchorMs { get; init; }
+
+    [JsonProperty("word_start_ms")]
+    public double? WordStartMs { get; init; }
+
+    [JsonProperty("word_end_ms")]
+    public double? WordEndMs { get; init; }
+
+    [JsonProperty("target_ms")]
+    public double? TargetMs { get; init; }
+
+    [JsonProperty("target_count")]
+    public int? TargetCount { get; init; }
+
+    [JsonProperty("target_split")]
+    public string? TargetSplit { get; init; }
+
+    [JsonProperty("text")]
+    public string? Text { get; init; }
+
+    [JsonProperty("status")]
+    public string Status { get; init; } = string.Empty;
+
+    [JsonProperty("resolution_note")]
+    public string? ResolutionNote { get; init; }
+
+    [JsonProperty("resolved_at")]
+    public DateTimeOffset? ResolvedAt { get; init; }
+
+    /// <summary>1 for the review's first submission, then 2, 3 for flags added later.</summary>
+    [JsonProperty("batch")]
+    public int Batch { get; init; }
+
+    [JsonProperty("created_at")]
+    public DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>Setting scope: the editor screen the field is on, <c>setup</c> or <c>timing</c>.</summary>
+    [JsonProperty("setting_screen")]
+    public string? SettingScreen { get; init; }
+
+    /// <summary>Setting scope: the field's stable key on that screen, opaque to the server.</summary>
+    [JsonProperty("setting_key")]
+    public string? SettingKey { get; init; }
+
+    /// <summary>Setting scope: what the field is called, for display.</summary>
+    [JsonProperty("setting_label")]
+    public string? SettingLabel { get; init; }
+}
+
+/// <summary>The answer to deleting a review: <c>{"deleted": true}</c>.</summary>
+public sealed class MapReviewDeletedWire
+{
+    [JsonProperty("deleted")]
+    public bool Deleted { get; init; } = true;
+}
+
+/// <summary>
+/// The body of <c>POST /api/v2/beatmapsets/{id}/reviews</c> as the game's <c>SubmitMapReviewRequest</c> builds it:
+/// <c>{"version_no": n, "flags": [...]}</c>.
+/// </summary>
+public sealed class MapReviewSubmitBody
+{
+    [JsonProperty("version_no")]
+    public int? VersionNo { get; set; }
+
+    [JsonProperty("flags")]
+    public List<MapReviewFlagInput?>? Flags { get; set; }
+}
+
+/// <summary>
+/// One submitted flag: the Flag fields from <c>beatmap_id</c> through <c>text</c>, plus <c>beatmap_md5</c> and the
+/// three setting fields.
+/// A field the flag's scope does not use is absent (null). <see cref="Social.MapReviews.Refusal"/> is the
+/// predicate over it.
+/// </summary>
+public sealed class MapReviewFlagInput
+{
+    [JsonProperty("beatmap_id")]
+    public long? BeatmapId { get; set; }
+
+    [JsonProperty("kind")]
+    public string? Kind { get; set; }
+
+    [JsonProperty("severity")]
+    public string? Severity { get; set; }
+
+    [JsonProperty("scope")]
+    public string? Scope { get; set; }
+
+    [JsonProperty("line_index")]
+    public int? LineIndex { get; set; }
+
+    [JsonProperty("line_count")]
+    public int? LineCount { get; set; }
+
+    [JsonProperty("unit_index")]
+    public int? UnitIndex { get; set; }
+
+    [JsonProperty("part")]
+    public string? Part { get; set; }
+
+    [JsonProperty("boundary_index")]
+    public int? BoundaryIndex { get; set; }
+
+    [JsonProperty("line_text")]
+    public string? LineText { get; set; }
+
+    [JsonProperty("word_text")]
+    public string? WordText { get; set; }
+
+    [JsonProperty("anchor_ms")]
+    public double? AnchorMs { get; set; }
+
+    [JsonProperty("word_start_ms")]
+    public double? WordStartMs { get; set; }
+
+    [JsonProperty("word_end_ms")]
+    public double? WordEndMs { get; set; }
+
+    [JsonProperty("target_ms")]
+    public double? TargetMs { get; set; }
+
+    [JsonProperty("target_count")]
+    public int? TargetCount { get; set; }
+
+    [JsonProperty("target_split")]
+    public string? TargetSplit { get; set; }
+
+    [JsonProperty("text")]
+    public string? Text { get; set; }
+
+    /// <summary>The checksum of the difficulty the flag was placed on; required unless the scope is <c>set</c> or <c>setting</c>.</summary>
+    [JsonProperty("beatmap_md5")]
+    public string? BeatmapMd5 { get; set; }
+
+    /// <summary>Setting scope only: <c>setup</c> or <c>timing</c>.</summary>
+    [JsonProperty("setting_screen")]
+    public string? SettingScreen { get; set; }
+
+    /// <summary>Setting scope only: the field's stable key on that screen, 1 to 200 characters.</summary>
+    [JsonProperty("setting_key")]
+    public string? SettingKey { get; set; }
+
+    /// <summary>Setting scope only: what the field is called, 1 to 200 characters.</summary>
+    [JsonProperty("setting_label")]
+    public string? SettingLabel { get; set; }
+}
+
+/// <summary>The body of the resolve route: <c>{"status": s, "note": t}</c>.</summary>
+public sealed class MapReviewResolveBody
+{
+    [JsonProperty("status")]
+    public string? Status { get; set; }
+
+    [JsonProperty("note")]
+    public string? Note { get; set; }
+}
+
+/// <summary>The body of the hide route: <c>{"hidden": bool}</c>.</summary>
+public sealed class MapReviewHideBody
+{
+    [JsonProperty("hidden")]
+    public bool? Hidden { get; set; }
+}

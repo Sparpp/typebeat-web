@@ -194,6 +194,7 @@ public class Migration004BackfillTest
             "065_room_chat.sql",
             "066_deleted_status.sql",
             "067_gate_span.sql",
+            "068_map_reviews.sql",
         }));
     }
 

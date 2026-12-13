@@ -387,6 +387,7 @@ UserEndpoints.Map(app);
 ProfileScoreEndpoints.Map(app);
 ProfileBeatmapsetEndpoints.Map(app);
 CommentEndpoints.Map(app);
+MapReviewEndpoints.Map(app);
 FriendEndpoints.Map(app);
 StubEndpoints.Map(app);
 ChatEndpoints.Map(app);

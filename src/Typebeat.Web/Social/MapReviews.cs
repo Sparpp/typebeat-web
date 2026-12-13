@@ -1,0 +1,823 @@
+using Dapper;
+using Npgsql;
+using Typebeat.Web.Auth;
+using Typebeat.Web.Wire;
+
+namespace Typebeat.Web.Social;
+
+/// <summary>
+/// Map reviews in the editor (backlog 553, 068_map_reviews.sql): a signed-in player flags problems on somebody
+/// else's pending or WIP map, and its owner marks each flag fixed or won't fix. One place owns the constants, the
+/// flag predicate, the limiters and the SQL, the shape of <see cref="BeatmapsetComments"/>, so the game's routes
+/// (Endpoints/MapReviewEndpoints.cs) stay thin. Not the rank levers, which are <see cref="BeatmapsetReview"/>.
+///
+/// <para>
+/// A review belongs to one ROUND, the set's latest version with an uploader (<see cref="RoundAsync"/>); an admin
+/// stem cut does not start one, and neither does a status change. Only a review of the current round takes new
+/// flags, withdrawals or answers. Nothing here writes a notification: reviews reach nobody but the editor.
+/// </para>
+///
+/// <para>
+/// Every read drops deleted reviews, withdrawn flags and reviews whose author has since been restricted, the
+/// site-wide delisting convention. Permission is the SQL's WHERE wherever it can be, so an unpermitted target
+/// matches no row and the route answers 404, never 401 or 403 (the game signs the player out on those).
+/// </para>
+/// </summary>
+public static class MapReviews
+{
+    public const string KindEarly = "early";
+    public const string KindLate = "late";
+    public const string KindSubdivisions = "subdivisions";
+    public const string KindOther = "other";
+
+    public const string SeverityMustFix = "must_fix";
+    public const string SeveritySuggestion = "suggestion";
+
+    public const string ScopeWord = "word";
+    public const string ScopeLines = "lines";
+    public const string ScopeDifficulty = "difficulty";
+    public const string ScopeSet = "set";
+
+    /// <summary>
+    /// One field on the editor's setup or timing screen. It names no difficulty, as a whole-set flag does, and carries
+    /// the screen, the field's key and its label in place of an anchor.
+    /// </summary>
+    public const string ScopeSetting = "setting";
+
+    public const string ScreenSetup = "setup";
+    public const string ScreenTiming = "timing";
+
+    public const string PartWhole = "whole";
+    public const string PartStart = "start";
+    public const string PartEnd = "end";
+    public const string PartBoundary = "boundary";
+
+    public const string StatusOpen = "open";
+    public const string StatusFixed = "fixed";
+    public const string StatusWontFix = "wont_fix";
+
+    /// <summary>Marks each cut in a <c>target_split</c>, as in <c>wa|nna</c>.</summary>
+    public const char SplitCut = '|';
+
+    // ---- ranges, each mirrored by a CHECK in 068_map_reviews.sql ----
+
+    public const int MaxIndex = 100000;
+    public const int MaxLineCount = 100000;
+    public const double MinMs = -60000;
+    public const double MaxMs = 36000000;
+    public const int MaxWordTextLength = 200;
+    public const int MaxLineTextLength = 400;
+    public const int MaxTargetCount = 64;
+
+    /// <summary>How many more characters than its word a split may have: one per cut.</summary>
+    public const int MaxSplitCuts = 63;
+
+    public const int MaxTextLength = 500;
+    public const int MaxNoteLength = 300;
+
+    /// <summary>The longest setting key or label, each at least one character.</summary>
+    public const int MaxSettingLength = 200;
+
+    // ---- caps ----
+
+    public const int MaxLiveFlagsPerReview = 300;
+
+    /// <summary>Flag rows per review counting withdrawn ones, so withdraw-and-resubmit cannot grow a review forever.</summary>
+    public const int MaxFlagRowsPerReview = 600;
+
+    public const int MaxFlagsPerRequest = 300;
+
+    /// <summary>Reviews per set, reviewer and round counting deleted ones, so delete-and-restart is bounded too.</summary>
+    public const int MaxReviewsPerRound = 3;
+
+    /// <summary>Flags one player may create in a day, across every set.</summary>
+    public const int MaxFlagsPerDay = 2000;
+
+    /// <summary>Reviews one listing sends.</summary>
+    public const int MaxListedReviews = 20;
+
+    // ---- limiters, keyed on the caller's user id; checked last, so a refused request never burns budget ----
+
+    public static readonly FixedWindowLimiter ListLimiter = new(120, TimeSpan.FromMinutes(5));
+    public static readonly FixedWindowLimiter SubmitLimiter = new(20, TimeSpan.FromMinutes(5));
+    public static readonly FixedWindowLimiter ResolveLimiter = new(600, TimeSpan.FromMinutes(5));
+    public static readonly FixedWindowLimiter WithdrawLimiter = new(300, TimeSpan.FromMinutes(5));
+
+    /// <summary>Hiding and deleting share one budget.</summary>
+    public static readonly FixedWindowLimiter ManageLimiter = new(60, TimeSpan.FromMinutes(5));
+
+    // ---- what the player reads when a request is refused ----
+
+    /// <summary>
+    /// Every 404. The commonest case is a write to a review or flag that was deleted (or delisted) since the player
+    /// loaded the list, so it says so rather than echoing a bare status.
+    /// </summary>
+    public const string NotFoundMessage = "This map, review or flag is no longer available.";
+    public const string OwnMapMessage = "You can't review your own map.";
+    public const string NotReviewableMessage = "This map can't be reviewed right now.";
+    public const string NewerVersionMessage = "This map has a newer version. Update it before reviewing.";
+    public const string DifficultyGoneMessage = "This difficulty is no longer part of the map.";
+    public const string OlderVersionMessage = "This review is of an older version of the map.";
+    public const string FlagAnsweredMessage = "The owner has already answered this flag.";
+    public const string ReviewAnsweredMessage = "The owner has already answered this review.";
+    public const string FlagLimitMessage = "This review has reached its flag limit.";
+    public const string RequestSizeMessage = "Send between 1 and 300 flags at a time.";
+    public const string ReviewLimitMessage = "You can't start another review of this version.";
+    public const string DailyLimitMessage = "You have placed too many flags today. Try again tomorrow.";
+    public const string TooFastMessage = "You are doing that too fast. Please wait a few minutes and try again.";
+    public const string UnreadableMessage = "That request could not be read.";
+    public const string InvalidCharacterMessage = "That text contains a character that can't be saved.";
+
+    private static readonly HashSet<string> kinds = [KindEarly, KindLate, KindSubdivisions, KindOther];
+    private static readonly HashSet<string> severities = [SeverityMustFix, SeveritySuggestion];
+    private static readonly HashSet<string> scopes = [ScopeWord, ScopeLines, ScopeDifficulty, ScopeSet, ScopeSetting];
+    private static readonly HashSet<string> parts = [PartWhole, PartStart, PartEnd, PartBoundary];
+    private static readonly HashSet<string> screens = [ScreenSetup, ScreenTiming];
+
+    /// <summary>
+    /// Whether a flag of <paramref name="scope"/> names no difficulty: a whole-set flag and a setting flag, both shown
+    /// on every difficulty of the set.
+    /// </summary>
+    public static bool NamesNoDifficulty(string? scope) => scope is ScopeSet or ScopeSetting;
+
+    /// <summary>
+    /// Whether a stored status may be reviewed: pending and WIP only. 'hidden' is also sent as "wip" on the wire, so
+    /// this never reads the wire string.
+    /// </summary>
+    public static bool IsReviewableStatus(string dbStatus) => dbStatus is "pending" or "wip";
+
+    /// <summary>
+    /// Whether <paramref name="user"/> moderates reviews on a set owned by <paramref name="ownerId"/>: a map reviewer
+    /// on somebody else's set, or any admin. A map reviewer does not moderate the reviews of their own map, as they
+    /// may not rank it either.
+    /// </summary>
+    public static bool IsModerator(AuthedUser user, long ownerId) => user.IsAdmin || (user.CanReviewMaps && user.Id != ownerId);
+
+    /// <summary>
+    /// Why a submitted flag is refused, or null when it may be stored. The single predicate over a flag's own fields
+    /// (kind, severity, scope, anchor, snapshot, detail and their ranges), mirrored by the game so it never sends a
+    /// refused flag, and by the CHECKs in 068. Which difficulty it names is checked apart from it
+    /// (<see cref="DifficultyRefusal"/>), since only the server knows the set.
+    /// </summary>
+    public static string? Refusal(MapReviewFlagInput? flag)
+    {
+        if (flag == null)
+            return "A flag is empty.";
+
+        if (flag.Kind == null || !kinds.Contains(flag.Kind))
+            return "A flag has an unknown kind.";
+
+        if (flag.Severity == null || !severities.Contains(flag.Severity))
+            return "A flag has an unknown severity.";
+
+        if (flag.Scope == null || !scopes.Contains(flag.Scope))
+            return "A flag is attached to an unknown kind of place.";
+
+        if (flag.Part != null && !parts.Contains(flag.Part))
+            return "A flag is attached to an unknown part of a word.";
+
+        bool shaped = flag.Scope switch
+        {
+            ScopeWord => flag.LineIndex != null && flag.UnitIndex != null && flag.Part != null && flag.LineText != null
+                         && flag.WordText != null && flag.AnchorMs != null && flag.WordStartMs != null && flag.WordEndMs != null
+                         && flag.LineCount == null
+                         && (flag.BoundaryIndex != null) == (flag.Part == PartBoundary),
+            ScopeLines => flag.LineIndex != null && flag.LineCount != null && flag.LineText != null && flag.AnchorMs != null
+                          && flag.UnitIndex == null && flag.Part == null && flag.BoundaryIndex == null && flag.WordText == null
+                          && flag.WordStartMs == null && flag.WordEndMs == null,
+            _ => flag.LineIndex == null && flag.LineCount == null && flag.UnitIndex == null && flag.Part == null
+                 && flag.BoundaryIndex == null && flag.LineText == null && flag.WordText == null && flag.AnchorMs == null
+                 && flag.WordStartMs == null && flag.WordEndMs == null,
+        };
+
+        // A setting flag carries its screen, key and label in place of an anchor; every other flag carries none of them.
+        bool setting = flag.Scope == ScopeSetting;
+
+        if (setting != (flag.SettingScreen != null) || setting != (flag.SettingKey != null) || setting != (flag.SettingLabel != null))
+            shaped = false;
+
+        if (!shaped)
+            return "A flag's place on the map is not complete.";
+
+        if (setting)
+        {
+            if (flag.Kind != KindOther)
+                return "A flag on a setting can only be a note.";
+
+            if (!screens.Contains(flag.SettingScreen!))
+                return "A flag is on an unknown editor screen.";
+
+            if (flag.SettingKey!.Length is < 1 or > MaxSettingLength || flag.SettingLabel!.Length is < 1 or > MaxSettingLength)
+                return $"A setting's key and label must be 1 to {MaxSettingLength} characters.";
+
+            if (hasNul(flag.SettingScreen) || hasNul(flag.SettingKey) || hasNul(flag.SettingLabel))
+                return InvalidCharacterMessage;
+        }
+
+        if (flag.Part != null)
+        {
+            bool partFits = flag.Kind switch
+            {
+                KindOther => flag.Part == PartWhole,
+                KindSubdivisions => flag.Part is PartWhole or PartBoundary,
+                _ => true,
+            };
+
+            if (!partFits)
+                return "This kind of flag can't be placed on that part of a word.";
+        }
+
+        if (!indexInRange(flag.LineIndex) || !indexInRange(flag.UnitIndex) || !indexInRange(flag.BoundaryIndex)
+            || flag.LineCount is < 1 or > MaxLineCount)
+            return "A flag's place on the map is out of range.";
+
+        if (!timeInRange(flag.AnchorMs) || !timeInRange(flag.WordStartMs) || !timeInRange(flag.WordEndMs) || !timeInRange(flag.TargetMs))
+            return "A flag's time is out of range.";
+
+        if (flag.WordText is { Length: < 1 or > MaxWordTextLength })
+            return $"A flagged word must be 1 to {MaxWordTextLength} characters.";
+
+        if (flag.LineText is { Length: > MaxLineTextLength })
+            return $"A flag's line text must be at most {MaxLineTextLength} characters.";
+
+        if (hasNul(flag.WordText) || hasNul(flag.LineText) || hasNul(flag.TargetSplit) || hasNul(flag.Text))
+            return InvalidCharacterMessage;
+
+        // A flag that can carry a time may also carry a written comment, with or without the time (the game reads a
+        // time out of the comment). Mirrored in the game's ReviewFlagDetail.Refusal.
+        bool timeable = (flag.Kind is KindEarly or KindLate && flag.Scope is ScopeWord or ScopeLines)
+                        || (flag.Kind == KindSubdivisions && flag.Part == PartBoundary);
+        bool comment = flag.Text != null && timeable && flag.TargetCount == null && flag.TargetSplit == null;
+
+        int details = (flag.TargetMs != null ? 1 : 0) + (flag.TargetCount != null ? 1 : 0)
+                      + (flag.TargetSplit != null ? 1 : 0) + (flag.Text != null && !comment ? 1 : 0);
+
+        if (details > 1)
+            return "A flag can carry only one detail.";
+
+        if (flag.TargetMs != null && !timeable)
+            return "This flag can't carry a time.";
+
+        if (flag.TargetCount != null)
+        {
+            if (flag.Kind != KindSubdivisions || flag.Scope != ScopeWord)
+                return "Only a subdivisions flag on a word can carry a number of pieces.";
+
+            if (flag.TargetCount is < 1 or > MaxTargetCount)
+                return $"A word can have 1 to {MaxTargetCount} pieces.";
+        }
+
+        if (flag.TargetSplit != null)
+        {
+            if (flag.Kind != KindSubdivisions || flag.Scope != ScopeWord)
+                return "Only a subdivisions flag on a word can carry a split.";
+
+            // WordText is present: the scope is word.
+            if (flag.TargetSplit.Length > flag.WordText!.Length + MaxSplitCuts
+                || flag.TargetSplit.Replace(SplitCut.ToString(), string.Empty, StringComparison.Ordinal) != flag.WordText)
+                return "A split must be the flagged word with | at each cut.";
+        }
+
+        if (flag.Text != null)
+        {
+            if (flag.Kind != KindOther && !comment)
+                return "Only an other or timing flag can carry text.";
+
+            if (flag.Text.Length is < 1 or > MaxTextLength)
+                return $"A flag's text must be 1 to {MaxTextLength} characters.";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Why a flag that passed <see cref="Refusal"/> names its difficulty wrongly, or null: every flag but a whole-set
+    /// or setting one names a difficulty and the checksum it was placed on; those two name none (a checksum, if sent,
+    /// is ignored).
+    /// </summary>
+    public static string? DifficultyRefusal(MapReviewFlagInput flag)
+    {
+        if (NamesNoDifficulty(flag.Scope))
+            return flag.BeatmapId == null ? null : "A flag on the whole set or a setting can't name a difficulty.";
+
+        if (flag.BeatmapId == null)
+            return "A flag must name its difficulty.";
+
+        if (string.IsNullOrEmpty(flag.BeatmapMd5))
+            return "A flag must carry its difficulty's checksum.";
+
+        return null;
+    }
+
+    /// <summary>Why a resolve body is refused, or null: <c>wont_fix</c> needs a reason, the others take none.</summary>
+    public static string? ResolutionRefusal(string? status, string? note)
+    {
+        switch (status)
+        {
+            case StatusWontFix:
+                if (note is not { Length: >= 1 and <= MaxNoteLength })
+                    return $"Say why in 1 to {MaxNoteLength} characters.";
+
+                return hasNul(note) ? InvalidCharacterMessage : null;
+
+            case StatusFixed:
+            case StatusOpen:
+                return note == null ? null : "Only won't fix takes a reason.";
+
+            default:
+                return "That is not a flag status.";
+        }
+    }
+
+    /// <summary>Postgres text cannot hold U+0000, so a field carrying one is refused here rather than failing the insert.</summary>
+    private static bool hasNul(string? text) => text != null && text.Contains('\0');
+
+    private static bool indexInRange(int? index) => index is null or (>= 0 and <= MaxIndex);
+
+    private static bool timeInRange(double? ms) => ms is not { } v || (double.IsFinite(v) && v >= MinMs && v <= MaxMs);
+
+    // ---- set gate ----
+
+    /// <summary>
+    /// The set's owner and stored status, or null when there is no such set. With <paramref name="forShare"/> the row
+    /// is read <c>FOR SHARE</c>, so a status change cannot commit until the caller's transaction does.
+    /// </summary>
+    public static Task<MapReviewSet?> FindSetAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction? tx, bool forShare, CancellationToken ct)
+        => conn.QuerySingleOrDefaultAsync<MapReviewSet?>(new CommandDefinition(
+            $"""
+             SELECT s.id AS Id, s.owner_id AS OwnerId, s.status AS Status
+             FROM beatmapsets s
+             WHERE s.id = @setId
+             {(forShare ? "FOR SHARE" : string.Empty)}
+             """,
+            new { setId }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>
+    /// Takes the set's ingest lock for the transaction, the key <c>PackageIngest.BeginSetScopeAsync</c> and the stem
+    /// backfill take, so no version can be cut between a submission's checks and its insert.
+    /// </summary>
+    public static Task LockSetAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(hashtextextended('bss-set-ingest:' || @setId::text, 0))",
+            new { setId }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>
+    /// Takes the reviewer's flag-budget lock for the transaction, so two submissions by one player to different sets
+    /// cannot both pass the daily cap on the same count. Always taken after <see cref="LockSetAsync"/>, never before,
+    /// so two submissions cannot wait on each other.
+    /// </summary>
+    public static Task LockReviewerAsync(NpgsqlConnection conn, long reviewerId, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(hashtextextended('map-review-user:' || @reviewerId::text, 0))",
+            new { reviewerId }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>The set's round: its highest version with an uploader, 0 when it has none.</summary>
+    public static Task<int> RoundAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction? tx, CancellationToken ct)
+        => conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            """
+            SELECT COALESCE(max(v.version_no), 0)
+            FROM set_versions v
+            WHERE v.set_id = @setId AND v.uploader_id IS NOT NULL
+            """,
+            new { setId }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>The set's live difficulties (a file to serve), easiest first, checksums lowercase.</summary>
+    public static async Task<List<MapReviewBeatmapWire>> LiveBeatmapsAsync(NpgsqlConnection conn, long setId, CancellationToken ct)
+        => (await conn.QueryAsync<(long Id, string Version, string Checksum)>(new CommandDefinition(
+                """
+                SELECT b.id, b.version_name, lower(b.checksum_md5)
+                FROM beatmaps b
+                WHERE b.set_id = @setId AND b.filename IS NOT NULL
+                ORDER BY b.difficulty_rating, b.id
+                """,
+                new { setId }, cancellationToken: ct)))
+            .Select(b => new MapReviewBeatmapWire { Id = b.Id, Version = b.Version, Checksum = b.Checksum })
+            .ToList();
+
+    /// <summary>The difficulties a submission names, whatever set they are on.</summary>
+    public static async Task<Dictionary<long, NamedBeatmap>> NamedBeatmapsAsync(
+        NpgsqlConnection conn, long[] ids, NpgsqlTransaction tx, CancellationToken ct)
+        => (await conn.QueryAsync<NamedBeatmap>(new CommandDefinition(
+                """
+                SELECT b.id AS Id, b.set_id AS SetId, b.filename IS NOT NULL AS Live, lower(b.checksum_md5) AS Checksum
+                FROM beatmaps b
+                WHERE b.id = ANY(@ids)
+                """,
+                new { ids }, transaction: tx, cancellationToken: ct)))
+            .ToDictionary(b => b.Id);
+
+    // ---- reads ----
+
+    /// <summary>Aliases: <c>r</c> = map_reviews, <c>u</c> = its author.</summary>
+    private const string listed_predicate = "r.deleted_at IS NULL AND NOT u.restricted";
+
+    /// <summary>
+    /// The reviews a set's listing shows, in order: live, by an author not restricted, with at least one live flag;
+    /// the current round first with the caller's own first, then older rounds newest first; at most
+    /// <see cref="MaxListedReviews"/>.
+    /// </summary>
+    public static async Task<long[]> ListedReviewIdsAsync(NpgsqlConnection conn, long setId, int round, long callerId, CancellationToken ct)
+        => (await conn.QueryAsync<long>(new CommandDefinition(
+            $"""
+             SELECT r.id
+             FROM map_reviews r
+             JOIN users u ON u.id = r.reviewer_id
+             WHERE r.set_id = @setId AND {listed_predicate}
+               AND EXISTS (SELECT 1 FROM map_review_flags f WHERE f.review_id = r.id AND f.withdrawn_at IS NULL)
+             ORDER BY (r.version_no = @round) DESC, (r.version_no = @round AND r.reviewer_id = @callerId) DESC,
+                      r.version_no DESC, r.id DESC
+             LIMIT @limit
+             """,
+            new { setId, round, callerId, limit = MaxListedReviews }, cancellationToken: ct))).ToArray();
+
+    /// <summary>
+    /// Reviews and their live flags in the wire shape, in the order of <paramref name="reviewIds"/>.
+    /// <paramref name="round"/> decides <c>current</c>; <paramref name="ownerView"/> whether <c>hidden</c> is told.
+    /// </summary>
+    public static async Task<List<MapReviewWire>> LoadAsync(
+        NpgsqlConnection conn, long[] reviewIds, int round, bool ownerView, string urlBase, NpgsqlTransaction? tx, CancellationToken ct)
+    {
+        if (reviewIds.Length == 0)
+            return [];
+
+        var reviews = (await conn.QueryAsync<ReviewRow>(new CommandDefinition(
+            """
+            SELECT r.id AS Id, r.reviewer_id AS ReviewerId, r.version_no AS VersionNo, r.created_at AS CreatedAt,
+                   r.updated_at AS UpdatedAt, r.hidden_at IS NOT NULL AS Hidden,
+                   u.username::text AS Username, u.country_code::text AS CountryCode, u.avatar_key AS AvatarKey
+            FROM map_reviews r
+            JOIN users u ON u.id = r.reviewer_id
+            WHERE r.id = ANY(@reviewIds)
+            """,
+            new { reviewIds }, transaction: tx, cancellationToken: ct))).ToDictionary(r => r.Id);
+
+        var flags = (await conn.QueryAsync<FlagRow>(new CommandDefinition(
+            """
+            SELECT f.id AS Id, f.review_id AS ReviewId, f.beatmap_id AS BeatmapId, f.kind AS Kind, f.severity AS Severity,
+                   f.scope AS Scope, f.line_index AS LineIndex, f.line_count AS LineCount, f.unit_index AS UnitIndex,
+                   f.part AS Part, f.boundary_index AS BoundaryIndex, f.line_text AS LineText, f.word_text AS WordText,
+                   f.anchor_ms AS AnchorMs, f.word_start_ms AS WordStartMs, f.word_end_ms AS WordEndMs,
+                   f.target_ms AS TargetMs, f.target_count AS TargetCount, f.target_split AS TargetSplit,
+                   f.detail_text AS Text, f.status AS Status, f.resolution_note AS ResolutionNote,
+                   f.resolved_at AS ResolvedAt, f.batch AS Batch, f.created_at AS CreatedAt,
+                   f.setting_screen AS SettingScreen, f.setting_key AS SettingKey, f.setting_label AS SettingLabel
+            FROM map_review_flags f
+            WHERE f.review_id = ANY(@reviewIds) AND f.withdrawn_at IS NULL
+            ORDER BY f.review_id, f.id
+            """,
+            new { reviewIds }, transaction: tx, cancellationToken: ct))).ToLookup(f => f.ReviewId);
+
+        var wire = new List<MapReviewWire>(reviewIds.Length);
+
+        foreach (long id in reviewIds)
+        {
+            if (!reviews.TryGetValue(id, out var r))
+                continue;
+
+            wire.Add(new MapReviewWire
+            {
+                Id = r.Id,
+                VersionNo = r.VersionNo,
+                Current = round > 0 && r.VersionNo == round,
+                UserId = r.ReviewerId,
+                User = UserWire.Compact(urlBase, r.ReviewerId, r.Username, r.CountryCode, r.AvatarKey),
+                CreatedAt = r.CreatedAt,
+                UpdatedAt = r.UpdatedAt,
+                Hidden = ownerView && r.Hidden,
+                Flags = flags[id].Select(toWire).ToList(),
+            });
+        }
+
+        return wire;
+    }
+
+    private static MapReviewFlagWire toWire(FlagRow f) => new()
+    {
+        Id = f.Id,
+        BeatmapId = f.BeatmapId,
+        Kind = f.Kind,
+        Severity = f.Severity,
+        Scope = f.Scope,
+        LineIndex = f.LineIndex,
+        LineCount = f.LineCount,
+        UnitIndex = f.UnitIndex,
+        Part = f.Part,
+        BoundaryIndex = f.BoundaryIndex,
+        LineText = f.LineText,
+        WordText = f.WordText,
+        AnchorMs = f.AnchorMs,
+        WordStartMs = f.WordStartMs,
+        WordEndMs = f.WordEndMs,
+        TargetMs = f.TargetMs,
+        TargetCount = f.TargetCount,
+        TargetSplit = f.TargetSplit,
+        Text = f.Text,
+        Status = f.Status,
+        ResolutionNote = f.ResolutionNote,
+        ResolvedAt = f.ResolvedAt,
+        Batch = f.Batch,
+        CreatedAt = f.CreatedAt,
+        SettingScreen = f.SettingScreen,
+        SettingKey = f.SettingKey,
+        SettingLabel = f.SettingLabel,
+    };
+
+    // ---- submit ----
+
+    /// <summary>
+    /// The caller's live review of the round, locked for the transaction, with what the caps and the batch
+    /// numbering need; null when they have none.
+    /// </summary>
+    public static Task<LiveReview?> LiveReviewAsync(
+        NpgsqlConnection conn, long setId, long reviewerId, int round, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.QuerySingleOrDefaultAsync<LiveReview?>(new CommandDefinition(
+            """
+            SELECT r.id AS Id,
+                   (SELECT count(*)::int FROM map_review_flags f WHERE f.review_id = r.id AND f.withdrawn_at IS NULL) AS LiveFlags,
+                   (SELECT count(*)::int FROM map_review_flags f WHERE f.review_id = r.id) AS FlagRows,
+                   (SELECT COALESCE(max(f.batch), 0) FROM map_review_flags f WHERE f.review_id = r.id AND f.withdrawn_at IS NULL) AS LastBatch
+            FROM map_reviews r
+            WHERE r.set_id = @setId AND r.reviewer_id = @reviewerId AND r.version_no = @round AND r.deleted_at IS NULL
+            FOR UPDATE OF r
+            """,
+            new { setId, reviewerId, round }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>How many reviews the caller has started of this round, deleted ones included.</summary>
+    public static Task<int> ReviewsStartedAsync(NpgsqlConnection conn, long setId, long reviewerId, int round, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            "SELECT count(*)::int FROM map_reviews WHERE set_id = @setId AND reviewer_id = @reviewerId AND version_no = @round",
+            new { setId, reviewerId, round }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>How many flags the caller has created in the last day, across every set, withdrawn ones included.</summary>
+    public static Task<int> FlagsTodayAsync(NpgsqlConnection conn, long reviewerId, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            """
+            SELECT count(*)::int
+            FROM map_review_flags f
+            JOIN map_reviews r ON r.id = f.review_id
+            WHERE r.reviewer_id = @reviewerId AND f.created_at > now() - interval '1 day'
+            """,
+            new { reviewerId }, transaction: tx, cancellationToken: ct));
+
+    public static Task<long> CreateReviewAsync(NpgsqlConnection conn, long setId, long reviewerId, int round, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteScalarAsync<long>(new CommandDefinition(
+            """
+            INSERT INTO map_reviews (set_id, reviewer_id, version_no)
+            VALUES (@setId, @reviewerId, @round)
+            RETURNING id
+            """,
+            new { setId, reviewerId, round }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>
+    /// Stores flags that passed <see cref="Refusal"/> and <see cref="DifficultyRefusal"/>, all in one batch, and
+    /// touches the review. A whole-set or setting flag stores no difficulty and no checksum.
+    /// </summary>
+    public static async Task AddFlagsAsync(
+        NpgsqlConnection conn, long reviewId, int batch, IReadOnlyList<MapReviewFlagInput> flags, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        var rows = flags.Select(f => new
+        {
+            reviewId,
+            batch,
+            beatmapId = NamesNoDifficulty(f.Scope) ? null : f.BeatmapId,
+            beatmapMd5 = NamesNoDifficulty(f.Scope) ? null : f.BeatmapMd5!.ToLowerInvariant(),
+            kind = f.Kind,
+            severity = f.Severity,
+            scope = f.Scope,
+            lineIndex = f.LineIndex,
+            lineCount = f.LineCount,
+            unitIndex = f.UnitIndex,
+            part = f.Part,
+            boundaryIndex = f.BoundaryIndex,
+            lineText = f.LineText,
+            wordText = f.WordText,
+            anchorMs = f.AnchorMs,
+            wordStartMs = f.WordStartMs,
+            wordEndMs = f.WordEndMs,
+            targetMs = f.TargetMs,
+            targetCount = f.TargetCount,
+            targetSplit = f.TargetSplit,
+            text = f.Text,
+            settingScreen = f.SettingScreen,
+            settingKey = f.SettingKey,
+            settingLabel = f.SettingLabel,
+        });
+
+        await conn.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO map_review_flags
+                (review_id, batch, beatmap_id, beatmap_md5, kind, severity, scope, line_index, line_count, unit_index, part,
+                 boundary_index, line_text, word_text, anchor_ms, word_start_ms, word_end_ms, target_ms, target_count,
+                 target_split, detail_text, setting_screen, setting_key, setting_label)
+            VALUES
+                (@reviewId, @batch, @beatmapId, @beatmapMd5, @kind, @severity, @scope, @lineIndex, @lineCount, @unitIndex, @part,
+                 @boundaryIndex, @lineText, @wordText, @anchorMs, @wordStartMs, @wordEndMs, @targetMs, @targetCount,
+                 @targetSplit, @text, @settingScreen, @settingKey, @settingLabel)
+            """,
+            rows, transaction: tx, cancellationToken: ct));
+
+        await touchAsync(conn, reviewId, tx, ct);
+    }
+
+    private static Task touchAsync(NpgsqlConnection conn, long reviewId, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE map_reviews SET updated_at = now() WHERE id = @reviewId",
+            new { reviewId }, transaction: tx, cancellationToken: ct));
+
+    // ---- flags: withdraw and resolve ----
+
+    /// <summary>
+    /// A live flag of a listed review on this set, its review locked for the transaction; null when there is none.
+    /// Whether the caller may act on it is the caller's decision from the returned ids.
+    /// </summary>
+    public static Task<FoundFlag?> FindFlagAsync(NpgsqlConnection conn, long setId, long flagId, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.QuerySingleOrDefaultAsync<FoundFlag?>(new CommandDefinition(
+            $"""
+             SELECT f.id AS Id, r.id AS ReviewId, r.reviewer_id AS ReviewerId, r.version_no AS VersionNo, f.status AS Status
+             FROM map_review_flags f
+             JOIN map_reviews r ON r.id = f.review_id
+             JOIN users u ON u.id = r.reviewer_id
+             WHERE f.id = @flagId AND r.set_id = @setId AND f.withdrawn_at IS NULL AND {listed_predicate}
+             FOR UPDATE OF r, f
+             """,
+            new { setId, flagId }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>Withdraws the reviewer's own open flag (soft); permission and state are the WHERE.</summary>
+    /// <returns>Whether a flag was withdrawn.</returns>
+    public static async Task<bool> WithdrawAsync(NpgsqlConnection conn, FoundFlag flag, long reviewerId, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        int changed = await conn.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE map_review_flags f
+            SET withdrawn_at = now()
+            FROM map_reviews r
+            WHERE f.id = @flagId AND r.id = f.review_id AND r.reviewer_id = @reviewerId
+              AND f.withdrawn_at IS NULL AND f.status = 'open'
+            """,
+            new { flagId = flag.Id, reviewerId }, transaction: tx, cancellationToken: ct));
+
+        if (changed > 0)
+            await touchAsync(conn, flag.ReviewId, tx, ct);
+
+        return changed > 0;
+    }
+
+    /// <summary>
+    /// The owner's answer to a flag: fixed, won't fix with its reason, or open again (which clears the answer).
+    /// Permission is the WHERE: the set's owner, on a live flag.
+    /// </summary>
+    /// <returns>Whether the flag was answered.</returns>
+    public static async Task<bool> ResolveAsync(
+        NpgsqlConnection conn, FoundFlag flag, long setId, long ownerId, string status, string? note, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        bool open = status == StatusOpen;
+
+        int changed = await conn.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE map_review_flags f
+            SET status = @status,
+                resolution_note = @note,
+                resolved_at = CASE WHEN @open THEN NULL ELSE now() END,
+                resolved_by = CASE WHEN @open THEN NULL ELSE @ownerId END
+            FROM map_reviews r
+            JOIN beatmapsets s ON s.id = r.set_id
+            WHERE f.id = @flagId AND r.id = f.review_id AND r.set_id = @setId AND s.owner_id = @ownerId
+              AND f.withdrawn_at IS NULL
+            """,
+            new { flagId = flag.Id, setId, ownerId, status, note = status == StatusWontFix ? note : null, open },
+            transaction: tx, cancellationToken: ct));
+
+        if (changed > 0)
+            await touchAsync(conn, flag.ReviewId, tx, ct);
+
+        return changed > 0;
+    }
+
+    // ---- reviews: hide and delete ----
+
+    /// <summary>A live review of this set, locked for the transaction, with whether any of its flags is answered.</summary>
+    public static Task<FoundReview?> FindReviewAsync(NpgsqlConnection conn, long setId, long reviewId, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.QuerySingleOrDefaultAsync<FoundReview?>(new CommandDefinition(
+            """
+            SELECT r.id AS Id, r.reviewer_id AS ReviewerId, u.restricted AS AuthorRestricted,
+                   EXISTS (SELECT 1 FROM map_review_flags f WHERE f.review_id = r.id AND f.status <> 'open') AS Answered
+            FROM map_reviews r
+            JOIN users u ON u.id = r.reviewer_id
+            WHERE r.id = @reviewId AND r.set_id = @setId AND r.deleted_at IS NULL
+            FOR UPDATE OF r
+            """,
+            new { setId, reviewId }, transaction: tx, cancellationToken: ct));
+
+    /// <summary>The owner hides a review from their tray, or shows it again. Permission is the WHERE.</summary>
+    /// <returns>Whether the review was changed.</returns>
+    public static async Task<bool> HideAsync(
+        NpgsqlConnection conn, long setId, long reviewId, long ownerId, bool hidden, NpgsqlTransaction tx, CancellationToken ct)
+        => await conn.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE map_reviews r
+            SET hidden_at = CASE WHEN @hidden THEN COALESCE(r.hidden_at, now()) ELSE NULL END
+            FROM beatmapsets s
+            WHERE r.id = @reviewId AND r.set_id = @setId AND s.id = r.set_id AND s.owner_id = @ownerId
+              AND r.deleted_at IS NULL
+            """,
+            new { setId, reviewId, ownerId, hidden }, transaction: tx, cancellationToken: ct)) > 0;
+
+    /// <summary>
+    /// Soft-deletes a review. Permission and state are the WHERE: its author while none of its flags is answered,
+    /// or a moderator (<paramref name="moderator"/>) always.
+    /// </summary>
+    /// <returns>Whether the review was deleted.</returns>
+    public static async Task<bool> DeleteAsync(
+        NpgsqlConnection conn, long setId, long reviewId, long actorId, bool moderator, NpgsqlTransaction tx, CancellationToken ct)
+        => await conn.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE map_reviews r
+            SET deleted_at = now(), deleted_by = @actorId
+            WHERE r.id = @reviewId AND r.set_id = @setId AND r.deleted_at IS NULL
+              AND (@moderator
+                   OR (r.reviewer_id = @actorId
+                       AND NOT EXISTS (SELECT 1 FROM map_review_flags f WHERE f.review_id = r.id AND f.status <> 'open')))
+            """,
+            new { setId, reviewId, actorId, moderator }, transaction: tx, cancellationToken: ct)) > 0;
+
+    // ---- rows ----
+
+    private sealed class ReviewRow
+    {
+        public long Id { get; set; }
+        public long ReviewerId { get; set; }
+        public int VersionNo { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime UpdatedAt { get; set; }
+        public bool Hidden { get; set; }
+        public string Username { get; set; } = string.Empty;
+        public string CountryCode { get; set; } = "XX";
+        public string? AvatarKey { get; set; }
+    }
+
+    private sealed class FlagRow
+    {
+        public long Id { get; set; }
+        public long ReviewId { get; set; }
+        public long? BeatmapId { get; set; }
+        public string Kind { get; set; } = string.Empty;
+        public string Severity { get; set; } = string.Empty;
+        public string Scope { get; set; } = string.Empty;
+        public int? LineIndex { get; set; }
+        public int? LineCount { get; set; }
+        public int? UnitIndex { get; set; }
+        public string? Part { get; set; }
+        public int? BoundaryIndex { get; set; }
+        public string? LineText { get; set; }
+        public string? WordText { get; set; }
+        public double? AnchorMs { get; set; }
+        public double? WordStartMs { get; set; }
+        public double? WordEndMs { get; set; }
+        public double? TargetMs { get; set; }
+        public int? TargetCount { get; set; }
+        public string? TargetSplit { get; set; }
+        public string? Text { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public string? ResolutionNote { get; set; }
+        public DateTime? ResolvedAt { get; set; }
+        public int Batch { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public string? SettingScreen { get; set; }
+        public string? SettingKey { get; set; }
+        public string? SettingLabel { get; set; }
+    }
+}
+
+/// <summary>The moderation audit for a review deletion.</summary>
+public static class ReviewModeration
+{
+    /// <summary>
+    /// Writes the audit row for a moderator removing somebody else's review. Callers pass the soft delete's
+    /// transaction, so the removal and its record commit together or not at all.
+    /// </summary>
+    public static Task RecordAsync(NpgsqlConnection conn, long actorId, long setId, long reviewId, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteAsync(new CommandDefinition(
+            """
+            INSERT INTO moderation_actions (actor_id, set_id, action, note)
+            VALUES (@actorId, @setId, 'review_delete', @note)
+            """,
+            new { actorId, setId, note = $"review {reviewId}" }, transaction: tx, cancellationToken: ct));
+}
+
+/// <summary>The set a review route acts on.</summary>
+/// <param name="Status">The stored status, never the wire string.</param>
+public sealed record MapReviewSet(long Id, long OwnerId, string Status);
+
+/// <summary>A difficulty a submission names (<see cref="MapReviews.NamedBeatmapsAsync"/>).</summary>
+public sealed record NamedBeatmap(long Id, long SetId, bool Live, string Checksum);
+
+/// <summary>The caller's live review of the round (<see cref="MapReviews.LiveReviewAsync"/>).</summary>
+/// <param name="LastBatch">The highest batch among its live flags, 0 when it has none.</param>
+public sealed record LiveReview(long Id, int LiveFlags, int FlagRows, int LastBatch);
+
+/// <summary>A live flag and its review (<see cref="MapReviews.FindFlagAsync"/>).</summary>
+public sealed record FoundFlag(long Id, long ReviewId, long ReviewerId, int VersionNo, string Status);
+
+/// <summary>A live review (<see cref="MapReviews.FindReviewAsync"/>).</summary>
+/// <param name="Answered">Whether the owner has answered any of its flags.</param>
+public sealed record FoundReview(long Id, long ReviewerId, bool AuthorRestricted, bool Answered);

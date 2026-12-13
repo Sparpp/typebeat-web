@@ -1,0 +1,1470 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using Dapper;
+using Newtonsoft.Json.Linq;
+using Npgsql;
+using Typebeat.Web.Auth;
+using Typebeat.Web.Data;
+using Typebeat.Web.Social;
+using Typebeat.Web.Wire;
+
+namespace Typebeat.Web.Tests.Website;
+
+/// <summary>
+/// Map reviews in the editor (backlog 553, 068_map_reviews.sql, Endpoints/MapReviewEndpoints.cs), driven over the
+/// game's bearer routes on the shared host: every refusal of the submit route in its order, the flag predicate,
+/// batches, withdrawing, the owner's answers and tray, deletion by author and by moderator with its audit row,
+/// rounds (a new upload ends one, an admin stem cut and a status change do not), the restricted-author delisting,
+/// and that nothing notifies anyone. Each test makes its own players and sets, since the limiters are keyed by user.
+/// </summary>
+public class MapReviewsTest
+{
+    private static NpgsqlDataSource dataSource = null!;
+
+    [OneTimeSetUp]
+    public void OneTimeSetUp() => dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+
+    [OneTimeTearDown]
+    public async Task OneTimeTearDown() => await dataSource.DisposeAsync();
+
+    // ---- the flag predicate (no host) ----
+
+    [Test]
+    public void Refusal_AcceptsEveryScopesWellFormedFlag()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(MapReviews.Refusal(word()), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "early"; f.Part = "start"; f.TargetMs = 1200; })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "late"; f.Part = "end"; f.TargetMs = 1900; })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.Part = "boundary"; f.BoundaryIndex = 0; f.TargetMs = 1500; })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetSplit = "wa|nna"; })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetCount = 2; })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "other"; f.Text = "want to"; })), Is.Null);
+            Assert.That(MapReviews.Refusal(lines()), Is.Null);
+            Assert.That(MapReviews.Refusal(lines(f => { f.Kind = "late"; f.TargetMs = 3000; })), Is.Null);
+            Assert.That(MapReviews.Refusal(whole("difficulty")), Is.Null);
+            Assert.That(MapReviews.Refusal(whole("set", f => f.Text = "the intro is too quiet")), Is.Null);
+            Assert.That(MapReviews.Refusal(setting()), Is.Null);
+            Assert.That(MapReviews.Refusal(setting(f => { f.SettingScreen = "timing"; f.Severity = "suggestion"; f.Text = "the offset is late"; })), Is.Null);
+            Assert.That(MapReviews.Refusal(setting(f => { f.SettingKey = new string('k', 200); f.SettingLabel = "x"; })), Is.Null);
+
+            // Every kind is allowed on every scope; where its detail cannot apply it simply has none.
+            Assert.That(MapReviews.Refusal(whole("difficulty", f => f.Kind = "subdivisions")), Is.Null);
+            Assert.That(MapReviews.Refusal(lines(f => f.Kind = "subdivisions")), Is.Null);
+        });
+    }
+
+    [Test]
+    public void Refusal_RefusesShapeKindPartDetailAndRanges()
+    {
+        string?[] refused =
+        [
+            MapReviews.Refusal(null),
+            MapReviews.Refusal(word(f => f.Kind = "loud")),
+            MapReviews.Refusal(word(f => f.Severity = "minor")),
+            MapReviews.Refusal(word(f => f.Scope = "stretch")),
+            MapReviews.Refusal(word(f => f.Part = "middle")),
+
+            // shape
+            MapReviews.Refusal(word(f => f.WordEndMs = null)),
+            MapReviews.Refusal(word(f => f.LineCount = 1)),
+            MapReviews.Refusal(word(f => f.BoundaryIndex = 0)),
+            MapReviews.Refusal(word(f => { f.Kind = "early"; f.Part = "boundary"; })),
+            MapReviews.Refusal(lines(f => f.WordText = "x")),
+            MapReviews.Refusal(lines(f => f.LineCount = null)),
+            MapReviews.Refusal(whole("difficulty", f => f.AnchorMs = 0)),
+            MapReviews.Refusal(whole("set", f => f.LineText = "")),
+
+            // a setting: a note only, no anchor, its three fields present and valid, and only on a setting
+            MapReviews.Refusal(setting(f => f.Kind = "early")),
+            MapReviews.Refusal(setting(f => f.Kind = "subdivisions")),
+            MapReviews.Refusal(setting(f => f.SettingKey = null)),
+            MapReviews.Refusal(setting(f => f.SettingLabel = null)),
+            MapReviews.Refusal(setting(f => f.SettingScreen = null)),
+            MapReviews.Refusal(setting(f => f.SettingScreen = "design")),
+            MapReviews.Refusal(setting(f => f.SettingKey = "")),
+            MapReviews.Refusal(setting(f => f.SettingLabel = new string('x', 201))),
+            MapReviews.Refusal(setting(f => f.SettingLabel = "Back\0ground")),
+            MapReviews.Refusal(setting(f => f.AnchorMs = 0)),
+            MapReviews.Refusal(setting(f => f.TargetMs = 10)),
+            MapReviews.Refusal(word(f => f.SettingKey = "setup/Resources/Background")),
+            MapReviews.Refusal(whole("set", f => f.SettingScreen = "setup")),
+
+            // part by kind
+            MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.Part = "start"; })),
+            MapReviews.Refusal(word(f => { f.Kind = "other"; f.Part = "boundary"; f.BoundaryIndex = 0; })),
+            MapReviews.Refusal(word(f => f.Kind = "split")),
+            MapReviews.Refusal(word(f => { f.Kind = "lyrics"; f.Text = "want to"; })),
+            MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.Part = "end"; })),
+
+            // detail
+            MapReviews.Refusal(word(f => { f.Kind = "other"; f.Text = "a"; f.TargetCount = 2; })),
+            MapReviews.Refusal(word(f => f.TargetMs = 10)),
+            MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetMs = 10; })),
+            MapReviews.Refusal(whole("difficulty", f => { f.Kind = "early"; f.TargetMs = 10; })),
+            MapReviews.Refusal(lines(f => { f.Kind = "subdivisions"; f.TargetCount = 2; })),
+            MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetCount = 0; })),
+            MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetCount = 65; })),
+            MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetSplit = "wan|a"; })),
+            MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetSplit = "w" + new string('|', 64) + "anna"; })),
+            MapReviews.Refusal(lines(f => { f.Kind = "subdivisions"; f.TargetSplit = "wa|nna"; })),
+            MapReviews.Refusal(word(f => f.Text = "")),
+            MapReviews.Refusal(word(f => f.Text = new string('x', 501))),
+            MapReviews.Refusal(whole("difficulty", f => { f.Kind = "early"; f.Text = "x"; })),
+
+            // ranges
+            MapReviews.Refusal(word(f => f.LineIndex = -1)),
+            MapReviews.Refusal(word(f => f.UnitIndex = 100001)),
+            MapReviews.Refusal(lines(f => f.LineCount = 0)),
+            MapReviews.Refusal(word(f => f.AnchorMs = double.NaN)),
+            MapReviews.Refusal(word(f => f.WordStartMs = -60001)),
+            MapReviews.Refusal(word(f => f.WordEndMs = double.PositiveInfinity)),
+            MapReviews.Refusal(word(f => { f.Kind = "early"; f.Part = "start"; f.TargetMs = 36000001; })),
+            MapReviews.Refusal(word(f => f.WordText = "")),
+            MapReviews.Refusal(word(f => f.WordText = new string('x', 201))),
+            MapReviews.Refusal(word(f => f.LineText = new string('x', 401))),
+        ];
+
+        for (int i = 0; i < refused.Length; i++)
+            Assert.That(refused[i], Is.Not.Null.And.Not.Empty, $"case {i} must be refused");
+
+        Assert.Multiple(() =>
+        {
+            // The range edges themselves are fine.
+            Assert.That(MapReviews.Refusal(word(f => { f.LineIndex = 100000; f.AnchorMs = -60000; f.WordEndMs = 36000000; })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetSplit = "w" + new string('|', 63) + "anna"; })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.WordText = new string('x', 200); f.LineText = new string('x', 400); })), Is.Null);
+            Assert.That(MapReviews.Refusal(word(f => f.LineText = "")), Is.Null, "a line text may be empty");
+        });
+    }
+
+    [Test]
+    public void DifficultyAndResolutionRefusals()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(MapReviews.DifficultyRefusal(word()), Is.Null);
+            Assert.That(MapReviews.DifficultyRefusal(word(f => f.BeatmapId = null)), Is.Not.Null);
+            Assert.That(MapReviews.DifficultyRefusal(word(f => f.BeatmapMd5 = null)), Is.Not.Null);
+            Assert.That(MapReviews.DifficultyRefusal(whole("set", f => f.BeatmapId = 5)), Is.Not.Null);
+            Assert.That(MapReviews.DifficultyRefusal(whole("set", f => f.BeatmapMd5 = "ignored")), Is.Null);
+            Assert.That(MapReviews.DifficultyRefusal(setting()), Is.Null);
+            Assert.That(MapReviews.DifficultyRefusal(setting(f => f.BeatmapId = 5)), Is.Not.Null);
+            Assert.That(MapReviews.DifficultyRefusal(setting(f => f.BeatmapMd5 = "ignored")), Is.Null);
+
+            Assert.That(MapReviews.ResolutionRefusal("fixed", null), Is.Null);
+            Assert.That(MapReviews.ResolutionRefusal("open", null), Is.Null);
+            Assert.That(MapReviews.ResolutionRefusal("wont_fix", "on purpose"), Is.Null);
+            Assert.That(MapReviews.ResolutionRefusal("wont_fix", new string('x', 300)), Is.Null);
+            Assert.That(MapReviews.ResolutionRefusal("wont_fix", null), Is.Not.Null);
+            Assert.That(MapReviews.ResolutionRefusal("wont_fix", ""), Is.Not.Null);
+            Assert.That(MapReviews.ResolutionRefusal("wont_fix", new string('x', 301)), Is.Not.Null);
+            Assert.That(MapReviews.ResolutionRefusal("fixed", "thanks"), Is.Not.Null);
+            Assert.That(MapReviews.ResolutionRefusal("open", "x"), Is.Not.Null);
+            Assert.That(MapReviews.ResolutionRefusal("withdrawn", null), Is.Not.Null);
+            Assert.That(MapReviews.ResolutionRefusal(null, null), Is.Not.Null);
+        });
+    }
+
+    // ---- submit: refusals in order ----
+
+    [Test]
+    public async Task Submit_TheOwner_IsRefused_EvenAMapReviewer()
+    {
+        var owner = await playerAsync("rv owner", mapReviewer: true);
+        var set = await setAsync(owner.Id);
+
+        var (status, body) = await submitAsync(owner, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(body), Is.EqualTo("You can't review your own map."));
+        });
+    }
+
+    [Test]
+    public async Task Submit_AnInvisibleSet_Is404_ForEveryoneButItsOwner()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var hidden = await setAsync(owner.Id, status: "hidden");
+        var deleted = await setAsync(owner.Id, status: "deleted");
+
+        var (hiddenStatus, hiddenBody) = await submitAsync(reviewer, hidden, 1, flagJson(hidden));
+        var (deletedStatus, _) = await submitAsync(reviewer, deleted, 1, flagJson(deleted));
+        var (missingStatus, _) = await submitAsync(reviewer, hidden with { SetId = 999_999_999 }, 1, flagJson(hidden));
+        var (listStatus, _) = await sendAsync(HttpMethod.Get, $"/api/v2/beatmapsets/{hidden.SetId}/reviews", reviewer);
+        var (ownerList, ownerBody) = await sendAsync(HttpMethod.Get, $"/api/v2/beatmapsets/{hidden.SetId}/reviews", owner);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hiddenStatus, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(error(hiddenBody), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(deletedStatus, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(missingStatus, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(listStatus, Is.EqualTo(HttpStatusCode.NotFound));
+
+            // The owner sees their hidden set's listing: the wire says "wip" for it, but it is not reviewable.
+            Assert.That(ownerList, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That((bool)JObject.Parse(ownerBody)["reviewable"]!, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task Submit_ANonReviewableSet_IsRefused()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var ranked = await setAsync(owner.Id, status: "ranked");
+        var noRound = await setAsync(owner.Id, round: false);
+        var wip = await setAsync(owner.Id, status: "wip");
+
+        var (rankedStatus, rankedBody) = await submitAsync(reviewer, ranked, 1, flagJson(ranked));
+        var (noRoundStatus, noRoundBody) = await submitAsync(reviewer, noRound, 0, flagJson(noRound));
+        var (wipStatus, _) = await submitAsync(reviewer, wip, 1, flagJson(wip));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rankedStatus, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(rankedBody), Is.EqualTo("This map can't be reviewed right now."));
+            Assert.That(noRoundStatus, Is.EqualTo(HttpStatusCode.Conflict), "a set with no uploaded version has no round");
+            Assert.That(error(noRoundBody), Is.EqualTo("This map can't be reviewed right now."));
+            Assert.That(wipStatus, Is.EqualTo(HttpStatusCode.OK), "WIP is reviewable");
+        });
+    }
+
+    [Test]
+    public async Task Submit_AStaleCopy_IsRefused()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+        var other = await setAsync(owner.Id);
+
+        long goneId = await difficultyAsync(set.SetId, live: false);
+
+        var wrongVersion = await submitAsync(reviewer, set, 2, flagJson(set));
+        var gone = await submitAsync(reviewer, set, 1, flagJson(set, f => f["beatmap_id"] = goneId));
+        var otherSet = await submitAsync(reviewer, set, 1, flagJson(other));
+        var wrongMd5 = await submitAsync(reviewer, set, 1, flagJson(set, f => f["beatmap_md5"] = new string('0', 32)));
+        var unknown = await submitAsync(reviewer, set, 1, flagJson(set, f => f["beatmap_id"] = 999_999_999));
+
+        // A difficulty check runs before any flag is judged.
+        var goneAndInvalid = await submitAsync(reviewer, set, 1, flagJson(set, f => f["kind"] = "loud"), flagJson(set, f => f["beatmap_id"] = goneId));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(wrongVersion.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(wrongVersion.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(gone.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(gone.Body), Is.EqualTo("This difficulty is no longer part of the map."));
+            Assert.That(otherSet.Status, Is.EqualTo(HttpStatusCode.Conflict), "a live difficulty of another set, md5 and all");
+            Assert.That(error(otherSet.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(wrongMd5.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(wrongMd5.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(unknown.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(goneAndInvalid.Status, Is.EqualTo(HttpStatusCode.Conflict));
+        });
+
+        // The checksum matches case-insensitively.
+        var upper = await submitAsync(reviewer, set, 1, flagJson(set, f => f["beatmap_md5"] = set.Md5.ToUpperInvariant()));
+        Assert.That(upper.Status, Is.EqualTo(HttpStatusCode.OK), upper.Body);
+    }
+
+    [Test]
+    public async Task Submit_AnInvalidBody_Is422_WithTheReason()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var invalid = await submitAsync(reviewer, set, 1, flagJson(set), flagJson(set, f => f["kind"] = "loud"));
+        var noDifficulty = await submitAsync(reviewer, set, 1, flagJson(set, f => f.Remove("beatmap_id")));
+        var noMd5 = await submitAsync(reviewer, set, 1, flagJson(set, f => f.Remove("beatmap_md5")));
+        var none = await submitAsync(reviewer, set, 1);
+        var tooMany = await submitAsync(reviewer, set, 1, Enumerable.Range(0, 301).Select(_ => flagJson(set)).ToArray());
+        var garbage = await sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{set.SetId}/reviews", reviewer, "{\"version_no\": \"one\"}");
+        var empty = await sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{set.SetId}/reviews", reviewer, "");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(invalid.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(invalid.Body), Is.EqualTo("A flag has an unknown kind."));
+            Assert.That(noDifficulty.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(noDifficulty.Body), Is.EqualTo("A flag must name its difficulty."));
+            Assert.That(noMd5.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(none.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(none.Body), Is.EqualTo("Send between 1 and 300 flags at a time."));
+            Assert.That(tooMany.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(tooMany.Body), Is.EqualTo("Send between 1 and 300 flags at a time."));
+            Assert.That(garbage.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(empty.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+        });
+
+        Assert.That(await flagRowsAsync(set.SetId), Is.Zero, "nothing refused was stored");
+    }
+
+    [Test]
+    public async Task Submit_IsRateLimited_AfterTheChecks()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        // A refused body never burns budget.
+        for (int i = 0; i < 25; i++)
+            await submitAsync(reviewer, set, 1);
+
+        for (int i = 0; i < 20; i++)
+        {
+            var (ok, okBody) = await submitAsync(reviewer, set, 1, flagJson(set));
+            Assert.That(ok, Is.EqualTo(HttpStatusCode.OK), okBody);
+        }
+
+        var (status, body) = await submitAsync(reviewer, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(error(body), Is.Not.Empty);
+        });
+    }
+
+    // ---- submit: batches and caps ----
+
+    [Test]
+    public async Task Submit_Appends_InBatches_AndRestartsAtOne_WithNoLiveFlags()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var first = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set, f => f["kind"] = "other"));
+        var second = await submitOkAsync(reviewer, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(second["id"]!.Value<long>(), Is.EqualTo(first["id"]!.Value<long>()), "one review per round, appended to");
+            Assert.That(first["flags"]!.Select(f => (int)f["batch"]!), Is.EqualTo(new[] { 1, 1 }));
+            Assert.That(second["flags"]!.Select(f => (int)f["batch"]!), Is.EqualTo(new[] { 1, 1, 2 }));
+            Assert.That((bool)second["current"]!, Is.True);
+            Assert.That((int)second["version_no"]!, Is.EqualTo(1));
+            Assert.That((long)second["user_id"]!, Is.EqualTo(reviewer.Id));
+            Assert.That((long)second["user"]!["id"]!, Is.EqualTo(reviewer.Id));
+            Assert.That((string?)second["user"]!["avatar_url"], Is.Not.Null.And.Not.Empty);
+        });
+
+        foreach (var flag in second["flags"]!)
+            await withdrawOkAsync(reviewer, set, (long)flag["id"]!);
+
+        var restarted = await submitOkAsync(reviewer, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(restarted["id"]!.Value<long>(), Is.EqualTo(first["id"]!.Value<long>()));
+            Assert.That(restarted["flags"]!.Select(f => (int)f["batch"]!), Is.EqualTo(new[] { 1 }), "no live flags: the batch restarts at 1");
+        });
+    }
+
+    [Test]
+    public async Task Submit_StoresTheSnapshotAndDetail_AsSent()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1,
+            flagJson(set, f =>
+            {
+                f["kind"] = "subdivisions";
+                f["severity"] = "suggestion";
+                f["part"] = "boundary";
+                f["boundary_index"] = 0;
+                f["target_ms"] = 1500.5;
+            }),
+            setFlagJson(f => f["text"] = "the whole set needs a pass"),
+            settingFlagJson(set));
+
+        var split = review["flags"]![0]!;
+        var whole = review["flags"]![1]!;
+        var setting = review["flags"]![2]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((long)split["beatmap_id"]!, Is.EqualTo(set.BeatmapId));
+            Assert.That((string)split["kind"]!, Is.EqualTo("subdivisions"));
+            Assert.That((string)split["severity"]!, Is.EqualTo("suggestion"));
+            Assert.That((string)split["scope"]!, Is.EqualTo("word"));
+            Assert.That((int)split["line_index"]!, Is.EqualTo(2));
+            Assert.That((int)split["unit_index"]!, Is.EqualTo(1));
+            Assert.That((string)split["part"]!, Is.EqualTo("boundary"));
+            Assert.That((int)split["boundary_index"]!, Is.EqualTo(0));
+            Assert.That((string)split["line_text"]!, Is.EqualTo("I wanna go"));
+            Assert.That((string)split["word_text"]!, Is.EqualTo("wanna"));
+            Assert.That((double)split["anchor_ms"]!, Is.EqualTo(1000.25));
+            Assert.That((double)split["word_start_ms"]!, Is.EqualTo(1000.25));
+            Assert.That((double)split["word_end_ms"]!, Is.EqualTo(1800));
+            Assert.That((double)split["target_ms"]!, Is.EqualTo(1500.5));
+            Assert.That(split["text"]!.Type, Is.EqualTo(JTokenType.Null));
+            Assert.That((string)split["status"]!, Is.EqualTo("open"));
+            Assert.That(split["resolved_at"]!.Type, Is.EqualTo(JTokenType.Null));
+
+            Assert.That(whole["beatmap_id"]!.Type, Is.EqualTo(JTokenType.Null), "a whole-set flag names no difficulty");
+            Assert.That((string)whole["scope"]!, Is.EqualTo("set"));
+            Assert.That((string)whole["text"]!, Is.EqualTo("the whole set needs a pass"));
+            Assert.That(whole["setting_key"]!.Type, Is.EqualTo(JTokenType.Null));
+
+            // A setting flag names no difficulty even when the game sends the checksum it was placed on.
+            Assert.That(setting["beatmap_id"]!.Type, Is.EqualTo(JTokenType.Null));
+            Assert.That((string)setting["scope"]!, Is.EqualTo("setting"));
+            Assert.That((string)setting["setting_screen"]!, Is.EqualTo("setup"));
+            Assert.That((string)setting["setting_key"]!, Is.EqualTo("setup/Resources/Background"));
+            Assert.That((string)setting["setting_label"]!, Is.EqualTo("Resources: Background"));
+            Assert.That((string)setting["text"]!, Is.EqualTo("too dark"));
+            Assert.That(setting["anchor_ms"]!.Type, Is.EqualTo(JTokenType.Null));
+        });
+    }
+
+    [Test]
+    public async Task Caps_LiveFlags_FlagRows_ReviewsPerRound_AndTheDailyBudget()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        // 300 live flags in one go is the cap itself; one more is over it.
+        var review = await submitOkAsync(reviewer, set, 1, Enumerable.Range(0, 300).Select(_ => flagJson(set)).ToArray());
+        var overLive = await submitAsync(reviewer, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overLive.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(overLive.Body), Is.EqualTo("This review has reached its flag limit."));
+        });
+
+        // Withdraw and resubmit: the rows still count. (The withdrawal is the SQL, not 300 requests.)
+        long reviewId = (long)review["id"]!;
+        await withdrawAllAsync(reviewId);
+        await submitOkAsync(reviewer, set, 1, Enumerable.Range(0, 299).Select(_ => flagJson(set)).ToArray());
+        await withdrawAllAsync(reviewId);
+
+        await submitOkAsync(reviewer, set, 1, flagJson(set));
+        var overRows = await submitAsync(reviewer, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overRows.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity), "600 rows, 1 live");
+            Assert.That(error(overRows.Body), Is.EqualTo("This review has reached its flag limit."));
+        });
+
+        // Delete and restart: three reviews a round, deleted ones included.
+        var deleter = await playerAsync("rv restarter");
+        for (int i = 0; i < 3; i++)
+        {
+            var started = await submitOkAsync(deleter, set, 1, flagJson(set));
+            Assert.That(started["flags"]!.Select(f => (int)f["batch"]!), Is.EqualTo(new[] { 1 }));
+
+            var (deleted, deletedBody) = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/{(long)started["id"]!}", deleter);
+            Assert.That(deleted, Is.EqualTo(HttpStatusCode.OK), deletedBody);
+        }
+
+        var fourth = await submitAsync(deleter, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fourth.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(fourth.Body), Is.EqualTo("You can't start another review of this version."));
+        });
+
+        // The daily budget counts every flag the player created today, on any set.
+        var busy = await playerAsync("rv busy");
+        var elsewhere = await setAsync(owner.Id);
+        long busyReview = (long)(await submitOkAsync(busy, elsewhere, 1, flagJson(elsewhere)))["id"]!;
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO map_review_flags (review_id, batch, kind, severity, scope)
+                SELECT @busyReview, 1, 'other', 'suggestion', 'set' FROM generate_series(1, 1998)
+                """,
+                new { busyReview });
+        }
+
+        var lastOne = await submitAsync(busy, set, 1, flagJson(set));
+        var overDay = await submitAsync(busy, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(lastOne.Status, Is.EqualTo(HttpStatusCode.OK), "the 2000th flag of the day");
+            Assert.That(overDay.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(error(overDay.Body), Is.EqualTo("You have placed too many flags today. Try again tomorrow."));
+        });
+    }
+
+    // ---- withdraw ----
+
+    [Test]
+    public async Task Withdraw_OnlyTheAuthorsOwnOpenFlag()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var stranger = await playerAsync("rv stranger");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set));
+        long[] flags = review["flags"]!.Select(f => (long)f["id"]!).ToArray();
+
+        var byStranger = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[0]}", stranger);
+        var byOwner = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[0]}", owner);
+        var wrongSet = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{(await setAsync(owner.Id)).SetId}/reviews/flags/{flags[0]}", reviewer);
+
+        var after = await withdrawOkAsync(reviewer, set, flags[0]);
+        var again = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[0]}", reviewer);
+
+        await resolveOkAsync(owner, set, flags[1], "fixed", null);
+        var answered = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[1]}", reviewer);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(byStranger.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(byOwner.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(wrongSet.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(after["flags"]!.Select(f => (long)f["id"]!), Is.EqualTo(new[] { flags[1], flags[2] }), "withdrawn flags are never sent");
+            Assert.That(again.Status, Is.EqualTo(HttpStatusCode.NotFound), "already withdrawn");
+            Assert.That(answered.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(answered.Body), Is.EqualTo("The owner has already answered this flag."));
+        });
+    }
+
+    // ---- resolve ----
+
+    [Test]
+    public async Task Resolve_OwnerOnly_WithTheNoteRules_AndBackToOpen()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var moderator = await playerAsync("rv moderator", admin: true);
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        long flagId = (long)review["flags"]![0]!["id"]!;
+
+        var byReviewer = await resolveAsync(reviewer, set, flagId, "fixed", null);
+        var byModerator = await resolveAsync(moderator, set, flagId, "fixed", null);
+        var noReason = await resolveAsync(owner, set, flagId, "wont_fix", null);
+        var longReason = await resolveAsync(owner, set, flagId, "wont_fix", new string('x', 301));
+        var fixedWithNote = await resolveAsync(owner, set, flagId, "fixed", "thanks");
+        var unknown = await resolveAsync(owner, set, flagId, "withdrawn", null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(byReviewer.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(byModerator.Status, Is.EqualTo(HttpStatusCode.NotFound), "owner only, even for an admin");
+            Assert.That(noReason.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(longReason.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(fixedWithNote.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(unknown.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+        });
+
+        var wontFix = (await resolveOkAsync(owner, set, flagId, "wont_fix", "the singer really is early"))["flags"]![0]!;
+        var fixedFlag = (await resolveOkAsync(owner, set, flagId, "fixed", null))["flags"]![0]!;
+        var reopened = (await resolveOkAsync(owner, set, flagId, "open", null))["flags"]![0]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((string)wontFix["status"]!, Is.EqualTo("wont_fix"));
+            Assert.That((string)wontFix["resolution_note"]!, Is.EqualTo("the singer really is early"));
+            Assert.That(wontFix["resolved_at"]!.Type, Is.Not.EqualTo(JTokenType.Null));
+            Assert.That((string)fixedFlag["status"]!, Is.EqualTo("fixed"));
+            Assert.That(fixedFlag["resolution_note"]!.Type, Is.EqualTo(JTokenType.Null), "fixed carries no reason");
+            Assert.That((string)reopened["status"]!, Is.EqualTo("open"));
+            Assert.That(reopened["resolved_at"]!.Type, Is.EqualTo(JTokenType.Null), "open clears the answer");
+        });
+    }
+
+    // ---- hide ----
+
+    [Test]
+    public async Task Hide_IsTheOwnersAlone_AndShowsOnlyInTheirListing()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        long reviewId = (long)(await submitOkAsync(reviewer, set, 1, flagJson(set)))["id"]!;
+
+        var byReviewer = await hideAsync(reviewer, set, reviewId, true);
+        var noBody = await sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}/hide", owner, "{}");
+        var (hidden, hiddenBody) = await hideAsync(owner, set, reviewId, true);
+
+        var ownerList = await listOkAsync(owner, set);
+        var reviewerList = await listOkAsync(reviewer, set);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(byReviewer.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(noBody.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(hidden, Is.EqualTo(HttpStatusCode.OK), hiddenBody);
+            Assert.That((bool)JObject.Parse(hiddenBody)["hidden"]!, Is.True);
+            Assert.That((bool)ownerList["reviews"]![0]!["hidden"]!, Is.True, "still listed for the owner, to show again");
+            Assert.That((bool)reviewerList["reviews"]![0]!["hidden"]!, Is.False, "true only in the owner's own listing");
+        });
+
+        var (shown, shownBody) = await hideAsync(owner, set, reviewId, false);
+        Assert.That((bool)JObject.Parse(shownBody)["hidden"]!, Is.False, shown.ToString());
+    }
+
+    // ---- delete ----
+
+    [Test]
+    public async Task Delete_ByTheAuthor_UntilAFlagIsAnswered()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var stranger = await playerAsync("rv stranger");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        long reviewId = (long)review["id"]!;
+
+        var byStranger = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}", stranger);
+        var byOwner = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}", owner);
+
+        await resolveOkAsync(owner, set, (long)review["flags"]![0]!["id"]!, "fixed", null);
+        var answered = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}", reviewer);
+
+        await resolveOkAsync(owner, set, (long)review["flags"]![0]!["id"]!, "open", null);
+        var (deleted, deletedBody) = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}", reviewer);
+
+        // The owner still has the deleted review on screen: their next answer or hide is a 404 a player can read.
+        var staleResolve = await resolveAsync(owner, set, (long)review["flags"]![0]!["id"]!, "fixed", null);
+        var staleHide = await hideAsync(owner, set, reviewId, true);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(byStranger.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(byOwner.Status, Is.EqualTo(HttpStatusCode.NotFound), "the owner hides, never deletes");
+            Assert.That(answered.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(answered.Body), Is.EqualTo("The owner has already answered this review."));
+            Assert.That(deleted, Is.EqualTo(HttpStatusCode.OK), deletedBody);
+            Assert.That((bool)JObject.Parse(deletedBody)["deleted"]!, Is.True);
+            Assert.That(staleResolve.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(error(staleResolve.Body), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(staleHide.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(error(staleHide.Body), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That((await listOkAsync(owner, set))["reviews"]!, Is.Empty);
+            Assert.That(await auditRowsAsync(set.SetId), Is.Zero, "deleting your own review is not moderation");
+        });
+    }
+
+    [Test]
+    public async Task Delete_ByAModerator_Always_WithTheAuditRow()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var moderator = await playerAsync("rv moderator", mapReviewer: true);
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        long reviewId = (long)review["id"]!;
+        await resolveOkAsync(owner, set, (long)review["flags"]![0]!["id"]!, "fixed", null);
+
+        var (deleted, body) = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}", moderator);
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+        var audit = (await conn.QueryAsync<(long ActorId, string Action, string Note)>(
+            "SELECT actor_id, action, note FROM moderation_actions WHERE set_id = @setId", new { setId = set.SetId })).ToList();
+        var deletedBy = await conn.ExecuteScalarAsync<long?>("SELECT deleted_by FROM map_reviews WHERE id = @reviewId", new { reviewId });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(deleted, Is.EqualTo(HttpStatusCode.OK), body);
+            Assert.That(audit, Is.EqualTo(new[] { (moderator.Id, "review_delete", $"review {reviewId}") }));
+            Assert.That(deletedBy, Is.EqualTo(moderator.Id));
+        });
+    }
+
+    [Test]
+    public async Task CanModerate_IsAMapReviewerOnSomebodyElsesSet_OrAnAdmin()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewerOwner = await playerAsync("rv reviewer owner", mapReviewer: true);
+        var mapReviewer = await playerAsync("rv map reviewer", mapReviewer: true);
+        var admin = await playerAsync("rv admin", admin: true);
+        var plain = await playerAsync("rv plain");
+
+        var set = await setAsync(owner.Id);
+        var ownSet = await setAsync(reviewerOwner.Id);
+
+        bool forMapReviewer = (bool)(await listOkAsync(mapReviewer, set))["can_moderate"]!;
+        bool forAdmin = (bool)(await listOkAsync(admin, set))["can_moderate"]!;
+        bool forReviewerOwner = (bool)(await listOkAsync(reviewerOwner, ownSet))["can_moderate"]!;
+        bool forPlain = (bool)(await listOkAsync(plain, set))["can_moderate"]!;
+        bool forOwner = (bool)(await listOkAsync(owner, set))["can_moderate"]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(forMapReviewer, Is.True);
+            Assert.That(forAdmin, Is.True);
+            Assert.That(forReviewerOwner, Is.False, "not on their own set");
+            Assert.That(forPlain, Is.False);
+            Assert.That(forOwner, Is.False);
+        });
+
+        // A map reviewer deleting a review on their own set is not moderating: 404.
+        var reviewer = await playerAsync("rv reviewer");
+        long reviewId = (long)(await submitOkAsync(reviewer, ownSet, 1, flagJson(ownSet)))["id"]!;
+        var refused = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{ownSet.SetId}/reviews/{reviewId}", reviewerOwner);
+
+        Assert.That(refused.Status, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
+    // ---- listing ----
+
+    [Test]
+    public async Task List_TheRoundAndDifficulties_AndTheOrder()
+    {
+        var owner = await playerAsync("rv owner");
+        var a = await playerAsync("rv a");
+        var b = await playerAsync("rv b");
+        var set = await setAsync(owner.Id);
+        await difficultyAsync(set.SetId, live: false);
+
+        long olderA = (long)(await submitOkAsync(a, set, 1, flagJson(set)))["id"]!;
+        await newVersionAsync(set.SetId, owner.Id, 2);
+        var round2 = set with { Md5 = await rechecksumAsync(set.BeatmapId) };
+
+        long currentA = (long)(await submitOkAsync(a, round2, 2, flagJson(round2)))["id"]!;
+        long currentB = (long)(await submitOkAsync(b, round2, 2, flagJson(round2)))["id"]!;
+
+        var forB = await listOkAsync(b, set);
+        var forOwner = await listOkAsync(owner, set);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((long)forB["set_id"]!, Is.EqualTo(set.SetId));
+            Assert.That((long)forB["owner_id"]!, Is.EqualTo(owner.Id));
+            Assert.That((bool)forB["reviewable"]!, Is.True);
+            Assert.That((int)forB["version_no"]!, Is.EqualTo(2));
+            Assert.That(forB["beatmaps"]!.Select(x => (long)x["id"]!), Is.EqualTo(new[] { set.BeatmapId }), "live difficulties only");
+            Assert.That((string)forB["beatmaps"]![0]!["checksum"]!, Is.EqualTo(round2.Md5));
+            Assert.That((string)forB["beatmaps"]![0]!["version"]!, Is.EqualTo("review diff"));
+
+            Assert.That(forB["reviews"]!.Select(x => (long)x["id"]!), Is.EqualTo(new[] { currentB, currentA, olderA }), "current round with the caller's own first, then older rounds");
+            Assert.That(forOwner["reviews"]!.Select(x => (long)x["id"]!), Is.EqualTo(new[] { currentB, currentA, olderA }));
+            Assert.That(forB["reviews"]!.Select(x => (bool)x["current"]!), Is.EqualTo(new[] { true, true, false }));
+        });
+    }
+
+    [Test]
+    public async Task List_DelistsRestrictedAuthors_AndReviewsWithNoLiveFlag()
+    {
+        var owner = await playerAsync("rv owner");
+        var restricted = await playerAsync("rv restricted");
+        var emptied = await playerAsync("rv emptied");
+        var set = await setAsync(owner.Id);
+
+        var restrictedReview = await submitOkAsync(restricted, set, 1, flagJson(set));
+        var emptiedReview = await submitOkAsync(emptied, set, 1, flagJson(set));
+        await withdrawOkAsync(emptied, set, (long)emptiedReview["flags"]![0]!["id"]!);
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+            await conn.ExecuteAsync("UPDATE users SET restricted = true WHERE id = @id", new { id = restricted.Id });
+
+        var list = await listOkAsync(owner, set);
+        var hide = await hideAsync(owner, set, (long)restrictedReview["id"]!, true);
+        var resolve = await resolveAsync(owner, set, (long)restrictedReview["flags"]![0]!["id"]!, "fixed", null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(list["reviews"]!, Is.Empty);
+            Assert.That(hide.Status, Is.EqualTo(HttpStatusCode.NotFound), "delisted for the owner too");
+            Assert.That(resolve.Status, Is.EqualTo(HttpStatusCode.NotFound));
+        });
+    }
+
+    // ---- rounds ----
+
+    [Test]
+    public async Task ANewUploadedVersion_EndsTheRound_AndItsWrites()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long[] flags = review["flags"]!.Select(f => (long)f["id"]!).ToArray();
+
+        await newVersionAsync(set.SetId, owner.Id, 2);
+
+        var list = await listOkAsync(reviewer, set);
+        var submit = await submitAsync(reviewer, set, 1, flagJson(set));
+        var withdraw = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[0]}", reviewer);
+        var resolve = await resolveAsync(owner, set, flags[1], "fixed", null);
+        var (hide, _) = await hideAsync(owner, set, reviewId, true);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((int)list["version_no"]!, Is.EqualTo(2));
+            Assert.That((bool)list["reviews"]![0]!["current"]!, Is.False, "an earlier round's review stays listed");
+            Assert.That(submit.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(submit.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(withdraw.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(resolve.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(hide, Is.EqualTo(HttpStatusCode.OK), "hiding works on any round");
+        });
+    }
+
+    [Test]
+    public async Task AnAdminStemCut_KeepsTheRound()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        await submitOkAsync(reviewer, set, 1, flagJson(set));
+        await newVersionAsync(set.SetId, uploaderId: null, versionNo: 2);
+
+        var list = await listOkAsync(reviewer, set);
+        var again = await submitOkAsync(reviewer, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((int)list["version_no"]!, Is.EqualTo(1));
+            Assert.That((bool)again["current"]!, Is.True);
+            Assert.That(again["flags"]!.Count(), Is.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public async Task UnrankingBackToPending_ReopensTheSameRound()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        long flagId = (long)review["flags"]![0]!["id"]!;
+
+        await statusAsync(set.SetId, "ranked");
+        var whileRanked = await submitAsync(reviewer, set, 1, flagJson(set));
+        var resolveWhileRanked = await resolveAsync(owner, set, flagId, "fixed", null);
+
+        await statusAsync(set.SetId, "pending");
+        var reopened = await submitOkAsync(reviewer, set, 1, flagJson(set));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(whileRanked.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(resolveWhileRanked.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That((long)reopened["id"]!, Is.EqualTo((long)review["id"]!), "the same round's review, writable again");
+            Assert.That((bool)reopened["current"]!, Is.True);
+        });
+    }
+
+    // ---- no notifications ----
+
+    [Test]
+    public async Task NoRoute_WritesANotification()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var moderator = await playerAsync("rv moderator", admin: true);
+        var set = await setAsync(owner.Id);
+
+        long before = await notificationsAsync();
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long[] flags = review["flags"]!.Select(f => (long)f["id"]!).ToArray();
+
+        await submitOkAsync(reviewer, set, 1, flagJson(set));
+        await withdrawOkAsync(reviewer, set, flags[0]);
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "on purpose");
+        await hideAsync(owner, set, reviewId, true);
+        await listOkAsync(owner, set);
+        await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}", moderator);
+
+        Assert.That(await notificationsAsync(), Is.EqualTo(before));
+    }
+
+    // ---- the order of the first refusals, the limiters, and text that cannot be stored ----
+
+    [Test]
+    public async Task Submit_TheFirstRefusals_ComeInTheirOrder()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var ranked = await setAsync(owner.Id, status: "ranked");
+        var set = await setAsync(owner.Id);
+        long goneId = await difficultyAsync(set.SetId, live: false);
+
+        // The owner on a ranked set, at the wrong version: the owner refusal comes first.
+        var ownerOnRanked = await submitAsync(owner, ranked, 2, flagJson(ranked));
+
+        // Not reviewable comes before the version.
+        var rankedWrongVersion = await submitAsync(reviewer, ranked, 2, flagJson(ranked));
+
+        // The version comes before the difficulties.
+        var wrongVersionAndGone = await submitAsync(reviewer, set, 2, flagJson(set, f => f["beatmap_id"] = goneId));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ownerOnRanked.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(ownerOnRanked.Body), Is.EqualTo("You can't review your own map."));
+            Assert.That(rankedWrongVersion.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(rankedWrongVersion.Body), Is.EqualTo("This map can't be reviewed right now."));
+            Assert.That(wrongVersionAndGone.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(wrongVersionAndGone.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+        });
+    }
+
+    [Test]
+    public async Task TextThatCannotBeStored_Is422_NotAServerError()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var inText = await submitAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "a\u0000b"));
+        var inWord = await submitAsync(reviewer, set, 1, flagJson(set, f =>
+        {
+            f["kind"] = "subdivisions";
+            f["word_text"] = "wa\u0000nna";
+        }));
+
+        long flagId = (long)(await submitOkAsync(reviewer, set, 1, flagJson(set)))["flags"]![0]!["id"]!;
+        var inNote = await resolveAsync(owner, set, flagId, "wont_fix", "a\u0000");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(inText.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity), inText.Body);
+            Assert.That(error(inText.Body), Is.Not.Empty);
+            Assert.That(inWord.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity), inWord.Body);
+            Assert.That(inNote.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity), inNote.Body);
+            Assert.That(error(inNote.Body), Is.Not.Empty);
+
+            Assert.That(MapReviews.Refusal(word(f => f.LineText = "I wa\0nna go")), Is.Not.Null);
+            Assert.That(MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.WordText = "wa\0nna"; f.TargetSplit = "wa|\0nna"; })), Is.Not.Null);
+            Assert.That(MapReviews.ResolutionRefusal("wont_fix", "\0"), Is.Not.Null);
+        });
+    }
+
+    [Test]
+    public async Task EveryRoute_IsRateLimited_AndHideAndDeleteShareOneBudget()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long[] flags = review["flags"]!.Select(f => (long)f["id"]!).ToArray();
+
+        // Each route's budget is spent to its last request here, so the route's own request is the last allowed and
+        // the one after it is refused: that proves the route spends from that limiter, keyed on the caller.
+        static void spend(FixedWindowLimiter limiter, Player player, int count)
+        {
+            for (int i = 0; i < count; i++)
+                limiter.Allow(player.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        string list = $"/api/v2/beatmapsets/{set.SetId}/reviews";
+        spend(MapReviews.ListLimiter, reviewer, 119);
+        var listLast = await sendAsync(HttpMethod.Get, list, reviewer);
+        var listOver = await sendAsync(HttpMethod.Get, list, reviewer);
+
+        spend(MapReviews.ResolveLimiter, owner, 599);
+        var resolveLast = await resolveAsync(owner, set, flags[0], "fixed", null);
+        var resolveOver = await resolveAsync(owner, set, flags[0], "open", null);
+
+        spend(MapReviews.WithdrawLimiter, reviewer, 299);
+        var withdrawLast = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[1]}", reviewer);
+        var withdrawOver = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[2]}", reviewer);
+
+        // Hiding and deleting share one budget: an admin who owns a set may do both there.
+        var adminOwner = await playerAsync("rv admin owner", admin: true);
+        var adminSet = await setAsync(adminOwner.Id);
+        long adminReviewId = (long)(await submitOkAsync(reviewer, adminSet, 1, flagJson(adminSet)))["id"]!;
+
+        spend(MapReviews.ManageLimiter, adminOwner, 59);
+        var hideLast = await hideAsync(adminOwner, adminSet, adminReviewId, true);
+        var deleteOver = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{adminSet.SetId}/reviews/{adminReviewId}", adminOwner);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(listLast.Status, Is.EqualTo(HttpStatusCode.OK), listLast.Body);
+            Assert.That(listOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(resolveLast.Status, Is.EqualTo(HttpStatusCode.OK), resolveLast.Body);
+            Assert.That(resolveOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(withdrawLast.Status, Is.EqualTo(HttpStatusCode.OK), withdrawLast.Body);
+            Assert.That(withdrawOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(hideLast.Status, Is.EqualTo(HttpStatusCode.OK), hideLast.Body);
+            Assert.That(deleteOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests), "the hide spent the delete's budget");
+        });
+    }
+
+    [Test]
+    public async Task TheDailyBudget_HoldsAcrossSetsSubmittedTogether()
+    {
+        var owner = await playerAsync("rv owner");
+        var busy = await playerAsync("rv busy");
+        var first = await setAsync(owner.Id);
+
+        long busyReview = (long)(await submitOkAsync(busy, first, 1, flagJson(first)))["id"]!;
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO map_review_flags (review_id, batch, kind, severity, scope)
+                SELECT @busyReview, 1, 'other', 'suggestion', 'set' FROM generate_series(1, 1600)
+                """,
+                new { busyReview });
+        }
+
+        // 1601 today: one more 300-flag submission fits, a second does not, whichever sets they go to and however
+        // they overlap.
+        var sets = new List<ReviewSet>();
+        for (int i = 0; i < 5; i++)
+            sets.Add(await setAsync(owner.Id));
+
+        var results = await Task.WhenAll(sets.Select(s => submitAsync(busy, s, 1, Enumerable.Range(0, 300).Select(_ => flagJson(s)).ToArray())));
+
+        await using var check = await dataSource.OpenConnectionAsync();
+        int today = await check.ExecuteScalarAsync<int>(
+            "SELECT count(*)::int FROM map_review_flags f JOIN map_reviews r ON r.id = f.review_id WHERE r.reviewer_id = @id",
+            new { id = busy.Id });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Count(r => r.Status == HttpStatusCode.OK), Is.EqualTo(1), string.Join(", ", results.Select(r => r.Status)));
+            Assert.That(results.Where(r => r.Status != HttpStatusCode.OK).Select(r => error(r.Body)),
+                Is.All.EqualTo("You have placed too many flags today. Try again tomorrow."));
+            Assert.That(today, Is.EqualTo(1901));
+        });
+    }
+
+    [Test]
+    public async Task List_PutsTheCallersOwnFirst_OnlyInTheCurrentRound()
+    {
+        var owner = await playerAsync("rv owner");
+        var caller = await playerAsync("rv caller");
+        var b = await playerAsync("rv b");
+        var set = await setAsync(owner.Id);
+
+        long callerV1 = (long)(await submitOkAsync(caller, set, 1, flagJson(set)))["id"]!;
+        await newVersionAsync(set.SetId, owner.Id, 2);
+        var round2 = set with { Md5 = await rechecksumAsync(set.BeatmapId) };
+        long bV2 = (long)(await submitOkAsync(b, round2, 2, flagJson(round2)))["id"]!;
+        await newVersionAsync(set.SetId, owner.Id, 3);
+
+        var forCaller = await listOkAsync(caller, set);
+
+        Assert.That(forCaller["reviews"]!.Select(x => (long)x["id"]!), Is.EqualTo(new[] { bV2, callerV1 }), "older rounds newest first, the caller's own included");
+    }
+
+    [Test]
+    public async Task List_SendsAtMostTwenty_TheCallersOwnFirst()
+    {
+        var owner = await playerAsync("rv owner");
+        var caller = await playerAsync("rv caller");
+        var set = await setAsync(owner.Id);
+
+        // The caller's review is the oldest of 21; the next oldest is the one left out.
+        long own = (long)(await submitOkAsync(caller, set, 1, flagJson(set)))["id"]!;
+
+        var others = new List<long>();
+        for (int i = 0; i < 20; i++)
+            others.Add((long)(await submitOkAsync(await playerAsync("rv many"), set, 1, flagJson(set)))["id"]!);
+
+        var ids = (await listOkAsync(caller, set))["reviews"]!.Select(x => (long)x["id"]!).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ids, Has.Count.EqualTo(20));
+            Assert.That(ids[0], Is.EqualTo(own));
+            Assert.That(ids.Skip(1), Is.EqualTo(others.Skip(1).Reverse()));
+        });
+    }
+
+    [Test]
+    public async Task TheDetailCheck_RefusesATimeOnASplitWithNoBoundary()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+        long reviewId = (long)(await submitOkAsync(reviewer, set, 1, flagJson(set)))["id"]!;
+
+        // MapReviews.Refusal refuses this flag; the CHECK must too, though its part is NULL.
+        Assert.That(MapReviews.Refusal(lines(f => { f.Kind = "subdivisions"; f.TargetMs = 10; })), Is.Not.Null);
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+        var refused = Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO map_review_flags (review_id, batch, beatmap_id, beatmap_md5, kind, severity, scope, line_index, line_count,
+                                          line_text, anchor_ms, target_ms)
+            VALUES (@reviewId, 1, @beatmapId, @md5, 'split', 'must_fix', 'lines', 0, 1, 'a line', 0, 10)
+            """,
+            new { reviewId, beatmapId = set.BeatmapId, md5 = set.Md5 }));
+
+        Assert.That(refused!.ConstraintName, Is.EqualTo("map_review_flags_detail"));
+    }
+
+    [Test]
+    public async Task TheDetailCheck_TakesACommentBesideATimeOnATimingFlagOnly()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+        long reviewId = (long)(await submitOkAsync(reviewer, set, 1, flagJson(set)))["id"]!;
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        // A timing flag on a line may say it in words as well as carry the time.
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO map_review_flags (review_id, batch, beatmap_id, beatmap_md5, kind, severity, scope, line_index, line_count,
+                                          line_text, anchor_ms, target_ms, detail_text)
+            VALUES (@reviewId, 1, @beatmapId, @md5, 'late', 'must_fix', 'lines', 0, 1, 'a line', 0, 10, 'should start at 00:00:010')
+            """,
+            new { reviewId, beatmapId = set.BeatmapId, md5 = set.Md5 });
+
+        // A subdivision count can't carry a comment beside it.
+        var refused = Assert.ThrowsAsync<PostgresException>(() => conn.ExecuteAsync(
+            """
+            INSERT INTO map_review_flags (review_id, batch, beatmap_id, beatmap_md5, kind, severity, scope, line_index, line_count,
+                                          line_text, anchor_ms, detail_text)
+            VALUES (@reviewId, 1, @beatmapId, @md5, 'subdivisions', 'must_fix', 'lines', 0, 1, 'a line', 0, 'two pieces')
+            """,
+            new { reviewId, beatmapId = set.BeatmapId, md5 = set.Md5 }));
+
+        Assert.That(refused!.ConstraintName, Is.EqualTo("map_review_flags_detail"));
+    }
+
+    [Test]
+    public async Task TheSettingChecks_HoldASettingRowToItsShapeKindAndDifficulty()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+        long reviewId = (long)(await submitOkAsync(reviewer, set, 1, flagJson(set)))["id"]!;
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        // MapReviews.Refusal refuses each of these; the CHECKs must too.
+        async Task<string?> refusedBy(string columns, string values)
+        {
+            try
+            {
+                await conn.ExecuteAsync(
+                    $"INSERT INTO map_review_flags (review_id, batch, kind, severity, scope, {columns}) VALUES (@reviewId, 1, {values})",
+                    new { reviewId, beatmapId = set.BeatmapId, md5 = set.Md5 });
+                return null;
+            }
+            catch (PostgresException e)
+            {
+                return e.ConstraintName;
+            }
+        }
+
+        const string fields = "setting_screen, setting_key, setting_label";
+
+        string? accepted = await refusedBy(fields, "'other', 'must_fix', 'setting', 'timing', 'timing/Offset', 'Offset'");
+        string? kind = await refusedBy(fields, "'early', 'must_fix', 'setting', 'timing', 'timing/Offset', 'Offset'");
+        string? missingLabel = await refusedBy("setting_screen, setting_key", "'other', 'must_fix', 'setting', 'setup', 'setup/Title'");
+        string? onASet = await refusedBy(fields, "'other', 'must_fix', 'set', 'setup', 'setup/Title', 'Title'");
+        string? namesADifficulty = await refusedBy(fields + ", beatmap_id, beatmap_md5",
+            "'other', 'must_fix', 'setting', 'setup', 'setup/Title', 'Title', @beatmapId, @md5");
+        string? screen = await refusedBy(fields, "'other', 'must_fix', 'setting', 'design', 'setup/Title', 'Title'");
+        string? emptyKey = await refusedBy(fields, "'other', 'must_fix', 'setting', 'setup', '', 'Title'");
+        string? longLabel = await refusedBy(fields, $"'other', 'must_fix', 'setting', 'setup', 'setup/Title', '{new string('x', 201)}'");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(accepted, Is.Null);
+            Assert.That(kind, Is.EqualTo("map_review_flags_setting_kind"));
+            Assert.That(missingLabel, Is.EqualTo("map_review_flags_shape"));
+            Assert.That(onASet, Is.EqualTo("map_review_flags_shape"));
+            Assert.That(namesADifficulty, Is.EqualTo("map_review_flags_difficulty"));
+            Assert.That(screen, Is.EqualTo("map_review_flags_setting_screen_check"));
+            Assert.That(emptyKey, Is.EqualTo("map_review_flags_setting_key_check"));
+            Assert.That(longLabel, Is.EqualTo("map_review_flags_setting_label_check"));
+        });
+    }
+
+    // ---- helpers ----
+
+    private sealed record Player(long Id, string Bearer);
+
+    private sealed record ReviewSet(long SetId, long BeatmapId, string Md5);
+
+    private static async Task<Player> playerAsync(string name, bool mapReviewer = false, bool admin = false)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        string username = name + " " + Guid.NewGuid().ToString("N")[..8];
+
+        long id = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO users (username, email, password_hash, country_code, map_reviewer, is_admin)
+            VALUES (@username, @email, 'x', 'US', @mapReviewer, @admin)
+            RETURNING id
+            """,
+            new { username, email = username.Replace(' ', '.') + "@example.com", mapReviewer, admin });
+
+        string bearer = (await new TokenService(new Db(dataSource)).IssueAsync(id)).AccessToken;
+        return new Player(id, bearer);
+    }
+
+    /// <summary>A set of the test's own with one live difficulty and, unless told otherwise, an uploaded version 1.</summary>
+    private static async Task<ReviewSet> setAsync(long ownerId, string status = "pending", bool round = true)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        long setId = await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO beatmapsets (owner_id, title, artist, status) VALUES (@ownerId, 'Review Tune', 'x', @status) RETURNING id",
+            new { ownerId, status });
+
+        string md5 = Guid.NewGuid().ToString("N");
+        long beatmapId = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'review diff', @md5, 60, 55, 2.5, 'review.osu')
+            RETURNING id
+            """,
+            new { setId, md5 });
+
+        if (round)
+            await newVersionAsync(setId, ownerId, 1);
+
+        return new ReviewSet(setId, beatmapId, md5);
+    }
+
+    /// <summary>Another difficulty of the set, harder than the first; live unless told otherwise.</summary>
+    private static async Task<long> difficultyAsync(long setId, bool live)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'other diff', @md5, 60, 55, 4.5, @filename)
+            RETURNING id
+            """,
+            new { setId, md5 = Guid.NewGuid().ToString("N"), filename = live ? "other.osu" : null });
+    }
+
+    private static async Task newVersionAsync(long setId, long? uploaderId, int versionNo)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync(
+            "INSERT INTO set_versions (set_id, version_no, uploader_id) VALUES (@setId, @versionNo, @uploaderId)",
+            new { setId, versionNo, uploaderId });
+    }
+
+    /// <summary>A new upload rewrites the difficulty's checksum in place, as the ingest does.</summary>
+    private static async Task<string> rechecksumAsync(long beatmapId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        string md5 = Guid.NewGuid().ToString("N");
+        await conn.ExecuteAsync("UPDATE beatmaps SET checksum_md5 = @md5 WHERE id = @beatmapId", new { beatmapId, md5 });
+        return md5;
+    }
+
+    private static async Task statusAsync(long setId, string status)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync("UPDATE beatmapsets SET status = @status WHERE id = @setId", new { setId, status });
+    }
+
+    private static async Task withdrawAllAsync(long reviewId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync("UPDATE map_review_flags SET withdrawn_at = now() WHERE review_id = @reviewId AND withdrawn_at IS NULL", new { reviewId });
+    }
+
+    private static async Task<int> flagRowsAsync(long setId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.ExecuteScalarAsync<int>(
+            "SELECT count(*)::int FROM map_review_flags f JOIN map_reviews r ON r.id = f.review_id WHERE r.set_id = @setId", new { setId });
+    }
+
+    private static async Task<int> auditRowsAsync(long setId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.ExecuteScalarAsync<int>("SELECT count(*)::int FROM moderation_actions WHERE set_id = @setId", new { setId });
+    }
+
+    private static async Task<long> notificationsAsync()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.ExecuteScalarAsync<long>("SELECT COALESCE(max(id), 0) FROM user_notifications");
+    }
+
+    /// <summary>A valid word flag on the set's difficulty: an early start on "wanna", the second word of line 3.</summary>
+    private static JObject flagJson(ReviewSet set, Action<JObject>? edit = null)
+    {
+        var flag = new JObject
+        {
+            ["beatmap_id"] = set.BeatmapId,
+            ["kind"] = "other",
+            ["severity"] = "must_fix",
+            ["scope"] = "word",
+            ["line_index"] = 2,
+            ["unit_index"] = 1,
+            ["part"] = "whole",
+            ["line_text"] = "I wanna go",
+            ["word_text"] = "wanna",
+            ["anchor_ms"] = 1000.25,
+            ["word_start_ms"] = 1000.25,
+            ["word_end_ms"] = 1800,
+            ["beatmap_md5"] = set.Md5,
+        };
+
+        edit?.Invoke(flag);
+        return flag;
+    }
+
+    private static JObject setFlagJson(Action<JObject>? edit = null)
+    {
+        var flag = new JObject { ["kind"] = "other", ["severity"] = "suggestion", ["scope"] = "set" };
+        edit?.Invoke(flag);
+        return flag;
+    }
+
+    /// <summary>A valid setting flag as the game sends it: a note on the background field, with the checksum it was placed on.</summary>
+    private static JObject settingFlagJson(ReviewSet set)
+        => new()
+        {
+            ["kind"] = "other",
+            ["severity"] = "must_fix",
+            ["scope"] = "setting",
+            ["setting_screen"] = "setup",
+            ["setting_key"] = "setup/Resources/Background",
+            ["setting_label"] = "Resources: Background",
+            ["text"] = "too dark",
+            ["beatmap_md5"] = set.Md5,
+        };
+
+    private static MapReviewFlagInput setting(Action<MapReviewFlagInput>? edit = null)
+    {
+        var flag = new MapReviewFlagInput
+        {
+            Kind = "other",
+            Severity = "must_fix",
+            Scope = "setting",
+            SettingScreen = "setup",
+            SettingKey = "setup/Resources/Background",
+            SettingLabel = "Resources: Background",
+        };
+
+        edit?.Invoke(flag);
+        return flag;
+    }
+
+    private static MapReviewFlagInput word(Action<MapReviewFlagInput>? edit = null)
+    {
+        var flag = new MapReviewFlagInput
+        {
+            BeatmapId = 1,
+            BeatmapMd5 = new string('a', 32),
+            Kind = "other",
+            Severity = "must_fix",
+            Scope = "word",
+            LineIndex = 2,
+            UnitIndex = 1,
+            Part = "whole",
+            LineText = "I wanna go",
+            WordText = "wanna",
+            AnchorMs = 1000,
+            WordStartMs = 1000,
+            WordEndMs = 1800,
+        };
+
+        edit?.Invoke(flag);
+        return flag;
+    }
+
+    private static MapReviewFlagInput lines(Action<MapReviewFlagInput>? edit = null)
+    {
+        var flag = new MapReviewFlagInput
+        {
+            BeatmapId = 1,
+            BeatmapMd5 = new string('a', 32),
+            Kind = "early",
+            Severity = "suggestion",
+            Scope = "lines",
+            LineIndex = 0,
+            LineCount = 2,
+            LineText = "first line",
+            AnchorMs = 500,
+        };
+
+        edit?.Invoke(flag);
+        return flag;
+    }
+
+    private static MapReviewFlagInput whole(string scope, Action<MapReviewFlagInput>? edit = null)
+    {
+        var flag = new MapReviewFlagInput
+        {
+            BeatmapId = scope == "set" ? null : 1,
+            BeatmapMd5 = scope == "set" ? null : new string('a', 32),
+            Kind = "other",
+            Severity = "must_fix",
+            Scope = scope,
+        };
+
+        edit?.Invoke(flag);
+        return flag;
+    }
+
+    private static string error(string body) => (string?)JObject.Parse(body)["error"] ?? string.Empty;
+
+    private static async Task<(HttpStatusCode Status, string Body)> sendAsync(HttpMethod method, string url, Player player, string? json = null)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", player.Bearer);
+
+        if (json != null)
+            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        using var response = await WebsiteFixture.Client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
+    private static Task<(HttpStatusCode Status, string Body)> submitAsync(Player player, ReviewSet set, int versionNo, params JObject[] flags)
+        => sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{set.SetId}/reviews", player,
+            new JObject { ["version_no"] = versionNo, ["flags"] = new JArray(flags.Cast<object>().ToArray()) }.ToString());
+
+    private static async Task<JObject> submitOkAsync(Player player, ReviewSet set, int versionNo, params JObject[] flags)
+        => ok(await submitAsync(player, set, versionNo, flags));
+
+    private static async Task<JObject> withdrawOkAsync(Player player, ReviewSet set, long flagId)
+        => ok(await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flagId}", player));
+
+    private static Task<(HttpStatusCode Status, string Body)> resolveAsync(Player player, ReviewSet set, long flagId, string status, string? note)
+        => sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flagId}/resolve", player,
+            new JObject { ["status"] = status, ["note"] = note }.ToString());
+
+    private static async Task<JObject> resolveOkAsync(Player player, ReviewSet set, long flagId, string status, string? note)
+        => ok(await resolveAsync(player, set, flagId, status, note));
+
+    private static Task<(HttpStatusCode Status, string Body)> hideAsync(Player player, ReviewSet set, long reviewId, bool hidden)
+        => sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{set.SetId}/reviews/{reviewId}/hide", player,
+            new JObject { ["hidden"] = hidden }.ToString());
+
+    private static async Task<JObject> listOkAsync(Player player, ReviewSet set)
+        => ok(await sendAsync(HttpMethod.Get, $"/api/v2/beatmapsets/{set.SetId}/reviews", player));
+
+    private static JObject ok((HttpStatusCode Status, string Body) response)
+    {
+        Assert.That(response.Status, Is.EqualTo(HttpStatusCode.OK), response.Body);
+        return JObject.Parse(response.Body);
+    }
+}
