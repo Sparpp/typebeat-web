@@ -15,6 +15,7 @@ using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Realtime.Metadata;
 using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
 
@@ -210,6 +211,10 @@ public static class BssEndpoints
         // wire (any pre-toggle client) = false.
         bool isExplicit = request.Explicit;
 
+        // Whether this request moved an already-published set's status (WIP, Pending, Unranked), which
+        // the change feed announces (backlog 560); the upload that follows announces its content.
+        bool statusMoved = false;
+
         await using (var tx = await conn.BeginTransactionAsync(ctx.RequestAborted))
         {
             if (request.BeatmapsetId == null)
@@ -238,7 +243,10 @@ public static class BssEndpoints
                 // A 'loved' set keeps its recorded intent too: the wizard prefills Pending for it, and
                 // overwriting would put a creator-opted-out ('unranked') map in the review queue on Unlove.
                 // A 'ranked' set is never self-demoted here (reviewer-only); 'removed' is unreachable.
-                await conn.ExecuteAsync(
+                string? statusBefore = await conn.ExecuteScalarAsync<string?>(
+                    "SELECT status FROM beatmapsets WHERE id = @setId FOR UPDATE", new { setId });
+
+                string? statusAfter = await conn.ExecuteScalarAsync<string?>(
                     """
                     UPDATE beatmapsets
                     SET intended_status = CASE WHEN status = 'loved' THEN intended_status ELSE @intendedStatus END,
@@ -246,8 +254,11 @@ public static class BssEndpoints
                         explicit = @isExplicit,
                         updated_at = now()
                     WHERE id = @setId
+                    RETURNING status
                     """,
                     new { setId, intendedStatus, isExplicit });
+
+                statusMoved = statusBefore != statusAfter;
             }
 
             var newIds = new List<long>(request.BeatmapsToCreate);
@@ -293,6 +304,10 @@ public static class BssEndpoints
                     "INSERT INTO beatmaps (set_id, checksum_md5) VALUES (@setId, @placeholder) RETURNING id",
                     new { setId, placeholder = placeholderChecksum() }));
             }
+
+            // The change feed, last before the commit (it takes the feed's lock, held to the commit).
+            if (statusMoved)
+                await BeatmapChangeFeed.RecordAsync(conn, tx, setId, ctx.RequestAborted);
 
             await tx.CommitAsync(ctx.RequestAborted);
 

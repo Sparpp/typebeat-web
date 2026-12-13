@@ -168,6 +168,34 @@ public class HousekeepingTest
     }
 
     [Test]
+    public async Task ChangeFeedRows_OlderThan90Days_Go()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        var (setId, _) = await insertMapAsync(conn, "Change Feed Ledger");
+
+        // The feed's own writer stamps clock_timestamp(); these are backdated by hand.
+        var ids = (await conn.QueryAsync<int>(
+            """
+            INSERT INTO beatmapset_changes (set_id, changed_at) VALUES
+                (@setId, now() - interval '120 days'),
+                (@setId, now() - interval '91 days'),
+                (@setId, now() - interval '30 days')
+            RETURNING id
+            """,
+            new { setId })).OrderBy(id => id).ToArray();
+
+        var report = await Housekeeping.RunOnceAsync(conn, store, off, DateTimeOffset.UtcNow);
+
+        var left = (await conn.QueryAsync<int>("SELECT id FROM beatmapset_changes WHERE set_id = @setId", new { setId })).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(report.ChangeFeedRows, Is.GreaterThanOrEqualTo(2));
+            Assert.That(left, Is.EqualTo(new[] { ids[2] }), "only the change inside the window survives");
+        });
+    }
+
+    [Test]
     public async Task APassHeldByAnotherInstance_DoesNothing()
     {
         await using var holder = await dataSource.OpenConnectionAsync();

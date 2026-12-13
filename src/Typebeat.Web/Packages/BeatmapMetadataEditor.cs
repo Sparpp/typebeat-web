@@ -1,6 +1,7 @@
 using Dapper;
 using Newtonsoft.Json;
 using Typebeat.Web.Data;
+using Typebeat.Web.Realtime.Metadata;
 
 namespace Typebeat.Web.Packages;
 
@@ -63,6 +64,8 @@ public static class BeatmapMetadataEditor
         await conn.ExecuteAsync(
             "INSERT INTO moderation_actions(actor_id,set_id,action,note) VALUES(@actorId,@setId,'metadata_edit',@note)",
             new { actorId, setId, note = JsonConvert.SerializeObject(new { before, after = fields, oldDifficultyNames = oldNames, difficultyNames = names }) }, tx);
+        // The change feed (backlog 560), last before the commit: players holding the set pick up the correction.
+        await BeatmapChangeFeed.RecordAsync(conn, tx, setId, ct);
         await tx.CommitAsync(ct);
         return Result.Saved;
     }

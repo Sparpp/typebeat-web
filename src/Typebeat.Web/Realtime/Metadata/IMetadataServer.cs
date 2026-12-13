@@ -3,7 +3,7 @@ namespace Typebeat.Web.Realtime.Metadata;
 /// <summary>
 /// MIRROR of the game's <c>Online/Metadata/IMetadataServer.cs</c>: every method the game's
 /// <c>OnlineMetadataClient</c> can call, by name and argument types, so every call reaches
-/// <see cref="MetadataHub"/>. Presence is served; the beatmap update feed and playlist room
+/// <see cref="MetadataHub"/>. Presence and the beatmap change feed are served; playlist room
 /// statistics are not, and answer empty.
 /// </summary>
 public interface IMetadataServer
@@ -27,11 +27,14 @@ public interface IMetadataServer
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Metadata/IMetadataClient.cs</c>, the callbacks this server sends
-/// (a subset: no beatmap updates, no daily challenge, no room scores). The game binds each by name in
+/// (a subset: no daily challenge, no room scores). The game binds each by name in
 /// <c>OnlineMetadataClient</c>.
 /// </summary>
 public interface IMetadataClient : IStatefulUserHubClient
 {
+    /// <summary>Sets players can see changed (<see cref="BeatmapChangeFeed"/>); sent to every connection.</summary>
+    Task BeatmapSetsUpdated(BeatmapUpdates updates);
+
     /// <summary>A player's presence changed; null means they are offline (or appear so).</summary>
     Task UserPresenceUpdated(int userId, UserPresence? status);
 

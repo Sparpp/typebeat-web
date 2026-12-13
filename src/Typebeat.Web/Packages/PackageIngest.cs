@@ -4,6 +4,7 @@ using Dapper;
 using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages.Lyrics;
+using Typebeat.Web.Realtime.Metadata;
 using Typebeat.Web.Social;
 using Typebeat.Web.Storage;
 
@@ -572,6 +573,11 @@ public sealed class PackageIngest(
 
         string coverStatus = await generateCoversAsync(conn, package, primary, setId, versionNo, ct);
         string previewStatus = await generatePreviewAsync(conn, package, primary, setId, ct);
+
+        // ---- the change feed (backlog 560), the last statement before the commit (it takes the
+        //      feed's lock, held to the commit): players holding the set look it up again. ----
+
+        await BeatmapChangeFeed.RecordAsync(conn, scope.Transaction, setId, ct);
 
         await scope.CommitAsync(ct);
 

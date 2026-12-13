@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Dapper;
 using Npgsql;
 using Typebeat.Web.Data;
+using Typebeat.Web.Realtime.Metadata;
 using Typebeat.Web.Storage;
 
 namespace Typebeat.Web.Packages;
@@ -334,6 +335,9 @@ public static class StemBackfill
         //      row is never durable with a package_key that has no object behind it. ----
 
         await PackageAssembler.StoreAsync(fileStore, packageKey, newFiles, ct);
+
+        // The change feed (backlog 560), last before the commit: players holding the set are offered the stem.
+        await BeatmapChangeFeed.RecordAsync(conn, tx, setId, ct);
 
         await tx.CommitAsync(ct);
 

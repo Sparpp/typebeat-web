@@ -53,6 +53,10 @@ public sealed record HousekeepingOptions
     /// <summary>DECIDED (owner, 2026-10-01): the download log keeps one year.</summary>
     public int DownloadLogDays { get; init; } = 365;
 
+    /// <summary>The beatmap change feed (backlog 560) keeps this long: a game away for longer catches up
+    /// from the oldest change left, and only misses the ones before it.</summary>
+    public int ChangeFeedDays { get; init; } = 90;
+
     /// <summary>Rows per DELETE statement, so no pass holds a long lock or bloats one transaction.</summary>
     public int BatchSize { get; init; } = 5000;
 
@@ -86,6 +90,7 @@ public sealed record HousekeepingReport
     public int EmailTokens { get; init; }
     public int ScoreTokens { get; init; }
     public int DownloadLogRows { get; init; }
+    public int ChangeFeedRows { get; init; }
     public int CoverObjects { get; init; }
 
     public ReplaySweepMode ReplayMode { get; init; }
@@ -136,6 +141,7 @@ public sealed class HousekeepingStatus
 /// beatmap_hash) and is never touched.</item>
 /// <item><c>beatmapset_downloads</c> older than 365 days (DECIDED by the owner). The per-set
 /// <c>download_count</c> is a separate denormalised column, so counts do not move.</item>
+/// <item><c>beatmapset_changes</c> older than 90 days, the beatmap change feed (backlog 560).</item>
 /// <item>Expired chunked upload sessions (otherwise swept only when a new session is created).</item>
 /// <item>Cover jpegs of set versions below latest - 1, except the version cover_key names
 /// (<see cref="CoverPrune"/>), a catch-up for the ingest's own per-version prune.</item>
@@ -255,6 +261,9 @@ public sealed class Housekeeping(
             int downloads = await deleteBatchedAsync(conn, "beatmapset_downloads", "ctid",
                 "at < @cutoff", utcNow.AddDays(-options.DownloadLogDays), options.BatchSize, ct);
 
+            int changeFeed = await deleteBatchedAsync(conn, "beatmapset_changes", "id",
+                "changed_at < @cutoff", utcNow.AddDays(-options.ChangeFeedDays), options.BatchSize, ct);
+
             if (sessions != null)
                 await sessions.SweepExpiredAsync(ct);
 
@@ -270,6 +279,7 @@ public sealed class Housekeeping(
                 EmailTokens = email,
                 ScoreTokens = scoreTokens,
                 DownloadLogRows = downloads,
+                ChangeFeedRows = changeFeed,
                 CoverObjects = covers,
                 ReplayMode = options.ReplaySweep,
                 Replays = replayIds.Count,
@@ -280,8 +290,8 @@ public sealed class Housekeeping(
             };
 
             logger?.LogInformation(
-                "Housekeeping: deleted {OAuth} oauth tokens, {Email} email tokens, {ScoreTokens} unconsumed score tokens, {Downloads} download log rows, {Covers} stale cover objects.",
-                oauth, email, scoreTokens, downloads, covers);
+                "Housekeeping: deleted {OAuth} oauth tokens, {Email} email tokens, {ScoreTokens} unconsumed score tokens, {Downloads} download log rows, {ChangeFeed} change feed rows, {Covers} stale cover objects.",
+                oauth, email, scoreTokens, downloads, changeFeed, covers);
 
             switch (options.ReplaySweep)
             {

@@ -1,8 +1,11 @@
 using System.Net;
 using System.Reflection;
 using System.Threading.Channels;
+using Dapper;
 using MessagePack;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using typebeat.Game.Online;
 using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Online.API.Requests.Responses;
@@ -21,7 +24,9 @@ namespace Typebeat.WireCompat;
 /// and the metadata hub through a connection built as <c>HubClientConnector</c> builds one, with the
 /// GAME's <see cref="UserActivity"/> and <see cref="UserPresence"/>, and handlers bound by
 /// <c>OnlineMetadataClient</c>'s method names. Plus the mirror itself at the byte: every activity the
-/// game can publish relays unchanged, and the hub interfaces and enums are the game's.
+/// game can publish relays unchanged, and the hub interfaces and enums are the game's. And the beatmap
+/// change feed (backlog 560): <c>BeatmapSetsUpdated</c> and <c>GetChangesSince</c> read with the game's own
+/// <see cref="BeatmapUpdates"/>.
 /// </summary>
 [TestFixture]
 public class MetadataHubWireTest
@@ -298,22 +303,84 @@ public class MetadataHubWireTest
         var firstInbox = Inbox.For(first);
         await first.StartAsync();
 
-        var updates = await first.InvokeAsync<BeatmapUpdates>(nameof(IMetadataServer.GetChangesSince), 17);
         var stats = await first.InvokeAsync<MultiplayerPlaylistItemStats[]>(nameof(IMetadataServer.BeginWatchingMultiplayerRoom), 3L);
         await first.InvokeAsync(nameof(IMetadataServer.EndWatchingMultiplayerRoom), 3L);
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(updates.BeatmapSetIDs, Is.Empty, "the client's catch-up loop ends on an empty update");
-            Assert.That(updates.LastProcessedQueueID, Is.EqualTo(17));
-            Assert.That(stats, Is.Empty);
-        });
+        Assert.That(stats, Is.Empty);
 
         await using var second = connect(me.Token);
         await second.StartAsync();
 
         var replaced = await firstInbox.NextOfAsync(nameof(IStatefulUserHubClient.DisconnectRequested), 0);
         Assert.That(replaced.Method, Is.EqualTo(nameof(IStatefulUserHubClient.DisconnectRequested)));
+    }
+
+    // ---- the beatmap change feed (backlog 560) ----
+
+    [Test]
+    public async Task TheChangeFeed_ReachesTheGame_AndItsCatchUp_ThroughTheGamesOwnTypes()
+    {
+        var feed = ServerFixture.Factory.Services.GetRequiredService<ServerMetadata.BeatmapChangeFeed>();
+        var me = await RealtimeHarness.CreateUserAsync();
+
+        await using var connection = connect(me.Token);
+        var updates = Channel.CreateUnbounded<BeatmapUpdates>();
+        // Bound as OnlineMetadataClient binds it: the game's method name and the game's BeatmapUpdates.
+        connection.On<BeatmapUpdates>(nameof(IMetadataClient.BeatmapSetsUpdated), u => updates.Writer.TryWrite(u));
+        await connection.StartAsync();
+
+        // A game with no position yet asks from -1 and is told the head, with no sets.
+        var first = await connection.InvokeAsync<BeatmapUpdates>(nameof(IMetadataServer.GetChangesSince), -1);
+        Assert.That(first.BeatmapSetIDs, Is.Empty);
+
+        int position = first.LastProcessedQueueID;
+        long hidden = await seedHiddenSetAsync();
+
+        await recordAsync(hidden);
+        await recordAsync(ServerFixture.SeededBeatmapSetId);
+        await feed.PollAsync();
+
+        // Every connection is told, with the set players can see and never the hidden one.
+        BeatmapUpdates told;
+        do
+            told = await updates.Reader.ReadAsync().AsTask().WaitAsync(wait);
+        while (!told.BeatmapSetIDs.Contains((int)ServerFixture.SeededBeatmapSetId));
+
+        // A game that was away catches up from the position it kept.
+        var caughtUp = await connection.InvokeAsync<BeatmapUpdates>(nameof(IMetadataServer.GetChangesSince), position);
+        var done = await connection.InvokeAsync<BeatmapUpdates>(nameof(IMetadataServer.GetChangesSince), caughtUp.LastProcessedQueueID);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(told.BeatmapSetIDs, Does.Not.Contain((int)hidden), "a hidden set never leaks its id");
+            Assert.That(told.LastProcessedQueueID, Is.GreaterThan(position));
+
+            Assert.That(caughtUp.BeatmapSetIDs, Does.Contain((int)ServerFixture.SeededBeatmapSetId));
+            Assert.That(caughtUp.BeatmapSetIDs, Does.Not.Contain((int)hidden));
+            Assert.That(caughtUp.LastProcessedQueueID, Is.GreaterThanOrEqualTo(told.LastProcessedQueueID));
+
+            Assert.That(done.BeatmapSetIDs, Is.Empty, "the game's loop ends on an empty page");
+            Assert.That(done.LastProcessedQueueID, Is.EqualTo(caughtUp.LastProcessedQueueID));
+        });
+    }
+
+    private static async Task<long> seedHiddenSetAsync()
+    {
+        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        return await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO beatmapsets (owner_id, title, artist, status) VALUES (@ownerId, 'Hidden Feed Shell', 'Harness', 'hidden') RETURNING id",
+            new { ownerId = ServerFixture.OwnerUserId });
+    }
+
+    private static async Task recordAsync(long setId)
+    {
+        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await ServerMetadata.BeatmapChangeFeed.RecordAsync(conn, tx, setId);
+        await tx.CommitAsync();
     }
 
     // ---- helpers ----

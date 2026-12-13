@@ -296,6 +296,8 @@ public class PresenceRegistryTest
 
         public IMetadataClient Connections(IReadOnlyList<string> connectionIds) => new Recorder(this, connectionIds.ToArray());
 
+        public IMetadataClient All() => new Recorder(this, ["*"]);
+
         private void record(string[] targets, Call call)
         {
             lock (calls)
@@ -310,6 +312,8 @@ public class PresenceRegistryTest
             public Task UserPresenceUpdated(int userId, UserPresence? status) => send(new Call(nameof(UserPresenceUpdated), userId, status));
 
             public Task FriendPresenceUpdated(int userId, UserPresence? presence) => send(new Call(nameof(FriendPresenceUpdated), userId, presence));
+
+            public Task BeatmapSetsUpdated(BeatmapUpdates updates) => send(new Call(nameof(BeatmapSetsUpdated), 0, null));
 
             public Task DisconnectRequested() => send(new Call(nameof(DisconnectRequested), 0, null));
 

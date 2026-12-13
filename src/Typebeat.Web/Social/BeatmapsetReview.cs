@@ -4,6 +4,7 @@ using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Realtime.Metadata;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 
@@ -97,16 +98,26 @@ public sealed class BeatmapsetReview(
 
         // RETURNING the new status serves the audit note and, for Unlove (to == null), tells us
         // which intended_status the set went back to; null means the status guard matched nothing.
-        string? newStatus = await conn.QuerySingleOrDefaultAsync<string?>(
-            """
-            UPDATE beatmapsets SET status = COALESCE(@to, intended_status), updated_at = now()
-            WHERE id = @id AND status = ANY(@from)
-            RETURNING status
-            """,
-            new { id, from, to });
+        // In a transaction with the change feed's row (backlog 560), so players holding the set
+        // look its status up again exactly when it moved.
+        string? newStatus;
 
-        if (newStatus is null)
-            return Outcome.Unchanged;
+        await using (var tx = await conn.BeginTransactionAsync(ct))
+        {
+            newStatus = await conn.QuerySingleOrDefaultAsync<string?>(
+                """
+                UPDATE beatmapsets SET status = COALESCE(@to, intended_status), updated_at = now()
+                WHERE id = @id AND status = ANY(@from)
+                RETURNING status
+                """,
+                new { id, from, to }, tx);
+
+            if (newStatus is null)
+                return Outcome.Unchanged;
+
+            await BeatmapChangeFeed.RecordAsync(conn, tx, id, ct);
+            await tx.CommitAsync(ct);
+        }
 
         // Record the review in the audit table. Until now nothing wrote here, so there was no
         // way to ask "which sets were ranked since X": beatmapsets carries only updated_at,

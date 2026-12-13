@@ -29,8 +29,8 @@ public struct UserPresence
 }
 
 /// <summary>
-/// MIRROR of the game's <c>Online/Metadata/BeatmapUpdates.cs</c>, the answer of the hub's
-/// <c>GetChangesSince</c>. This server has no beatmap update feed, so it only ever answers an empty one.
+/// MIRROR of the game's <c>Online/Metadata/BeatmapUpdates.cs</c>: the answer of the hub's
+/// <c>GetChangesSince</c> and the argument of <c>BeatmapSetsUpdated</c> (<see cref="BeatmapChangeFeed"/>).
 /// </summary>
 [MessagePackObject]
 public class BeatmapUpdates

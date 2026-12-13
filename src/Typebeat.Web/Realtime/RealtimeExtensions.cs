@@ -8,7 +8,7 @@ namespace Typebeat.Web.Realtime;
 
 /// <summary>
 /// The SignalR hubs hosted inside this app, at <c>/signalr/spectator</c>, <c>/signalr/multiplayer</c> and
-/// <c>/signalr/metadata</c> (presence only), the URLs the game's <c>TypebeatEndpointConfiguration</c> names. In memory,
+/// <c>/signalr/metadata</c> (presence and the beatmap change feed), the URLs the game's <c>TypebeatEndpointConfiguration</c> names. In memory,
 /// because the app is one container: no backplane, no second service.
 ///
 /// <list type="bullet">
@@ -51,6 +51,8 @@ public static class RealtimeExtensions
         services.AddSingleton<IFriendships, PgFriendships>();
         services.AddSingleton<IMetadataFanout, HubContextMetadataFanout>();
         services.AddSingleton<PresenceRegistry>();
+        services.AddSingleton<BeatmapChangeFeed>();
+        services.AddHostedService<BeatmapChangeFeedPoller>();
 
         return services;
     }

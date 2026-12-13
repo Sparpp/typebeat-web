@@ -3,6 +3,7 @@ using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Realtime.Metadata;
 
 namespace Typebeat.Web.Social;
 
@@ -41,6 +42,9 @@ public sealed class BeatmapsetDeletion(Db db, PackageIngest ingest, CacheEvictio
                 return false;
 
             await recordAsync(conn, tx, actor.Id, id, "delete", $"{from} -> deleted");
+            // The change feed (backlog 560), last before the commit. A deleted set is never announced
+            // (the feed names only sets players can see), but the row keeps the feed's order whole.
+            await BeatmapChangeFeed.RecordAsync(conn, tx, id, ct);
             await tx.CommitAsync(ct);
         }
 
@@ -77,6 +81,8 @@ public sealed class BeatmapsetDeletion(Db db, PackageIngest ingest, CacheEvictio
 
             ownerId = set.OwnerId;
             await recordAsync(conn, tx, actor.Id, id, "restore", $"deleted -> {set.Status}");
+            // The change feed (backlog 560), last before the commit: the restored set is announced again.
+            await BeatmapChangeFeed.RecordAsync(conn, tx, id, ct);
             await tx.CommitAsync(ct);
         }
 

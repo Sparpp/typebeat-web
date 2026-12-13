@@ -1,25 +1,26 @@
 namespace Typebeat.Web.Realtime.Metadata;
 
 /// <summary>
-/// The metadata hub at <c>/signalr/metadata</c>, for presence only: the game's
+/// The metadata hub at <c>/signalr/metadata</c>, for presence and the beatmap change feed: the game's
 /// <c>OnlineMetadataClient</c> publishes its status and activity, watches everyone's presence while the
-/// dashboard's online list is open, and follows its friends' presence; the server calls the
-/// <see cref="IMetadataClient"/> methods. All state is in <see cref="PresenceRegistry"/>.
+/// dashboard's online list is open, follows its friends' presence, and catches up on the sets that
+/// changed since the queue position it kept (<see cref="GetChangesSince"/>, backlog 560); the server
+/// calls the <see cref="IMetadataClient"/> methods. Presence state is in <see cref="PresenceRegistry"/>,
+/// the feed in <see cref="BeatmapChangeFeed"/>, whose poller sends <c>BeatmapSetsUpdated</c> to every
+/// connection.
 ///
 /// <para>The game's other metadata features are not hosted here, and their methods answer what the
-/// client takes without an error: <see cref="GetChangesSince"/> an empty beatmap update at the queue
-/// position asked for (so the client's catch-up loop ends at once),
-/// <see cref="BeginWatchingMultiplayerRoom"/> no playlist item statistics, and
-/// <see cref="EndWatchingMultiplayerRoom"/> nothing. The daily challenge, beatmap update and room score
+/// client takes without an error: <see cref="BeginWatchingMultiplayerRoom"/> no playlist item
+/// statistics, and <see cref="EndWatchingMultiplayerRoom"/> nothing. The daily challenge and room score
 /// callbacks are never sent.</para>
 /// </summary>
-public sealed class MetadataHub(UserConnections connections, PresenceRegistry registry)
+public sealed class MetadataHub(UserConnections connections, PresenceRegistry registry, BeatmapChangeFeed changes)
     : StatefulUserHub<IMetadataClient>(connections), IMetadataServer
 {
     public const string PATH = RealtimeAuth.PathPrefix + "/metadata";
 
     public Task<BeatmapUpdates> GetChangesSince(int queueId)
-        => Task.FromResult(new BeatmapUpdates([], queueId));
+        => changes.ChangesSinceAsync(queueId, Context.ConnectionAborted);
 
     public Task UpdateActivity(UserActivity? activity)
         => registry.UpdateActivityAsync(Context.ConnectionId, activity);
