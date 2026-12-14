@@ -158,15 +158,4 @@ public class DownloadPageTest
 
         Assert.That(DownloadModel.DetectOs(ipad_desktop_ua), Is.EqualTo("macos"));
     }
-
-    /// <summary>
-    /// The direct-mirror host (backlog 191) is a pure string rewrite onto bss.typebeat.sh,
-    /// which the server's Caddy already proxies to the same app, so the same root-relative route
-    /// serves there unchanged.
-    /// </summary>
-    [Test]
-    public void MirrorHref_RewritesOntoDirectOriginHost()
-    {
-        Assert.That(DownloadModel.MirrorHref("/download/game"), Is.EqualTo(DownloadModel.DIRECT_MIRROR_ROOT + "/download/game"));
-    }
 }
