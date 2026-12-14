@@ -1,14 +1,17 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using Dapper;
+using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 using Typebeat.Web.Social;
+using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
 
 namespace Typebeat.Web.Tests.Website;
@@ -18,7 +21,8 @@ namespace Typebeat.Web.Tests.Website;
 /// game's bearer routes on the shared host: every refusal of the submit route in its order, the flag predicate,
 /// batches, withdrawing, the owner's answers and tray, deletion by author and by moderator with its audit row,
 /// rounds (a new upload ends one, an admin stem cut and a status change do not), the restricted-author delisting,
-/// and that nothing notifies anyone. Each test makes its own players and sets, since the limiters are keyed by user.
+/// that nothing notifies anyone, and the review copy (backlog 557): the listing's .osu history, the copy and its file
+/// route, which are no download. Each test makes its own players and sets, since the limiters are keyed by user.
 /// </summary>
 public class MapReviewsTest
 {
@@ -1465,6 +1469,190 @@ public class MapReviewsTest
         });
     }
 
+    // ---- the review copy (backlog 557) ----
+
+    [Test]
+    public async Task List_OsuHistory_IsEveryVersionsTopLevelOsu_NewestFirst_AStemCutIncluded()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id, round: false);
+        var bare = await setAsync(owner.Id);
+
+        byte[] first = osuBytes("first"), second = osuBytes("second"), other = osuBytes("other"), nested = osuBytes("nested");
+        byte[] audio = fileBytes("audio");
+
+        await versionWithAsync(set.SetId, owner.Id, 1, ("review.osu", first), ("Other.OSU", other), ("sub/nested.osu", nested), ("audio.mp3", audio));
+        await versionWithAsync(set.SetId, owner.Id, 2, ("review.osu", second), ("Other.OSU", other), ("audio.mp3", audio));
+
+        // An admin stem cut: the previous version's files again plus the stem, with no uploader.
+        await versionWithAsync(set.SetId, null, 3, ("review.osu", second), ("Other.OSU", other), ("audio.mp3", audio), ("vocals.ogg", fileBytes("stem")));
+
+        var list = await listOkAsync(reviewer, set);
+        var bareList = await listOkAsync(reviewer, bare);
+
+        var history = list["osu_history"]!.Select(e => ((int)e["version_no"]!, (string)e["sha256"]!)).ToList();
+        var expected = versionOf(3, second, other).Concat(versionOf(2, second, other)).Concat(versionOf(1, first, other)).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(history, Is.EqualTo(expected), "every version newest first, top-level .osu only, any case of extension");
+            Assert.That(history.Select(e => e.Item2), Has.All.Match("^[0-9a-f]{64}$"), "lowercase hex");
+            Assert.That(history.Select(e => e.Item2), Does.Not.Contain(sha256Hex(nested)), "a .osu inside a folder is never a local difficulty");
+            Assert.That(history.Select(e => e.Item2), Does.Not.Contain(sha256Hex(audio)));
+            Assert.That((int)list["version_no"]!, Is.EqualTo(2), "the stem cut is listed, but starts no round");
+
+            Assert.That(bareList["osu_history"], Is.InstanceOf<JArray>().And.Empty, "always sent, empty when the set stores no file");
+        });
+
+        static IEnumerable<(int, string)> versionOf(int versionNo, params byte[][] osus)
+            => osus.Select(o => (versionNo, sha256Hex(o))).OrderBy(e => e.Item2, StringComparer.Ordinal);
+    }
+
+    [Test]
+    public async Task Copy_IsTheLatestVersionsFiles_WithItsChartsByteForByte_AndIsNoDownload()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id, round: false);
+
+        byte[] oldChart = osuBytes("old"), chart = osuBytes("current"), nested = osuBytes("storyboard copy");
+        byte[] audio = fileBytes("audio"), video = fileBytes("video"), oldBackground = fileBytes("old background"), stem = fileBytes("stem");
+
+        await versionWithAsync(set.SetId, owner.Id, 1, ("review.osu", oldChart), ("audio.mp3", audio), ("old.jpg", oldBackground));
+        await versionWithAsync(set.SetId, owner.Id, 2, ("review.osu", chart), ("audio.mp3", audio), ("clip.mp4", video), ("sb/nested.osu", nested));
+        await versionWithAsync(set.SetId, null, 3, ("review.osu", chart), ("audio.mp3", audio), ("clip.mp4", video), ("sb/nested.osu", nested), ("vocals.ogg", stem));
+        await setChecksumAsync(set.BeatmapId, chart);
+
+        var before = await downloadsAsync(set.SetId);
+
+        var copy = ok(await copyAsync(reviewer, set));
+        var list = await listOkAsync(reviewer, set);
+        var audioFile = await copyFileAsync(reviewer, set, sha256Hex(audio));
+        var upperCase = await copyFileAsync(reviewer, set, sha256Hex(stem).ToUpperInvariant());
+        var olderVersion = await copyFileAsync(reviewer, set, sha256Hex(oldBackground));
+        var unknown = await copyFileAsync(reviewer, set, sha256Hex(fileBytes("never stored")));
+        var malformed = await copyFileAsync(reviewer, set, "not-a-hash");
+
+        var after = await downloadsAsync(set.SetId);
+
+        var files = copy["files"]!.Select(f => ((string)f["filename"]!, (string)f["sha256"]!, (long)f["size"]!)).ToList();
+        var charts = copy["charts"]!.Select(c => ((string)c["sha256"]!, Convert.FromBase64String((string)c["content"]!))).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((int)copy["version_no"]!, Is.EqualTo(2), "the round, as the listing gives it; the files are the stem cut's");
+            Assert.That(files, Is.EqualTo(new[]
+            {
+                ("audio.mp3", sha256Hex(audio), (long)audio.Length),
+                ("clip.mp4", sha256Hex(video), (long)video.Length),
+                ("review.osu", sha256Hex(chart), (long)chart.Length),
+                ("sb/nested.osu", sha256Hex(nested), (long)nested.Length),
+                ("vocals.ogg", sha256Hex(stem), (long)stem.Length),
+            }), "the latest version's whole file list, video included, by name");
+
+            Assert.That(charts.Select(c => c.Item1), Is.EqualTo(new[] { sha256Hex(chart), sha256Hex(nested) }), "every .osu, a folder's included");
+            Assert.That(charts[0].Item2, Is.EqualTo(chart), "the stored bytes, BOM and line endings and all");
+            Assert.That(charts[1].Item2, Is.EqualTo(nested));
+            Assert.That(Convert.ToHexStringLower(MD5.HashData(charts[0].Item2)), Is.EqualTo((string)list["beatmaps"]![0]!["checksum"]!),
+                "the chart's md5 is the listing's checksum");
+
+            Assert.That(audioFile.Status, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(audioFile.Body, Is.EqualTo(audio));
+            Assert.That(audioFile.NoStore, Is.True, "never cached");
+            Assert.That(upperCase.Status, Is.EqualTo(HttpStatusCode.OK), "the hash is read in either case");
+            Assert.That(upperCase.Body, Is.EqualTo(stem));
+
+            Assert.That(olderVersion.Status, Is.EqualTo(HttpStatusCode.NotFound), "only the latest version's files are served");
+            Assert.That(unknown.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(malformed.Status, Is.EqualTo(HttpStatusCode.NotFound));
+
+            Assert.That(after, Is.EqualTo(before), "neither route is a download: no log row, no counter bump");
+        });
+    }
+
+    [Test]
+    public async Task Copy_AnInvisibleSet_Is404_ForEveryoneButItsOwner()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var hidden = await setAsync(owner.Id, status: "hidden", round: false);
+        var deleted = await setAsync(owner.Id, status: "deleted", round: false);
+        var nothingStored = await setAsync(owner.Id);
+
+        byte[] chart = osuBytes("hidden"), deletedChart = osuBytes("deleted");
+        await versionWithAsync(hidden.SetId, owner.Id, 1, ("review.osu", chart));
+        await versionWithAsync(deleted.SetId, owner.Id, 1, ("review.osu", deletedChart));
+
+        var reviewerCopy = await copyAsync(reviewer, hidden);
+        var reviewerFile = await copyFileAsync(reviewer, hidden, sha256Hex(chart));
+        var ownerCopy = await copyAsync(owner, hidden);
+        var ownerFile = await copyFileAsync(owner, hidden, sha256Hex(chart));
+        var ownerDeletedCopy = await copyAsync(owner, deleted);
+        var ownerDeletedFile = await copyFileAsync(owner, deleted, sha256Hex(deletedChart));
+        var missing = await copyAsync(reviewer, hidden with { SetId = 999_999_999 });
+        var empty = await copyAsync(reviewer, nothingStored);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reviewerCopy.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(error(reviewerCopy.Body), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(reviewerFile.Status, Is.EqualTo(HttpStatusCode.NotFound));
+
+            Assert.That(ownerCopy.Status, Is.EqualTo(HttpStatusCode.OK), "the owner sees their own hidden set");
+            Assert.That((int)JObject.Parse(ownerCopy.Body)["version_no"]!, Is.EqualTo(1));
+            Assert.That(ownerFile.Status, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(ownerFile.Body, Is.EqualTo(chart));
+
+            Assert.That(ownerDeletedCopy.Status, Is.EqualTo(HttpStatusCode.NotFound), "a deleted set is nobody's, its owner's included");
+            Assert.That(ownerDeletedFile.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(missing.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(empty.Status, Is.EqualTo(HttpStatusCode.NotFound), "a set with no stored files has no copy");
+        });
+    }
+
+    [Test]
+    public async Task Copy_AndItsFiles_AreRateLimited_AfterTheChecks()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id, round: false);
+        var hidden = await setAsync(owner.Id, status: "hidden", round: false);
+
+        byte[] chart = osuBytes("limited");
+        await versionWithAsync(set.SetId, owner.Id, 1, ("review.osu", chart));
+
+        static void spend(FixedWindowLimiter limiter, Player player, int count)
+        {
+            for (int i = 0; i < count; i++)
+                limiter.Allow(player.Id.ToString(CultureInfo.InvariantCulture));
+        }
+
+        // Each budget is spent to its last request, and refused requests in between spend nothing.
+        spend(MapReviews.CopyLimiter, reviewer, 59);
+        var copyRefused = await copyAsync(reviewer, hidden);
+        var copyLast = await copyAsync(reviewer, set);
+        var copyOver = await copyAsync(reviewer, set);
+
+        spend(MapReviews.CopyFileLimiter, reviewer, 1199);
+        var fileRefused = await copyFileAsync(reviewer, set, sha256Hex(fileBytes("not in the version")));
+        var fileLast = await copyFileAsync(reviewer, set, sha256Hex(chart));
+        var fileOver = await copyFileAsync(reviewer, set, sha256Hex(chart));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(copyRefused.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(copyLast.Status, Is.EqualTo(HttpStatusCode.OK), copyLast.Body);
+            Assert.That(copyOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(error(copyOver.Body), Is.EqualTo("You are doing that too fast. Please wait a few minutes and try again."));
+
+            Assert.That(fileRefused.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(fileLast.Status, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(fileOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(error(Encoding.UTF8.GetString(fileOver.Body)), Is.Not.Empty);
+        });
+    }
+
     // ---- helpers ----
 
     private sealed record Player(long Id, string Bearer);
@@ -1525,12 +1713,80 @@ public class MapReviewsTest
             new { setId, md5 = Guid.NewGuid().ToString("N"), filename = live ? "other.osu" : null });
     }
 
-    private static async Task newVersionAsync(long setId, long? uploaderId, int versionNo)
+    /// <returns>The version's row id.</returns>
+    private static async Task<long> newVersionAsync(long setId, long? uploaderId, int versionNo)
     {
         await using var conn = await dataSource.OpenConnectionAsync();
-        await conn.ExecuteAsync(
-            "INSERT INTO set_versions (set_id, version_no, uploader_id) VALUES (@setId, @versionNo, @uploaderId)",
+        return await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO set_versions (set_id, version_no, uploader_id) VALUES (@setId, @versionNo, @uploaderId) RETURNING id",
             new { setId, versionNo, uploaderId });
+    }
+
+    /// <summary>Stores a file in a version as the ingest does: its <c>files</c> row, its manifest row and its blob.</summary>
+    private static async Task storeFileAsync(long versionId, string filename, byte[] content)
+    {
+        byte[] sha = SHA256.HashData(content);
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync(
+                "INSERT INTO files (sha256, size) VALUES (@sha, @size) ON CONFLICT (sha256) DO NOTHING",
+                new { sha, size = (long)content.Length });
+            await conn.ExecuteAsync(
+                "INSERT INTO version_files (version_id, sha256, filename) VALUES (@versionId, @sha, @filename)",
+                new { versionId, sha, filename });
+        }
+
+        using var stream = new MemoryStream(content);
+        await WebsiteFixture.Services.GetRequiredService<IFileStore>().WriteBlobIfAbsentAsync(sha, stream);
+    }
+
+    /// <summary>A version holding each named file, cut the way an upload (or, with no uploader, a stem cut) cuts one.</summary>
+    private static async Task versionWithAsync(long setId, long? uploaderId, int versionNo, params (string Filename, byte[] Content)[] files)
+    {
+        long versionId = await newVersionAsync(setId, uploaderId, versionNo);
+
+        foreach (var (filename, content) in files)
+            await storeFileAsync(versionId, filename, content);
+    }
+
+    /// <summary>A difficulty file's bytes, unique to the call, with the line endings, BOM and accents a real one may carry.</summary>
+    private static byte[] osuBytes(string version)
+        => Encoding.UTF8.GetPreamble()
+                   .Concat(Encoding.UTF8.GetBytes($"type!beat file format v2\r\n\r\n[Metadata]\r\nTitle:Café\r\nVersion:{version} {Guid.NewGuid():N}\r\n"))
+                   .ToArray();
+
+    /// <summary>Any other file's bytes, unique to the call (no route here parses them).</summary>
+    private static byte[] fileBytes(string what) => Encoding.UTF8.GetBytes($"{what} {Guid.NewGuid():N}");
+
+    private static string sha256Hex(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
+
+    /// <summary>The set's download log rows and its denormalised counter.</summary>
+    private static async Task<(long Rows, int Count)> downloadsAsync(long setId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return (await conn.ExecuteScalarAsync<long>("SELECT count(*) FROM beatmapset_downloads WHERE set_id = @setId", new { setId }),
+                await conn.ExecuteScalarAsync<int>("SELECT download_count FROM beatmapsets WHERE id = @setId", new { setId }));
+    }
+
+    private static async Task setChecksumAsync(long beatmapId, byte[] content)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync("UPDATE beatmaps SET checksum_md5 = @md5 WHERE id = @beatmapId",
+            new { beatmapId, md5 = Convert.ToHexStringLower(MD5.HashData(content)) });
+    }
+
+    private static Task<(HttpStatusCode Status, string Body)> copyAsync(Player player, ReviewSet set)
+        => sendAsync(HttpMethod.Get, $"/api/v2/beatmapsets/{set.SetId}/reviews/copy", player);
+
+    /// <summary>The copy's file route, read as bytes, with whether the answer may not be stored.</summary>
+    private static async Task<(HttpStatusCode Status, byte[] Body, bool NoStore)> copyFileAsync(Player player, ReviewSet set, string sha256)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v2/beatmapsets/{set.SetId}/reviews/copy/files/{sha256}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", player.Bearer);
+
+        using var response = await WebsiteFixture.Client.SendAsync(request);
+        return (response.StatusCode, await response.Content.ReadAsByteArrayAsync(), response.Headers.CacheControl?.NoStore == true);
     }
 
     /// <summary>A new upload rewrites the difficulty's checksum in place, as the ingest does.</summary>

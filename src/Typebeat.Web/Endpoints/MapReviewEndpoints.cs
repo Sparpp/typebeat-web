@@ -3,8 +3,11 @@ using Microsoft.AspNetCore.Http.Features;
 using Newtonsoft.Json;
 using Npgsql;
 using Typebeat.Web.Auth;
+using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
+using Typebeat.Web.Packages;
 using Typebeat.Web.Social;
+using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
 
 namespace Typebeat.Web.Endpoints;
@@ -19,7 +22,11 @@ namespace Typebeat.Web.Endpoints;
 ///  - <c>POST /api/v2/beatmapsets/{setId}/reviews/{reviewId}/hide</c> (HideMapReviewRequest): the owner's tray;
 ///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/{reviewId}</c> (DeleteMapReviewRequest): the author or a moderator;
 ///  - <c>GET /api/v2/me/map-review-activity?since=</c> (GetMapReviewActivityRequest): new reviews and flags on the
-///    caller's own sets, which the game turns into notifications for the owner (backlog 556).
+///    caller's own sets, which the game turns into notifications for the owner (backlog 556);
+///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy</c> (GetMapReviewCopyRequest): what the game builds its hidden
+///    review copy from, the latest version's file list with every .osu inline (backlog 557);
+///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy/files/{sha256}</c> (DownloadMapReviewFileRequest): one file of
+///    that list, so the game fetches only what it does not have.
 ///
 /// <para>
 /// Game only (bearer), never output-cached, and shown nowhere on the website. Every set route first answers 404
@@ -27,6 +34,13 @@ namespace Typebeat.Web.Endpoints;
 /// 404 too: never 401 or 403, which sign the game out. A state conflict is 409, a bad body 422, a limit 429, each with
 /// a message the game shows the player as it is. No route writes a notification: the activity feed is read by the
 /// owner's own game, which posts them locally.
+/// </para>
+///
+/// <para>
+/// The two copy routes serve the same stored files as the set download (MediaEndpoints) but are NOT a download: they
+/// write no <c>beatmapset_downloads</c> row and leave <c>download_count</c> alone, since a reviewer's game rebuilds its
+/// copy whenever the upload changes and a count of that would mean nothing. Each copy route checks the visibility of
+/// the set on its own, as the listing does, rather than trusting that the game listed it first.
 /// </para>
 /// </summary>
 public static class MapReviewEndpoints
@@ -42,6 +56,11 @@ public static class MapReviewEndpoints
         app.MapPost("/api/v2/beatmapsets/{setId:long}/reviews/flags/{flagId:long}/resolve", ResolveAsync).RequireBearer();
         app.MapPost("/api/v2/beatmapsets/{setId:long}/reviews/{reviewId:long}/hide", HideAsync).RequireBearer();
         app.MapDelete("/api/v2/beatmapsets/{setId:long}/reviews/{reviewId:long}", DeleteAsync).RequireBearer();
+
+        // The hash is checked in the handler rather than by a route constraint, so a malformed one is the same 404 as
+        // a hash the version does not hold.
+        app.MapGet("/api/v2/beatmapsets/{setId:long}/reviews/copy", CopyAsync).RequireBearer();
+        app.MapGet("/api/v2/beatmapsets/{setId:long}/reviews/copy/files/{sha256}", CopyFileAsync).RequireBearer();
     }
 
     private static async Task<IResult> ListAsync(long setId, HttpContext ctx, Db db)
@@ -71,7 +90,125 @@ public static class MapReviewEndpoints
             VersionNo = round,
             Beatmaps = await MapReviews.LiveBeatmapsAsync(conn, setId, ct),
             Reviews = await MapReviews.LoadAsync(conn, ids, round, user.Id == set.OwnerId, urlBase(ctx), null, ct),
+            OsuHistory = await MapReviews.OsuHistoryAsync(conn, setId, ct),
         });
+    }
+
+    /// <summary>
+    /// What the game builds a review copy from (backlog 557): the round, the latest stored version's file list (the
+    /// files the download serves, <see cref="PackageIngest.GetLatestVersionFilesAsync(long, CancellationToken)"/>) and
+    /// every .osu of it with its stored bytes, so each one's md5 is the checksum the listing gives. 404 for a set the
+    /// caller cannot see or one with no stored files.
+    ///
+    /// <para>
+    /// The round and the file list are two reads, so an upload landing between them can pair a round with the next
+    /// version's files. The game checks every listed checksum against the charts it is given and asks again on a
+    /// mismatch, which is what makes that harmless.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> CopyAsync(long setId, HttpContext ctx, Db db, PackageIngest ingest, IFileStore store)
+    {
+        var user = ctx.AuthedUser();
+        var ct = ctx.RequestAborted;
+
+        int round;
+
+        await using (var conn = await db.OpenAsync(ct))
+        {
+            if (!visible(await MapReviews.FindSetAsync(conn, setId, null, forShare: false, ct), user))
+                return notFound();
+
+            round = await MapReviews.RoundAsync(conn, setId, null, ct);
+        }
+
+        var files = await ingest.GetLatestVersionFilesAsync(setId, ct);
+
+        if (files.Count == 0)
+            return notFound();
+
+        if (!allow(MapReviews.CopyLimiter, user))
+            return tooFast();
+
+        var charts = new List<MapReviewCopyChartWire>();
+
+        try
+        {
+            foreach (var chart in files.Where(f => AudioOnlyPackage.IsDifficulty(f.Filename)).DistinctBy(f => f.Sha256Hex))
+            {
+                await using var blob = await store.OpenBlobReadAsync(chart.Sha256, ct);
+                using var buffer = new MemoryStream();
+                await blob.CopyToAsync(buffer, ct);
+
+                charts.Add(new MapReviewCopyChartWire { Sha256 = chart.Sha256Hex, Content = buffer.ToArray() });
+            }
+        }
+        catch (FileNotFoundException)
+        {
+            return notFound();
+        }
+        catch (IOException)
+        {
+            return filesUnavailable();
+        }
+
+        CachePolicies.DoNotStore(ctx);
+
+        return WireJson.Ok(new MapReviewCopyWire
+        {
+            VersionNo = round,
+            Files = files.Select(f => new MapReviewCopyFileWire { Filename = f.Filename, Sha256 = f.Sha256Hex, Size = f.Size }).ToList(),
+            Charts = charts,
+        });
+    }
+
+    /// <summary>
+    /// One file of the latest stored version by its SHA-256, streamed from the blob store (backlog 557). Only a hash in
+    /// that version's file list is served, so this is never a way to read a blob of another set or an older version:
+    /// anything else, like a set the caller cannot see, is a 404.
+    /// </summary>
+    private static async Task<IResult> CopyFileAsync(long setId, string sha256, HttpContext ctx, Db db, PackageIngest ingest, IFileStore store)
+    {
+        var user = ctx.AuthedUser();
+        var ct = ctx.RequestAborted;
+
+        await using (var conn = await db.OpenAsync(ct))
+        {
+            if (!visible(await MapReviews.FindSetAsync(conn, setId, null, forShare: false, ct), user))
+                return notFound();
+        }
+
+        byte[]? hash = MapReviews.ParseSha256(sha256);
+
+        if (hash == null)
+            return notFound();
+
+        var file = (await ingest.GetLatestVersionFilesAsync(setId, ct)).FirstOrDefault(f => f.Sha256.AsSpan().SequenceEqual(hash));
+
+        if (file == null)
+            return notFound();
+
+        if (!allow(MapReviews.CopyFileLimiter, user))
+            return tooFast();
+
+        Stream content;
+
+        try
+        {
+            content = await store.OpenBlobReadAsync(file.Sha256, ct);
+        }
+        catch (FileNotFoundException)
+        {
+            return notFound();
+        }
+        catch (IOException)
+        {
+            return filesUnavailable();
+        }
+
+        CachePolicies.DoNotStore(ctx);
+
+        // The stream is disposed once it has been sent.
+        return Results.Stream(content, "application/octet-stream");
     }
 
     private static async Task<IResult> SubmitAsync(long setId, HttpContext ctx, Db db)
@@ -395,6 +532,9 @@ public static class MapReviewEndpoints
     private static IResult unreadable() => WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.UnreadableMessage);
 
     private static IResult tooFast() => WireJson.Error(StatusCodes.Status429TooManyRequests, MapReviews.TooFastMessage);
+
+    /// <summary>A stored file could not be read just now (the storage bucket did not answer): a 503 to retry, never a 404.</summary>
+    private static IResult filesUnavailable() => WireJson.Unavailable(MapReviews.FilesUnavailableMessage, retryAfterSeconds: 30);
 
     private static string urlBase(HttpContext ctx) => $"{ctx.Request.Scheme}://{ctx.Request.Host}";
 

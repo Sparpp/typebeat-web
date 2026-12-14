@@ -1,9 +1,15 @@
 using System.Net;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using Dapper;
+using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json.Linq;
 using Npgsql;
+using typebeat.Game.Online.API;
 using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Online.API.Requests.Responses;
+using Typebeat.Web.Storage;
 
 namespace Typebeat.WireCompat;
 
@@ -11,8 +17,9 @@ namespace Typebeat.WireCompat;
 /// Map reviews (backlog 553) on the game's wire: every request the game's review session makes, built by the
 /// GAME's own request classes (<see cref="GameRequests"/>) from its own <see cref="APIMapReviewFlag"/> drafts, is
 /// accepted by the server, and every answer reads back through the game's own DTOs with its fields populated:
-/// the listing (<c>can_moderate</c> included), a submission of every scope, appending, the owner's answers and
-/// tray, a withdrawal, and a moderator's delete; plus the refusals the player reads, as the game receives them.
+/// the listing (<c>can_moderate</c> and <c>osu_history</c> included), a submission of every scope, appending, the
+/// owner's answers and tray, a withdrawal, and a moderator's delete; plus the refusals the player reads, as the game
+/// receives them; and the review copy and its file route (backlog 557).
 /// </summary>
 [TestFixture]
 public class MapReviewWireTest
@@ -43,6 +50,9 @@ public class MapReviewWireTest
             Assert.That(empty.Beatmaps[0].Version, Is.EqualTo("wire review diff"));
             Assert.That(empty.Beatmaps[0].Checksum, Is.EqualTo(md5));
             Assert.That(empty.Reviews, Is.Empty);
+
+            // Present though empty (this version stores no file): an absent field is what tells the game the server is older.
+            Assert.That(empty.OsuHistory, Is.Not.Null.And.Empty);
         });
 
         // ---- a submission of every scope, drafts as the game's session stamps them ----
@@ -285,7 +295,110 @@ public class MapReviewWireTest
         });
     }
 
+    /// <summary>
+    /// The review copy (backlog 557) through the game's own requests and types: the listing's .osu history, the copy with
+    /// every field filled and its chart byte for byte (md5 = the listing's checksum), and one file fetched by its hash the
+    /// way the game downloads it, into a temporary file.
+    /// </summary>
+    [Test]
+    public async Task TheReviewCopy_WithTheGamesOwnRequestsAndTypes()
+    {
+        var owner = await RealtimeHarness.CreateUserAsync();
+        var reviewer = await RealtimeHarness.CreateUserAsync();
+
+        byte[] oldChart = Encoding.UTF8.GetBytes($"type!beat file format v2\r\n[Metadata]\r\nVersion:wire copy {Guid.NewGuid():N}\r\n");
+        byte[] chart = Encoding.UTF8.GetBytes($"type!beat file format v2\r\n[Metadata]\r\nVersion:wire copy {Guid.NewGuid():N}\r\n");
+        byte[] audio = Encoding.ASCII.GetBytes($"audio bytes {Guid.NewGuid():N}");
+        byte[] stem = Encoding.ASCII.GetBytes($"stem bytes {Guid.NewGuid():N}");
+
+        var (setId, _, md5) = await pendingSetAsync(owner.Id, withVersion: false, checksum: Convert.ToHexStringLower(MD5.HashData(chart)));
+
+        await versionAsync(setId, owner.Id, 1, ("wire.osu", oldChart), ("audio.mp3", audio));
+        await versionAsync(setId, owner.Id, 2, ("wire.osu", chart), ("audio.mp3", audio));
+        await versionAsync(setId, null, 3, ("wire.osu", chart), ("audio.mp3", audio), ("vocals.ogg", stem));
+
+        var list = await GameRequests.PerformAsync(new GetMapReviewsRequest(setId), reviewer.Token);
+        var copy = await GameRequests.PerformAsync(new GetMapReviewCopyRequest(setId), reviewer.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(list.VersionNo, Is.EqualTo(2));
+            Assert.That(list.OsuHistory, Is.Not.Null);
+            Assert.That(list.OsuHistory!.Select(v => (v.VersionNo, v.Sha256)), Is.EqualTo(new[]
+            {
+                (3, sha256Hex(chart)),
+                (2, sha256Hex(chart)),
+                (1, sha256Hex(oldChart)),
+            }));
+
+            Assert.That(copy.VersionNo, Is.EqualTo(list.VersionNo));
+            Assert.That(copy.Files.Select(f => (f.Filename, f.Sha256, f.Size)), Is.EqualTo(new[]
+            {
+                ("audio.mp3", sha256Hex(audio), (long)audio.Length),
+                ("vocals.ogg", sha256Hex(stem), (long)stem.Length),
+                ("wire.osu", sha256Hex(chart), (long)chart.Length),
+            }));
+            Assert.That(copy.Charts, Has.Count.EqualTo(1));
+            Assert.That(copy.Charts[0].Sha256, Is.EqualTo(sha256Hex(chart)));
+            Assert.That(copy.Charts[0].Content, Is.EqualTo(chart));
+            Assert.That(Convert.ToHexStringLower(MD5.HashData(copy.Charts[0].Content)), Is.EqualTo(list.Beatmaps.Single().Checksum));
+            Assert.That(list.Beatmaps.Single().Checksum, Is.EqualTo(md5));
+        });
+
+        // The file request writes its body to a temporary file of its own; this harness reads the answer in hand
+        // instead, and removes the empty file the request made while it built itself.
+        var fileRequest = new DownloadMapReviewFileRequest(setId, copy.Files.Single(f => f.Filename == "vocals.ogg").Sha256);
+        var fetched = await GameRequests.SendAsync(fileRequest, reviewer.Token);
+        deleteTemporaryFile(fileRequest);
+
+        var olderFile = new DownloadMapReviewFileRequest(setId, sha256Hex(oldChart));
+        var refused = await GameRequests.SendAsync(olderFile, reviewer.Token);
+        deleteTemporaryFile(olderFile);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fetched.Status, Is.EqualTo(HttpStatusCode.OK), fetched.Description);
+            Assert.That(fetched.Body, Is.EqualTo(Encoding.ASCII.GetString(stem)));
+            Assert.That(refused.Status, Is.EqualTo(HttpStatusCode.NotFound), "an older version's file is not served");
+            Assert.That(error(refused.Body), Is.EqualTo("This map, review or flag is no longer available."));
+        });
+    }
+
     // ---- helpers ----
+
+    private static string sha256Hex(byte[] content) => Convert.ToHexStringLower(SHA256.HashData(content));
+
+    private static void deleteTemporaryFile(APIDownloadRequest request)
+    {
+        if (typeof(APIDownloadRequest).GetField("filename", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(request) is string path)
+            File.Delete(path);
+    }
+
+    /// <summary>A version holding each file as the ingest stores one: the files row, the manifest row and the blob.</summary>
+    private static async Task versionAsync(long setId, long? uploaderId, int versionNo, params (string Filename, byte[] Content)[] files)
+    {
+        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long versionId = await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO set_versions (set_id, version_no, uploader_id) VALUES (@setId, @versionNo, @uploaderId) RETURNING id",
+            new { setId, versionNo, uploaderId });
+
+        var store = ServerFixture.Factory.Services.GetRequiredService<IFileStore>();
+
+        foreach (var (filename, content) in files)
+        {
+            byte[] sha = SHA256.HashData(content);
+
+            await conn.ExecuteAsync("INSERT INTO files (sha256, size) VALUES (@sha, @size) ON CONFLICT (sha256) DO NOTHING",
+                new { sha, size = (long)content.Length });
+            await conn.ExecuteAsync("INSERT INTO version_files (version_id, sha256, filename) VALUES (@versionId, @sha, @filename)",
+                new { versionId, sha, filename });
+
+            using var stream = new MemoryStream(content);
+            await store.WriteBlobIfAbsentAsync(sha, stream);
+        }
+    }
 
     private static void wholeDifficulty(APIMapReviewFlag f)
     {
@@ -346,8 +459,12 @@ public class MapReviewWireTest
         await conn.ExecuteAsync("UPDATE users SET map_reviewer = true WHERE id = @id", new { id = (long)userId });
     }
 
-    /// <summary>A set of the test's own with one live difficulty and an uploaded version 1 (its round).</summary>
-    private static async Task<(long SetId, long BeatmapId, string Md5)> pendingSetAsync(long ownerId, string status = "pending")
+    /// <summary>
+    /// A set of the test's own with one live difficulty (<paramref name="checksum"/>, or a made-up one) and, unless told
+    /// otherwise, an uploaded version 1 with no stored file (its round).
+    /// </summary>
+    private static async Task<(long SetId, long BeatmapId, string Md5)> pendingSetAsync(
+        long ownerId, string status = "pending", bool withVersion = true, string? checksum = null)
     {
         await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
         await conn.OpenAsync();
@@ -356,7 +473,7 @@ public class MapReviewWireTest
             "INSERT INTO beatmapsets (owner_id, title, artist, status) VALUES (@ownerId, 'Wire Review', 'Harness', @status) RETURNING id",
             new { ownerId, status });
 
-        string md5 = Guid.NewGuid().ToString("N");
+        string md5 = checksum ?? Guid.NewGuid().ToString("N");
         long beatmapId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
@@ -365,9 +482,12 @@ public class MapReviewWireTest
             """,
             new { setId, md5 });
 
-        await conn.ExecuteAsync(
-            "INSERT INTO set_versions (set_id, version_no, uploader_id) VALUES (@setId, 1, @ownerId)",
-            new { setId, ownerId });
+        if (withVersion)
+        {
+            await conn.ExecuteAsync(
+                "INSERT INTO set_versions (set_id, version_no, uploader_id) VALUES (@setId, 1, @ownerId)",
+                new { setId, ownerId });
+        }
 
         return (setId, beatmapId, md5);
     }

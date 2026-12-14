@@ -114,6 +114,21 @@ public static class MapReviews
     /// </summary>
     public static readonly FixedWindowLimiter ActivityLimiter = new(120, TimeSpan.FromMinutes(5));
 
+    /// <summary>
+    /// The review copy (backlog 557): the game asks when a reviewer starts a review or converts local changes and the
+    /// copy it cached no longer matches the listing, which is a few times per map at most.
+    /// </summary>
+    public static readonly FixedWindowLimiter CopyLimiter = new(60, TimeSpan.FromMinutes(5));
+
+    /// <summary>
+    /// One file of the review copy each. A copy fetches only the files the reviewer does not already have, never the
+    /// video, so this is a set's whole file list several times over.
+    /// </summary>
+    public static readonly FixedWindowLimiter CopyFileLimiter = new(1200, TimeSpan.FromMinutes(5));
+
+    /// <summary>The most entries a listing's <c>osu_history</c> carries; past it the oldest versions are dropped.</summary>
+    public const int MaxOsuHistory = 1000;
+
     // ---- the owner's activity feed (backlog 556) ----
 
     /// <summary>An activity item for a review its author started after the cursor.</summary>
@@ -157,6 +172,9 @@ public static class MapReviews
     public const string TooFastMessage = "You are doing that too fast. Please wait a few minutes and try again.";
     public const string UnreadableMessage = "That request could not be read.";
     public const string InvalidCharacterMessage = "That text contains a character that can't be saved.";
+
+    /// <summary>A review copy's file could not be read from storage just now (a 503 the game may retry).</summary>
+    public const string FilesUnavailableMessage = "This map's files can't be fetched right now. Please try again in a moment.";
 
     private static readonly HashSet<string> kinds = [KindEarly, KindLate, KindSubdivisions, KindOther];
     private static readonly HashSet<string> severities = [SeverityMustFix, SeveritySuggestion];
@@ -423,6 +441,45 @@ public static class MapReviews
                 new { setId }, cancellationToken: ct)))
             .Select(b => new MapReviewBeatmapWire { Id = b.Id, Version = b.Version, Checksum = b.Checksum })
             .ToList();
+
+    /// <summary>
+    /// The SHA-256 of every top-level .osu file each stored version of the set carried, lowercase, newest version first,
+    /// at most <see cref="MaxOsuHistory"/> (backlog 557). Every version counts, an admin stem cut included (it carries the
+    /// previous version's files again under its own number), so a file kept from one version to the next is listed once
+    /// for each.
+    ///
+    /// <para>
+    /// The game knows the SHA-256 of each of its own .osu files, so this tells it that a local difficulty is an older
+    /// upload left unedited without the server reading a single file: <c>beatmaps.checksum_md5</c> is rewritten by every
+    /// upload, while a version's <c>version_files</c> rows are never changed or deleted by any code path. A .osu inside a
+    /// folder is left out because the game's importer skips those (BeatmapImporter.createBeatmapDifficulties), so no
+    /// local difficulty can carry one.
+    /// </para>
+    /// </summary>
+    public static async Task<List<MapReviewOsuVersionWire>> OsuHistoryAsync(NpgsqlConnection conn, long setId, CancellationToken ct)
+        => (await conn.QueryAsync<(int VersionNo, string Sha256)>(new CommandDefinition(
+                """
+                SELECT DISTINCT sv.version_no, encode(vf.sha256, 'hex') AS sha_hex
+                FROM set_versions sv
+                JOIN version_files vf ON vf.version_id = sv.id
+                WHERE sv.set_id = @setId
+                  AND vf.filename NOT LIKE '%/%'
+                  AND lower(vf.filename) LIKE '%.osu'
+                ORDER BY sv.version_no DESC, sha_hex
+                LIMIT @limit
+                """,
+                new { setId, limit = MaxOsuHistory }, cancellationToken: ct)))
+            .Select(v => new MapReviewOsuVersionWire { VersionNo = v.VersionNo, Sha256 = v.Sha256 })
+            .ToList();
+
+    /// <summary>A SHA-256 named in a route, 64 hex digits in either case; null when it is not one.</summary>
+    public static byte[]? ParseSha256(string? hex)
+    {
+        if (hex is not { Length: 64 } || !hex.All(char.IsAsciiHexDigit))
+            return null;
+
+        return Convert.FromHexString(hex);
+    }
 
     /// <summary>The difficulties a submission names, whatever set they are on.</summary>
     public static async Task<Dictionary<long, NamedBeatmap>> NamedBeatmapsAsync(

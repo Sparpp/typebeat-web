@@ -46,6 +46,11 @@ public class GuestReadsTest
         "GET /api/v2/typebeat/server-align/{id}",
         "GET /api/v2/beatmapsets/{setId:long}/reviews",
         "GET /api/v2/me/map-review-activity",
+
+        // The review copy (backlog 557): the same stored files as the public download, but only for a reviewer's game,
+        // and deliberately not counted as a download.
+        "GET /api/v2/beatmapsets/{setId:long}/reviews/copy",
+        "GET /api/v2/beatmapsets/{setId:long}/reviews/copy/files/{sha256}",
     ];
 
     /// <summary>

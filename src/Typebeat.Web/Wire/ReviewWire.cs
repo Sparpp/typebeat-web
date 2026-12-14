@@ -31,6 +31,82 @@ public sealed class MapReviewListWire
 
     [JsonProperty("reviews")]
     public List<MapReviewWire> Reviews { get; init; } = [];
+
+    /// <summary>
+    /// Every stored version's top-level .osu SHA-256s, newest version first (backlog 557,
+    /// <see cref="Social.MapReviews.OsuHistoryAsync"/>). Always sent, empty when there is nothing to list: the game reads an
+    /// ABSENT field as a server without the review copy routes.
+    /// </summary>
+    [JsonProperty("osu_history")]
+    public List<MapReviewOsuVersionWire> OsuHistory { get; init; } = [];
+}
+
+/// <summary>
+/// One top-level .osu file one stored version of a set carried, read into the game's <c>APIMapReviewOsuVersion</c>. The game
+/// matches it against the SHA-256 of its own .osu files, so a local difficulty that is an older upload left unedited is
+/// told apart from one that was edited, with no file read here.
+/// </summary>
+public sealed class MapReviewOsuVersionWire
+{
+    /// <summary>The version that carried the file; any version, an admin stem cut included.</summary>
+    [JsonProperty("version_no")]
+    public int VersionNo { get; init; }
+
+    /// <summary>The SHA-256 of the file's bytes, lowercase hex.</summary>
+    [JsonProperty("sha256")]
+    public string Sha256 { get; init; } = string.Empty;
+}
+
+/// <summary>
+/// What the game builds a review copy from (<c>GET /api/v2/beatmapsets/{id}/reviews/copy</c>, backlog 557), read into its
+/// <c>APIMapReviewCopy</c>: the latest stored version's file list, which is what the download serves, and every .osu of it
+/// inline, so the game fetches only the other files it does not already have (Endpoints/MapReviewEndpoints.cs).
+/// </summary>
+public sealed class MapReviewCopyWire
+{
+    /// <summary>
+    /// The set's round, the listing's <c>version_no</c>: the files are the latest version's, which is that round's upload
+    /// plus whatever an admin stem cut added since.
+    /// </summary>
+    [JsonProperty("version_no")]
+    public int VersionNo { get; init; }
+
+    /// <summary>Every file of the version, video included, ordered by name.</summary>
+    [JsonProperty("files")]
+    public List<MapReviewCopyFileWire> Files { get; init; } = [];
+
+    /// <summary>Every .osu of <see cref="Files"/> with its bytes, one per distinct SHA-256, in or out of a folder.</summary>
+    [JsonProperty("charts")]
+    public List<MapReviewCopyChartWire> Charts { get; init; } = [];
+}
+
+/// <summary>One file of a review copy's version, read into the game's <c>APIMapReviewCopyFile</c>.</summary>
+public sealed class MapReviewCopyFileWire
+{
+    /// <summary>The path inside the set as stored, folders separated by '/'.</summary>
+    [JsonProperty("filename")]
+    public string Filename { get; init; } = string.Empty;
+
+    /// <summary>The SHA-256 of the file, lowercase hex: what <c>.../reviews/copy/files/{sha256}</c> serves it by.</summary>
+    [JsonProperty("sha256")]
+    public string Sha256 { get; init; } = string.Empty;
+
+    [JsonProperty("size")]
+    public long Size { get; init; }
+}
+
+/// <summary>One .osu of a review copy with its exact bytes, read into the game's <c>APIMapReviewCopyChart</c>.</summary>
+public sealed class MapReviewCopyChartWire
+{
+    [JsonProperty("sha256")]
+    public string Sha256 { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The stored bytes, untouched (Newtonsoft writes a byte array as standard padded base64), so their md5 is the
+    /// difficulty's <c>beatmaps.checksum_md5</c>.
+    /// </summary>
+    [JsonProperty("content")]
+    public byte[] Content { get; init; } = [];
 }
 
 /// <summary>One live difficulty of the set, read into the game's <c>APIMapReviewBeatmap</c>.</summary>
