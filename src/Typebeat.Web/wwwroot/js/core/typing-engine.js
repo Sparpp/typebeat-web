@@ -651,8 +651,11 @@
 
             let snapped = false;
 
+            // A hold still down on the finished line keeps the caret on it (see caretWaitsOnHold):
+            // the snap resumes once the hold is let go or completes.
             while (this.activeLineIndex >= 0
                    && this.isLineComplete(this.activeLineIndex)
+                   && !this.holdOpenOn(this.activeLineIndex)
                    && this.activeLineIndex + 1 < this.lines.length
                    && time >= this.entryOpensAt(this.activeLineIndex + 1)) {
                 this.activeLineIndex++;
@@ -679,18 +682,31 @@
         // the move for it when the bound opens. `time` is the keypress's own time, the same value
         // the press was judged on, so the bound is a pure function of (char, time) like everything
         // else here and the desktop's replay of the same run reproduces it exactly.
+        //
+        // HELD: a press that finishes the line by opening a hold on it (the held letter is its last)
+        // does not roll yet. The caret waits on the line while the hold is down (caretWaitsOnHold)
+        // and the roll is made when the hold ends, at the release or at the hold's end.
         rollForwardIfFinishedEarly(time) {
-            if (!this.fletcherEnabled || this.finished || this.activeLineIndex < 0) return;
+            if (this.activeLineIndex >= 0 && this.holdOpenOn(this.activeLineIndex)) return;
+
+            this.rollForward(time);
+        }
+
+        // TypingEngine.rollForward: the roll rollForwardIfFinishedEarly makes, without its hold gate.
+        // Moves a finished caret on to the next line and returns whether it moved (the C# caller
+        // announces the move; this mirror raises no LineActivated, see update).
+        rollForward(time) {
+            if (!this.fletcherEnabled || this.finished || this.activeLineIndex < 0) return false;
 
             // MANUAL NEWLINES: the press that finished the line does NOT hand the caret on. The
             // caret parks past the last cell and waits for the player's own newline
             // (rollForwardManually), or for the seal to force it, which is the same parked state a
             // refused rush leaves and therefore the same state every arm downstream understands.
-            if (this.manualNewlines) return;
+            if (this.manualNewlines) return false;
 
-            if (this.caretIndex < this.lines[this.activeLineIndex].cells.length) return;
-            if (this.activeLineIndex + 1 >= this.lines.length) return;
-            if (!this.entryPermitted(this.activeLineIndex + 1, time)) return;
+            if (this.caretIndex < this.lines[this.activeLineIndex].cells.length) return false;
+            if (this.activeLineIndex + 1 >= this.lines.length) return false;
+            if (!this.entryPermitted(this.activeLineIndex + 1, time)) return false;
 
             // Lines seal in order and the player never leaves a line except by finishing it or by a
             // drag cutoff (which advances nextSealIndex with them), so the next line is always
@@ -698,6 +714,7 @@
             this.activeLineIndex++;
             this.caretIndex = 0;
             this.autoSkipForward();
+            return true;
         }
 
         // TypingEngine.rollForwardManually. THE MANUAL NEWLINE (see manualNewlines): the player's
@@ -1641,7 +1658,13 @@
             // Holds settle ahead of this update's seals (TypingEngine.Update): every tick of the
             // open hold due by now is a hit, and a hold still down at its end is a Great there.
             this.creditTicksDueBy(time);
-            this.completeHoldsDueBy(time);
+            const completedHoldLine = this.completeHoldsDueBy(time);
+
+            // A caret its hold kept on the finished line (see caretWaitsOnHold) moves on now the hold
+            // has completed, ahead of the seals, which then find it where the press would have left
+            // it. The C# announces it through the update's one LineActivated raise; this mirror raises
+            // none, and the roll auto-skips where it lands, so it needs no pendingActivation.
+            if (completedHoldLine !== -1) this.moveOnAfterHold(completedHoldLine, time);
 
             // Whether the caret ends this update on a line it was not on when the update started.
             // Only the DRAG CUTOFF inside the seal loop needs it: the ordinary activation arm and
@@ -1838,6 +1861,8 @@
         processEnter(time) {
             if (this.finished || this.activeLineIndex < 0) return false;
 
+            this.stopWaitingOnTheHold(time);
+
             // PINNED CARET: Enter is not a gameplay key at all, so the press does nothing here and
             // falls through to whatever the client binds it to. The skip below is CARET MOVEMENT,
             // and it is worth something only because the unpinned caret may carry the player on
@@ -1903,7 +1928,42 @@
 
             const hold = this.activeHold;
             this.judgeHoldTail(hold, time, gradeHoldTail(hold.startTime, hold.endTime, hold.pressTime, time), false);
+            this.moveOnAfterHold(hold.lineIndex, time);
             return true;
+        }
+
+        // TypingEngine.CaretWaitsOnHold: whether the caret is waiting on a finished line because a
+        // hold on it is still down. The press that finished the line opened the hold (the held letter
+        // is the line's last), and the roll that press would have made (rollForwardIfFinishedEarly)
+        // waits for the hold to end, so the player holds the letter on its own line rather than
+        // watching the caret leave it. Only where that roll exists: an unpinned caret without
+        // manualNewlines, which parks a finished caret anyway, so on /play (manualNewlines on) this
+        // is always false and the whole arm is the desktop's, mirrored.
+        //
+        // The roll is made when the hold ends, at its release or at its end, and before any other
+        // input (stopWaitingOnTheHold), so every press, backspace and Enter finds the caret exactly
+        // where the immediate roll would have left it. Only the stretch with no input in it moves,
+        // which is why the desktop carries no era for it.
+        get caretWaitsOnHold() {
+            return this.fletcherEnabled && !this.manualNewlines && !this.finished
+                && this.activeLineIndex >= 0 && this.activeLineIndex + 1 < this.lines.length
+                && this.caretIndex >= this.lines[this.activeLineIndex].cells.length
+                && this.holdOpenOn(this.activeLineIndex);
+        }
+
+        // TypingEngine.stopWaitingOnTheHold: input arrived while the caret waits on a hold with the
+        // hold still down, which the key handler never sends (another key releases the hold first)
+        // but a raw stream can: the deferred roll is made first, and the hold stays down, exactly as
+        // the immediate roll left both.
+        stopWaitingOnTheHold(time) {
+            if (this.caretWaitsOnHold) this.rollForward(time);
+        }
+
+        // TypingEngine.moveOnAfterHold: the hold on line `lineIndex` has just ended, so a caret it
+        // kept waiting on that finished line moves on now (see caretWaitsOnHold). Returns whether it
+        // moved.
+        moveOnAfterHold(lineIndex, time) {
+            return lineIndex === this.activeLineIndex && this.rollForward(time);
         }
 
         // TypingEngine.openHoldIfHeld. After a correct press: opens the cell's hold if it has one
@@ -1963,11 +2023,15 @@
             return this.activeHold !== null && this.activeHold.lineIndex === index;
         }
 
-        // TypingEngine.completeHoldsDueBy: a hold still down at its end is Great there.
+        // TypingEngine.completeHoldsDueBy: a hold still down at its end is Great there. Returns the
+        // line of the hold completed, or -1.
         completeHoldsDueBy(time) {
             const hold = this.activeHold;
 
-            if (hold !== null && time >= hold.endTime) this.judgeHoldTail(hold, hold.endTime, 'Great', false);
+            if (hold === null || time < hold.endTime) return -1;
+
+            this.judgeHoldTail(hold, hold.endTime, 'Great', false);
+            return hold.lineIndex;
         }
 
         // TypingEngine.closeOpenHoldAtSeal: a hold still open at its line's hard seal is graded as
@@ -2106,6 +2170,8 @@
 
         processKey(c, time) {
             if (this.finished || this.failed) return false;
+
+            this.stopWaitingOnTheHold(time);
 
             // THE MAP'S FIRST LINE OPENS EARLY (FIRST_LINE_LEAD_MS, mirrors the head of
             // TypingEngine.ProcessKey). There is no previous line to rush from, so the PRESS is what
@@ -2731,6 +2797,10 @@
 
         processBackspace() {
             if (this.finished || this.activeLineIndex < 0) return false;
+
+            // The engine is advanced to the press before it is fed (the key handler and every
+            // harness do), so the last update is the press's own time.
+            if (this.lastUpdateTime !== null) this.stopWaitingOnTheHold(this.lastUpdateTime);
 
             // THE HEAD OF A LINE THE PLAYER ARRIVED ON: a backspace there steps BACK UP to the line
             // it came from. That is the way back to a line the SONG has just handed them on from, so

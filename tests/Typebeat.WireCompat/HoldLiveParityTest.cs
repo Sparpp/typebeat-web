@@ -51,6 +51,11 @@ namespace Typebeat.WireCompat;
 /// release-on-another-key discipline, and the raw shape (autoplay's) that reaches the engine's own
 /// closes instead. The scripted cases pin the rules a seed might not roll the deciding shape for, and
 /// <see cref="TheHoldSweepReachesTheRulesItIsMeantTo"/> proves the sweep reaches each of them.</para>
+///
+/// <para>Each case also carries its HAND-OVER. Most play /play's manual newline; a seed stream and the
+/// <c>scripted/automatic</c> cases play the desktop's automatic hand-over (Manual Newlines off, bits 14
+/// and 15 clear), which the browser never selects but mirrors, and which is where a held last letter
+/// keeps the caret waiting on its line until the hold ends (<see cref="TypingEngine.CaretWaitsOnHold"/>).</para>
 /// </summary>
 [TestFixture]
 public class HoldLiveParityTest
@@ -213,15 +218,17 @@ public class HoldLiveParityTest
     /// <summary>
     /// The stream as a replay, headed by the LIVE CONFIG frames (<see cref="EngineFuzzLiveParityTest"/>'s
     /// <c>Keystrokes</c>, every bit argued there). Releases are their own frames, as the desktop
-    /// records them.
+    /// records them. <paramref name="manualNewlines"/> is the case's hand-over: /play's manual newline,
+    /// or the desktop's automatic one (bits 14 and 15 clear), where a held last letter keeps the caret
+    /// waiting on its line (<see cref="TypingEngine.CaretWaitsOnHold"/>).
     /// </summary>
-    private static Replay keystrokes(JsonElement keys, bool spaceSkipsWord)
+    private static Replay keystrokes(JsonElement keys, bool spaceSkipsWord, bool manualNewlines)
     {
         var replay = new Replay();
 
         replay.Frames.Add(TypeBeatReplayFrame.CreateConfigFrame(0, allowWrongInput: true, spaceSkipsWord: spaceSkipsWord, syllableTiming: true, wrongInputOnWordGaps: true, strictSpaces: true,
             charTimedStretch: true, flexibleLines: true, boundedRush: true, firstCharTiming: true, backDatedSealBreak: true, losslessSkipReclaim: true, foldsDisplacedClaim: true,
-            manualNewlines: true, newlineOnTypedLetter: true, firstLineLeadIn: true));
+            manualNewlines: manualNewlines, newlineOnTypedLetter: manualNewlines, firstLineLeadIn: true));
         replay.Frames.Add(TypeBeatReplayFrame.CreateExtendedConfigFrame(0, rushCapCostsAccuracy: true, inputEra2: true, authoredSyllablesOnly: true, alignSubdivisionTargets: true,
             earlyFinish: true, keyTimeJudgement: true, bestRetypeJudgement: true, stacksDisplacedClaims: true, holdLeadIn: true));
 
@@ -233,7 +240,7 @@ public class HoldLiveParityTest
 
     private static TypeBeatReplayAccount score(JsonElement browserCase)
         => TypeBeatReplayScorer.Score(playable(browserCase.GetProperty("fixture").GetString()!), Array.Empty<Mod>(),
-            keystrokes(browserCase.GetProperty("keys"), browserCase.GetProperty("spaceSkipsWord").GetBoolean()),
+            keystrokes(browserCase.GetProperty("keys"), browserCase.GetProperty("spaceSkipsWord").GetBoolean(), browserCase.GetProperty("manualNewlines").GetBoolean()),
             TypoRule.Deferred, ComboRestoreRule.OnFix);
 
     /// <summary>The rank the game's own ladder gives the derived run (<see cref="EngineFuzzLiveParityTest"/>'s <c>RankOf</c>, and why).</summary>
@@ -391,7 +398,7 @@ public class HoldLiveParityTest
 
     #region The health arm
 
-    private sealed record HealthRun(List<double> AfterKeys, double AtEnd, double Min, int FailRequests, double? FirstFailRequestAt, ScoreInfo Account);
+    private sealed record HealthRun(List<double> AfterKeys, double AtEnd, double Min, int FailRequests, double? FirstFailRequestAt, ScoreInfo Account, List<(int Line, int Cell)> CaretAfterKeys);
 
     /// <summary>
     /// One case through <see cref="LiveHealthArm"/> (whose hold seams are the playfield's) under NO
@@ -409,6 +416,8 @@ public class HoldLiveParityTest
             Granularity = map.HitObjects.OfType<TypeBeatHitObject>().First().Granularity,
         }, browserCase.GetProperty("spaceSkipsWord").GetBoolean());
 
+        engine.ManualNewlines = engine.NewlineOnTypedLetter = browserCase.GetProperty("manualNewlines").GetBoolean();
+
         using var arm = new LiveHealthArm(map, engine, noFail: true);
 
         double clock = 0;
@@ -417,6 +426,7 @@ public class HoldLiveParityTest
 
         var frames = browserCase.GetProperty("keys").EnumerateArray().Select(k => (time: k[0].GetDouble(), key: k[1].GetString()![0])).ToList();
         var afterKeys = new List<double>();
+        var caretAfterKeys = new List<(int Line, int Cell)>();
         double min = 1;
 
         double end = engine.Lines.Count > 0 ? engine.Lines[^1].EndTime + engine.Lines[^1].SealGraceMs + 10000 : 10000;
@@ -437,6 +447,7 @@ public class HoldLiveParityTest
             else
                 engine.ProcessKey(frame.key, frame.time);
 
+            caretAfterKeys.Add((engine.ActiveLineIndex, engine.CaretIndex));
             afterKeys.Add(arm.Health.Health.Value);
             min = Math.Min(min, arm.Health.Health.Value);
         }
@@ -460,7 +471,31 @@ public class HoldLiveParityTest
         engine.Update(end);
         min = Math.Min(min, arm.Health.Health.Value);
 
-        return new HealthRun(afterKeys, arm.Health.Health.Value, min, arm.FailRequests, firstFailRequestAt, arm.Conclude());
+        return new HealthRun(afterKeys, arm.Health.Health.Value, min, arm.FailRequests, firstFailRequestAt, arm.Conclude(), caretAfterKeys);
+    }
+
+    /// <summary>
+    /// Where every frame of every hold run leaves the CARET, browser against game, as (line, cell). The
+    /// accounts above cannot see this: a caret waiting on its held last letter
+    /// (<see cref="TypingEngine.CaretWaitsOnHold"/>, the automatic hand-over) moves no judgement, since
+    /// every input still finds the caret where the immediate roll would have left it. So the wait itself
+    /// is held here, on the same feed as <see cref="EveryHoldRunDrainsTheSameBar"/>.
+    /// </summary>
+    [Test]
+    public void EveryHoldRunLeavesTheCaretWhereTheGameDoes()
+    {
+        var cases = browser.Value.GetProperty("cases");
+
+        Assert.Multiple(() =>
+        {
+            foreach (var browserCase in cases.EnumerateArray())
+            {
+                string scenario = browserCase.GetProperty("name").GetString()!;
+                var browserCarets = browserCase.GetProperty("caretAfterKeys").EnumerateArray().Select(c => (c[0].GetInt32(), c[1].GetInt32())).ToList();
+
+                Assert.That(browserCarets, Is.EqualTo(playHealth(browserCase).CaretAfterKeys), $"{scenario}: the caret after every frame");
+            }
+        });
     }
 
     /// <summary>
@@ -509,7 +544,9 @@ public class HoldLiveParityTest
     /// that never opened; a hand-off closing its hold and one judged on time where the span would
     /// not have; a late head missing its tail and one crediting the ticks already due; a head
     /// releasing another open hold; a retyped head left alone; the final line held off its early
-    /// finish; and combo credited on a held line the caret has left.
+    /// finish; and combo credited on a held line the caret has left. Under the automatic hand-over, a
+    /// caret waiting on its held last letter, the wait ended by the hold, and input reaching a waiting
+    /// caret with the hold still down.
     /// </summary>
     [Test]
     public void TheHoldSweepReachesTheRulesItIsMeantTo()
@@ -528,7 +565,7 @@ public class HoldLiveParityTest
                      {
                          "tailGreat", "tailOk", "tailMeh", "tailMiss", "tailsAtTheirEnd", "sealTails", "tickHits", "tickMisses", "tickBreaks", "neutralTicks",
                          "releasesTaken", "releasesInert", "handoffCloses", "handoffOnTime", "lateHeads", "lateHeadTicks", "holdsReleasedByAHead", "retypedHeads",
-                         "earlyFinishHeldOff", "creditsOffTheActiveLine", "holdsOpened",
+                         "earlyFinishHeldOff", "creditsOffTheActiveLine", "holdsOpened", "caretWaitedOnAHold", "waitEndedByTheHold", "inputsOnAWaitingCaret",
                      })
             {
                 Assert.That(totals.GetValueOrDefault(counter), Is.GreaterThan(0), $"the hold sweep never reached {counter}");

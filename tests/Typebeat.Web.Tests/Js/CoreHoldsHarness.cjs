@@ -27,6 +27,12 @@
 // as update(t) then the frame), and every run plays under the HP pool's No Fail veto, as the C# arm
 // does, so the account and the bar can both be held against the game's.
 //
+// Every case also says which HAND-OVER it plays: /play's manual newline, or the desktop's automatic
+// one (Manual Newlines off, which the browser never selects but mirrors). The automatic arm is where
+// a held last letter keeps the caret waiting on its line until the hold ends
+// (TypingEngine.CaretWaitsOnHold), and a raw stream is where input reaches such a waiting caret with
+// the hold still down; the C# arm sets bit 14 (and 15) of its CONFIG frame to match.
+//
 // Usage: node CoreHoldsHarness.cjs <absolute path to typebeat-core.js> <fixtures json path>
 
 'use strict';
@@ -82,11 +88,13 @@ const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
  * One generated run on a throwaway engine, so the generator always knows the character the caret
  * wants and which hold is down. Hold decisions are rolled on a stream of their own.
  */
-function generate(name, seed, spaceSkipsWord, live) {
+function generate(name, seed, spaceSkipsWord, live, manualNewlines = true) {
     const rnd = lcg(seed);
     const hr = lcg(seed ^ 0x6d2b79f5);
     const engine = new TB.TypingEngine(build(name));
     engine.spaceSkipsWord = spaceSkipsWord;
+    engine.manualNewlines = manualNewlines;
+    engine.newlineOnTypedLetter = manualNewlines;
     engine.healthAccount.failed = () => false;
 
     const keys = [];
@@ -441,6 +449,60 @@ const SCRIPTED = [
             return keys;
         }
     },
+    // THE AUTOMATIC HAND-OVER (Manual Newlines off): the line's held last letter keeps the caret
+    // waiting on its line (caretWaitsOnHold) until the hold ends, and every input reaching the
+    // waiting caret finds it where the immediate roll would have left it.
+    {
+        // Held to its end with no release: the caret moves on as the hold completes.
+        name: 'scripted/automatic/heldLastLetterWaits', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const typed = typeLine(bm, 0, 0);
+            return typed.keys.concat(typeRange(bm, 1, 0, 3, bm.lines[0].cells[2].holdEnd + 30).keys);
+        }
+    },
+    {
+        // Let go mid-hold: graded there, and the caret moves on at the release.
+        name: 'scripted/automatic/releaseMovesTheCaretOn', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const h = heldOf(bm, 0);
+            const typed = typeLine(bm, 0, 0);
+            const at = h.cell.holdStart + Math.floor((h.cell.holdEnd - h.cell.holdStart) * 0.6);
+            return typed.keys.concat([[at, RELEASE]], typeRange(bm, 1, 0, 3, at + 40).keys);
+        }
+    },
+    {
+        // LIVE: the next line's letter pressed with the hold down releases it first, as its own frame.
+        name: 'scripted/automatic/nextLetterReleasesFirst', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const h = heldOf(bm, 0);
+            const typed = typeLine(bm, 0, 0);
+            const at = h.cell.holdStart + 60;
+            return typed.keys.concat([[at, RELEASE], [at, bm.lines[1].cells[0].expected]]);
+        }
+    },
+    {
+        // RAW: a letter, a backspace and an Enter each reaching the waiting caret with the hold still
+        // down: the caret moves on first and the hold stays down to its end.
+        name: 'scripted/automatic/rawLetterOnAWaitingCaret', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const typed = typeLine(bm, 0, 0);
+            return typed.keys.concat([[typed.time + 100, bm.lines[1].cells[0].expected], [typed.time + 150, bm.lines[1].cells[1].expected]]);
+        }
+    },
+    {
+        name: 'scripted/automatic/rawBackspaceOnAWaitingCaret', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const typed = typeLine(bm, 0, 0);
+            return typed.keys.concat([[typed.time + 100, BS], [typed.time + 150, bm.lines[0].cells[2].expected]]);
+        }
+    },
+    {
+        name: 'scripted/automatic/rawEnterOnAWaitingCaret', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const typed = typeLine(bm, 0, 0);
+            return typed.keys.concat([[typed.time + 100, ENTER]]);
+        }
+    },
     {
         // The paused word: the letter held up to the rest hands off to nothing, the letter after
         // the rest opens its own hold.
@@ -466,17 +528,20 @@ function endTimeFor(beatmap, keys) {
     return end;
 }
 
-function play(name, keys, spaceSkipsWord) {
+function play(name, keys, spaceSkipsWord, manualNewlines = true) {
     const beatmap = build(name);
     const engine = new TB.TypingEngine(beatmap);
     engine.spaceSkipsWord = spaceSkipsWord;
+    engine.manualNewlines = manualNewlines;
+    engine.newlineOnTypedLetter = manualNewlines;
 
     // Coverage, measured on the engine's own answers rather than on the script.
     const cov = {
         tailGreat: 0, tailOk: 0, tailMeh: 0, tailMiss: 0, tailsAtTheirEnd: 0, sealTails: 0,
         tickHits: 0, tickMisses: 0, tickBreaks: 0, neutralTicks: 0, releasesTaken: 0, releasesInert: 0,
         handoffCloses: 0, handoffOnTime: 0, lateHeads: 0, lateHeadTicks: 0, holdsReleasedByAHead: 0,
-        retypedHeads: 0, earlyFinishHeldOff: 0, creditsOffTheActiveLine: 0, holdsOpened: 0
+        retypedHeads: 0, earlyFinishHeldOff: 0, creditsOffTheActiveLine: 0, holdsOpened: 0,
+        caretWaitedOnAHold: 0, waitEndedByTheHold: 0, inputsOnAWaitingCaret: 0
     };
 
     engine.onHoldTailJudged = (j) => {
@@ -570,6 +635,9 @@ function play(name, keys, spaceSkipsWord) {
     let firstFailRequestAt = null;
     let clock = 0;
     const healthAfterKeys = [];
+    // Where every frame left the caret, as [line, cell]: the accounts cannot see a caret that
+    // waits on a hold, since no judgement moves with it, so it is traced on its own.
+    const caretAfterKeys = [];
     let minHealth = 1;
 
     engine.healthAccount.failed = () => {
@@ -584,9 +652,22 @@ function play(name, keys, spaceSkipsWord) {
         if (TB.totalScoreOf(engine) !== TB.computeScore(engine).totalScore) totalScoreMismatches++;
     }
 
+    // The automatic hand-over's waiting caret: a frame or an update that found it waiting, the hold
+    // ending (released or completed) with the caret moving on, and an input reaching it with the hold
+    // still down.
+    let waiting = false;
+    function noteWaiting() {
+        const now = engine.caretWaitsOnHold;
+        if (now) cov.caretWaitedOnAHold++;
+        else if (waiting && engine.activeHold === null) cov.waitEndedByTheHold++;
+        waiting = now;
+    }
+
     function apply(frame) {
         clock = frame[0];
         engine.update(frame[0]);
+        noteWaiting();
+        if (frame[1] !== RELEASE && engine.caretWaitsOnHold) cov.inputsOnAWaitingCaret++;
         if (frame[1] === BS) engine.processBackspace();
         else if (frame[1] === ENTER) engine.processEnter(frame[0]);
         else if (frame[1] === RELEASE) {
@@ -594,6 +675,8 @@ function play(name, keys, spaceSkipsWord) {
             else cov.releasesInert++;
         }
         else engine.processKey(frame[1], frame[0]);
+        noteWaiting();
+        caretAfterKeys.push([engine.activeLineIndex, engine.caretIndex]);
         healthAfterKeys.push(engine.health);
         minHealth = Math.min(minHealth, engine.health);
         checkTotalScore();
@@ -608,6 +691,7 @@ function play(name, keys, spaceSkipsWord) {
         while (next < keys.length && keys[next][0] <= now) { apply(keys[next]); next++; }
         clock = now;
         engine.update(now);
+        noteWaiting();
         minHealth = Math.min(minHealth, engine.health);
         checkTotalScore();
     }
@@ -634,6 +718,7 @@ function play(name, keys, spaceSkipsWord) {
         totalScoreMismatches: totalScoreMismatches,
         engineFinished: engine.finished,
         coverage: cov,
+        caretAfterKeys: caretAfterKeys,
         health: {
             afterKeys: healthAfterKeys,
             atEnd: engine.health,
@@ -693,9 +778,10 @@ const cases = [];
 
 for (const scripted of SCRIPTED) {
     const spaceSkipsWord = scripted.spaceSkipsWord === true;
+    const manualNewlines = scripted.manualNewlines !== false;
     const keys = scripted.keys(build(scripted.fixture));
-    cases.push(Object.assign({ name: scripted.name, fixture: scripted.fixture, spaceSkipsWord: spaceSkipsWord, keys: keys },
-        play(scripted.fixture, keys, spaceSkipsWord)));
+    cases.push(Object.assign({ name: scripted.name, fixture: scripted.fixture, spaceSkipsWord: spaceSkipsWord, manualNewlines: manualNewlines, keys: keys },
+        play(scripted.fixture, keys, spaceSkipsWord, manualNewlines)));
 }
 
 for (const name of NAMES) {
@@ -707,9 +793,24 @@ for (const name of NAMES) {
                     name: name + '/' + seed + '/' + (spaceSkipsWord ? 'skip' : 'noskip') + '/' + (live ? 'live' : 'raw'),
                     fixture: name,
                     spaceSkipsWord: spaceSkipsWord,
+                    manualNewlines: true,
                     keys: keys
                 }, play(name, keys, spaceSkipsWord)));
             }
+        }
+    }
+
+    // The automatic hand-over (Manual Newlines off), on a seed stream of its own.
+    for (let seed = 1; seed <= 15; seed++) {
+        for (const live of [true, false]) {
+            const keys = generate(name, seed * 7919 + 32452843 + (live ? 0 : 15485863), false, live, false);
+            cases.push(Object.assign({
+                name: name + '/' + seed + '/automatic/' + (live ? 'live' : 'raw'),
+                fixture: name,
+                spaceSkipsWord: false,
+                manualNewlines: false,
+                keys: keys
+            }, play(name, keys, false, false)));
         }
     }
 }

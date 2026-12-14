@@ -1905,6 +1905,11 @@
     //
     // A press that OPENS a hold remembers `key`, the physical key behind it (KeyHandler.
     // rememberHeldKey): that key's key-up is what ends the hold.
+    //
+    // A press reaching a caret that waits on a hold (the engine's caretWaitsOnHold, the automatic
+    // hand-over) needs nothing here. The desktop's typeCharacters lets such a press past its
+    // finished-line gate, because its text can resolve after the hold opened; this file has neither
+    // that gate nor late text, and processKey moves the waiting caret on itself before judging.
     function typeChars(host, chars, t, key) {
         for (const ch of chars) {
             collapseSelection(host);
