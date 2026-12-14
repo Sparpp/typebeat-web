@@ -38,7 +38,7 @@ public class DownloadPageTest
             Assert.That(html, Does.Not.Contain("href=\"/download/game-linux\""));
             Assert.That(html, Does.Not.Contain("href=\"/download/game-macos\""));
             // No mirror link either: mirrors only render for available downloads.
-            Assert.That(html, Does.Not.Contain("direct mirror"));
+            Assert.That(html, Does.Not.Contain(DownloadModel.DIRECT_MIRROR_ROOT));
         });
     }
 
@@ -73,7 +73,6 @@ public class DownloadPageTest
             Assert.Multiple(() =>
             {
                 Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-                Assert.That(html, Does.Not.Contain("coming soon"));
 
                 // Each card links its own route.
                 Assert.That(html, Does.Contain("href=\"/download/game\""));
@@ -82,16 +81,15 @@ public class DownloadPageTest
 
                 // Direct-mirror fallback (backlog 191): one per available card, on the direct-origin
                 // host, same root-relative route.
-                Assert.That(html, Does.Contain("href=\"https://bss.typebeat.sh/download/game\""));
-                Assert.That(html, Does.Contain("href=\"https://bss.typebeat.sh/download/game-linux\""));
-                Assert.That(html, Does.Contain("href=\"https://bss.typebeat.sh/download/game-macos\""));
-                Assert.That(html, Does.Contain("direct mirror"));
+                Assert.That(html, Does.Contain($"href=\"{DownloadModel.MirrorHref("/download/game")}\""));
+                Assert.That(html, Does.Contain($"href=\"{DownloadModel.MirrorHref("/download/game-linux")}\""));
+                Assert.That(html, Does.Contain($"href=\"{DownloadModel.MirrorHref("/download/game-macos")}\""));
 
                 // One macOS card for both Macs (backlog 555): it links the Apple Silicon build and
                 // carries the Intel one for js/download-arch.js to swap in, on its button and on its
                 // mirror link, and no other card carries one.
                 Assert.That(html, Does.Contain("href=\"/download/game-macos\" data-intel-href=\"/download/game-macos-intel\""));
-                Assert.That(html, Does.Contain("data-intel-href=\"https://bss.typebeat.sh/download/game-macos-intel\""));
+                Assert.That(html, Does.Contain($"data-intel-href=\"{DownloadModel.MirrorHref("/download/game-macos-intel")}\""));
                 Assert.That(html.Split("data-intel-href=").Length - 1, Is.EqualTo(2));
                 // Only beside the Apple Silicon link, never a link of its own (data-intel-href's own
                 // "href=" is preceded by a dash, a link's by a space).
@@ -106,18 +104,16 @@ public class DownloadPageTest
 
             // This host is also the only one that renders the landing hero's DOWNLOAD variant, so
             // the third CTA (backlog 288) is pinned here rather than in a third host of its own:
-            // "join discord" must sit under the pair in this variant too, not only the fallback one
+            // the Discord invite must be in this variant too, not only the fallback one
             // LandingPageTest covers.
             using var landing = await client.GetAsync("/");
             string hero = LandingPageTest.HeroSlice(await landing.Content.ReadAsStringAsync());
 
             Assert.Multiple(() =>
             {
-                Assert.That(hero, Does.Contain("download installer"), "the download variant of the hero");
+                Assert.That(hero, Does.Contain("href=\"/download\""), "the download variant of the hero");
                 Assert.That(hero, Does.Not.Contain("href=\"/register\""));
                 Assert.That(hero, Does.Contain($"href=\"{SiteLinks.DISCORD_INVITE}\""));
-                Assert.That(hero, Does.Contain("join discord"));
-                Assert.That(hero, Does.Contain("hero-actions__under"));
             });
         }
         finally
@@ -171,6 +167,6 @@ public class DownloadPageTest
     [Test]
     public void MirrorHref_RewritesOntoDirectOriginHost()
     {
-        Assert.That(DownloadModel.MirrorHref("/download/game"), Is.EqualTo("https://bss.typebeat.sh/download/game"));
+        Assert.That(DownloadModel.MirrorHref("/download/game"), Is.EqualTo(DownloadModel.DIRECT_MIRROR_ROOT + "/download/game"));
     }
 }

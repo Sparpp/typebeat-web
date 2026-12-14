@@ -101,8 +101,7 @@ public class FollowingTest
             Assert.That(followedOn, Is.True, "follow row written");
             // Kind separation: the Follow button must not also arm the mapper bell.
             Assert.That(watchedOn, Is.False, "follow must not watch");
-            // The redirect lands back on the profile, now showing the ON state and the count.
-            Assert.That(html, Does.Contain("btn-ghost is-on"));
+            // The redirect lands back on the profile, now showing the count.
             Assert.That(html, Does.Contain("data-follower-count>1<"));
         });
 
@@ -291,8 +290,6 @@ public class FollowingTest
             // Two follow rows point at the idol, but one of them is a restricted account.
             Assert.That(html, Does.Contain("data-follower-count>1<"));
             Assert.That(html, Does.Contain("data-following-count>1<"));
-            Assert.That(html, Does.Contain($"href=\"/users/{idolId}/followers\""));
-            Assert.That(html, Does.Contain($"href=\"/users/{idolId}/following\""));
         });
     }
 

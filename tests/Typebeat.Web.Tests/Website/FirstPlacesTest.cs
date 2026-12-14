@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Pages.Users;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -246,7 +247,6 @@ public class FirstPlacesTest
         Assert.Multiple(() =>
         {
             Assert.That(RowCount(section), Is.EqualTo(20), "the section caps at 20 rows");
-            Assert.That(section, Does.Contain($"Showing 20 of {held} first places"));
             Assert.That(StatCount(html), Is.EqualTo(held), "the stats card counts every first place, uncapped");
         });
     }
@@ -266,7 +266,6 @@ public class FirstPlacesTest
         Assert.Multiple(() =>
         {
             Assert.That(HasSection(html), Is.False);
-            Assert.That(html, Does.Not.Contain(">First places</h2>"));
             Assert.That(StatCount(html), Is.Zero, "the stat stays on the card, reading zero");
 
             // The score is still a real play: it shows under the other sections.
@@ -324,19 +323,20 @@ public class FirstPlacesTest
         return await response.Content.ReadAsStringAsync();
     }
 
-    private static bool HasSection(string html) => html.Contains(">First places</h2>", StringComparison.Ordinal);
+    private static bool HasSection(string html) => html.Contains($" id=\"{ProfileSections.FirstPlaces}\"", StringComparison.Ordinal);
 
-    /// <summary>The markup of the First places section alone, so a row from Best/Recent scores can
-    /// never satisfy an assertion about it.</summary>
+    /// <summary>The markup of the First places section alone, up to the opening tag of the next
+    /// section block, so a row from Best/Recent scores can never satisfy an assertion about it.</summary>
     private static string FirstPlacesSection(string html)
     {
-        int start = html.IndexOf(">First places</h2>", StringComparison.Ordinal);
+        int start = html.IndexOf($" id=\"{ProfileSections.FirstPlaces}\"", StringComparison.Ordinal);
         Assert.That(start, Is.GreaterThan(-1), "expected a First places section");
 
-        int end = html.IndexOf(">Recent scores<", StringComparison.Ordinal);
-        Assert.That(end, Is.GreaterThan(start), "the First places section must sit above Recent scores");
+        int own = html.IndexOf($"data-section-id=\"{ProfileSections.FirstPlaces}\"", start, StringComparison.Ordinal);
+        int next = html.IndexOf("data-section-id=", own + 1, StringComparison.Ordinal);
+        Assert.That(next, Is.GreaterThan(own), "the First places section must sit above another section");
 
-        return html[start..end];
+        return html[start..html.LastIndexOf('<', next)];
     }
 
     private static int RowCount(string section)

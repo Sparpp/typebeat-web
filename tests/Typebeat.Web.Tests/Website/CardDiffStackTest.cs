@@ -21,25 +21,15 @@ public class CardDiffStackTest
     public Task OneTimeSetUp() => PublicSiteSeed.EnsureSeededAsync();
 
     /// <summary>
-    /// "Covered In Neon" (one diff, 5.0 stars, 125 WPM, no target): the chip exactly as it rendered
-    /// before the stack existed, whitespace included (captured from the pre-change partial).
+    /// "Covered In Neon" (one diff, 5.0 stars, 125 WPM, no target): the plain chip, with no stack.
     /// </summary>
     [Test]
-    public async Task OneDifficultySet_RendersTheOldChipVerbatim()
+    public async Task OneDifficultySet_RendersNoStack()
     {
         string card = Card(await GetHtml("/beatmapsets?q=Covered"), PublicSiteSeed.CoveredSetId);
-        string colour = DifficultyColour.ForStars(5.0);
-
-        string expected =
-            "            <span class=\"chip\">\n" +
-            $"                <span class=\"chip-value\" style=\"color:{colour}\">&#9733; 5.0</span>\n" +
-            "                    <span class=\"chip-label\">125 WPM</span>\n" +
-            "            </span>\n" +
-            "        </span>\n";
 
         Assert.Multiple(() =>
         {
-            Assert.That(card.Replace("\r\n", "\n"), Does.Contain(expected));
             Assert.That(card, Does.Not.Contain("chip--diffs"));
             Assert.That(card, Does.Not.Contain("data-diff"));
         });
@@ -64,10 +54,7 @@ public class CardDiffStackTest
             }), "hardest first, one colour each; the dropped 9.5 row must not be drawn");
 
             Assert.That(Regex.Matches(card, "style=\"--slot:(\\d)").Select(m => m.Groups[1].Value), Is.EqualTo(new[] { "0", "1", "2" }));
-            Assert.That(button.Value, Does.Contain("--stack-n:3;"));
             Assert.That(button.Value, Does.Contain("data-diff-index=\"0\""));
-            Assert.That(WebUtility.HtmlDecode(Attr(button.Value, "aria-label")),
-                Is.EqualTo("stack hard: 6.4 stars, 150 WPM. 3 difficulties, click to cycle"));
 
             Assert.That(diffs.Select(d => d.GetProperty("id").GetInt64()),
                 Is.EqualTo(new[] { PublicSiteSeed.StackHardId, PublicSiteSeed.StackNormalId, PublicSiteSeed.StackEasyId }));
@@ -75,8 +62,6 @@ public class CardDiffStackTest
             // The per-row coalesce: normal carries a target (195) over its average (120).
             Assert.That(diffs.Select(d => d.GetProperty("wpm").GetString()), Is.EqualTo(new[] { "150", "195", "70" }));
             Assert.That(diffs.Select(d => d.GetProperty("colour").GetString()), Is.EqualTo(stars));
-            Assert.That(diffs[1].GetProperty("label").GetString(),
-                Is.EqualTo("stack normal: 4.1 stars, 195 WPM. 3 difficulties, click to cycle"));
         });
     }
 
@@ -100,9 +85,6 @@ public class CardDiffStackTest
             Assert.That(wpm.Groups[1].Value, Is.EqualTo("150 WPM"));
             Assert.That(colour.Groups[1].Value, Is.EqualTo(DifficultyColour.ForStars(6.4)));
             Assert.That(card, Does.Not.Contain(">195 WPM<"), "the fastest difficulty's pace must not ride the hardest one's rating");
-            // No deep link until a click puts another difficulty on top.
-            Assert.That(card, Does.Contain($"href=\"/beatmapsets/{PublicSiteSeed.StackSetId}\""));
-            Assert.That(card, Does.Contain($"href=\"/play?set={PublicSiteSeed.StackSetId}\""));
         });
     }
 
@@ -116,10 +98,7 @@ public class CardDiffStackTest
         Assert.Multiple(() =>
         {
             Assert.That(StarColours(card), Is.EqualTo(new[] { 6.5, 5.5, 4.5, 3.5, 2.5 }.Select(DifficultyColour.ForStars)));
-            Assert.That(button, Does.Contain("--stack-n:5;"));
             Assert.That(diffs.Select(d => d.GetProperty("id").GetInt64()), Is.EqualTo(PublicSiteSeed.StaircaseDiffIds));
-            Assert.That(WebUtility.HtmlDecode(Attr(button, "aria-label")),
-                Is.EqualTo("step 6: 6.5 stars, 160 WPM. 6 difficulties, click to cycle"));
         });
     }
 

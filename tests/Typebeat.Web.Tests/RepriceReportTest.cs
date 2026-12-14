@@ -553,7 +553,7 @@ public class RepriceReportTest
             Assert.That(text, Does.Contain("beatmap 7"), "the map that broke the cap is named");
             Assert.That(text, Does.Contain("score 55"), "the score that flipped sign is named");
             Assert.That(text, Does.Contain("FAILED"));
-            Assert.That(text, Does.Contain("DRY RUN. Nothing was written."));
+            Assert.That(text, Does.Contain("DRY RUN"));
             Assert.That(text, Does.Not.Contain("VACUOUS"));
         });
     }

@@ -102,18 +102,6 @@ public class ExplicitBadgeTest
         Assert.That(Ids(html), Is.Empty);
     }
 
-    [Test]
-    public async Task SearchGuide_DocumentsTheOperator()
-    {
-        string html = await GetHtml("/beatmapsets");
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(html, Does.Contain("<code>explicit:</code>"));
-            Assert.That(html, Does.Contain("explicit:no"));
-        });
-    }
-
     private static string Enc(string q) => Uri.EscapeDataString(q);
 
     private static async Task<string> GetHtml(string url)

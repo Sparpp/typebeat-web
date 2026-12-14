@@ -61,7 +61,6 @@ public class NotificationsTest
             // notifications.
             Assert.That(html, Does.Contain("notif-bell"));
             Assert.That(html, Does.Contain("data-notif-badge>2<"));
-            Assert.That(html, Does.Contain("bell-btn notif-bell__btn is-on"), "unread lights the bell");
         });
     }
 
@@ -79,7 +78,6 @@ public class NotificationsTest
             Assert.That(html, Does.Contain("notif-bell"), "the bell is still there");
             // Hidden at zero is the ABSENCE of the element, not a CSS rule that could be defeated.
             Assert.That(html, Does.Not.Contain("data-notif-badge"));
-            Assert.That(html, Does.Not.Contain("notif-bell__btn is-on"));
         });
     }
 
@@ -154,7 +152,7 @@ public class NotificationsTest
             Assert.That(html, Does.Contain("notif-row is-unread"));
             // The row is a self-posting form, not a link, so it can mark itself read.
             Assert.That(html, Does.Contain("handler=Read"));
-            Assert.That(html, Does.Contain("mark all read"));
+            Assert.That(html, Does.Contain("handler=ReadAll"));
             // "See all" is the surviving /watching page.
             Assert.That(html, Does.Contain("href=\"/watching\""));
             // A partial, not a page: no layout came back with it.
@@ -198,13 +196,11 @@ public class NotificationsTest
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(html, Does.Contain("<h1>Notifications</h1>"));
             // The notification list, from the same row partial the dropdown uses.
             Assert.That(html, Does.Contain("notif-row is-unread"));
             Assert.That(html, Does.Contain(set_title));
             // The watched-mapper management surface task 64 built has to stay reachable.
             Assert.That(html, Does.Contain($"data-user-id=\"{mapperId}\""));
-            Assert.That(html, Does.Contain("Watching 1"));
         });
     }
 

@@ -1,4 +1,6 @@
 using System.Net;
+using Typebeat.Web.Auth;
+using Typebeat.Web.Pages;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -53,11 +55,9 @@ public class PasswordResetTest
         int before = WebsiteFixture.Emails.CountFor(email);
         using (var oldLogin = await postLoginAsync(fresh, "reset happy", oldPassword))
         {
-            string html = await oldLogin.Content.ReadAsStringAsync();
             Assert.Multiple(() =>
             {
                 Assert.That(oldLogin.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"), "old password is rejected");
-                Assert.That(html, Does.Contain("The username or password is incorrect"));
                 Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(before), "a rejected login sends no code");
             });
         }
@@ -97,7 +97,7 @@ public class PasswordResetTest
         string html = await reset.Content.ReadAsStringAsync();
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Contain("incorrect or has expired"));
+            Assert.That(html, Does.Contain(ResetPasswordModel.GENERIC_CODE_ERROR));
             Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
         });
     }
@@ -119,7 +119,7 @@ public class PasswordResetTest
         string html = await reset.Content.ReadAsStringAsync();
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Contain("incorrect or has expired"));
+            Assert.That(html, Does.Contain(ResetPasswordModel.GENERIC_CODE_ERROR));
             Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
         });
     }
@@ -137,15 +137,8 @@ public class PasswordResetTest
         string code = WebsiteFixture.Emails.LastCodeFor(email)!;
 
         // A mismatch is rejected on the field, BEFORE the code is checked...
-        using (var mismatch = await postResetAsync(client, code, "brandnewpass2", "different3different"))
-        {
-            string html = await mismatch.Content.ReadAsStringAsync();
-            Assert.Multiple(() =>
-            {
-                Assert.That(html, Does.Contain("passwords do not match").IgnoreCase);
-                Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
-            });
-        }
+        using (await postResetAsync(client, code, "brandnewpass2", "different3different"))
+            Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
 
         // ...so the SAME code still works on a correct resubmit.
         using (var ok = await postResetAsync(client, code, "brandnewpass2", "brandnewpass2"))
@@ -173,7 +166,7 @@ public class PasswordResetTest
             string html = await tooShort.Content.ReadAsStringAsync();
             Assert.Multiple(() =>
             {
-                Assert.That(html, Does.Contain("Password must be at least 8 characters"));
+                Assert.That(html, Does.Contain(AccountValidation.ValidatePassword("short", string.Empty).Single()));
                 Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
             });
         }

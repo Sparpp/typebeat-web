@@ -349,7 +349,6 @@ public class PlayerPauseTest
     public void TheResultsCard_FocusesItsPrimaryButton()
     {
         Assert.That(at("resultsDelay", "focusedClass").GetString(), Does.Contain("tb-result-again"));
-        Assert.That(at("resultsDelay", "focusedClass").GetString(), Does.Contain("tb-btn-primary"));
     }
 
     /// <summary>

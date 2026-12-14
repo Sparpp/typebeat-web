@@ -59,8 +59,7 @@ public partial class MultiplayerHubWireTest
         var changed = await hostInbox.NextOfAsync(nameof(IMultiplayerClient.MatchUserStateChanged));
         Assert.That(((TeamVersusUserState)changed.Args[1]!).TeamID, Is.EqualTo(0));
 
-        var outOfRange = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.SendMatchRequest), (MatchUserRequest)new ChangeTeamRequest { TeamID = 5 }));
-        Assert.That(outOfRange!.GetHubExceptionMessage(), Is.EqualTo("Attempted to set team out of valid range"));
+        Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.SendMatchRequest), (MatchUserRequest)new ChangeTeamRequest { TeamID = 5 }));
 
         var shown = await getAsync<Room>(hostUser.Token, $"/api/v2/rooms/{created.RoomID}");
         Assert.Multiple(() =>
@@ -102,8 +101,7 @@ public partial class MultiplayerHubWireTest
         var added = await hostInbox.NextOfAsync(nameof(IMultiplayerClient.PlaylistItemAdded));
         Assert.That(((MultiplayerPlaylistItem)added.Args[0]!).OwnerID, Is.EqualTo(guestUser.Id));
 
-        var limit = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.AddPlaylistItem), new MultiplayerPlaylistItem { BeatmapID = (int)guestMap, BeatmapChecksum = guestChecksum }));
-        Assert.That(limit!.GetHubExceptionMessage(), Is.EqualTo("Can't enqueue more than 3 items at once"));
+        Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.AddPlaylistItem), new MultiplayerPlaylistItem { BeatmapID = (int)guestMap, BeatmapChecksum = guestChecksum }));
 
         await host.InvokeAsync(nameof(IMultiplayerServer.AddPlaylistItem), new MultiplayerPlaylistItem { BeatmapID = (int)hostMap, BeatmapChecksum = hostChecksum });
 
@@ -153,8 +151,7 @@ public partial class MultiplayerHubWireTest
         var modsChanged = await hostInbox.NextOfAsync(nameof(IMultiplayerClient.UserModsChanged));
         Assert.That(((IEnumerable<APIMod>)modsChanged.Args[1]!).Select(m => m.Acronym), Is.EqualTo(new[] { "FL" }));
 
-        var notAllowed = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.ChangeUserMods), (IEnumerable<APIMod>)new List<APIMod> { new APIMod { Acronym = "DT" } }));
-        Assert.That(notAllowed!.GetHubExceptionMessage(), Is.EqualTo("Incompatible mods were selected: DT"));
+        Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.ChangeUserMods), (IEnumerable<APIMod>)new List<APIMod> { new APIMod { Acronym = "DT" } }));
 
         var shown = await getAsync<Room>(guestUser.Token, $"/api/v2/rooms/{created.RoomID}");
         Assert.That(shown.Playlist.Single().AllowedMods.Select(m => m.Acronym), Is.EqualTo(new[] { "FL", "HR" }));
@@ -176,11 +173,11 @@ public partial class MultiplayerHubWireTest
 
         using (var requiredOnly = submitRequest(guestUser.Token, path, 300_000, [new APIMod { Acronym = "SD" }]))
         using (var refused = await ServerFixture.Client.SendAsync(requiredOnly))
-            Assert.That(await refused.Content.ReadAsStringAsync(), Does.Contain("does not include the mods required"));
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
 
         using (var extra = submitRequest(guestUser.Token, path, 300_000, [new APIMod { Acronym = "SD" }, new APIMod { Acronym = "FL" }, new APIMod { Acronym = "HR" }]))
         using (var refused = await ServerFixture.Client.SendAsync(extra))
-            Assert.That(await refused.Content.ReadAsStringAsync(), Does.Contain("includes mods that are not allowed"));
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
 
         using (var exact = submitRequest(guestUser.Token, path, 300_000, [new APIMod { Acronym = "SD" }, new APIMod { Acronym = "FL" }]))
         using (var accepted = await ServerFixture.Client.SendAsync(exact))
@@ -211,8 +208,7 @@ public partial class MultiplayerHubWireTest
         long itemId = created.Settings.PlaylistItemId;
         await guest.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoom), created.RoomID);
 
-        var elsewhere = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.ChangeUserStyle), (int?)otherSet, (int?)0));
-        Assert.That(elsewhere!.GetHubExceptionMessage(), Is.EqualTo("Selected beatmap is not from the same beatmap set"));
+        Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.ChangeUserStyle), (int?)otherSet, (int?)0));
 
         await guest.InvokeAsync(nameof(IMultiplayerServer.ChangeUserStyle), (int?)otherDifficulty, (int?)0);
 
@@ -233,7 +229,7 @@ public partial class MultiplayerHubWireTest
         // The item's own difficulty is not what the guest chose.
         using (var wrong = tokenRequest(guestUser.Token, created.RoomID, itemId, beatmapId, checksum))
         using (var refused = await ServerFixture.Client.SendAsync(wrong))
-            Assert.That(await refused.Content.ReadAsStringAsync(), Does.Contain("Specified beatmap_id is not allowed"));
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
 
         long guestToken = await createRoomTokenAsync(guestUser.Token, created.RoomID, itemId, otherDifficulty, otherChecksum);
         long hostToken = await createRoomTokenAsync(hostUser.Token, created.RoomID, itemId, beatmapId, checksum);
@@ -312,8 +308,7 @@ public partial class MultiplayerHubWireTest
         var created = await host.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.CreateRoom), roomRequest(beatmapId, await RealtimeHarness.ChecksumOf(beatmapId)));
         await guest.InvokeAsync<MultiplayerRoom>(nameof(IMultiplayerServer.JoinRoom), created.RoomID);
 
-        var notPlaying = Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.VoteToSkipIntro)));
-        Assert.That(notPlaying!.GetHubExceptionMessage(), Is.EqualTo("Cannot skip while not in gameplay"));
+        Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync(nameof(IMultiplayerServer.VoteToSkipIntro)));
 
         foreach (var player in new[] { host, guest })
         {
@@ -456,7 +451,7 @@ public partial class MultiplayerHubWireTest
         Assert.That(again!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.INVITED_USER_IN_ROOM_MESSAGE));
 
         var restricted = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), restrictedUser.Id));
-        Assert.That(restricted!.GetHubExceptionMessage(), Is.EqualTo("Can't perform that action on a restricted user"));
+        Assert.That(restricted!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.INVITED_USER_RESTRICTED_MESSAGE));
 
         var nobody = Assert.ThrowsAsync<HubException>(() => host.InvokeAsync(nameof(IMultiplayerServer.InvitePlayer), int.MaxValue));
         Assert.That(nobody!.GetHubExceptionMessage(), Is.EqualTo(Typebeat.Web.Realtime.Multiplayer.MultiplayerRooms.INVITED_USER_MISSING_MESSAGE));

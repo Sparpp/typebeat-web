@@ -143,11 +143,12 @@ public class DiskGuardSiteTest
             new { scoreId });
 
         bool objectWritten = await store.ObjectExistsAsync(StoreKeys.Replay(scoreId));
+        string refusal = DiskGuard.UploadRefusal(guard.Current);
 
         Assert.Multiple(() =>
         {
             Assert.That((int)response.StatusCode, Is.EqualTo(507));
-            Assert.That((string?)JObject.Parse(body)["error"], Does.Contain("low on storage"), "a WireJson.Error envelope");
+            Assert.That((string?)JObject.Parse(body)["error"], Is.EqualTo(refusal), "a WireJson.Error envelope");
             Assert.That(objectWritten, Is.False, "no object was written");
             Assert.That(row.Key, Is.Null);
             Assert.That(row.Bytes, Is.Null);
@@ -274,11 +275,12 @@ public class DiskGuardSiteTest
 
         await using var conn = await dataSource.OpenConnectionAsync();
         string? avatarKey = await conn.ExecuteScalarAsync<string?>("SELECT avatar_key FROM users WHERE id = @id", new { id });
+        string refusal = DiskGuard.UploadRefusal(guard.Current);
 
         Assert.Multiple(() =>
         {
             Assert.That(avatarKey, Is.Null);
-            Assert.That(html, Does.Contain("low on storage"), "the refusal is shown on the page");
+            Assert.That(html, Does.Contain(refusal), "the refusal is shown on the page");
         });
     }
 

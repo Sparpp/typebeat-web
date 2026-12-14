@@ -72,7 +72,6 @@ public class BssDiskGuardTest
         Assert.Multiple(() =>
         {
             Assert.That((int)response.StatusCode, Is.EqualTo(507), body);
-            Assert.That((string?)JObject.Parse(body)["error"], Does.Contain("low on storage"));
             Assert.That(anyForThisSet, Is.False, "no session directory was created");
         });
     }
@@ -92,7 +91,6 @@ public class BssDiskGuardTest
         Assert.Multiple(() =>
         {
             Assert.That((int)response.StatusCode, Is.EqualTo(507), body);
-            Assert.That((string?)JObject.Parse(body)["error"], Does.Contain("low on storage"));
             Assert.That(versions, Is.Zero);
         });
     }

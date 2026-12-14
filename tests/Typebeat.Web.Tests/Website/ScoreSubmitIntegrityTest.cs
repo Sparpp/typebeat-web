@@ -9,6 +9,7 @@ using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages.Lyrics;
+using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -290,8 +291,8 @@ public class ScoreSubmitIntegrityTest
 
         Assert.Multiple(() =>
         {
-            Assert.That((string?)truncated["error"], Is.EqualTo("maximum_statistics does not match the beatmap"));
-            Assert.That((string?)wrongStream["error"], Is.EqualTo("maximum_statistics does not match the beatmap"));
+            Assert.That((string?)truncated["error"], Is.EqualTo(ScoreSubmission.MAP_MISMATCH_REFUSAL));
+            Assert.That((string?)wrongStream["error"], Is.EqualTo(ScoreSubmission.MAP_MISMATCH_REFUSAL));
             Assert.That((bool)honest["ranked"]!, Is.True, "the map's own count is accepted");
             Assert.That((bool)honestLiterate["ranked"]!, Is.True, "and the Literate count under Literate");
             Assert.That(rows, Is.EqualTo(2), "the two refusals stored nothing");
@@ -324,7 +325,7 @@ public class ScoreSubmitIntegrityTest
 
         Assert.Multiple(() =>
         {
-            Assert.That((string?)defaultCount["error"], Is.EqualTo("maximum_statistics does not match the beatmap"));
+            Assert.That((string?)defaultCount["error"], Is.EqualTo(ScoreSubmission.MAP_MISMATCH_REFUSAL));
             Assert.That((bool)honest["ranked"]!, Is.False, "Spaceless is unranked, so its honest play is stored off the board");
             Assert.That((bool)honestLiterate["ranked"]!, Is.False);
             Assert.That(rows, Is.EqualTo(2), "the refusal stored nothing");
@@ -383,7 +384,7 @@ public class ScoreSubmitIntegrityTest
 
         Assert.Multiple(() =>
         {
-            Assert.That((string?)refused["error"], Is.EqualTo("maximum_statistics does not match the beatmap"));
+            Assert.That((string?)refused["error"], Is.EqualTo(ScoreSubmission.MAP_MISMATCH_REFUSAL));
             Assert.That(rows, Is.EqualTo(1), "only the honest play is stored");
         });
     }
@@ -419,7 +420,7 @@ public class ScoreSubmitIntegrityTest
 
         Assert.Multiple(() =>
         {
-            Assert.That((string?)refused["error"], Is.EqualTo("maximum_statistics does not match the beatmap"));
+            Assert.That((string?)refused["error"], Is.EqualTo(ScoreSubmission.MAP_MISMATCH_REFUSAL));
             Assert.That((bool?)played["ranked"], Is.False, "a browser play is stored unranked, holds or not");
             Assert.That(rows, Is.EqualTo(1), "the play with its holds counted is stored");
         });

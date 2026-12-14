@@ -58,7 +58,6 @@ public class SetDescriptionEditTest
         {
             string beforeHtml = await page.Content.ReadAsStringAsync();
             Assert.That(beforeHtml, Does.Contain("description-box"));
-            Assert.That(beforeHtml, Does.Contain("Edit description"));
         }
 
         DateTime updatedBefore = await UpdatedAtAsync(setId);
@@ -75,7 +74,6 @@ public class SetDescriptionEditTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.RequestMessage!.RequestUri!.Query, Does.Contain("saved=description"));
-            Assert.That(html, Does.Contain("Description saved"));
             Assert.That(html, Does.Contain("New words for the set"));
             Assert.That(html, Does.Contain("&lt;script&gt;alert(2)&lt;/script&gt;"));
             Assert.That(html, Does.Not.Contain("<script>alert(2)</script>"));

@@ -27,7 +27,7 @@ public sealed class ResetPasswordModel(
     Db db, PasswordService passwords, TokenService tokens, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ILogger<ResetPasswordModel> logger)
     : TypebeatPageModel
 {
-    private const string generic_code_error = "That code is incorrect or has expired. Request a new code below";
+    public const string GENERIC_CODE_ERROR = "That code is incorrect or has expired. Request a new code below";
 
     [BindProperty]
     public string Code { get; set; } = string.Empty;
@@ -74,7 +74,7 @@ public sealed class ResetPasswordModel(
         var user = pending is not null ? await loadPendingAsync(pending.UserId) : null;
         if (user is null)
         {
-            Error = generic_code_error;
+            Error = GENERIC_CODE_ERROR;
             return Page();
         }
 
@@ -82,7 +82,7 @@ public sealed class ResetPasswordModel(
         var result = await codes.VerifyAsync(user.Id, "reset", Code.Trim(), HttpContext.RequestAborted);
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
-            Error = generic_code_error;
+            Error = GENERIC_CODE_ERROR;
             return Page();
         }
 

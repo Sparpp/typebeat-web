@@ -23,7 +23,7 @@ public sealed class LoginModel(
     // Cloudflare is the real layer). Static so it survives across requests.
     private static readonly FixedWindowLimiter login_attempts = new(10, TimeSpan.FromMinutes(5));
 
-    private const string bad_credentials = "The username or password is incorrect";
+    public const string BAD_CREDENTIALS = "The username or password is incorrect";
 
     [BindProperty]
     public string Login { get; set; } = string.Empty;
@@ -52,7 +52,7 @@ public sealed class LoginModel(
 
         if (login.Length == 0 || Password.Length == 0)
         {
-            Error = bad_credentials;
+            Error = BAD_CREDENTIALS;
             return Page();
         }
 
@@ -76,7 +76,7 @@ public sealed class LoginModel(
             // No code is issued on a failed credential; nothing distinguishes this from an
             // unknown user, so the form cannot be used to probe which accounts exist (Verify runs
             // the hasher for an unknown login too, so neither does the response time).
-            Error = bad_credentials;
+            Error = BAD_CREDENTIALS;
             return Page();
         }
 

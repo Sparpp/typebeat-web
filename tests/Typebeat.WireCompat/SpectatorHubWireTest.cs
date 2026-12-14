@@ -171,7 +171,7 @@ public class SpectatorHubWireTest
         Assert.That((await olderInbox.NextAsync()).Method, Is.EqualTo(nameof(IStatefulUserHubClient.DisconnectRequested)));
 
         var refused = Assert.ThrowsAsync<HubException>(() => older.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), 1));
-        Assert.That(refused!.Message, Does.Contain("replaced"));
+        Assert.That(refused!.Message, Does.EndWith(Typebeat.Web.Realtime.StaleConnectionFilter.REPLACED_MESSAGE));
         Assert.DoesNotThrowAsync(() => newer.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), 1));
     }
 
@@ -192,10 +192,10 @@ public class SpectatorHubWireTest
         await RealtimeHarness.RestrictAsync(playerUser.Id);
 
         var restrictedWatcher = Assert.ThrowsAsync<HubException>(() => watcher.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), otherUser.Id));
-        Assert.That(restrictedWatcher!.Message, Does.EndWith("Can't spectate a user when restricted"));
+        Assert.That(restrictedWatcher!.Message, Does.EndWith(Typebeat.Web.Realtime.Spectator.SpectatorRegistry.RESTRICTED_WATCHER_MESSAGE));
 
         var restrictedPlayer = Assert.ThrowsAsync<HubException>(() => other.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), playerUser.Id));
-        Assert.That(restrictedPlayer!.Message, Does.EndWith("Can't perform that action on a restricted user"));
+        Assert.That(restrictedPlayer!.Message, Does.EndWith(Typebeat.Web.Realtime.Spectator.SpectatorRegistry.RESTRICTED_TARGET_MESSAGE));
 
         var free = await createUserAsync();
         Assert.DoesNotThrowAsync(() => other.InvokeAsync(nameof(ISpectatorServer.StartWatchingUser), free.Id),

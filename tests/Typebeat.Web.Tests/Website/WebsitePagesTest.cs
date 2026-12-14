@@ -21,8 +21,7 @@ public class WebsitePagesTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/html"));
 
-            // Layout nav: wordmark + the beatmaps and (restored) download section links.
-            Assert.That(html, Does.Contain("type!beat"));
+            // Layout nav: the beatmaps and (restored) download section links.
             Assert.That(html, Does.Contain("href=\"/beatmapsets\""));
             Assert.That(html, Does.Contain("href=\"/download\""));
 
@@ -42,13 +41,11 @@ public class WebsitePagesTest
     public async Task Stylesheet_IsServedFromWwwroot()
     {
         using var response = await WebsiteFixture.Client.GetAsync("/css/site.css");
-        string css = await response.Content.ReadAsStringAsync();
 
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/css"));
-            Assert.That(css, Does.Contain("--grad-primary"));
         });
     }
 

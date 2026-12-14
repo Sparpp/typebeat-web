@@ -263,8 +263,8 @@ public class LovedStatusTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(pending, Does.Contain("Mark as Respected"));
-            Assert.That(loved, Does.Contain("Remove Respected"));
+            Assert.That(pending, Does.Contain("handler=Love\""));
+            Assert.That(loved, Does.Contain("handler=Unlove\""));
         });
     }
 
@@ -275,7 +275,6 @@ public class LovedStatusTest
         {
             Assert.That(BeatmapsetEndpoints.IsPublished("loved"), Is.True);
             Assert.That(BeatmapsetEndpoints.StatusString("loved"), Is.EqualTo("loved"));
-            Assert.That(BeatmapsetDisplay.StatusLabel("loved"), Is.EqualTo("Respected"));
         });
     }
 
@@ -318,7 +317,7 @@ public class LovedStatusTest
         {
             Assert.That(any, Does.Contain(loved_title));
             Assert.That(loved, Does.Contain(loved_title));
-            Assert.That(loved, Does.Contain("pill--loved"));
+            Assert.That(loved, Does.Contain($">{BeatmapsetDisplay.StatusLabel("loved")}</span>"));
         });
     }
 
@@ -375,12 +374,11 @@ public class LovedStatusTest
             Assert.Multiple(() =>
             {
                 Assert.That(page, Does.Contain(typist_name), "a loved set renders its board");
-                Assert.That(page, Does.Not.Contain("Not ranked yet"));
 
                 // As on osu!, a loved play is not a "best performance": Best scores is the pp board's
                 // view of the player, and loved earns none. It is still a real play, so Recent
                 // lists it (which is what makes the Best assertion more than an empty profile).
-                Assert.That(best, Does.Contain("Best scores"), "the section itself renders");
+                Assert.That(best, Does.Contain("id=\"best-scores\""), "the section itself renders");
                 Assert.That(best, Does.Not.Contain(priced_title), "a loved play is not a best score");
                 Assert.That(recent, Does.Contain(priced_title));
             });

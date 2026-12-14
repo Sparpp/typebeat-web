@@ -314,10 +314,8 @@ public class PlayerSoftKeysTest
             Assert.That(flag("mark", "softThenPhysical", "mobile"), Is.True, "one soft key marks the run");
             Assert.That(flag("mark", "softThenPhysical", "modsRow"), Is.True);
             Assert.That(str("mark", "softThenPhysical", "modsHtml"),
-                Is.EqualTo("<span class=\"mod-icons\"><span class=\"mod-icon mod-icon--other\" title=\"Mobile\">MB</span></span>"),
-                "the site's own badge markup (_ModIcons.cshtml) with ModInfo's name and category");
-            Assert.That(ModInfo.Name("MB"), Is.EqualTo("Mobile"), "the card and the stored row's badge agree");
-            Assert.That(ModInfo.CategoryClass("MB"), Is.EqualTo("other"));
+                Does.Contain(">MB<").And.Contain($"title=\"{ModInfo.Name("MB")}\""),
+                "the card and the stored row's badge agree on ModInfo's name");
 
             Assert.That(flag("mark", "retryFromResults", "mobile"), Is.False, "play again starts unmarked");
             Assert.That(flag("mark", "touchPhysicalOnly", "mobile"), Is.False, "a touch device typed on physical keys is not mobile");

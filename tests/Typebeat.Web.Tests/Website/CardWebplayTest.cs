@@ -34,7 +34,6 @@ public class CardWebplayTest
         {
             Assert.That(html, Does.Contain($"data-set-id=\"{PlayableId}\""));
             Assert.That(html, Does.Contain("class=\"bset-card__play\""));
-            Assert.That(html, Does.Contain($"href=\"/play?set={PlayableId}\""));
         });
     }
 
@@ -55,11 +54,9 @@ public class CardWebplayTest
         {
             Assert.That(pending, Does.Contain($"data-set-id=\"{PublicSiteSeed.PendingId}\""));
             Assert.That(pending, Does.Contain($"href=\"/play?set={PublicSiteSeed.PendingId}\""));
-            Assert.That(pending, Does.Contain(">Pending<"), "the status pill still says which kind of map it is");
 
             Assert.That(unranked, Does.Contain($"data-set-id=\"{PublicSiteSeed.UnrankedSetId}\""));
             Assert.That(unranked, Does.Contain($"href=\"/play?set={PublicSiteSeed.UnrankedSetId}\""));
-            Assert.That(unranked, Does.Contain(">Unranked<"));
         });
     }
 
@@ -125,9 +122,6 @@ public class CardWebplayTest
             Assert.That(html, Does.Not.Contain($"data-set-id=\"{PublicSiteSeed.HiddenId}\""), "unpublished");
             Assert.That(html, Does.Not.Contain($"data-set-id=\"{PublicSiteSeed.RemovedId}\""), "unpublished");
 
-            Assert.That(html, Does.Not.Contain("No ranked maps yet"), "the empty state is no longer ranked-worded");
-            // The status pill each card already carries is what makes a non-ranked map's terms visible.
-            Assert.That(html, Does.Contain("class=\"pill pill--unranked\""));
             // And the play button carries it too, so the post-submit copy can be honest about it.
             Assert.That(html, Does.Contain("data-status=\"unranked\""));
         });

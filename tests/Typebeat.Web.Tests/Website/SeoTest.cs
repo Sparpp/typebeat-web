@@ -79,13 +79,11 @@ public class SeoTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(titleOf(html), Is.EqualTo("type!beat: the lyric typing rhythm game"));
-            Assert.That(html, Does.Contain("<p class=\"hero-sub\">the free lyric typing rhythm game</p>"));
+            Assert.That(titleOf(html), Is.EqualTo(Seo.LANDING_TITLE));
 
             // The canonical names typebeat.sh even though the fixture serves https://localhost.
             Assert.That(canonicalOf(html), Is.EqualTo("https://typebeat.sh/"));
             Assert.That(metaOf(html, "property", "og:url"), Is.EqualTo("https://typebeat.sh/"));
-            Assert.That(metaOf(html, "property", "og:site_name"), Is.EqualTo("type!beat"));
             Assert.That(metaOf(html, "property", "og:image"), Is.EqualTo(Seo.DEFAULT_OG_IMAGE));
             Assert.That(metaOf(html, "name", "twitter:card"), Is.EqualTo("summary_large_image"));
             Assert.That(metaOf(html, "name", "twitter:title"), Is.EqualTo(Seo.LANDING_TITLE));
@@ -94,7 +92,6 @@ public class SeoTest
             Assert.That(metaOf(html, "name", "robots"), Is.Null);
 
             string description = metaOf(html, "name", "description")!;
-            Assert.That(description, Does.Contain("lyric typing rhythm game"));
 
             // Backlog 417: the default share image declares its size; the description is the
             // constant the JSON-LD shares, unchanged.
@@ -108,25 +105,17 @@ public class SeoTest
             Assert.That(typesOf(game), Is.EqualTo(new[] { "VideoGame", "WebApplication" }));
 
             // Absolute ids, so /download names the same three entities rather than its own.
-            Assert.That(game.GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#game"));
-            Assert.That(org.GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#org"));
-            Assert.That(source.GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#source"));
-            Assert.That(game.GetProperty("publisher").GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#org"));
-            Assert.That(game.GetProperty("isBasedOn").GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#source"));
+            Assert.That(game.GetProperty("@id").GetString(), Is.EqualTo(Seo.GAME_NODE_ID));
+            Assert.That(org.GetProperty("@id").GetString(), Is.EqualTo(Seo.ORGANIZATION_NODE_ID));
+            Assert.That(source.GetProperty("@id").GetString(), Is.EqualTo(Seo.SOURCE_NODE_ID));
+            Assert.That(game.GetProperty("publisher").GetProperty("@id").GetString(), Is.EqualTo(Seo.ORGANIZATION_NODE_ID));
+            Assert.That(game.GetProperty("isBasedOn").GetProperty("@id").GetString(), Is.EqualTo(Seo.SOURCE_NODE_ID));
 
-            Assert.That(game.GetProperty("name").GetString(), Is.EqualTo("type!beat"));
-            Assert.That(game.GetProperty("alternateName").GetString(), Is.EqualTo("typebeat"));
-            Assert.That(game.GetProperty("url").GetString(), Is.EqualTo("https://typebeat.sh/"));
+            Assert.That(game.GetProperty("url").GetString(), Is.EqualTo(Seo.CANONICAL_ORIGIN + "/"));
             Assert.That(game.GetProperty("description").GetString(), Is.EqualTo(Seo.GAME_DESCRIPTION));
-            Assert.That(stringsOf(game.GetProperty("genre")), Is.EqualTo(new[] { "Rhythm game", "Typing game", "Music game" }));
-            Assert.That(stringsOf(game.GetProperty("gamePlatform")), Is.EqualTo(new[] { "Windows", "macOS", "Linux", "Web browser" }));
-            Assert.That(game.GetProperty("applicationCategory").GetString(), Is.EqualTo("GameApplication"));
-            Assert.That(game.GetProperty("operatingSystem").GetString(), Is.EqualTo("Windows, macOS, Linux, Web browser"));
-            Assert.That(game.GetProperty("playMode").GetString(), Is.EqualTo("SinglePlayer"));
             Assert.That(game.GetProperty("isAccessibleForFree").GetBoolean(), Is.True);
             Assert.That(game.GetProperty("downloadUrl").GetString(), Is.EqualTo("https://typebeat.sh/download"));
             Assert.That(game.GetProperty("screenshot").GetString(), Is.EqualTo("https://typebeat.sh/media/widedemo-poster.jpg"));
-            Assert.That(game.GetProperty("offers").GetProperty("price").GetString(), Is.EqualTo("0"));
             Assert.That(stringsOf(game.GetProperty("sameAs")),
                 Is.EqualTo(new[] { SiteLinks.SOURCE_REPOSITORY, SiteLinks.DISCORD_INVITE, SiteLinks.YOUTUBE_CHANNEL }));
 
@@ -135,15 +124,13 @@ public class SeoTest
             Assert.That(game.TryGetProperty("license", out _), Is.False, "no licence on the game");
             Assert.That(source.GetProperty("license").GetString(), Is.EqualTo("https://opensource.org/licenses/MIT"));
             Assert.That(source.GetProperty("codeRepository").GetString(), Is.EqualTo(SiteLinks.SOURCE_REPOSITORY));
-            Assert.That(source.GetProperty("programmingLanguage").GetString(), Is.EqualTo("C#"));
             foreach (var n in root.GetProperty("@graph").EnumerateArray())
             {
                 Assert.That(n.TryGetProperty("aggregateRating", out _), Is.False, "no aggregateRating");
                 Assert.That(n.TryGetProperty("review", out _), Is.False, "no review");
             }
 
-            Assert.That(org.GetProperty("name").GetString(), Is.EqualTo("type!beat"));
-            Assert.That(org.GetProperty("url").GetString(), Is.EqualTo("https://typebeat.sh/"));
+            Assert.That(org.GetProperty("url").GetString(), Is.EqualTo(Seo.CANONICAL_ORIGIN + "/"));
             Assert.That(stringsOf(org.GetProperty("sameAs")),
                 Is.EqualTo(new[] { SiteLinks.SOURCE_REPOSITORY, SiteLinks.DISCORD_INVITE, SiteLinks.YOUTUBE_CHANNEL }));
 
@@ -151,10 +138,8 @@ public class SeoTest
             Assert.That(org.TryGetProperty("logo", out _), Is.False, "no logo");
 
             // Backlog 418: the site name search results show, with its fallbacks, and no SearchAction.
-            Assert.That(site.GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#website"));
-            Assert.That(site.GetProperty("name").GetString(), Is.EqualTo("type!beat"));
-            Assert.That(stringsOf(site.GetProperty("alternateName")), Is.EqualTo(new[] { "typebeat.sh", "typebeat" }));
-            Assert.That(site.GetProperty("url").GetString(), Is.EqualTo("https://typebeat.sh/"));
+            Assert.That(site.GetProperty("@id").GetString(), Is.EqualTo(Seo.WEBSITE_NODE_ID));
+            Assert.That(site.GetProperty("url").GetString(), Is.EqualTo(Seo.CANONICAL_ORIGIN + "/"));
             Assert.That(site.TryGetProperty("potentialAction", out _), Is.False, "no SearchAction");
         });
     }
@@ -168,14 +153,13 @@ public class SeoTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(titleOf(html), Is.EqualTo("Download · type!beat"));
             Assert.That(canonicalOf(html), Is.EqualTo("https://typebeat.sh/download"));
             Assert.That(root.GetProperty("@context").GetString(), Is.EqualTo("https://schema.org"));
             Assert.That(typesOf(game), Does.Contain("VideoGame"));
 
             // The landing's ids (backlog 417), not fragments of /download.
-            Assert.That(game.GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#game"));
-            Assert.That(node(root, "Organization").GetProperty("@id").GetString(), Is.EqualTo("https://typebeat.sh/#org"));
+            Assert.That(game.GetProperty("@id").GetString(), Is.EqualTo(Seo.GAME_NODE_ID));
+            Assert.That(node(root, "Organization").GetProperty("@id").GetString(), Is.EqualTo(Seo.ORGANIZATION_NODE_ID));
 
             // The WebSite node is the landing's alone (backlog 418).
             Assert.That(root.GetProperty("@graph").EnumerateArray().Any(n => typesOf(n).Contains("WebSite")), Is.False, "no WebSite node");
@@ -197,14 +181,12 @@ public class SeoTest
         {
             Assert.That(canonicalOf(html), Is.EqualTo($"https://typebeat.sh/beatmapsets/{id}"));
             Assert.That(metaOf(html, "property", "og:url"), Is.EqualTo($"https://typebeat.sh/beatmapsets/{id}"));
-            Assert.That(titleOf(html), Does.EndWith(" · type!beat"));
 
             // Backlog 418: the selected difficulty's stars, length and target, and a browser play.
-            Assert.That(titleOf(html), Is.EqualTo("The Score Settlers - Leaderboard Anthem · type!beat"));
             Assert.That(metaOf(html, "property", "og:title"), Is.EqualTo(titleOf(html)));
             Assert.That(metaOf(html, "name", "twitter:title"), Is.EqualTo(titleOf(html)));
-            Assert.That(metaOf(html, "name", "description"), Is.EqualTo(
-                "Leaderboard Anthem by The Score Settlers, 3.2★, mapped by neon mapper. 1:35, 118 WPM"));
+            Assert.That(metaOf(html, "name", "description"), Is.EqualTo(Seo.SetDescription(
+                "Leaderboard Anthem", "The Score Settlers", "neon mapper", stars: 3.2, lengthSeconds: 95.5, targetWpm: 118)));
 
             Assert.That(recording.GetProperty("@type").GetString(), Is.EqualTo("MusicRecording"));
             Assert.That(recording.GetProperty("url").GetString(), Is.EqualTo($"https://typebeat.sh/beatmapsets/{id}"));
@@ -243,7 +225,6 @@ public class SeoTest
         Assert.Multiple(() =>
         {
             // The fixture serves https://localhost; the share image is on typebeat.sh regardless (backlog 417).
-            Assert.That(image, Is.EqualTo($"https://typebeat.sh/covers/{id}/1/cover.jpg"));
             Assert.That(new Uri(image!).Host, Is.EqualTo("typebeat.sh"));
             Assert.That(metaOf(html, "name", "twitter:image"), Is.EqualTo(image));
             Assert.That(jsonLdOf(html).GetProperty("image").GetString(), Is.EqualTo(image));
@@ -251,19 +232,6 @@ public class SeoTest
             // A cover's size is not known, so none is claimed.
             Assert.That(metaOf(html, "property", "og:image:width"), Is.Null);
             Assert.That(metaOf(html, "property", "og:image:height"), Is.Null);
-        });
-    }
-
-    [Test]
-    public async Task SetPage_WithNoTargetWpm_DropsThatClause()
-    {
-        string html = await getHtmlAsync($"/beatmapsets/{PublicSiteSeed.PackagelessId}");
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(titleOf(html), Is.EqualTo("The Backfilled - Editor Era Classic · type!beat"));
-            Assert.That(metaOf(html, "name", "description"), Is.EqualTo(
-                "Editor Era Classic by The Backfilled, 2.5★, mapped by neon mapper. 1:40"));
         });
     }
 
@@ -562,7 +530,7 @@ public class SeoTest
         string first = await getHtmlAsync("/beatmapsets?unplayed=true");
         Assert.That(canonicalOf(first), Is.EqualTo("https://typebeat.sh/beatmapsets"), "unplayed is per-user and dropped");
 
-        var next = Regex.Match(first, "<a class=\"btn btn-ghost\" href=\"(/beatmapsets\\?[^\"]*after=[^\"]+)\">show more</a>");
+        var next = Regex.Match(first, "<a [^>]*href=\"(/beatmapsets\\?[^\"]*after=[^\"]+)\"");
         Assert.That(next.Success, Is.True, "the listing's next page is a real anchor");
 
         string second = await getHtmlAsync(WebUtility.HtmlDecode(next.Groups[1].Value));

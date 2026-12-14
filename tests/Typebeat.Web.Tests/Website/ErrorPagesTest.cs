@@ -22,8 +22,7 @@ public class ErrorPagesTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), url);
             Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/html"), url);
 
-            // Site chrome (nav wordmark + footer) and the error copy with a way back home.
-            Assert.That(html, Does.Contain("type!beat"), url);
+            // Site chrome (nav + footer) with a way back home.
             Assert.That(html, Does.Contain("href=\"/\""), url);
             Assert.That(html, Does.Contain("href=\"/beatmapsets\""), url);
         });

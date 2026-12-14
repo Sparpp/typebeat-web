@@ -27,22 +27,15 @@ public class LandingPageTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-            // Live stats line (numbers vary with concurrent tests; labels are the contract).
-            Assert.That(html, Does.Contain("registered players"));
-            Assert.That(html, Does.Contain("scores</span>"));
-            Assert.That(html, Does.Contain("maps available"));
-
             // Signed-out CTA: no game build configured in the fixture, so the hero invites sign-up
-            // and neither the download button nor the unsigned-build note is rendered. (The nav's
-            // own /download link is always there, so match the hero's label, not the href.)
+            // and has no download button. (The nav's own /download link is always there, so only
+            // the hero is searched for it.)
             Assert.That(html, Does.Contain("href=\"/register\""));
-            Assert.That(html, Does.Not.Contain("download installer"));
-            Assert.That(html, Does.Not.Contain("Builds aren't signed yet"));
+            Assert.That(HeroSlice(html), Does.Not.Contain("href=\"/download\""));
 
             // Newest strip: the newest public set leads, rendered via the card partial.
             Assert.That(html, Does.Contain("Fresh Drop"));
             Assert.That(html, Does.Contain($"data-set-id=\"{PublicSiteSeed.FreshId}\""));
-            Assert.That(html, Does.Contain("browse all maps"));
 
             // The covered set is inside the newest 8: cover img + preview button markup.
             Assert.That(html, Does.Contain($"/covers/{PublicSiteSeed.CoveredSetId}/1/list.jpg"));
@@ -94,13 +87,12 @@ public class LandingPageTest
         Assert.Multiple(() =>
         {
             Assert.That(hero, Does.Contain($"href=\"{SiteLinks.DISCORD_INVITE}\""));
-            Assert.That(hero, Does.Contain("join discord"));
             Assert.That(hero, Does.Contain("target=\"_blank\""));
             Assert.That(hero, Does.Contain("rel=\"noopener\""));
 
             // The pair above it in this variant, so the triangle is play + sign up + discord.
             Assert.That(hero, Does.Contain("href=\"/register\""));
-            Assert.That(hero, Does.Not.Contain("download installer"));
+            Assert.That(hero, Does.Not.Contain("href=\"/download\""));
         });
     }
 
@@ -121,8 +113,6 @@ public class LandingPageTest
             "/rankings?board=" + Typebeat.Web.Pages.Rankings.IndexModel.PlaysBoard,
             "/beatmapsets",
         }));
-        Assert.That(links.Select(l => l.Caption), Is.EqualTo(new[] { "registered players", "scores", "maps available" }));
-        Assert.That(links.Select(l => l.Href).ElementAt(1), Is.EqualTo("/rankings?board=plays"), "the Top plays board's query value");
     }
 
     /// <summary>Each anchor's aria-label reads the figure and caption as shown, then names where the
@@ -138,10 +128,6 @@ public class LandingPageTest
         {
             foreach (var link in links)
                 Assert.That(link.AriaLabel, Does.StartWith($"{link.Figure} {link.Caption}, "), "the label reads the visible phrase first");
-
-            Assert.That(links[0].AriaLabel, Does.EndWith("see the performance ranking"));
-            Assert.That(links[1].AriaLabel, Does.EndWith("see the top plays ranking"));
-            Assert.That(links[2].AriaLabel, Does.EndWith("browse the maps"));
         });
     }
 

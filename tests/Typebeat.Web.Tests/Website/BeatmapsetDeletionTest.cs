@@ -86,8 +86,8 @@ public class BeatmapsetDeletionTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(ownPage, Does.Contain("Delete this beatmap").And.Not.Contain("Report this beatmap"));
-            Assert.That(guestPage, Does.Contain("Report this beatmap").And.Not.Contain("Delete this beatmap"));
+            Assert.That(ownPage, Does.Contain("handler=Delete\"").And.Not.Contain("handler=Report\""));
+            Assert.That(guestPage, Does.Contain("handler=Report\"").And.Not.Contain("handler=Delete\""));
         });
         Assert.That(await boardCountAsync(beatmapId), Is.EqualTo(1));
 

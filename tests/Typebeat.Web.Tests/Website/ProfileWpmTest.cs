@@ -86,7 +86,7 @@ public class ProfileWpmTest
     }
 
     [Test]
-    public async Task StatsCard_ShowsTheWpmUnderThePp_AndNoLongerMapsPlayed()
+    public async Task StatsCard_ShowsTheWpmUnderThePp()
     {
         using var response = await WebsiteFixture.Client.GetAsync($"/users/{ownerId}");
         string html = await response.Content.ReadAsStringAsync();
@@ -99,10 +99,7 @@ public class ProfileWpmTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(card, Does.Contain("<span class=\"profile-rank__wpm\""));
             Assert.That(card, Does.Contain(">114 WPM</span>"), "under the pp, not a stat row");
-            Assert.That(card, Does.Not.Contain(">WPM</span>"));
-            Assert.That(card, Does.Not.Contain("Maps played"));
         });
     }
 

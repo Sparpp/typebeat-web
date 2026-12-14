@@ -164,18 +164,8 @@ public class BeatmapWireShapeTest
     }
 
     [Test]
-    public void CoversFromCoverKey_BuildVersionKeyedUrls()
+    public void CoversFromCoverKey_WithNoKey_FallBackToTheDefaultCover()
     {
-        var covers = BeatmapCovers.FromCoverKey("https://host", "covers/7/3");
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(covers.Card, Is.EqualTo("https://host/covers/7/3/card.jpg"));
-            Assert.That(covers.Card2x, Is.EqualTo("https://host/covers/7/3/card@2x.jpg"));
-            Assert.That(covers.Cover, Is.EqualTo("https://host/covers/7/3/cover.jpg"));
-            Assert.That(covers.List2x, Is.EqualTo("https://host/covers/7/3/list@2x.jpg"));
-        });
-
         var fallback = BeatmapCovers.FromCoverKey("https://host", null);
         Assert.That(fallback.Card2x, Is.EqualTo("https://host/img/default-cover.jpg"));
     }

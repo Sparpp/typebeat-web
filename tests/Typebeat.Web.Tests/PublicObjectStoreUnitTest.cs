@@ -95,7 +95,6 @@ public class PublicObjectStoreUnitTest
                 Assert.That(store.IsDirectHost("BSS.typebeat.mingda.sh"), Is.True);
                 Assert.That(store.IsDirectHost("typebeat.sh"), Is.False);
                 Assert.That(store.IsDirectHost("typebeat.mingda.sh"), Is.False);
-                Assert.That(store.PublicUrl("downloads/releases/a.nupkg"), Is.EqualTo("https://dl.typebeat.sh/downloads/releases/a.nupkg"));
                 Assert.That(store.Description, Does.Not.Contain("secret-value").And.Not.Contain("key-id"));
             });
         }

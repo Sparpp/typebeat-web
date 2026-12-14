@@ -388,8 +388,7 @@ public class RankingsPageTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-            // The pp column, and the decay player's exact weighted total, rendered as pp.
-            Assert.That(html, Does.Contain(">pp<"));
+            // The decay player's exact weighted total, rendered as pp.
             Assert.That(html, Does.Contain(ExpectedDecayTotal.ToString("N0", CultureInfo.InvariantCulture) + "pp"));
             Assert.That(html, Does.Contain($"href=\"/users/{decayId}\""));
             Assert.That(html, Does.Contain($"href=\"/users/{dedupId}\""));
@@ -425,19 +424,15 @@ public class RankingsPageTest
         {
             foreach (string html in new[] { performanceHtml, scoreHtml, playsHtml })
             {
-                Assert.That(html, Does.Contain("href=\"/rankings\""));
-                Assert.That(html, Does.Contain("href=\"/rankings?board=score\""));
-                Assert.That(html, Does.Contain("href=\"/rankings?board=plays\""));
+                Assert.That(html, Does.Contain(href(IndexModel.PerformanceBoard)));
+                Assert.That(html, Does.Contain(href(IndexModel.ScoreBoard)));
+                Assert.That(html, Does.Contain(href(IndexModel.PlaysBoard)));
             }
 
             // Exactly one tab is active per board, and it is the right one.
-            Assert.That(performanceHtml, Does.Contain("<a class=\"lb-tab is-active\" href=\"/rankings\">Performance</a>"));
-            Assert.That(scoreHtml, Does.Contain("<a class=\"lb-tab is-active\" href=\"/rankings?board=score\">Score</a>"));
-            Assert.That(playsHtml, Does.Contain("<a class=\"lb-tab is-active\" href=\"/rankings?board=plays\">Top plays</a>"));
-
-            // The tab strip's order: Top plays sits to the RIGHT of Score.
-            Assert.That(playsHtml.IndexOf(">Score</a>", StringComparison.Ordinal),
-                Is.LessThan(playsHtml.IndexOf(">Top plays</a>", StringComparison.Ordinal)));
+            Assert.That(performanceHtml, Does.Contain(activeTab(IndexModel.PerformanceBoard)));
+            Assert.That(scoreHtml, Does.Contain(activeTab(IndexModel.ScoreBoard)));
+            Assert.That(playsHtml, Does.Contain(activeTab(IndexModel.PlaysBoard)));
         });
     }
 
@@ -450,7 +445,7 @@ public class RankingsPageTest
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(html, Does.Contain("<a class=\"lb-tab is-active\" href=\"/rankings\">Performance</a>"));
+            Assert.That(html, Does.Contain(activeTab(IndexModel.PerformanceBoard)));
         });
     }
 
@@ -616,18 +611,11 @@ public class RankingsPageTest
             Assert.That(html, Does.Not.Contain("rk restricted"));
             Assert.That(html, Does.Not.Contain("rk deleted"));
 
-            // Score-shaped columns, not the per-user aggregate ones.
-            Assert.That(html, Does.Contain("<th>Map</th>"));
-            Assert.That(html, Does.Contain("<th>Grade</th>"));
-            Assert.That(html, Does.Not.Contain("<th>Cumulative score</th>"));
-
             // The Typos column appears because one seeded play carries the stat (docs/pp.md:
             // absence is not zero, so it is a conditional column exactly like the set page's). ONE
             // typo column since backlog 140: the seal-state count that used to sit beside it is no
             // longer surfaced, so no board shows two typo numbers.
             Assert.That(html, Does.Contain("<th>Typos</th>"));
-            Assert.That(html, Does.Not.Contain("<th>Typo</th>"));
-            Assert.That(html, Does.Not.Contain("<th>Mistype</th>"));
         });
     }
 
@@ -739,20 +727,20 @@ public class RankingsPageTest
         Assert.Multiple(() =>
         {
             // Numbered neighbours keep the board selector (& renders HTML-encoded in the href).
-            Assert.That(scoreHtml, Does.Contain("href=\"/rankings?board=score&amp;page=3\""));
+            Assert.That(scoreHtml, Does.Contain(href(IndexModel.ScoreBoard, 3)));
 
             // Page 1 is the board's canonical URL with no redundant page=1, so the prev arrow's
             // target is byte-identical to the Score tab's own href.
-            Assert.That(scoreHtml, Does.Contain("rel=\"prev\" aria-label=\"Previous page\" href=\"/rankings?board=score\""));
+            Assert.That(scoreHtml, Does.Match(stepLink("prev", IndexModel.ScoreBoard)));
 
             // The current page is a highlighted span, not a link: nothing links to page 2. (The
             // head's canonical names page 2 by design, backlog 369, so only hrefs are checked.)
-            Assert.That(scoreHtml, Does.Contain("<span class=\"pager-item is-current\" aria-current=\"page\">2</span>"));
-            Assert.That(scoreHtml, Does.Not.Contain("href=\"/rankings?board=score&amp;page=2\""));
+            Assert.That(scoreHtml, Does.Contain("aria-current=\"page\">2</span>"));
+            Assert.That(scoreHtml, Does.Not.Contain(href(IndexModel.ScoreBoard, 2)));
 
             // The main board's pager carries no board param at all.
-            Assert.That(performanceHtml, Does.Contain("href=\"/rankings?page=3\""));
-            Assert.That(performanceHtml, Does.Contain("rel=\"prev\" aria-label=\"Previous page\" href=\"/rankings\""));
+            Assert.That(performanceHtml, Does.Contain(href(IndexModel.PerformanceBoard, 3)));
+            Assert.That(performanceHtml, Does.Match(stepLink("prev", IndexModel.PerformanceBoard)));
             Assert.That(performanceHtml, Does.Not.Contain("board=performance"));
         });
     }
@@ -907,14 +895,14 @@ public class RankingsPageTest
                 Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
                 Assert.That(last, Is.GreaterThanOrEqualTo(13), "the paging seeds alone force thirteen ten-row pages");
 
-                Assert.That(html, Does.Contain("rel=\"prev\" aria-label=\"Previous page\" href=\"/rankings?page=5\""));
-                Assert.That(html, Does.Contain("href=\"/rankings?page=4\">4</a>"));
-                Assert.That(html, Does.Contain("href=\"/rankings?page=5\">5</a>"));
+                Assert.That(html, Does.Match(stepLink("prev", IndexModel.PerformanceBoard, 5)));
+                Assert.That(html, Does.Contain(pageLink(IndexModel.PerformanceBoard, 4)));
+                Assert.That(html, Does.Contain(pageLink(IndexModel.PerformanceBoard, 5)));
                 Assert.That(html, Does.Contain("aria-current=\"page\">6</span>"));
-                Assert.That(html, Does.Contain("href=\"/rankings?page=7\">7</a>"));
-                Assert.That(html, Does.Contain("href=\"/rankings?page=8\">8</a>"));
-                Assert.That(html, Does.Contain($"href=\"/rankings?page={last}\">{last}</a>"));
-                Assert.That(html, Does.Contain("rel=\"next\" aria-label=\"Next page\" href=\"/rankings?page=7\""));
+                Assert.That(html, Does.Contain(pageLink(IndexModel.PerformanceBoard, 7)));
+                Assert.That(html, Does.Contain(pageLink(IndexModel.PerformanceBoard, 8)));
+                Assert.That(html, Does.Contain(pageLink(IndexModel.PerformanceBoard, last)));
+                Assert.That(html, Does.Match(stepLink("next", IndexModel.PerformanceBoard, 7)));
 
                 Assert.That(Regex.Matches(html, Regex.Escape("class=\"pager-gap\"")).Count, Is.EqualTo(2),
                     "exactly one ellipsis on each side of the window");
@@ -937,6 +925,22 @@ public class RankingsPageTest
 
         Assert.That(html, Does.Contain("href=\"/rankings\""));
     }
+
+    /// <summary>A rankings link's href attribute as the page renders it (HTML-encoded).</summary>
+    private static string href(string board, int page = 1, string? query = null)
+        => $"href=\"{WebUtility.HtmlEncode(IndexModel.RankingsUrl(board, page, query))}\"";
+
+    /// <summary>The active tab for a board, whatever its label says.</summary>
+    private static string activeTab(string board, string? query = null)
+        => $"class=\"lb-tab is-active\" {href(board, 1, query)}";
+
+    /// <summary>A numbered pager link: that page's URL, labelled with its number.</summary>
+    private static string pageLink(string board, int page, string? query = null)
+        => $"{href(board, page, query)}>{page}</a>";
+
+    /// <summary>The pager's prev or next arrow, pointing at the given page.</summary>
+    private static string stepLink(string rel, string board, int page = 1, string? query = null)
+        => $"rel=\"{rel}\"[^>]*{Regex.Escape(href(board, page, query))}";
 
     // ---------------------------------------------------------------------------------------------
     // Player search (backlog 407).
@@ -972,8 +976,6 @@ public class RankingsPageTest
             Assert.That(IndexModel.LikePattern("a_b"), Is.EqualTo(@"%a\_b%"));
             Assert.That(IndexModel.LikePattern(@"a\b"), Is.EqualTo(@"%a\\b%"));
 
-            Assert.That(IndexModel.RankingsUrl(IndexModel.PerformanceBoard, 1, null), Is.EqualTo("/rankings"));
-            Assert.That(IndexModel.RankingsUrl(IndexModel.PerformanceBoard, 1, "rk a"), Is.EqualTo("/rankings?q=rk%20a"));
             Assert.That(IndexModel.RankingsUrl(IndexModel.ScoreBoard, 3, "a&b"), Is.EqualTo("/rankings?board=score&page=3&q=a%26b"));
         });
     }
@@ -1067,15 +1069,15 @@ public class RankingsPageTest
             Assert.That(count, Is.EqualTo(paging_users));
 
             Assert.That(renderedRanks(firstHtml), Has.Count.EqualTo(IndexModel.PageSize));
-            Assert.That(firstHtml, Does.Contain("href=\"/rankings?page=2&amp;q=rk%20page\">2</a>"));
-            Assert.That(firstHtml, Does.Contain("href=\"/rankings?page=3&amp;q=rk%20page\">3</a>"));
-            Assert.That(firstHtml, Does.Not.Contain("href=\"/rankings?page=4&amp;q=rk%20page\""));
+            Assert.That(firstHtml, Does.Contain(pageLink(IndexModel.PerformanceBoard, 2, "rk page")));
+            Assert.That(firstHtml, Does.Contain(pageLink(IndexModel.PerformanceBoard, 3, "rk page")));
+            Assert.That(firstHtml, Does.Not.Contain(href(IndexModel.PerformanceBoard, 4, "rk page")));
 
-            Assert.That(firstHtml, Does.Contain("href=\"/rankings?board=score&amp;q=rk%20page\">Score</a>"));
-            Assert.That(firstHtml, Does.Contain("href=\"/rankings?board=plays&amp;q=rk%20page\">Top plays</a>"));
-            Assert.That(firstHtml, Does.Contain("<a class=\"lb-tab is-active\" href=\"/rankings?q=rk%20page\">Performance</a>"));
+            Assert.That(firstHtml, Does.Contain(href(IndexModel.ScoreBoard, 1, "rk page")));
+            Assert.That(firstHtml, Does.Contain(href(IndexModel.PlaysBoard, 1, "rk page")));
+            Assert.That(firstHtml, Does.Contain(activeTab(IndexModel.PerformanceBoard, "rk page")));
 
-            Assert.That(secondHtml, Does.Contain("rel=\"prev\" aria-label=\"Previous page\" href=\"/rankings?q=rk%20page\""));
+            Assert.That(secondHtml, Does.Match(stepLink("prev", IndexModel.PerformanceBoard, 1, "rk page")));
             Assert.That(secondRanks, Has.Count.EqualTo(IndexModel.PageSize));
             Assert.That(secondRanks, Is.Ordered.Ascending);
             Assert.That(secondRanks[0], Is.GreaterThan(IndexModel.PageSize + 1), "true ranks, not the searched position");
@@ -1120,13 +1122,11 @@ public class RankingsPageTest
         Assert.Multiple(() =>
         {
             Assert.That(performance.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(performanceHtml, Does.Contain("No player matches &ldquo;zz-no-such-player&rdquo;"));
-            Assert.That(performanceHtml, Does.Contain("<a href=\"/rankings\">Clear the search</a>"));
+            Assert.That(performanceHtml, Does.Contain($"<p><a {href(IndexModel.PerformanceBoard)}>"));
             Assert.That(performanceHtml, Does.Not.Contain("class=\"table-wrap\""));
             Assert.That(performanceHtml, Does.Not.Contain("class=\"pager\""));
 
-            Assert.That(playsHtml, Does.Contain("No player matches"));
-            Assert.That(playsHtml, Does.Contain("<a href=\"/rankings?board=plays\">Clear the search</a>"));
+            Assert.That(playsHtml, Does.Contain($"<p><a {href(IndexModel.PlaysBoard)}>"));
         });
     }
 

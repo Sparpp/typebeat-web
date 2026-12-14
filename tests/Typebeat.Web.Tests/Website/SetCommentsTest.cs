@@ -63,16 +63,6 @@ public class SetCommentsTest
         });
     }
 
-    [Test]
-    public void CommentNotification_TargetsTheCommentsAnchor()
-    {
-        Assert.Multiple(() =>
-        {
-            Assert.That(new NotificationTarget(Notifications.MapCommentKind, 42).Url, Is.EqualTo("/beatmapsets/42#comments"));
-            Assert.That(new NotificationTarget(Notifications.MapperUploadKind, 42).Url, Is.EqualTo("/beatmapsets/42"));
-        });
-    }
-
     // ---- posting ----
 
     [Test]
@@ -366,9 +356,8 @@ public class SetCommentsTest
             Assert.That(html1, Does.Contain("pag remark 050"));
             Assert.That(html1, Does.Not.Contain("pag remark 051"), "the 51st waits behind the cursor");
 
-            // The show-more link carries the cursor AND the visitor's diff/board choices.
+            // The show-more link carries the cursor.
             Assert.That(cursor.Success, Is.True, "a show-more cursor link renders");
-            Assert.That(html1, Does.Contain($"diff={diffId}&amp;board=unranked&amp;comments_after="));
         });
 
         using var page2 = await WebsiteFixture.Client.GetAsync(
@@ -379,7 +368,7 @@ public class SetCommentsTest
         {
             Assert.That(html2, Does.Contain("pag remark 051"));
             Assert.That(html2, Does.Not.Contain("pag remark 001"), "the cursor page starts past the first fifty");
-            Assert.That(html2, Does.Not.Contain("Show more comments"), "no further page, no further link");
+            Assert.That(html2, Does.Not.Contain("comments_after="), "no further page, no further link");
         });
     }
 

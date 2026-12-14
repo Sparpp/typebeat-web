@@ -8,6 +8,7 @@ using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -206,7 +207,7 @@ public class PolyglotSiteTest
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity), body);
-            Assert.That((string?)JObject.Parse(body)["error"], Does.Contain("Polyglot"), "the client reads the error field of any non-2xx body");
+            Assert.That((string?)JObject.Parse(body)["error"], Is.EqualTo(LocalOnlyMods.REFUSAL), "the client reads the error field of any non-2xx body");
             Assert.That(tokensAfter, Is.EqualTo(tokensBefore), "a refused token request writes no token row");
         });
     }
@@ -234,7 +235,7 @@ public class PolyglotSiteTest
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity), body);
-            Assert.That((string?)JObject.Parse(body)["error"], Does.Contain("Polyglot"));
+            Assert.That((string?)JObject.Parse(body)["error"], Is.EqualTo(LocalOnlyMods.REFUSAL));
             Assert.That(scoresAfter, Is.EqualTo(scoresBefore), "no score row, so no pp, no rating cell and no board");
             Assert.That(consumed, Is.Zero, "the token is not even consumed");
         });
@@ -282,8 +283,10 @@ public class PolyglotSiteTest
             Assert.That(lyrics, Does.Contain("set-lyrics__beneath set-lyrics__original\" lang=\"ru\""));
 
             // A line with no original shows the romanisation alone.
-            Assert.That(lyrics, Does.Contain("<span class=\"set-lyrics__lead\" lang=\"ru-Latn\">and one english line</span>\n                    </li>").Or
-                .Contain("<span class=\"set-lyrics__lead\" lang=\"ru-Latn\">and one english line</span>\r\n                    </li>"));
+            int english = lyrics.IndexOf(">and one english line<", StringComparison.Ordinal);
+            Assert.That(english, Is.GreaterThan(-1));
+            string englishLine = lyrics[lyrics.LastIndexOf("<li", english, StringComparison.Ordinal)..lyrics.IndexOf("</li>", english, StringComparison.Ordinal)];
+            Assert.That(englishLine, Does.Not.Contain("set-lyrics__beneath"));
 
             // The marker, in the stats box.
             Assert.That(html, Does.Contain("stat-row--polyglot"));
@@ -330,18 +333,9 @@ public class PolyglotSiteTest
         string polyglotCard = Card(await GetHtmlAsync(WebsiteFixture.Client, "/beatmapsets?q=Polyglotnaya"), setId);
         string plainCard = Card(await GetHtmlAsync(WebsiteFixture.Client, "/beatmapsets?q=" + Uri.EscapeDataString("Monoglot Control")), plainSetId);
 
-        var button = Regex.Match(polyglotCard, "<button type=\"button\" class=\"chip chip--diffs\"[^>]*>").Value;
-
         Assert.Multiple(() =>
         {
             Assert.That(polyglotCard, Does.Contain("data-polyglot-available"));
-
-            // Per difficulty, in the label the stack swaps as it cycles: the hard one says it, the
-            // easy one does not.
-            Assert.That(WebUtility.HtmlDecode(Regex.Match(button, "aria-label=\"([^\"]*)\"").Groups[1].Value),
-                Does.StartWith("polyglot hard: 4.0 stars, Polyglot available."));
-            Assert.That(WebUtility.HtmlDecode(Regex.Match(button, "data-diffs=\"([^\"]*)\"").Groups[1].Value),
-                Does.Contain("romanised easy: 2.0 stars. 2 difficulties"));
 
             Assert.That(plainCard, Does.Not.Contain("data-polyglot-available"));
             Assert.That(plainCard, Does.Not.Contain("Polyglot"));

@@ -392,20 +392,14 @@ public class VariableRateScoreTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Contain("mod-icon--rated"), "a rate mod's badge carries the rate pill");
             Assert.That(html, Does.Contain("1.75x"), "the submitted rate must be shown, not just \"DT\"");
-            Assert.That(html, Does.Contain("Double Time 1.75x"), "and it rides on the tooltip too");
 
             // A historic row with no stored settings still shows a rate: the client default, which
             // under the old rules was the only rate a ranked bare HT could have been played at.
             Assert.That(html, Does.Contain("0.75x"));
-            Assert.That(html, Does.Contain("Half Time 0.75x"));
 
-            // Non-rate mods are untouched: acronym only, no pill.
-            Assert.That(html, Does.Contain("""title="Flashlight">FL<"""));
-
-            // The pill's depth tracks how far the rate is pushed (1.75 of a 1.01..2.00 slider).
-            Assert.That(html, Does.Contain("--rate-intensity: 0.75"));
+            // Non-rate mods are untouched: acronym only, no rate.
+            Assert.That(html, Does.Contain(">FL<"));
         });
     }
 

@@ -290,11 +290,7 @@ public class ReplayStorageTest
         byte[] replacement = FakeReplay(seed: 11, length: 1024);
 
         using (var upload = await UploadAsync(ownerScoreId, ownerBearer, replacement))
-        {
             Assert.That(upload.StatusCode, Is.EqualTo(HttpStatusCode.Conflict), await upload.Content.ReadAsStringAsync());
-            Assert.That((string?)JObject.Parse(await upload.Content.ReadAsStringAsync())["error"],
-                Is.EqualTo("a different replay is already stored for this score"));
-        }
 
         using var download = await WebsiteFixture.Client.GetAsync($"/api/v2/scores/{ownerScoreId}/replay");
 

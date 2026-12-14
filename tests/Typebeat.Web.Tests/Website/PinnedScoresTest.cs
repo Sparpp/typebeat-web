@@ -1,6 +1,7 @@
 using System.Net;
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Pages.Users;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -130,8 +131,8 @@ public class PinnedScoresTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(ownHtml, Does.Not.Contain(">Pinned</h2>"));
-            Assert.That(anonHtml, Does.Not.Contain(">Pinned</h2>"));
+            Assert.That(HasPinnedSection(ownHtml), Is.False);
+            Assert.That(HasPinnedSection(anonHtml), Is.False);
         });
     }
 
@@ -251,7 +252,7 @@ public class PinnedScoresTest
         Assert.Multiple(() =>
         {
             Assert.That(pins, Is.Zero);
-            Assert.That(html, Does.Not.Contain(">Pinned</h2>"), "the section disappears once it is empty");
+            Assert.That(HasPinnedSection(html), Is.False, "the section disappears once it is empty");
         });
     }
 
@@ -352,7 +353,7 @@ public class PinnedScoresTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Not.Contain(">Pinned</h2>"), "both pinned scores are now invisible");
+            Assert.That(HasPinnedSection(html), Is.False, "both pinned scores are now invisible");
             Assert.That(html, Does.Not.Contain("4,401,515"));
             Assert.That(html, Does.Not.Contain("4,401,616"));
 
@@ -438,17 +439,31 @@ public class PinnedScoresTest
         return await response.Content.ReadAsStringAsync();
     }
 
-    /// <summary>The markup between the Pinned heading and the next section, so ordering and
-    /// control assertions cannot be satisfied by a row in Best/Recent scores.</summary>
+    /// <summary>The markup of the Pinned section, so ordering and control assertions cannot be
+    /// satisfied by a row in Best/Recent scores.</summary>
     private static string PinnedSection(string html)
     {
-        int start = html.IndexOf(">Pinned</h2>", StringComparison.Ordinal);
-        Assert.That(start, Is.GreaterThan(-1), "expected a Pinned section");
+        string block = PinnedBlock(html);
+        Assert.That(block, Does.Contain("<section"), "expected a Pinned section");
+        return block;
+    }
 
-        int end = html.IndexOf(">Best scores<", StringComparison.Ordinal);
-        Assert.That(end, Is.GreaterThan(start), "the Pinned section must sit above Best scores");
+    /// <summary>Whether the always-present Pinned anchor holds a rendered section.</summary>
+    private static bool HasPinnedSection(string html) => PinnedBlock(html).Contains("<section", StringComparison.Ordinal);
 
-        return html[start..end];
+    /// <summary>
+    /// The markup of the Pinned anchor block (which is always rendered, so the pin/unpin redirect
+    /// has somewhere to land), up to the opening tag of the next section block.
+    /// </summary>
+    private static string PinnedBlock(string html)
+    {
+        int start = html.IndexOf($"data-section-id=\"{ProfileSections.Pinned}\"", StringComparison.Ordinal);
+        Assert.That(start, Is.GreaterThan(-1), "expected the Pinned anchor");
+
+        int next = html.IndexOf("data-section-id=", start + 1, StringComparison.Ordinal);
+        Assert.That(next, Is.GreaterThan(start), "the Pinned block must sit above another section");
+
+        return html[start..html.LastIndexOf('<', next)];
     }
 
     private static int CountOccurrences(string haystack, string needle)

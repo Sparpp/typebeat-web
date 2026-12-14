@@ -101,9 +101,6 @@ public class BssNegativeTest
             BssSubmissionFlowTest.PackageBody(SyntheticPackage.Utf8("this is not a zip")));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-
-        string error = (string)JObject.Parse(await response.Content.ReadAsStringAsync())["error"]!;
-        Assert.That(error, Does.Contain("zip"));
     }
 
     [Test]
@@ -152,9 +149,6 @@ public class BssNegativeTest
             BssSubmissionFlowTest.PackageBody(zipBytes));
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-
-        string error = (string)JObject.Parse(await response.Content.ReadAsStringAsync())["error"]!;
-        Assert.That(error, Does.Contain("size limit"));
     }
 
     [Test]

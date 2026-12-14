@@ -42,7 +42,6 @@ public class ReleaseFeedTest
         {
             Assert.That(publicStore, Is.InstanceOf<DisabledPublicObjectStore>());
             Assert.That(publicStore.Enabled, Is.False);
-            Assert.That(publicStore.Description, Does.StartWith("disabled (not configured)"));
         });
     }
 

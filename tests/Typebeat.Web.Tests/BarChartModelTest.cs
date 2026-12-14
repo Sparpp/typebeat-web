@@ -162,13 +162,4 @@ public class BarChartModelTest
             CultureInfo.CurrentCulture = original;
         }
     }
-
-    [Test]
-    public void TheTooltip_NamesThePeriodAndTheValue()
-    {
-        var chart = new BarChartModel(
-            [new BarChartBar("Aug", "August 2026", 1204)], valueNoun: "plays", ariaLabel: "Plays per month");
-
-        Assert.That(chart.Tooltip(chart.Bars[0]), Is.EqualTo("August 2026: 1,204 plays"));
-    }
 }

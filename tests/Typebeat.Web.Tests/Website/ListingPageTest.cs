@@ -253,8 +253,8 @@ public class ListingPageTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(ResultCount(page1), Is.EqualTo("61 results"));
-            Assert.That(ResultCount(page2), Is.EqualTo("61 results"));
+            Assert.That(ResultCount(page1), Is.EqualTo(ListingCount(61)));
+            Assert.That(ResultCount(page2), Is.EqualTo(ListingCount(61)));
             Assert.That(CardIds(page1).Count + CardIds(page2).Count, Is.EqualTo(61));
         });
     }
@@ -270,8 +270,8 @@ public class ListingPageTest
         Assert.Multiple(() =>
         {
             Assert.That(CardIds(one), Is.EqualTo(new[] { PublicSiteSeed.SearchSetId }));
-            Assert.That(ResultCount(one), Is.EqualTo("1 result"));
-            Assert.That(ResultCount(none), Is.EqualTo("0 results"));
+            Assert.That(ResultCount(one), Is.EqualTo(ListingCount(1)));
+            Assert.That(ResultCount(none), Is.EqualTo(ListingCount(0)));
         });
     }
 
@@ -283,7 +283,7 @@ public class ListingPageTest
         foreach (string url in new[] { "/beatmapsets?q=dracla", "/beatmapsets?q=dra", "/beatmapsets?q=dracula&s=plays", "/beatmapsets?status=pending" })
         {
             string html = await GetHtml(url);
-            Assert.That(html, Does.Not.Contain("show more"), $"{url} must fit one page for this check");
+            Assert.That(Regex.IsMatch(html, "href=\"/beatmapsets\\?[^\"]*after="), Is.False, $"{url} must fit one page for this check");
             Assert.That(ResultCount(html), Is.EqualTo(ListingCount(CardIds(html).Count)), url);
         }
     }
@@ -336,9 +336,6 @@ public class ListingPageTest
             // …and Ranked excludes it.
             Assert.That(ranked, Does.Not.Contain($"data-set-id=\"{PublicSiteSeed.PendingId}\""));
             Assert.That(ranked, Does.Contain($"data-set-id=\"{PublicSiteSeed.FreshId}\""));
-
-            // The Pending filter pill renders and marks itself active on its own page.
-            Assert.That(pending, Does.Contain(">Pending</a>"));
         });
     }
 

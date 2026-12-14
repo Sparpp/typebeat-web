@@ -22,9 +22,12 @@ public class ProfileOrderTest
 {
     private const string password = "reorder-me-4242";
 
-    /// <summary>Headings of the sections that render on every profile, in default order.</summary>
+    /// <summary>Ids of the sections that render on every profile, in default order.</summary>
     private static readonly string[] always_visible =
-        ["Best scores", "Recent scores", "Most played", "Maps", "Favourites"];
+    [
+        ProfileSections.BestScores, ProfileSections.RecentScores, ProfileSections.MostPlayed,
+        ProfileSections.Maps, ProfileSections.Favourites,
+    ];
 
     // ---- render ----
 
@@ -35,7 +38,7 @@ public class ProfileOrderTest
 
         string html = await GetProfileAsync(WebsiteFixture.Client, userId);
 
-        AssertHeadingOrder(html, always_visible);
+        AssertSectionOrder(html, always_visible);
         Assert.That(await StoredOrderAsync(userId), Is.Null, "viewing a profile must not write a default");
     }
 
@@ -52,9 +55,9 @@ public class ProfileOrderTest
         string anonHtml = await GetProfileAsync(WebsiteFixture.Client, userId);
 
         // The owner's layout is served to everyone: whose profile it is decides, not who is looking.
-        string[] reversed = ["Favourites", "Maps", "Most played", "Recent scores", "Best scores"];
-        AssertHeadingOrder(ownHtml, reversed);
-        AssertHeadingOrder(anonHtml, reversed);
+        string[] reversed = Enumerable.Reverse(always_visible).ToArray();
+        AssertSectionOrder(ownHtml, reversed);
+        AssertSectionOrder(anonHtml, reversed);
     }
 
     [Test]
@@ -67,7 +70,11 @@ public class ProfileOrderTest
 
         string html = await GetProfileAsync(WebsiteFixture.Client, userId);
 
-        AssertHeadingOrder(html, ["Maps", "Best scores", "Recent scores", "Most played", "Favourites"]);
+        AssertSectionOrder(html,
+        [
+            ProfileSections.Maps, ProfileSections.BestScores, ProfileSections.RecentScores,
+            ProfileSections.MostPlayed, ProfileSections.Favourites,
+        ]);
         Assert.That(html, Does.Not.Contain("kudosu"));
         Assert.That(html, Does.Not.Contain("made-up"));
     }
@@ -82,7 +89,11 @@ public class ProfileOrderTest
 
         string html = await GetProfileAsync(WebsiteFixture.Client, userId);
 
-        AssertHeadingOrder(html, ["Most played", "Recent scores", "Best scores", "Maps", "Favourites"]);
+        AssertSectionOrder(html,
+        [
+            ProfileSections.MostPlayed, ProfileSections.RecentScores, ProfileSections.BestScores,
+            ProfileSections.Maps, ProfileSections.Favourites,
+        ]);
     }
 
     [Test]
@@ -91,7 +102,7 @@ public class ProfileOrderTest
         long userId = await SeedUserAsync();
         await StoreOrderAsync(userId, []);
 
-        AssertHeadingOrder(await GetProfileAsync(WebsiteFixture.Client, userId), always_visible);
+        AssertSectionOrder(await GetProfileAsync(WebsiteFixture.Client, userId), always_visible);
     }
 
     [Test]
@@ -117,8 +128,8 @@ public class ProfileOrderTest
             // fetch: it is where the client lifts a valid antiforgery token from.
             Assert.That(ReorderForm(ownHtml), Does.Contain("__RequestVerificationToken"));
             Assert.That(ownHtml, Does.Contain("js/profile-reorder.js"));
-            Assert.That(ownHtml, Does.Contain("aria-label=\"Move Maps up\""), "and keyboard controls");
-            Assert.That(ownHtml, Does.Contain("aria-label=\"Move Maps down\""));
+            Assert.That(ownHtml, Does.Contain("data-reorder-move=\"up\""), "and keyboard controls");
+            Assert.That(ownHtml, Does.Contain("data-reorder-move=\"down\""));
 
             foreach (string html in new[] { visitorHtml, anonHtml })
             {
@@ -152,7 +163,7 @@ public class ProfileOrderTest
             // the client submits and does not silently fall to the bottom.
             Assert.That(ownHtml, Does.Contain("data-section-id=\"first-places\""));
             Assert.That(ownHtml, Does.Contain("profile-section-slot"));
-            Assert.That(ownHtml, Does.Not.Contain(">First places</h2>"));
+            Assert.That(ownHtml, Does.Not.Contain($" id=\"{ProfileSections.FirstPlaces}\""));
 
             Assert.That(anonHtml, Does.Not.Contain("data-section-id=\"first-places\""),
                 "a visitor has nothing to submit, so they get no slots either");
@@ -175,8 +186,8 @@ public class ProfileOrderTest
 
         Assert.That(await StoredOrderAsync(userId), Is.EqualTo(submitted));
 
-        AssertHeadingOrder(await GetProfileAsync(WebsiteFixture.Client, userId),
-            ["Favourites", "Maps", "Most played", "Recent scores", "Best scores"]);
+        AssertSectionOrder(await GetProfileAsync(WebsiteFixture.Client, userId),
+            Enumerable.Reverse(always_visible).ToArray());
     }
 
     [Test]
@@ -392,20 +403,20 @@ public class ProfileOrderTest
         return html[start..end];
     }
 
-    /// <summary>Asserts the given section headings appear in this order in the rendered page.</summary>
-    private static void AssertHeadingOrder(string html, string[] headings)
+    /// <summary>Asserts the given sections (by <see cref="ProfileSections"/> id) render in this order.</summary>
+    private static void AssertSectionOrder(string html, string[] ids)
     {
-        var positions = headings.Select(h =>
+        var positions = ids.Select(id =>
         {
-            int at = html.IndexOf($">{h}</h2>", StringComparison.Ordinal);
-            Assert.That(at, Is.GreaterThan(-1), $"expected a '{h}' section");
+            int at = html.IndexOf($"data-section-id=\"{id}\"", StringComparison.Ordinal);
+            Assert.That(at, Is.GreaterThan(-1), $"expected a '{id}' section");
             return at;
         }).ToList();
 
         for (int i = 1; i < positions.Count; i++)
         {
             Assert.That(positions[i], Is.GreaterThan(positions[i - 1]),
-                $"'{headings[i]}' must render after '{headings[i - 1]}'");
+                $"'{ids[i]}' must render after '{ids[i - 1]}'");
         }
     }
 }

@@ -73,8 +73,7 @@ public class ProfilePpTest
             Assert.That(bestSection, Does.Contain(">219pp<"), "219.4 rounds to 219pp");
             Assert.That(bestSection, Does.Not.Contain("219.4"));
 
-            // Zero is a real, shown value, muted rather than hidden.
-            Assert.That(bestSection, Does.Contain("score-row__pp--zero"));
+            // Zero is a real, shown value rather than hidden.
             Assert.That(bestSection, Does.Contain(">0pp<"));
         });
     }
@@ -87,7 +86,7 @@ public class ProfilePpTest
     /// computed from, so neither number can be mistaken for the other.
     /// </summary>
     [Test]
-    public async Task StatsCard_HeadlinesThePpRank_WithTotalPp_AndLabelsTheScoreRank()
+    public async Task StatsCard_HeadlinesThePpRank_WithTotalPp()
     {
         using var response = await WebsiteFixture.Client.GetAsync($"/users/{ownerId}");
         string html = await response.Content.ReadAsStringAsync();
@@ -100,17 +99,11 @@ public class ProfilePpTest
         {
             // Total pp: 219.4 (the one priced play) weighted at decay^0, rounded like the board.
             // The 0pp play contributes nothing, so this is the whole total.
-            Assert.That(card, Does.Contain("Performance rank"));
-            Assert.That(card, Does.Contain("profile-rank__pp"));
             Assert.That(card, Does.Contain(">219pp<"));
 
             // One priced play is enough to be ranked on that board.
             Assert.That(card, Does.Contain("profile-rank__value\">#"));
             Assert.That(card, Does.Not.Contain("profile-rank__value\">Unranked<"));
-
-            // The cumulative-score rank is still here, still real, and no longer unlabelled.
-            Assert.That(card, Does.Contain(">Score rank</span>"));
-            Assert.That(card, Does.Contain(">Ranked score</span>"));
         });
     }
 

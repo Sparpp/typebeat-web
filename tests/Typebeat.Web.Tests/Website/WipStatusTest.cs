@@ -94,8 +94,6 @@ public class WipStatusTest
             Assert.That(BeatmapsetEndpoints.IsPublished("wip"), Is.True);
             Assert.That(BeatmapsetEndpoints.PublishedSql, Does.Contain("'wip'"));
             Assert.That(BeatmapsetEndpoints.StatusString("wip"), Is.EqualTo("wip"));
-            Assert.That(BeatmapsetDisplay.StatusLabel("wip"), Is.EqualTo("WIP"));
-            Assert.That(BeatmapsetDisplay.PillClass("wip"), Is.EqualTo("pill--wip"));
             Assert.That(BeatmapLeaderboard.BoardFor("wip"), Is.Null, "a WIP map serves no board, as on osu!");
         });
     }
@@ -116,7 +114,7 @@ public class WipStatusTest
         {
             Assert.That(any, Does.Contain($"{tag} Draft Song"));
             Assert.That(any, Does.Contain($"{tag} Ready Song"));
-            Assert.That(any, Does.Contain("pill--wip"));
+            Assert.That(any, Does.Contain($">{BeatmapsetDisplay.StatusLabel("wip")}</span>"));
             Assert.That(any, Does.Contain("status=wip"), "the status row offers a WIP pill");
 
             Assert.That(wip, Does.Contain($"{tag} Draft Song"));
@@ -217,7 +215,7 @@ public class WipStatusTest
         Assert.Multiple(() =>
         {
             Assert.That(page, Does.Contain($"{tag} Draft Song"));
-            Assert.That(page, Does.Contain("pill--wip"));
+            Assert.That(page, Does.Contain($">{BeatmapsetDisplay.StatusLabel("wip")}</span>"));
         });
     }
 
@@ -235,7 +233,7 @@ public class WipStatusTest
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), "a WIP set is public");
-            Assert.That(page, Does.Contain("<span class=\"pill pill--wip\">WIP</span>"));
+            Assert.That(page, Does.Contain($">{BeatmapsetDisplay.StatusLabel("wip")}</span>"));
             Assert.That(page, Does.Not.Contain("lb-tabs"), "no board tabs on a WIP set");
         });
     }
@@ -250,8 +248,8 @@ public class WipStatusTest
         Assert.Multiple(() =>
         {
             Assert.That(page, Does.Contain("review-controls__note"));
-            Assert.That(page, Does.Not.Contain("Rank this map"));
-            Assert.That(page, Does.Contain("Mark as Respected"), "osu-web lets a WIP map be loved");
+            Assert.That(page, Does.Not.Contain("handler=Rank\""));
+            Assert.That(page, Does.Contain("handler=Love\""), "osu-web lets a WIP map be loved");
         });
     }
 

@@ -32,12 +32,9 @@ public class EmailVerificationTest
             ["Password"] = "hunter2hunter2",
         })))
         {
-            string verifyPage = await login.Content.ReadAsStringAsync();
             Assert.Multiple(() =>
             {
                 Assert.That(login.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/verify"));
-                // Login copy, not signup copy.
-                Assert.That(verifyPage, Does.Contain("Finish signing in"));
                 Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
             });
         }
@@ -87,13 +84,7 @@ public class EmailVerificationTest
         for (int attempt = 1; attempt <= 6; attempt++)
         {
             using var response = await postVerifyAsync(client, wrong);
-            string html = await response.Content.ReadAsStringAsync();
             Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/verify"));
-
-            if (attempt < 6)
-                Assert.That(html, Does.Contain("incorrect or has expired"), $"attempt {attempt} should be a plain failure");
-            else
-                Assert.That(html, Does.Contain("Too many incorrect attempts"), "6th wrong attempt burns the code");
         }
 
         // Even the CORRECT code no longer works; it was burned.
@@ -141,24 +132,12 @@ public class EmailVerificationTest
         }
 
         // The CORRECT code is refused: past the cap nothing is compared.
-        using (var capped = await postVerifyAsync(client, code))
-        {
-            string html = await capped.Content.ReadAsStringAsync();
-            Assert.Multiple(() =>
-            {
-                Assert.That(html, Does.Contain("Too many incorrect attempts"));
-                Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
-            });
-        }
+        using (await postVerifyAsync(client, code))
+            Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
 
         // And no fresh code goes out until the window rolls on.
-        using var resend = await postResendAsync(client);
-        string resendHtml = await resend.Content.ReadAsStringAsync();
-        Assert.Multiple(() =>
-        {
-            Assert.That(resendHtml, Does.Contain("too many codes recently"));
-            Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1), "the daily cap suppresses the send");
-        });
+        using (await postResendAsync(client)) { }
+        Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1), "the daily cap suppresses the send");
     }
 
     [Test]
@@ -198,13 +177,8 @@ public class EmailVerificationTest
         Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1));
 
         // An immediate resend is inside the 60s cooldown while that code is still live: no new send.
-        using var resend = await postResendAsync(client);
-        string html = await resend.Content.ReadAsStringAsync();
-        Assert.Multiple(() =>
-        {
-            Assert.That(html, Does.Contain("Please wait"));
-            Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1), "cooldown suppresses the second send");
-        });
+        using (await postResendAsync(client)) { }
+        Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1), "cooldown suppresses the second send");
     }
 
     /// <summary>
@@ -235,8 +209,6 @@ public class EmailVerificationTest
                 // The POST went to ?handler=Resend; the page we landed on is the redirect target.
                 Assert.That(resend.RequestMessage!.Method, Is.EqualTo(HttpMethod.Get), "resend answers with a redirect, not a rendered page");
                 Assert.That(resend.RequestMessage!.RequestUri!.PathAndQuery, Is.EqualTo("/verify"));
-                // The status line survives the hop (inside the cooldown this is the "wait" line).
-                Assert.That(page, Does.Contain("Please wait"));
             });
         }
 

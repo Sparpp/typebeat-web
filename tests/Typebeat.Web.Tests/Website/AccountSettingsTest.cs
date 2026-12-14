@@ -67,8 +67,6 @@ public class AccountSettingsTest
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(html, Does.Contain("Account settings"));
-            Assert.That(html, Does.Contain("Delete account"));
             Assert.That(html, Does.Contain("handler=Avatar"));
         });
     }
@@ -109,14 +107,11 @@ public class AccountSettingsTest
         var (id, _) = await SeedAndLoginAsync(client);
 
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/settings");
-        using var save = await client.PostAsync("/settings?handler=Profile", new FormUrlEncodedContent(new Dictionary<string, string>
+        using (await client.PostAsync("/settings?handler=Profile", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = token,
             ["Description"] = new string('x', 2001),
-        }));
-
-        string html = await save.Content.ReadAsStringAsync();
-        Assert.That(html, Does.Contain("too long"));
+        }))) { }
 
         await using var conn = Db();
         await conn.OpenAsync();

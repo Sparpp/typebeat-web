@@ -8,6 +8,7 @@ using Newtonsoft.Json.Linq;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
+using Typebeat.Web.Pages.Users;
 using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Tests.Website;
@@ -103,15 +104,11 @@ public class PlayHistoryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Contain(">Play history<"));
-            Assert.That(section, Does.Contain("role=\"img\" aria-label=\"Plays per month\""));
             Assert.That(columns + gaps, Is.EqualTo(expectedMonths), "one slot per month in the window");
             Assert.That(columns, Is.EqualTo(3), "only the three months with plays draw a column");
             Assert.That(gaps, Is.EqualTo(expectedMonths - 3), "every other month is a zero-height gap");
 
-            // The peak is the one directly-labelled value, and it wears the peak class.
-            Assert.That(section, Does.Contain("bar-chart__peak"));
-            Assert.That(section, Does.Contain("class=\"bar-chart__bar is-peak\""));
+            // The peak is the one directly-labelled value.
             Assert.That(section, Does.Contain(">12</text>"));
 
             // Hover text and the table view carry the exact numbers for every month.
@@ -137,8 +134,8 @@ public class PlayHistoryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Contain("Most played"), "the page itself rendered");
-            Assert.That(html, Does.Not.Contain(">Play history<"));
+            Assert.That(html, Does.Contain($" id=\"{ProfileSections.MostPlayed}\""), "the page itself rendered");
+            Assert.That(html, Does.Not.Contain($" id=\"{ProfileSections.PlayHistory}\""));
             Assert.That(html, Does.Not.Contain("bar-chart"));
         });
     }
@@ -544,7 +541,6 @@ public class PlayHistoryTest
         {
             Assert.That(JToken.Parse(marked.Mods), Is.EqualTo(JToken.Parse("[{\"acronym\":\"MB\"}]")).Using<JToken>(JToken.DeepEquals));
             Assert.That(markedMods.Select(m => m.Acronym), Is.EqualTo(new[] { "MB" }));
-            Assert.That(markedMods.Single().Title, Is.EqualTo("Mobile"), "the score rows' badge tooltip");
 
             Assert.That(JToken.Parse(plain.Mods), Is.EqualTo(new JArray()).Using<JToken>(JToken.DeepEquals), "flagged false: no mods");
             Assert.That(JToken.Parse(older.Mods), Is.EqualTo(new JArray()).Using<JToken>(JToken.DeepEquals), "no flag at all: no mods");
@@ -625,11 +621,14 @@ public class PlayHistoryTest
     /// <summary>The Play history section's markup, sliced out so assertions cannot match the rest of the page.</summary>
     private static string sectionOf(string html)
     {
-        int start = html.IndexOf("id=\"play-history\"", StringComparison.Ordinal);
+        int start = html.IndexOf($" id=\"{ProfileSections.PlayHistory}\"", StringComparison.Ordinal);
         Assert.That(start, Is.GreaterThan(-1), "the profile must render a play-history section");
 
-        int end = html.IndexOf(">Maps<", start, StringComparison.Ordinal);
-        return html[start..end];
+        int own = html.IndexOf($"data-section-id=\"{ProfileSections.PlayHistory}\"", start, StringComparison.Ordinal);
+        int next = html.IndexOf("data-section-id=", own + 1, StringComparison.Ordinal);
+        Assert.That(next, Is.GreaterThan(own), "the play-history section must sit above another section");
+
+        return html[start..html.LastIndexOf('<', next)];
     }
 
     private static async Task<string> getHtmlAsync(string url)

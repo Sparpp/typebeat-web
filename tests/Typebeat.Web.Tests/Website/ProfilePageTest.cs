@@ -2,6 +2,7 @@ using System.Net;
 using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
+using Typebeat.Web.Pages.Users;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -100,33 +101,26 @@ public class ProfilePageTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-            // Header: username, joined date, cover band + initial-letter avatar fallback.
+            // Header: username and the initial-letter avatar fallback.
             Assert.That(html, Does.Contain(star_username));
-            Assert.That(html, Does.Contain("Joined"));
-            Assert.That(html, Does.Contain("profile-cover--"));
             Assert.That(html, Does.Contain("profile-avatar--fallback"));
 
             // Stats card: the headline rank is the PERFORMANCE one (task 78), and star has no
             // priced play at all (these fixtures insert scores directly, so pp stays at its column
-            // default), which is the unranked-on-that-board case: "Unranked" and 0pp. The
-            // cumulative-score rank, dense rank #2 because rival's 900k tops star's 800k, is now a
-            // LABELLED stat row rather than the unlabelled headline. Then the totals grid, computed
-            // accuracy (mean over per-map bests: (0.95 + 0.90) / 2), grade counts S=1 B=1.
-            Assert.That(html, Does.Contain("profile-rank__value\">Unranked<"));
-            Assert.That(html, Does.Contain("profile-rank__pp"));
+            // default), which is the unranked-on-that-board case: 0pp. The cumulative-score rank,
+            // dense rank #2 because rival's 900k tops star's 800k, is a stat row. Then the totals
+            // grid and computed accuracy (mean over per-map bests: (0.95 + 0.90) / 2).
             Assert.That(html, Does.Contain(">0pp<"));
-            Assert.That(html, Does.Contain(">Score rank</span><span class=\"stat-row__value\">#2<"));
+            Assert.That(html, Does.Contain(">#2<"));
             Assert.That(html, Does.Contain("5,000,000"));
             Assert.That(html, Does.Contain(">42<"));
             Assert.That(html, Does.Contain("2h 0m"));
             Assert.That(html, Does.Contain("92.50%"));
-            Assert.That(html, Does.Contain("grade-counts"));
 
             // Best scores: the 800k S row links its set; per-map-best folding hides the 500k
             // play HERE (it still legitimately shows under Recent scores, so scope the check).
-            string bestSection = html[html.IndexOf(">Best scores<", StringComparison.Ordinal)
-                                      ..html.IndexOf(">Recent scores<", StringComparison.Ordinal)];
-            Assert.That(bestSection, Does.Contain("score-row"));
+            string bestSection = html[html.IndexOf($" id=\"{ProfileSections.BestScores}\"", StringComparison.Ordinal)
+                                      ..html.IndexOf($" id=\"{ProfileSections.RecentScores}\"", StringComparison.Ordinal)];
             Assert.That(bestSection, Does.Contain("Star Anthem"));
             Assert.That(bestSection, Does.Contain("[The Profile Makers]"));
             Assert.That(bestSection, Does.Contain("800,000"));
@@ -136,11 +130,10 @@ public class ProfilePageTest
             Assert.That(html, Does.Contain("100,000"));
             Assert.That(html, Does.Contain("2 plays"));
 
-            // Maps: own published sets as cards, the pending B-side included, wearing its
-            // Pending pill; the hidden set never leaks to anonymous viewers.
+            // Maps: own published sets as cards, the pending B-side included; the hidden set
+            // never leaks to anonymous viewers.
             Assert.That(html, Does.Contain($"data-set-id=\"{starRankedSetId}\""));
             Assert.That(html, Does.Contain($"data-set-id=\"{starSecondSetId}\""));
-            Assert.That(html, Does.Contain(">Pending</span>"));
             Assert.That(html, Does.Not.Contain("Star Secret Stash"));
             Assert.That(html, Does.Not.Contain($"data-set-id=\"{starPlaceholderSetId}\""));
 
@@ -201,15 +194,9 @@ public class ProfilePageTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(html, Does.Contain(WebsiteFixture.SeededUsername));
 
-            // Both boards say the same word for a player who is on neither of them, and the pp
-            // total under the headline reads 0pp rather than blank (the same convention Ranked
-            // score follows with its 0).
-            Assert.That(html, Does.Contain("profile-rank__value\">Unranked<"));
-            Assert.That(html, Does.Contain(">Score rank</span><span class=\"stat-row__value\">Unranked<"));
+            // The pp total under the headline reads 0pp rather than blank (the same convention
+            // Ranked score follows with its 0).
             Assert.That(html, Does.Contain(">0pp<"));
-            Assert.That(html, Does.Contain("No scores yet"));
-            Assert.That(html, Does.Contain("No maps uploaded yet"));
-            Assert.That(html, Does.Contain("No favourites yet"));
         });
     }
 

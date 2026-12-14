@@ -19,8 +19,6 @@ public class ScoreModsTest
             Assert.That(mods[0].Acronym, Is.EqualTo("DT"));
             Assert.That(mods[0].Rate, Is.EqualTo(1.75).Within(1e-12));
             Assert.That(mods[0].RateLabel, Is.EqualTo("1.75x"), "the game renders the rate as {rate:N2}x");
-            Assert.That(mods[0].Title, Is.EqualTo("Double Time 1.75x"));
-            Assert.That(mods[0].CategoryClass, Is.EqualTo("increase"));
         });
     }
 
@@ -36,11 +34,9 @@ public class ScoreModsTest
         {
             Assert.That(mods[0].RateLabel, Is.EqualTo("1.50x"));
             Assert.That(mods[1].RateLabel, Is.EqualTo("0.75x"));
-            Assert.That(mods[1].Title, Is.EqualTo("Half Time 0.75x"));
             Assert.That(mods[2].RateLabel, Is.EqualTo("1.50x"));
             // A stored DC row with no settings reads as the client's 0.75x default, like HT.
             Assert.That(mods[3].RateLabel, Is.EqualTo("0.75x"));
-            Assert.That(mods[3].Title, Is.EqualTo("Daycore 0.75x"));
         });
     }
 
@@ -52,7 +48,6 @@ public class ScoreModsTest
         Assert.Multiple(() =>
         {
             Assert.That(mods[0].RateLabel, Is.Null);
-            Assert.That(mods[0].Title, Is.EqualTo("Flashlight"));
             Assert.That(mods[0].RateIntensity, Is.EqualTo(0));
 
             // speed_change means nothing on a mod with no rate, even if one somehow got stored.

@@ -6,6 +6,7 @@ using Newtonsoft.Json.Linq;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
+using Typebeat.Web.Pages;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -224,8 +225,8 @@ public class RankedApprovalTest
             string html = await page.Content.ReadAsStringAsync();
             Assert.Multiple(() =>
             {
-                Assert.That(html, Does.Contain("map review"));
-                Assert.That(html, Does.Contain(">Rank this map</button>"));
+                Assert.That(html, Does.Contain("class=\"review-controls\""));
+                Assert.That(html, Does.Contain("handler=Rank\""));
             });
         }
 
@@ -238,8 +239,8 @@ public class RankedApprovalTest
                 Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
                 Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo($"/beatmapsets/{setId}"),
                     "the POST redirects back to the set page");
-                Assert.That(html, Does.Contain(">Ranked</span>"));
-                Assert.That(html, Does.Contain(">Unrank</button>"), "a ranked set offers Unrank instead");
+                Assert.That(html, Does.Contain($">{BeatmapsetDisplay.StatusLabel("ranked")}</span>"));
+                Assert.That(html, Does.Contain("handler=Unrank\""), "a ranked set offers Unrank instead");
             });
         }
 
@@ -305,8 +306,7 @@ public class RankedApprovalTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(status, Is.EqualTo("pending"));
-            Assert.That(html, Does.Contain("Not ranked yet"));
-            Assert.That(html, Does.Contain(">Rank this map</button>"));
+            Assert.That(html, Does.Contain("handler=Rank\""));
 
             // The ranked-era score keeps its flag, but the set page must not render a podium
             // for a pending set; the note replaces the whole leaderboard body.
@@ -342,12 +342,10 @@ public class RankedApprovalTest
         Assert.Multiple(() =>
         {
             Assert.That(pendingResponse.StatusCode, Is.EqualTo(HttpStatusCode.OK), "pending sets are publicly viewable");
-            Assert.That(pending, Does.Contain(">Pending</span>"));
-            Assert.That(pending, Does.Contain("Not ranked yet"));
+            Assert.That(pending, Does.Contain($">{BeatmapsetDisplay.StatusLabel("pending")}</span>"));
             Assert.That(pending, Does.Not.Contain("podium"));
 
             Assert.That(ranked, Does.Contain("podium"));
-            Assert.That(ranked, Does.Not.Contain("Not ranked yet"));
         });
     }
 
@@ -400,11 +398,11 @@ public class RankedApprovalTest
         Assert.Multiple(() =>
         {
             Assert.That(own.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(ownHtml, Does.Not.Contain("map review"));
-            Assert.That(ownHtml, Does.Not.Contain(">Rank this map</button>"));
+            Assert.That(ownHtml, Does.Not.Contain("class=\"review-controls\""));
+            Assert.That(ownHtml, Does.Not.Contain("handler=Rank\""));
 
-            Assert.That(otherHtml, Does.Contain("map review"));
-            Assert.That(otherHtml, Does.Contain(">Rank this map</button>"));
+            Assert.That(otherHtml, Does.Contain("class=\"review-controls\""));
+            Assert.That(otherHtml, Does.Contain("handler=Rank\""));
         });
     }
 

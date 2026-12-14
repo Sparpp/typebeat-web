@@ -5,6 +5,7 @@ using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
+using Typebeat.Web.Pages.Users;
 using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Tests.Website;
@@ -287,14 +288,12 @@ public class ReplayViewsTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
         string html = await getHtmlAsync($"/users/{ownerId}");
-        string section = sectionOf(html, "id=\"most-viewed-replays\"");
+        string section = sectionOf(html, ProfileSections.MostViewedReplays);
 
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Contain("Replays watched by others"));
             Assert.That(statValue(html, "Replays watched by others"), Is.EqualTo("5"), "4 on one score, 1 on the other");
 
-            Assert.That(section, Does.Contain(">Most viewed replays<"));
             Assert.That(section, Does.Contain("4 views"));
             Assert.That(section, Does.Contain("1 view<"), "one view is a view, not '1 views'");
 
@@ -312,15 +311,13 @@ public class ReplayViewsTest
     public async Task TheChart_BucketsTheViewsByMonth()
     {
         string html = await getHtmlAsync($"/users/{ownerId}");
-        string section = sectionOf(html, "id=\"replay-views\"");
+        string section = sectionOf(html, ProfileSections.ReplayViews);
 
         // Every view above landed today, so this month carries all five.
         string thisMonth = DateTime.UtcNow.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
 
         Assert.Multiple(() =>
         {
-            Assert.That(section, Does.Contain(">Replay views<"));
-            Assert.That(section, Does.Contain("role=\"img\" aria-label=\"Replay views per month\""));
             Assert.That(section, Does.Contain($"<title>{thisMonth}: 5 views</title>"));
             Assert.That(section, Does.Contain("5 views"), "the caption carries the window total");
         });
@@ -331,7 +328,7 @@ public class ReplayViewsTest
     public async Task ASeededHistory_RendersOneSlotPerMonthIncludingTheEmptyOnes()
     {
         string html = await getHtmlAsync($"/users/{chartedId}");
-        string section = sectionOf(html, "id=\"replay-views\"");
+        string section = sectionOf(html, ProfileSections.ReplayViews);
 
         int expectedMonths = Math.Min(monthsBetween(new DateTime(2026, 3, 1), firstOfThisMonth()), ReplayViews.WindowMonths);
 
@@ -351,7 +348,7 @@ public class ReplayViewsTest
             // The rollup alone drives the chart and the stat; no score of theirs has been watched,
             // so the LIST stays hidden even though the chart is there.
             Assert.That(statValue(html, "Replays watched by others"), Is.EqualTo("23"));
-            Assert.That(html, Does.Not.Contain(">Most viewed replays<"));
+            Assert.That(html, Does.Not.Contain($" id=\"{ProfileSections.MostViewedReplays}\""));
         });
     }
 
@@ -363,10 +360,10 @@ public class ReplayViewsTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(html, Does.Contain("Most played"), "the page itself rendered");
+            Assert.That(html, Does.Contain($" id=\"{ProfileSections.MostPlayed}\""), "the page itself rendered");
             Assert.That(html, Does.Contain($"/api/v2/scores/{unwatchedScoreId}/replay"), "they do have a replay");
-            Assert.That(html, Does.Not.Contain(">Most viewed replays<"));
-            Assert.That(html, Does.Not.Contain(">Replay views<"));
+            Assert.That(html, Does.Not.Contain($" id=\"{ProfileSections.MostViewedReplays}\""));
+            Assert.That(html, Does.Not.Contain($" id=\"{ProfileSections.ReplayViews}\""));
             Assert.That(html, Does.Not.Contain("bar-chart"));
             Assert.That(statValue(html, "Replays watched by others"), Is.EqualTo("0"));
         });
@@ -425,24 +422,20 @@ public class ReplayViewsTest
 
     /// <summary>
     /// One profile section's markup, sliced out so assertions cannot match the rest of the page.
-    /// The slice runs from the section's anchor to whichever later section heading comes first
-    /// (the ones in between are hidden on profiles with nothing to put in them), searching from
-    /// past this section's OWN heading so a section cannot end at itself.
+    /// The slice runs from the section's anchor (its <see cref="ProfileSections"/> id) to the
+    /// opening tag of the next section block, searching from past this section's OWN
+    /// data-section-id so a section cannot end at itself.
     /// </summary>
-    private static string sectionOf(string html, string marker)
+    private static string sectionOf(string html, string sectionId)
     {
-        int start = html.IndexOf(marker, StringComparison.Ordinal);
-        Assert.That(start, Is.GreaterThan(-1), $"the profile must render {marker}");
+        int start = html.IndexOf($" id=\"{sectionId}\"", StringComparison.Ordinal);
+        Assert.That(start, Is.GreaterThan(-1), $"the profile must render the {sectionId} section");
 
-        int afterHeading = html.IndexOf("</h2>", start, StringComparison.Ordinal);
-        Assert.That(afterHeading, Is.GreaterThan(-1), $"{marker} must have a heading");
+        int own = html.IndexOf($"data-section-id=\"{sectionId}\"", start, StringComparison.Ordinal);
+        int next = html.IndexOf("data-section-id=", own + 1, StringComparison.Ordinal);
+        Assert.That(next, Is.GreaterThan(own), $"the {sectionId} section must sit above another section");
 
-        int end = new[] { ">Most viewed replays<", ">Replay views<", ">Play history<", ">Maps<" }
-            .Select(m => html.IndexOf(m, afterHeading, StringComparison.Ordinal))
-            .Where(i => i > 0)
-            .Min();
-
-        return html[start..end];
+        return html[start..html.LastIndexOf('<', next)];
     }
 
     /// <summary>The value printed in the stats card next to <paramref name="label"/>.</summary>

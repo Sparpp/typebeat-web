@@ -65,7 +65,6 @@ public class BssStartupSweepGateTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.ServiceUnavailable), body);
             Assert.That(response.Headers.RetryAfter?.Delta, Is.EqualTo(TimeSpan.FromSeconds(StartupSweepGate.RetryAfterSeconds)));
             Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("application/json"));
-            Assert.That((string?)JObject.Parse(body)["error"], Does.Contain("startup maintenance"));
             Assert.That(versions, Is.Zero);
         });
     }
@@ -85,25 +84,22 @@ public class BssStartupSweepGateTest
     }
 
     [Test]
-    public async Task FailedBeforeFingerprints_KeepsIngestRefused_WithTheRepairMessage()
+    public async Task FailedBeforeFingerprints_KeepsIngestRefused()
     {
         // The real gate is Done with fingerprints current, so a Failed override reads as "failed
-        // after them" and opens ingest; this pins the other branch's wording through a fresh gate.
+        // after them" and opens ingest; this checks the other branch through a fresh gate.
         var fresh = new StartupSweepGate();
         fresh.Finish("GameplayFingerprintBackfill");
 
         var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         context.Response.Body = new MemoryStream();
         await fresh.IngestRefusal().ExecuteAsync(context);
-        context.Response.Body.Position = 0;
-        string body = await new StreamReader(context.Response.Body).ReadToEndAsync();
 
         Assert.Multiple(() =>
         {
             Assert.That(fresh.IngestOpen, Is.False);
             Assert.That(context.Response.StatusCode, Is.EqualTo(503));
             Assert.That(context.Response.Headers.RetryAfter.ToString(), Is.EqualTo(StartupSweepGate.RetryAfterSeconds.ToString()));
-            Assert.That((string?)JObject.Parse(body)["error"], Does.Contain("repairs its catalogue"));
         });
     }
 

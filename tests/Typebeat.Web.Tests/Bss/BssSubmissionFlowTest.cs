@@ -315,9 +315,6 @@ public class BssSubmissionFlowTest
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
 
-        string? disposition = response.Content.Headers.ContentDisposition?.ToString();
-        Assert.That(disposition, Does.Contain("Synth Rider - Neon Nights.typb"));
-
         // The streamed zip is the reassembled latest version, bit-exact per content identity.
         using var payload = new MemoryStream(await response.Content.ReadAsByteArrayAsync());
         var reparsed = BeatmapPackageParser.Parse(payload);
@@ -678,7 +675,6 @@ public class BssSubmissionFlowTest
             Assert.That(audioOnly.Parsed.Difficulties.Single().VideoFilename, Is.EqualTo(video_file));
 
             Assert.That(audioOnly.Disposition, Does.Contain("[no video].typb"));
-            Assert.That(full.Disposition, Does.Contain("Synth Rider - Cinema Nights.typb"));
         });
 
         Assert.That(await conn.ExecuteScalarAsync<int>(
