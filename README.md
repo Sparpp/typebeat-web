@@ -4,7 +4,7 @@ o/
 
 The website and server side of [type!beat](https://github.com/Sparpp/typebeat)
 
-Accounts, score submission, leaderboards, beatmap hosting and a browser version of the game, all behind [typebeat.sh](https://typebeat.sh/)
+Has accounts, score submission, leaderboards, beatmap hosting and a browser version of the game
 
 [![Website](https://img.shields.io/badge/website-typebeat.sh-blue)](https://typebeat.sh/)
 [![Discord](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/yAR2PDPgBB)
