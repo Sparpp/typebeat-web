@@ -125,7 +125,7 @@ public static class RoomEndpoints
             return WireJson.Error(status_unprocessable, "You are not in this room");
 
         if (rooms.PlayRecordedFor(roomId, itemId, checked((int)user.Id)) is not { } recorded)
-            return WireJson.Error(status_unprocessable, "You are not playing this item");
+            return WireJson.Error(status_unprocessable, "You aren't playing this map");
 
         var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
 

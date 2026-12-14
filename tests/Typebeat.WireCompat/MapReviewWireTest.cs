@@ -219,7 +219,7 @@ public class MapReviewWireTest
         Assert.Multiple(() =>
         {
             Assert.That(answeredWithdraw.Status, Is.EqualTo(HttpStatusCode.Conflict), answeredWithdraw.Description);
-            Assert.That(error(answeredWithdraw.Body), Is.EqualTo("The owner has already answered this flag."));
+            Assert.That(error(answeredWithdraw.Body), Is.EqualTo("The owner has already answered this flag"));
         });
 
         // ---- the owner's tray ----
@@ -247,9 +247,9 @@ public class MapReviewWireTest
         Assert.Multiple(() =>
         {
             Assert.That(own.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity), own.Description);
-            Assert.That(error(own.Body), Is.EqualTo("You can't review your own map."));
+            Assert.That(error(own.Body), Is.EqualTo("You can't review your own map"));
             Assert.That(stale.Status, Is.EqualTo(HttpStatusCode.Conflict), stale.Description);
-            Assert.That(error(stale.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(error(stale.Body), Is.EqualTo("This map has a newer version. Update it before reviewing"));
             Assert.That(staleMd5.Status, Is.EqualTo(HttpStatusCode.Conflict), staleMd5.Description);
             Assert.That(notOwner.Status, Is.EqualTo(HttpStatusCode.NotFound), notOwner.Description);
         });
@@ -263,7 +263,7 @@ public class MapReviewWireTest
         Assert.Multiple(() =>
         {
             Assert.That(refusedDelete.Status, Is.EqualTo(HttpStatusCode.Conflict), refusedDelete.Description);
-            Assert.That(error(refusedDelete.Body), Is.EqualTo("The owner has already answered this review."));
+            Assert.That(error(refusedDelete.Body), Is.EqualTo("The owner has already answered this review"));
         });
 
         var deleted = await GameRequests.PerformAsync(new DeleteMapReviewRequest(setId, submitted.Id), moderator.Token);
@@ -291,7 +291,7 @@ public class MapReviewWireTest
             Assert.That(list.Reviewable, Is.False);
             Assert.That(list.VersionNo, Is.EqualTo(1));
             Assert.That(submit.Status, Is.EqualTo(HttpStatusCode.Conflict), submit.Description);
-            Assert.That(error(submit.Body), Is.EqualTo("This map can't be reviewed right now."));
+            Assert.That(error(submit.Body), Is.EqualTo("This map can't be reviewed right now"));
         });
     }
 
@@ -360,7 +360,7 @@ public class MapReviewWireTest
             Assert.That(fetched.Status, Is.EqualTo(HttpStatusCode.OK), fetched.Description);
             Assert.That(fetched.Body, Is.EqualTo(Encoding.ASCII.GetString(stem)));
             Assert.That(refused.Status, Is.EqualTo(HttpStatusCode.NotFound), "an older version's file is not served");
-            Assert.That(error(refused.Body), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(error(refused.Body), Is.EqualTo("This map, review or flag is no longer available"));
         });
     }
 

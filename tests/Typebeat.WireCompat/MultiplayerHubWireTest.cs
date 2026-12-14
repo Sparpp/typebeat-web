@@ -431,7 +431,7 @@ public partial class MultiplayerHubWireTest
         using (var refusedEarly = await ServerFixture.Client.SendAsync(early))
         {
             Assert.That(refusedEarly.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(await refusedEarly.Content.ReadAsStringAsync(), Does.Contain("You are not playing this item"));
+            Assert.That(await refusedEarly.Content.ReadAsStringAsync(), Does.Contain("You aren't playing this map"));
         }
 
         await startAloneAsync(host, hostInbox);

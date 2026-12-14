@@ -187,7 +187,7 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(body), Is.EqualTo("You can't review your own map."));
+            Assert.That(error(body), Is.EqualTo("You can't review your own map"));
         });
     }
 
@@ -208,7 +208,7 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(hiddenStatus, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(error(hiddenBody), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(error(hiddenBody), Is.EqualTo("This map, review or flag is no longer available"));
             Assert.That(deletedStatus, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(missingStatus, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(listStatus, Is.EqualTo(HttpStatusCode.NotFound));
@@ -235,9 +235,9 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(rankedStatus, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(rankedBody), Is.EqualTo("This map can't be reviewed right now."));
+            Assert.That(error(rankedBody), Is.EqualTo("This map can't be reviewed right now"));
             Assert.That(noRoundStatus, Is.EqualTo(HttpStatusCode.Conflict), "a set with no uploaded version has no round");
-            Assert.That(error(noRoundBody), Is.EqualTo("This map can't be reviewed right now."));
+            Assert.That(error(noRoundBody), Is.EqualTo("This map can't be reviewed right now"));
             Assert.That(wipStatus, Is.EqualTo(HttpStatusCode.OK), "WIP is reviewable");
         });
     }
@@ -264,13 +264,13 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(wrongVersion.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(wrongVersion.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(error(wrongVersion.Body), Is.EqualTo("This map has a newer version. Update it before reviewing"));
             Assert.That(gone.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(gone.Body), Is.EqualTo("This difficulty is no longer part of the map."));
+            Assert.That(error(gone.Body), Is.EqualTo("This difficulty is no longer part of the map"));
             Assert.That(otherSet.Status, Is.EqualTo(HttpStatusCode.Conflict), "a live difficulty of another set, md5 and all");
-            Assert.That(error(otherSet.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(error(otherSet.Body), Is.EqualTo("This map has a newer version. Update it before reviewing"));
             Assert.That(wrongMd5.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(wrongMd5.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(error(wrongMd5.Body), Is.EqualTo("This map has a newer version. Update it before reviewing"));
             Assert.That(unknown.Status, Is.EqualTo(HttpStatusCode.Conflict));
             Assert.That(goneAndInvalid.Status, Is.EqualTo(HttpStatusCode.Conflict));
         });
@@ -298,14 +298,14 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(invalid.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(invalid.Body), Is.EqualTo("A flag has an unknown kind."));
+            Assert.That(error(invalid.Body), Is.EqualTo("A flag has an unknown kind"));
             Assert.That(noDifficulty.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(noDifficulty.Body), Is.EqualTo("A flag must name its difficulty."));
+            Assert.That(error(noDifficulty.Body), Is.EqualTo("A flag must name its difficulty"));
             Assert.That(noMd5.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
             Assert.That(none.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(none.Body), Is.EqualTo("Send between 1 and 300 flags at a time."));
+            Assert.That(error(none.Body), Is.EqualTo("Send between 1 and 300 flags at a time"));
             Assert.That(tooMany.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(tooMany.Body), Is.EqualTo("Send between 1 and 300 flags at a time."));
+            Assert.That(error(tooMany.Body), Is.EqualTo("Send between 1 and 300 flags at a time"));
             Assert.That(garbage.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
             Assert.That(empty.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
         });
@@ -448,7 +448,7 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(overLive.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(overLive.Body), Is.EqualTo("This review has reached its flag limit."));
+            Assert.That(error(overLive.Body), Is.EqualTo("This review has reached its flag limit"));
         });
 
         // Withdraw and resubmit: the rows still count. (The withdrawal is the SQL, not 300 requests.)
@@ -463,7 +463,7 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(overRows.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity), "600 rows, 1 live");
-            Assert.That(error(overRows.Body), Is.EqualTo("This review has reached its flag limit."));
+            Assert.That(error(overRows.Body), Is.EqualTo("This review has reached its flag limit"));
         });
 
         // Delete and restart: three reviews a round, deleted ones included.
@@ -482,7 +482,7 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(fourth.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(fourth.Body), Is.EqualTo("You can't start another review of this version."));
+            Assert.That(error(fourth.Body), Is.EqualTo("You've already reviewed this version"));
         });
 
         // The daily budget counts every flag the player created today, on any set.
@@ -507,7 +507,7 @@ public class MapReviewsTest
         {
             Assert.That(lastOne.Status, Is.EqualTo(HttpStatusCode.OK), "the 2000th flag of the day");
             Assert.That(overDay.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
-            Assert.That(error(overDay.Body), Is.EqualTo("You have placed too many flags today. Try again tomorrow."));
+            Assert.That(error(overDay.Body), Is.EqualTo("Too many flags today, try again tomorrow"));
         });
     }
 
@@ -542,7 +542,7 @@ public class MapReviewsTest
             Assert.That(after["flags"]!.Select(f => (long)f["id"]!), Is.EqualTo(new[] { flags[1], flags[2] }), "withdrawn flags are never sent");
             Assert.That(again.Status, Is.EqualTo(HttpStatusCode.NotFound), "already withdrawn");
             Assert.That(answered.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(answered.Body), Is.EqualTo("The owner has already answered this flag."));
+            Assert.That(error(answered.Body), Is.EqualTo("The owner has already answered this flag"));
         });
     }
 
@@ -655,13 +655,13 @@ public class MapReviewsTest
             Assert.That(byStranger.Status, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(byOwner.Status, Is.EqualTo(HttpStatusCode.NotFound), "the owner hides, never deletes");
             Assert.That(answered.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(answered.Body), Is.EqualTo("The owner has already answered this review."));
+            Assert.That(error(answered.Body), Is.EqualTo("The owner has already answered this review"));
             Assert.That(deleted, Is.EqualTo(HttpStatusCode.OK), deletedBody);
             Assert.That((bool)JObject.Parse(deletedBody)["deleted"]!, Is.True);
             Assert.That(staleResolve.Status, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(error(staleResolve.Body), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(error(staleResolve.Body), Is.EqualTo("This map, review or flag is no longer available"));
             Assert.That(staleHide.Status, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(error(staleHide.Body), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(error(staleHide.Body), Is.EqualTo("This map, review or flag is no longer available"));
             Assert.That((await listOkAsync(owner, set))["reviews"]!, Is.Empty);
             Assert.That(await auditRowsAsync(set.SetId), Is.Zero, "deleting your own review is not moderation");
         });
@@ -819,7 +819,7 @@ public class MapReviewsTest
             Assert.That((int)list["version_no"]!, Is.EqualTo(2));
             Assert.That((bool)list["reviews"]![0]!["current"]!, Is.False, "an earlier round's review stays listed");
             Assert.That(submit.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(submit.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(error(submit.Body), Is.EqualTo("This map has a newer version. Update it before reviewing"));
             Assert.That(withdraw.Status, Is.EqualTo(HttpStatusCode.Conflict));
             Assert.That(resolve.Status, Is.EqualTo(HttpStatusCode.Conflict));
             Assert.That(hide, Is.EqualTo(HttpStatusCode.OK), "hiding works on any round");
@@ -922,11 +922,11 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(ownerOnRanked.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That(error(ownerOnRanked.Body), Is.EqualTo("You can't review your own map."));
+            Assert.That(error(ownerOnRanked.Body), Is.EqualTo("You can't review your own map"));
             Assert.That(rankedWrongVersion.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(rankedWrongVersion.Body), Is.EqualTo("This map can't be reviewed right now."));
+            Assert.That(error(rankedWrongVersion.Body), Is.EqualTo("This map can't be reviewed right now"));
             Assert.That(wrongVersionAndGone.Status, Is.EqualTo(HttpStatusCode.Conflict));
-            Assert.That(error(wrongVersionAndGone.Body), Is.EqualTo("This map has a newer version. Update it before reviewing."));
+            Assert.That(error(wrongVersionAndGone.Body), Is.EqualTo("This map has a newer version. Update it before reviewing"));
         });
     }
 
@@ -1051,7 +1051,7 @@ public class MapReviewsTest
         {
             Assert.That(results.Count(r => r.Status == HttpStatusCode.OK), Is.EqualTo(1), string.Join(", ", results.Select(r => r.Status)));
             Assert.That(results.Where(r => r.Status != HttpStatusCode.OK).Select(r => error(r.Body)),
-                Is.All.EqualTo("You have placed too many flags today. Try again tomorrow."));
+                Is.All.EqualTo("Too many flags today, try again tomorrow"));
             Assert.That(today, Is.EqualTo(1901));
         });
     }
@@ -1596,7 +1596,7 @@ public class MapReviewsTest
         Assert.Multiple(() =>
         {
             Assert.That(reviewerCopy.Status, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(error(reviewerCopy.Body), Is.EqualTo("This map, review or flag is no longer available."));
+            Assert.That(error(reviewerCopy.Body), Is.EqualTo("This map, review or flag is no longer available"));
             Assert.That(reviewerFile.Status, Is.EqualTo(HttpStatusCode.NotFound));
 
             Assert.That(ownerCopy.Status, Is.EqualTo(HttpStatusCode.OK), "the owner sees their own hidden set");
@@ -1644,7 +1644,7 @@ public class MapReviewsTest
             Assert.That(copyRefused.Status, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(copyLast.Status, Is.EqualTo(HttpStatusCode.OK), copyLast.Body);
             Assert.That(copyOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
-            Assert.That(error(copyOver.Body), Is.EqualTo("You are doing that too fast. Please wait a few minutes and try again."));
+            Assert.That(error(copyOver.Body), Is.EqualTo("Too fast, wait a few minutes and try again"));
 
             Assert.That(fileRefused.Status, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(fileLast.Status, Is.EqualTo(HttpStatusCode.OK));

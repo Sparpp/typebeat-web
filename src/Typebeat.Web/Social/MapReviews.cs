@@ -157,24 +157,24 @@ public static class MapReviews
     /// Every 404. The commonest case is a write to a review or flag that was deleted (or delisted) since the player
     /// loaded the list, so it says so rather than echoing a bare status.
     /// </summary>
-    public const string NotFoundMessage = "This map, review or flag is no longer available.";
-    public const string OwnMapMessage = "You can't review your own map.";
-    public const string NotReviewableMessage = "This map can't be reviewed right now.";
-    public const string NewerVersionMessage = "This map has a newer version. Update it before reviewing.";
-    public const string DifficultyGoneMessage = "This difficulty is no longer part of the map.";
-    public const string OlderVersionMessage = "This review is of an older version of the map.";
-    public const string FlagAnsweredMessage = "The owner has already answered this flag.";
-    public const string ReviewAnsweredMessage = "The owner has already answered this review.";
-    public const string FlagLimitMessage = "This review has reached its flag limit.";
-    public const string RequestSizeMessage = "Send between 1 and 300 flags at a time.";
-    public const string ReviewLimitMessage = "You can't start another review of this version.";
-    public const string DailyLimitMessage = "You have placed too many flags today. Try again tomorrow.";
-    public const string TooFastMessage = "You are doing that too fast. Please wait a few minutes and try again.";
-    public const string UnreadableMessage = "That request could not be read.";
-    public const string InvalidCharacterMessage = "That text contains a character that can't be saved.";
+    public const string NotFoundMessage = "This map, review or flag is no longer available";
+    public const string OwnMapMessage = "You can't review your own map";
+    public const string NotReviewableMessage = "This map can't be reviewed right now";
+    public const string NewerVersionMessage = "This map has a newer version. Update it before reviewing";
+    public const string DifficultyGoneMessage = "This difficulty is no longer part of the map";
+    public const string OlderVersionMessage = "This review is of an older version of the map";
+    public const string FlagAnsweredMessage = "The owner has already answered this flag";
+    public const string ReviewAnsweredMessage = "The owner has already answered this review";
+    public const string FlagLimitMessage = "This review has reached its flag limit";
+    public const string RequestSizeMessage = "Send between 1 and 300 flags at a time";
+    public const string ReviewLimitMessage = "You've already reviewed this version";
+    public const string DailyLimitMessage = "Too many flags today, try again tomorrow";
+    public const string TooFastMessage = "Too fast, wait a few minutes and try again";
+    public const string UnreadableMessage = "Couldn't read that request";
+    public const string InvalidCharacterMessage = "That text contains an invalid character";
 
     /// <summary>A review copy's file could not be read from storage just now (a 503 the game may retry).</summary>
-    public const string FilesUnavailableMessage = "This map's files can't be fetched right now. Please try again in a moment.";
+    public const string FilesUnavailableMessage = "This map's files can't be fetched right now. Please try again in a moment";
 
     private static readonly HashSet<string> kinds = [KindEarly, KindLate, KindSubdivisions, KindOther];
     private static readonly HashSet<string> severities = [SeverityMustFix, SeveritySuggestion];
@@ -210,19 +210,19 @@ public static class MapReviews
     public static string? Refusal(MapReviewFlagInput? flag)
     {
         if (flag == null)
-            return "A flag is empty.";
+            return "A flag is empty";
 
         if (flag.Kind == null || !kinds.Contains(flag.Kind))
-            return "A flag has an unknown kind.";
+            return "A flag has an unknown kind";
 
         if (flag.Severity == null || !severities.Contains(flag.Severity))
-            return "A flag has an unknown severity.";
+            return "A flag has an unknown severity";
 
         if (flag.Scope == null || !scopes.Contains(flag.Scope))
-            return "A flag is attached to an unknown kind of place.";
+            return "A flag is attached to an unknown kind of place";
 
         if (flag.Part != null && !parts.Contains(flag.Part))
-            return "A flag is attached to an unknown part of a word.";
+            return "A flag is attached to an unknown part of a word";
 
         bool shaped = flag.Scope switch
         {
@@ -245,18 +245,18 @@ public static class MapReviews
             shaped = false;
 
         if (!shaped)
-            return "A flag's place on the map is not complete.";
+            return "A flag's place on the map is not complete";
 
         if (setting)
         {
             if (flag.Kind != KindOther)
-                return "A flag on a setting can only be a note.";
+                return "A flag on a setting can only be a note";
 
             if (!screens.Contains(flag.SettingScreen!))
-                return "A flag is on an unknown editor screen.";
+                return "A flag is on an unknown editor screen";
 
             if (flag.SettingKey!.Length is < 1 or > MaxSettingLength || flag.SettingLabel!.Length is < 1 or > MaxSettingLength)
-                return $"A setting's key and label must be 1 to {MaxSettingLength} characters.";
+                return $"A setting's key and label must be 1 to {MaxSettingLength} characters";
 
             if (hasNul(flag.SettingScreen) || hasNul(flag.SettingKey) || hasNul(flag.SettingLabel))
                 return InvalidCharacterMessage;
@@ -272,21 +272,21 @@ public static class MapReviews
             };
 
             if (!partFits)
-                return "This kind of flag can't be placed on that part of a word.";
+                return "This kind of flag can't be placed on that part of a word";
         }
 
         if (!indexInRange(flag.LineIndex) || !indexInRange(flag.UnitIndex) || !indexInRange(flag.BoundaryIndex)
             || flag.LineCount is < 1 or > MaxLineCount)
-            return "A flag's place on the map is out of range.";
+            return "A flag's place on the map is out of range";
 
         if (!timeInRange(flag.AnchorMs) || !timeInRange(flag.WordStartMs) || !timeInRange(flag.WordEndMs) || !timeInRange(flag.TargetMs))
-            return "A flag's time is out of range.";
+            return "A flag's time is out of range";
 
         if (flag.WordText is { Length: < 1 or > MaxWordTextLength })
-            return $"A flagged word must be 1 to {MaxWordTextLength} characters.";
+            return $"A flagged word must be 1 to {MaxWordTextLength} characters";
 
         if (flag.LineText is { Length: > MaxLineTextLength })
-            return $"A flag's line text must be at most {MaxLineTextLength} characters.";
+            return $"A flag's line text must be at most {MaxLineTextLength} characters";
 
         if (hasNul(flag.WordText) || hasNul(flag.LineText) || hasNul(flag.TargetSplit) || hasNul(flag.Text))
             return InvalidCharacterMessage;
@@ -301,38 +301,38 @@ public static class MapReviews
                       + (flag.TargetSplit != null ? 1 : 0) + (flag.Text != null && !comment ? 1 : 0);
 
         if (details > 1)
-            return "A flag can carry only one detail.";
+            return "A flag can carry only one detail";
 
         if (flag.TargetMs != null && !timeable)
-            return "This flag can't carry a time.";
+            return "This flag can't carry a time";
 
         if (flag.TargetCount != null)
         {
             if (flag.Kind != KindSubdivisions || flag.Scope != ScopeWord)
-                return "Only a subdivisions flag on a word can carry a number of pieces.";
+                return "Only a subdivisions flag on a word can carry a number of pieces";
 
             if (flag.TargetCount is < 1 or > MaxTargetCount)
-                return $"A word can have 1 to {MaxTargetCount} pieces.";
+                return $"A word can have 1 to {MaxTargetCount} pieces";
         }
 
         if (flag.TargetSplit != null)
         {
             if (flag.Kind != KindSubdivisions || flag.Scope != ScopeWord)
-                return "Only a subdivisions flag on a word can carry a split.";
+                return "Only a subdivisions flag on a word can carry a split";
 
             // WordText is present: the scope is word.
             if (flag.TargetSplit.Length > flag.WordText!.Length + MaxSplitCuts
                 || flag.TargetSplit.Replace(SplitCut.ToString(), string.Empty, StringComparison.Ordinal) != flag.WordText)
-                return "A split must be the flagged word with | at each cut.";
+                return "A split must be the flagged word with | at each cut";
         }
 
         if (flag.Text != null)
         {
             if (flag.Kind != KindOther && !comment)
-                return "Only an other or timing flag can carry text.";
+                return "Only an other or timing flag can carry text";
 
             if (flag.Text.Length is < 1 or > MaxTextLength)
-                return $"A flag's text must be 1 to {MaxTextLength} characters.";
+                return $"A flag's text must be 1 to {MaxTextLength} characters";
         }
 
         return null;
@@ -346,13 +346,13 @@ public static class MapReviews
     public static string? DifficultyRefusal(MapReviewFlagInput flag)
     {
         if (NamesNoDifficulty(flag.Scope))
-            return flag.BeatmapId == null ? null : "A flag on the whole set or a setting can't name a difficulty.";
+            return flag.BeatmapId == null ? null : "A flag on the whole set or a setting can't name a difficulty";
 
         if (flag.BeatmapId == null)
-            return "A flag must name its difficulty.";
+            return "A flag must name its difficulty";
 
         if (string.IsNullOrEmpty(flag.BeatmapMd5))
-            return "A flag must carry its difficulty's checksum.";
+            return "A flag must carry its difficulty's checksum";
 
         return null;
     }
@@ -364,16 +364,16 @@ public static class MapReviews
         {
             case StatusWontFix:
                 if (note is not { Length: >= 1 and <= MaxNoteLength })
-                    return $"Say why in 1 to {MaxNoteLength} characters.";
+                    return $"Say why in 1 to {MaxNoteLength} characters";
 
                 return hasNul(note) ? InvalidCharacterMessage : null;
 
             case StatusFixed:
             case StatusOpen:
-                return note == null ? null : "Only won't fix takes a reason.";
+                return note == null ? null : "Only won't fix takes a reason";
 
             default:
-                return "That is not a flag status.";
+                return "That is not a flag status";
         }
     }
 
