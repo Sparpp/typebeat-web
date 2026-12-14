@@ -22,7 +22,8 @@ namespace Typebeat.Web.Endpoints;
 ///  - <c>POST /api/v2/beatmapsets/{setId}/reviews/{reviewId}/hide</c> (HideMapReviewRequest): the owner's tray;
 ///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/{reviewId}</c> (DeleteMapReviewRequest): the author or a moderator;
 ///  - <c>GET /api/v2/me/map-review-activity?since=</c> (GetMapReviewActivityRequest): new reviews and flags on the
-///    caller's own sets, which the game turns into notifications for the owner (backlog 556);
+///    caller's own sets, which the game turns into notifications for the owner (backlog 556), and with
+///    <c>&amp;answers=1</c> the owners' answers to the caller's own reviews, notifications for the reviewer (572);
 ///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy</c> (GetMapReviewCopyRequest): what the game builds its hidden
 ///    review copy from, the latest version's file list with every .osu inline (backlog 557);
 ///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy/files/{sha256}</c> (DownloadMapReviewFileRequest): one file of
@@ -384,7 +385,11 @@ public static class MapReviewEndpoints
         if (!allow(MapReviews.ResolveLimiter, user))
             return tooFast();
 
-        if (!await MapReviews.ResolveAsync(conn, flag, setId, user.Id, body.Status!, body.Note, tx, ct))
+        // Stamped now that the flag's row lock is held, so the answer carries a time just before its commit, as a
+        // submission's rows do (StampAsync): the reviewer's activity feed reads it.
+        DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
+
+        if (!await MapReviews.ResolveAsync(conn, flag, setId, user.Id, body.Status!, body.Note, stamp, tx, ct))
             return notFound();
 
         await tx.CommitAsync(ct);
@@ -468,9 +473,11 @@ public static class MapReviewEndpoints
     }
 
     /// <summary>
-    /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>). Every
-    /// signed-in caller gets an answer, one who owns nothing an empty one, and a missing or unreadable <c>since</c> is
-    /// "start from now", never a refusal: the game asks in the background and keeps whatever cursor it is given.
+    /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>), and
+    /// with <c>answers=1</c> the owners' answers to the caller's own reviews too (backlog 572). Every signed-in caller
+    /// gets an answer, one who owns and reviewed nothing an empty one, and a missing or unreadable <c>since</c> is
+    /// "start from now", never a refusal: the game asks in the background and keeps whatever cursor it is given. Any
+    /// <c>answers</c> value but <c>1</c> is no opt-in, so a game from before answer items exist never gets one.
     /// </summary>
     private static async Task<IResult> ActivityAsync(HttpContext ctx, Db db)
     {
@@ -481,9 +488,10 @@ public static class MapReviewEndpoints
             return tooFast();
 
         DateTime? since = MapReviews.ParseActivityCursor(ctx.Request.Query["since"].ToString());
+        bool answers = ctx.Request.Query[MapReviews.ActivityAnswersParameter].ToString() == "1";
 
         await using var conn = await db.OpenAsync(ct);
-        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, ct));
+        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, answers, ct));
     }
 
     /// <summary>

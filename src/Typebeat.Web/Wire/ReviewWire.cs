@@ -249,8 +249,9 @@ public sealed class MapReviewFlagWire
 
 /// <summary>
 /// The review activity on the caller's own sets (<c>GET /api/v2/me/map-review-activity?since=</c>), read into the
-/// game's <c>APIMapReviewActivity</c>, which notifies the owner from it (backlog 556). See
-/// <see cref="Social.MapReviews.ActivityAsync"/> for what counts.
+/// game's <c>APIMapReviewActivity</c>, which notifies the owner from it (backlog 556), and, when the request opts in
+/// with <c>answers=1</c>, the owners' answers to the caller's own reviews, which notify the reviewer (backlog 572).
+/// See <see cref="Social.MapReviews.ActivityAsync"/> for what counts.
 /// </summary>
 public sealed class MapReviewActivityWire
 {
@@ -265,9 +266,13 @@ public sealed class MapReviewActivityWire
     [JsonProperty("more")]
     public bool More { get; init; }
 
-    /// <summary>Oldest first, one per review.</summary>
+    /// <summary>
+    /// Oldest first, one per review: each a <see cref="MapReviewActivityItemWire"/> or, only when the request opted in,
+    /// a <see cref="MapReviewAnswerItemWire"/>. Each is written as its own type, so an answer without the opt-in is
+    /// exactly what it was before answer items existed.
+    /// </summary>
     [JsonProperty("items")]
-    public List<MapReviewActivityItemWire> Items { get; init; } = [];
+    public List<object> Items { get; init; } = [];
 }
 
 /// <summary>One review's activity, read into the game's <c>APIMapReviewActivityItem</c>.</summary>
@@ -300,6 +305,53 @@ public sealed class MapReviewActivityItemWire
     public int Flags { get; init; }
 
     /// <summary>When its latest flags were placed.</summary>
+    [JsonProperty("at")]
+    public DateTimeOffset At { get; init; }
+}
+
+/// <summary>
+/// The set owner's answers to one of the caller's own reviews (backlog 572), read into the game's
+/// <c>APIMapReviewActivityItem</c> with kind <c>answers</c>. Sent only to a request that opts in with
+/// <c>answers=1</c>: a game from before it reads every item as a review or flags item, so it must never get one.
+/// </summary>
+public sealed class MapReviewAnswerItemWire
+{
+    /// <summary>Always <c>answers</c>.</summary>
+    [JsonProperty("kind")]
+    public string Kind { get; init; } = string.Empty;
+
+    [JsonProperty("set_id")]
+    public long SetId { get; init; }
+
+    [JsonProperty("artist")]
+    public string Artist { get; init; } = string.Empty;
+
+    [JsonProperty("title")]
+    public string Title { get; init; } = string.Empty;
+
+    [JsonProperty("review_id")]
+    public long ReviewId { get; init; }
+
+    /// <summary>The set's owner, who gave the answers.</summary>
+    [JsonProperty("owner_id")]
+    public long OwnerId { get; init; }
+
+    [JsonProperty("owner_username")]
+    public string OwnerUsername { get; init; } = string.Empty;
+
+    /// <summary>Flags whose answer changed to fixed.</summary>
+    [JsonProperty("fixed")]
+    public int Fixed { get; init; }
+
+    /// <summary>Flags whose answer changed to won't fix, or whose won't fix reason changed.</summary>
+    [JsonProperty("wont_fix")]
+    public int WontFix { get; init; }
+
+    /// <summary>Flags whose answer was taken back, leaving them open again.</summary>
+    [JsonProperty("reopened")]
+    public int Reopened { get; init; }
+
+    /// <summary>When the latest of these answers was given.</summary>
     [JsonProperty("at")]
     public DateTimeOffset At { get; init; }
 }

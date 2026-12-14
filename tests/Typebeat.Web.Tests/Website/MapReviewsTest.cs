@@ -21,8 +21,9 @@ namespace Typebeat.Web.Tests.Website;
 /// game's bearer routes on the shared host: every refusal of the submit route in its order, the flag predicate,
 /// batches, withdrawing, the owner's answers and tray, deletion by author and by moderator with its audit row,
 /// rounds (a new upload ends one, an admin stem cut and a status change do not), the restricted-author delisting,
-/// that nothing notifies anyone, and the review copy (backlog 557): the listing's .osu history, the copy and its file
-/// route, which are no download. Each test makes its own players and sets, since the limiters are keyed by user.
+/// that nothing notifies anyone, the activity feed for the owner (backlog 556) and, behind its opt-in, for the reviewer
+/// (backlog 572), and the review copy (backlog 557): the listing's .osu history, the copy and its file route, which are
+/// no download. Each test makes its own players and sets, since the limiters are keyed by user.
 /// </summary>
 public class MapReviewsTest
 {
@@ -1469,6 +1470,365 @@ public class MapReviewsTest
         });
     }
 
+    // ---- the reviewer's half of the feed: the owner's answers (backlog 572) ----
+
+    [Test]
+    public async Task Answers_OnlyWithTheOptIn_EachFlagCountedByTheAnswerItHoldsNow()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set), flagJson(set), flagJson(set), flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long[] flags = flagIds(review);
+        await backdateAsync(reviewId, minutes: 60);
+
+        await resolveOkAsync(owner, set, flags[0], "fixed", null);
+        await resolveOkAsync(owner, set, flags[1], "fixed", null);
+        await resolveOkAsync(owner, set, flags[2], "wont_fix", "the singer really is early");
+        await resolveOkAsync(owner, set, flags[3], "fixed", null);
+        await resolveOkAsync(owner, set, flags[3], "wont_fix", "changed my mind");
+        await resolveOkAsync(owner, set, flags[4], "fixed", null);
+        await resolveOkAsync(owner, set, flags[4], "open", null);
+        await backdateAnswersAsync(reviewId, minutes: 5);
+
+        DateTime now = await dbNowAsync();
+        string since = cursorAt(now.AddMinutes(-30));
+
+        var shipped = await activityOkAsync(reviewer, since);
+        var notOne = await activityOkAsync(reviewer, since, "true");
+        var optedIn = await answersOkAsync(reviewer, since);
+        var forOwner = await answersOkAsync(owner, since);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(shipped["items"]!, Is.Empty, "a game that does not ask is never sent an answer");
+            Assert.That(notOne["items"]!, Is.Empty, "only answers=1 opts in");
+
+            var item = (JObject)optedIn["items"]!.Single();
+            Assert.That(item.Properties().Select(p => p.Name), Is.EqualTo(new[]
+            {
+                "kind", "set_id", "artist", "title", "review_id", "owner_id", "owner_username", "fixed", "wont_fix", "reopened", "at",
+            }));
+            Assert.That((string)item["kind"]!, Is.EqualTo(MapReviews.ActivityAnswers));
+            Assert.That((long)item["set_id"]!, Is.EqualTo(set.SetId));
+            Assert.That((string)item["artist"]!, Is.EqualTo("x"));
+            Assert.That((string)item["title"]!, Is.EqualTo("Review Tune"));
+            Assert.That((long)item["review_id"]!, Is.EqualTo(reviewId));
+            Assert.That((long)item["owner_id"]!, Is.EqualTo(owner.Id));
+            Assert.That((string)item["owner_username"]!, Does.StartWith("rv owner"));
+            Assert.That((int)item["fixed"]!, Is.EqualTo(2));
+            Assert.That((int)item["wont_fix"]!, Is.EqualTo(2), "a won't fix, and a fixed changed to won't fix, counted once");
+            Assert.That((int)item["reopened"]!, Is.EqualTo(1), "an answer taken back to open");
+            Assert.That(atOf(item), Is.EqualTo(now.AddMinutes(-5)).Within(TimeSpan.FromSeconds(10)));
+            Assert.That((bool)optedIn["more"]!, Is.False);
+
+            Assert.That(forOwner["items"]!, Is.Empty, "the owner is not told of their own answers");
+        });
+    }
+
+    [Test]
+    public async Task Answers_AChangedAnswerIsToldAgain_TheSameAnswerSentAgainIsNot()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long[] flags = flagIds(review);
+
+        await resolveOkAsync(owner, set, flags[0], "fixed", null);
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "on purpose");
+        var first = await answerOfAsync(flags[0]);
+        var second = await answerOfAsync(flags[1]);
+
+        await resolveOkAsync(owner, set, flags[0], "fixed", null);
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "on purpose");
+        var resentFirst = await answerOfAsync(flags[0]);
+        var resentSecond = await answerOfAsync(flags[1]);
+
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "on purpose, it is a stylistic choice");
+        var newReason = await answerOfAsync(flags[1]);
+
+        await resolveOkAsync(owner, set, flags[0], "open", null);
+        var reopened = await answerOfAsync(flags[0]);
+
+        await resolveOkAsync(owner, set, flags[0], "open", null);
+        var reopenedAgain = await answerOfAsync(flags[0]);
+
+        var untouched = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        await resolveOkAsync(owner, set, flagIds(untouched).Single(f => !flags.Contains(f)), "open", null);
+        var neverAnswered = await answerOfAsync(flagIds(untouched).Single(f => !flags.Contains(f)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.AnsweredAt, Is.Not.Null);
+            Assert.That(first.ResolvedAt, Is.EqualTo(first.AnsweredAt), "one stamp for both");
+            Assert.That(resentFirst.AnsweredAt, Is.EqualTo(first.AnsweredAt), "the same answer again is no change");
+            Assert.That(resentSecond.AnsweredAt, Is.EqualTo(second.AnsweredAt), "nor is the same reason again");
+            Assert.That(newReason.AnsweredAt, Is.GreaterThan(second.AnsweredAt), "a new reason is a changed answer");
+            Assert.That(reopened.Status, Is.EqualTo("open"));
+            Assert.That(reopened.ResolvedAt, Is.Null);
+            Assert.That(reopened.AnsweredAt, Is.GreaterThan(resentFirst.AnsweredAt), "taking an answer back is a change");
+            Assert.That(reopenedAgain.AnsweredAt, Is.EqualTo(reopened.AnsweredAt));
+            Assert.That(neverAnswered.AnsweredAt, Is.Null, "opening a flag that was never answered changes nothing");
+        });
+
+        // Through the feed: everything up to the resends is one item; from the first answers' own instant on, only the
+        // later changes are new.
+        await backdateAnswersAsync(reviewId, minutes: 5);
+        DateTime now = await dbNowAsync();
+        var all = await answersOkAsync(reviewer, cursorAt(now.AddMinutes(-30)));
+
+        Assert.Multiple(() =>
+        {
+            var item = (JObject)all["items"]!.Single();
+            Assert.That((int)item["fixed"]!, Is.EqualTo(0));
+            Assert.That((int)item["wont_fix"]!, Is.EqualTo(1));
+            Assert.That((int)item["reopened"]!, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task Answers_AStampIsTakenOnceTheLocksAreHeld_NotWhenTheTransactionStarted()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long flagId = flagIds(review).Single();
+
+        // Something else holds the review's row, as a submission or another answer to it would: the answer's
+        // transaction starts, then waits for the row.
+        DateTime released;
+        Task<(HttpStatusCode Status, string Body)> answering;
+
+        await using (var blocker = await dataSource.OpenConnectionAsync())
+        {
+            await using var tx = await blocker.BeginTransactionAsync();
+            await blocker.ExecuteAsync("SELECT 1 FROM map_reviews WHERE id = @reviewId FOR UPDATE", new { reviewId }, tx);
+
+            answering = resolveAsync(owner, set, flagId, "fixed", null);
+            await Task.Delay(TimeSpan.FromSeconds(1.5));
+
+            released = DateTime.SpecifyKind(await blocker.ExecuteScalarAsync<DateTime>("SELECT clock_timestamp()", transaction: tx), DateTimeKind.Utc);
+            await tx.CommitAsync();
+        }
+
+        ok(await answering);
+        var answer = await answerOfAsync(flagId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(answer.AnsweredAt, Is.GreaterThanOrEqualTo(released), "after the wait, so it cannot commit behind a cursor");
+            Assert.That(answer.ResolvedAt, Is.EqualTo(answer.AnsweredAt));
+        });
+    }
+
+    [Test]
+    public async Task Answers_LeaveOutWithdrawnFlagsDeletedReviewsUnpublishedSetsAndRestrictedOwners_ButNotHiddenReviews()
+    {
+        var reviewer = await playerAsync("rv reviewer");
+        var moderator = await playerAsync("rv moderator", admin: true);
+
+        var keptOwner = await playerAsync("rv kept owner");
+        var hidingOwner = await playerAsync("rv hiding owner");
+        var restrictedOwner = await playerAsync("rv restricted owner");
+        var deletingOwner = await playerAsync("rv deleting owner");
+        var unpublishingOwner = await playerAsync("rv unpublishing owner");
+        var reviewDeletedOwner = await playerAsync("rv review deleted owner");
+
+        var kept = await setAsync(keptOwner.Id);
+        var hiding = await setAsync(hidingOwner.Id);
+        var restricted = await setAsync(restrictedOwner.Id);
+        var deleting = await setAsync(deletingOwner.Id);
+        var unpublishing = await setAsync(unpublishingOwner.Id);
+        var reviewDeleted = await setAsync(reviewDeletedOwner.Id);
+
+        // One answered flag on each, and on the kept set a second flag answered, taken back and then withdrawn.
+        var keptReview = await submitOkAsync(reviewer, kept, 1, flagJson(kept), flagJson(kept));
+        long[] keptFlags = flagIds(keptReview);
+        await resolveOkAsync(keptOwner, kept, keptFlags[0], "fixed", null);
+        await resolveOkAsync(keptOwner, kept, keptFlags[1], "fixed", null);
+        await resolveOkAsync(keptOwner, kept, keptFlags[1], "open", null);
+        await withdrawOkAsync(reviewer, kept, keptFlags[1]);
+
+        var reviews = new Dictionary<string, long> { ["kept"] = (long)keptReview["id"]! };
+
+        foreach (var (name, set, setOwner) in new[]
+                 {
+                     ("hiding", hiding, hidingOwner), ("restricted", restricted, restrictedOwner), ("deleting", deleting, deletingOwner),
+                     ("unpublishing", unpublishing, unpublishingOwner), ("reviewDeleted", reviewDeleted, reviewDeletedOwner),
+                 })
+        {
+            var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+            await resolveOkAsync(setOwner, set, flagIds(review).Single(), "wont_fix", "keeping it");
+            reviews[name] = (long)review["id"]!;
+        }
+
+        ok(await hideAsync(hidingOwner, hiding, reviews["hiding"], true));
+        ok(await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{reviewDeleted.SetId}/reviews/{reviews["reviewDeleted"]}", moderator));
+        await statusAsync(deleting.SetId, "deleted");
+        await statusAsync(unpublishing.SetId, "hidden");
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+            await conn.ExecuteAsync("UPDATE users SET restricted = true WHERE id = @id", new { id = restrictedOwner.Id });
+
+        foreach (long id in reviews.Values)
+            await backdateAnswersAsync(id, minutes: 5);
+
+        DateTime now = await dbNowAsync();
+        var answers = await answersOkAsync(reviewer, cursorAt(now.AddMinutes(-10)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(answers["items"]!.Select(i => (long)i["review_id"]!), Is.EquivalentTo(new[] { reviews["kept"], reviews["hiding"] }),
+                "hiding is the owner's own view, so the reviewer is still told");
+
+            var keptItem = answers["items"]!.Single(i => (long)i["review_id"]! == reviews["kept"]);
+            Assert.That((int)keptItem["fixed"]!, Is.EqualTo(1));
+            Assert.That((int)keptItem["reopened"]!, Is.EqualTo(0), "a withdrawn flag never counts");
+        });
+    }
+
+    [Test]
+    public async Task Answers_KeepTheSettleMargin_AndTheCursorIsExclusive()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+        DateTime now = await dbNowAsync();
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        long reviewId = (long)review["id"]!;
+        await resolveOkAsync(owner, set, flagIds(review).Single(), "fixed", null);
+
+        var fresh = await answersOkAsync(reviewer, cursorAt(now.AddMinutes(-10)));
+
+        await backdateAnswersAsync(reviewId, minutes: 1);
+        var settled = await answersOkAsync(reviewer, cursorAt(now.AddMinutes(-10)));
+        var fromItsOwnInstant = await answersOkAsync(reviewer, MapReviews.FormatActivityCursor(atOf(settled["items"]![0]!)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fresh["items"]!, Is.Empty, "an answer this recent may still have company committing behind it");
+            Assert.That(cursorOf(fresh), Is.LessThan(now), "so the cursor stops short of it, and the next ask still sees it");
+            Assert.That(settled["items"]!.Select(i => (long)i["review_id"]!), Is.EqualTo(new[] { reviewId }));
+            Assert.That(fromItsOwnInstant["items"]!, Is.Empty, "the cursor is exclusive");
+        });
+    }
+
+    [Test]
+    public async Task Answers_PageWithSubmissions_AsOneStream_WithoutLosingOrRepeatingAny()
+    {
+        var reviewer = await playerAsync("rv reviewer");
+        var otherOwner = await playerAsync("rv other owner");
+        var visitor = await playerAsync("rv visitor");
+        var reviewersSet = await setAsync(reviewer.Id);
+        var othersSet = await setAsync(otherOwner.Id);
+        DateTime now = await dbNowAsync();
+        DateTime start = now.AddHours(-2);
+
+        // 25 submissions to the reviewer's own set at the even seconds 0 to 48, and the owner's answers to 30 flags of
+        // the reviewer's review of another set: 24 at the odd seconds 1 to 47, two at 48 (with the 25th submission) and
+        // four at 50 to 56. Units 49, 50 and 51 share second 48, so the first answer must stop before all three.
+        long visitorsReview;
+        long reviewersReview;
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        {
+            visitorsReview = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO map_reviews (set_id, reviewer_id, version_no, created_at) VALUES (@setId, @reviewerId, 1, @start) RETURNING id",
+                new { setId = reviewersSet.SetId, reviewerId = visitor.Id, start });
+
+            for (int k = 0; k < 25; k++)
+            {
+                await conn.ExecuteAsync(
+                    "INSERT INTO map_review_flags (review_id, batch, kind, severity, scope, created_at) VALUES (@reviewId, @batch, 'other', 'suggestion', 'set', @at)",
+                    new { reviewId = visitorsReview, batch = k + 1, at = start.AddSeconds(2 * k) });
+            }
+
+            reviewersReview = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO map_reviews (set_id, reviewer_id, version_no, created_at) VALUES (@setId, @reviewerId, 1, @created) RETURNING id",
+                new { setId = othersSet.SetId, reviewerId = reviewer.Id, created = start.AddHours(-1) });
+
+            for (int k = 0; k < 30; k++)
+            {
+                DateTime at = start.AddSeconds(k < 24 ? 2 * k + 1 : k < 26 ? 48 : 50 + 2 * (k - 26));
+                await conn.ExecuteAsync(
+                    """
+                    INSERT INTO map_review_flags (review_id, batch, kind, severity, scope, status, resolved_at, resolved_by, answered_at, created_at)
+                    VALUES (@reviewId, 1, 'other', 'suggestion', 'set', 'fixed', @at, @ownerId, @at, @created)
+                    """,
+                    new { reviewId = reviewersReview, at, ownerId = otherOwner.Id, created = start.AddHours(-1) });
+            }
+        }
+
+        var first = await answersOkAsync(reviewer, cursorAt(start.AddMinutes(-1)));
+        var second = await answersOkAsync(reviewer, (string)first["cursor"]!);
+        var third = await answersOkAsync(reviewer, (string)second["cursor"]!);
+
+        static JToken of(JObject answer, string kind) => answer["items"]!.Single(i => (string)i["kind"]! == kind);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((bool)first["more"]!, Is.True);
+            Assert.That(cursorOf(first), Is.EqualTo(start.AddSeconds(47)).Within(TimeSpan.FromMilliseconds(1)));
+            Assert.That((int)of(first, MapReviews.ActivityReview)["flags"]!, Is.EqualTo(24), "the 25th submission waits with the answers stamped alike");
+            Assert.That((int)of(first, MapReviews.ActivityAnswers)["fixed"]!, Is.EqualTo(24));
+            Assert.That((long)of(first, MapReviews.ActivityAnswers)["review_id"]!, Is.EqualTo(reviewersReview));
+            Assert.That((long)of(first, MapReviews.ActivityReview)["review_id"]!, Is.EqualTo(visitorsReview));
+
+            Assert.That((bool)second["more"]!, Is.False);
+            Assert.That((int)of(second, MapReviews.ActivityFlags)["flags"]!, Is.EqualTo(1));
+            Assert.That((int)of(second, MapReviews.ActivityAnswers)["fixed"]!, Is.EqualTo(6));
+            Assert.That(cursorOf(second), Is.EqualTo(now - MapReviews.ActivitySettle).Within(TimeSpan.FromSeconds(10)));
+
+            Assert.That(third["items"]!, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task Activity_WithoutTheOptIn_IsTheShapeItWasBeforeAnswers()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+        var reviewersSet = await setAsync(reviewer.Id);
+
+        // The reviewer both has a review on their own set and an answered review of somebody else's.
+        long onTheirSet = (long)(await submitOkAsync(owner, reviewersSet, 1, flagJson(reviewersSet)))["id"]!;
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        await resolveOkAsync(owner, set, flagIds(review).Single(), "fixed", null);
+        await backdateAsync(onTheirSet, minutes: 5);
+        await backdateAnswersAsync((long)review["id"]!, minutes: 5);
+
+        DateTime now = await dbNowAsync();
+        string since = cursorAt(now.AddMinutes(-10));
+
+        var shipped = parseActivity(await activityBodyAsync(reviewer, since));
+        var optedIn = await answersOkAsync(reviewer, since);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(shipped.Properties().Select(p => p.Name), Is.EqualTo(new[] { "cursor", "more", "items" }));
+
+            var item = (JObject)shipped["items"]!.Single();
+            Assert.That(item.Properties().Select(p => p.Name), Is.EqualTo(new[]
+            {
+                "kind", "set_id", "artist", "title", "review_id", "reviewer_id", "reviewer_username", "flags", "at",
+            }));
+            Assert.That((long)item["review_id"]!, Is.EqualTo(onTheirSet));
+
+            Assert.That(JToken.DeepEquals(optedIn["items"]![0], item), Is.True, "the same review item either way");
+            Assert.That((string)optedIn["items"]![1]!["kind"]!, Is.EqualTo(MapReviews.ActivityAnswers));
+        });
+    }
+
     // ---- the review copy (backlog 557) ----
 
     [Test]
@@ -1981,19 +2341,61 @@ public class MapReviewsTest
     private static DateTime atOf(JToken item) => DateTimeOffset.Parse((string)item["at"]!, CultureInfo.InvariantCulture).UtcDateTime;
 
     /// <summary>
-    /// The owner's activity feed, read with dates left as the strings they were sent as, so a cursor goes back exactly
-    /// as it came (the game reads it into a string the same way).
+    /// The activity feed, read with dates left as the strings they were sent as, so a cursor goes back exactly as it
+    /// came (the game reads it into a string the same way). <paramref name="answers"/> is the query's <c>answers</c>
+    /// value, left out when null, as a game from before answer items sends it.
     /// </summary>
-    private static async Task<JObject> activityOkAsync(Player player, string? since)
+    private static async Task<JObject> activityOkAsync(Player player, string? since, string? answers = null)
+        => parseActivity(await activityBodyAsync(player, since, answers));
+
+    private static async Task<string> activityBodyAsync(Player player, string? since, string? answers = null)
     {
-        string url = "/api/v2/me/map-review-activity" + (since == null ? string.Empty : "?since=" + Uri.EscapeDataString(since));
+        var query = new List<string>();
+
+        if (since != null)
+            query.Add("since=" + Uri.EscapeDataString(since));
+
+        if (answers != null)
+            query.Add(MapReviews.ActivityAnswersParameter + "=" + Uri.EscapeDataString(answers));
+
+        string url = "/api/v2/me/map-review-activity" + (query.Count == 0 ? string.Empty : "?" + string.Join('&', query));
         var (status, body) = await sendAsync(HttpMethod.Get, url, player);
 
         Assert.That(status, Is.EqualTo(HttpStatusCode.OK), body);
+        return body;
+    }
 
+    private static JObject parseActivity(string body)
+    {
         using var reader = new JsonTextReader(new StringReader(body)) { DateParseHandling = DateParseHandling.None };
         return JObject.Load(reader);
     }
+
+    /// <summary>The activity feed as a game that asks for answers (backlog 572) reads it.</summary>
+    private static Task<JObject> answersOkAsync(Player player, string? since) => activityOkAsync(player, since, "1");
+
+    /// <summary>Moves every answer on a review back in time, as if given that long ago.</summary>
+    private static async Task backdateAnswersAsync(long reviewId, int minutes)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync(
+            """
+            UPDATE map_review_flags
+            SET answered_at = answered_at - make_interval(mins => @minutes),
+                resolved_at = resolved_at - make_interval(mins => @minutes)
+            WHERE review_id = @reviewId AND answered_at IS NOT NULL
+            """,
+            new { reviewId, minutes });
+    }
+
+    private static async Task<(string Status, DateTime? ResolvedAt, DateTime? AnsweredAt)> answerOfAsync(long flagId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.QuerySingleAsync<(string, DateTime?, DateTime?)>(
+            "SELECT status, resolved_at, answered_at FROM map_review_flags WHERE id = @flagId", new { flagId });
+    }
+
+    private static long[] flagIds(JObject review) => review["flags"]!.Select(f => (long)f["id"]!).ToArray();
 
     private static string error(string body) => (string?)JObject.Parse(body)["error"] ?? string.Empty;
 

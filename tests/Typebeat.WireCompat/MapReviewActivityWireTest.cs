@@ -14,7 +14,8 @@ namespace Typebeat.WireCompat;
 /// <see cref="GetMapReviewActivityRequest"/> is accepted (with and without a cursor, and with the game's one-time
 /// pass cursor <see cref="MapReviewNotifier.BACKFILL_SINCE"/>), the answer reads back through the game's
 /// <see cref="APIMapReviewActivity"/> with every field populated, both kinds of item included, and the cursor the
-/// game keeps goes back to the server exactly as it came.
+/// game keeps goes back to the server exactly as it came. Also the reviewer's answer items (backlog 572), sent only
+/// when the game asks for them.
 /// </summary>
 [TestFixture]
 public class MapReviewActivityWireTest
@@ -99,7 +100,93 @@ public class MapReviewActivityWireTest
         Assert.That(forReviewer.Items, Is.Empty);
     }
 
+    /// <summary>
+    /// The reviewer's half (backlog 572): the owner answers through the game's own <see cref="ResolveMapReviewFlagRequest"/>,
+    /// the reviewer's game asks with <see cref="GetMapReviewActivityRequest.Answers"/>, and the answer item reads through
+    /// <see cref="APIMapReviewActivityItem"/> with every field populated; the request a game from before answers sends
+    /// gets none.
+    /// </summary>
+    [Test]
+    public async Task TheReviewersAnswers_ReadThroughTheGamesTypes_OnlyWhenTheGameAsks()
+    {
+        var owner = await RealtimeHarness.CreateUserAsync();
+        var reviewer = await RealtimeHarness.CreateUserAsync();
+        var (setId, beatmapId, md5) = await pendingSetAsync(owner.Id);
+
+        var review = await GameRequests.PerformAsync(
+            new SubmitMapReviewRequest(setId, 1, [flag(beatmapId, md5), flag(beatmapId, md5), flag(beatmapId, md5), flag(beatmapId, md5)]), reviewer.Token);
+        long[] flags = review.Flags.Select(f => f.Id).ToArray();
+
+        await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[0], "fixed", null), owner.Token);
+        await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[1], "fixed", null), owner.Token);
+        await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[2], "wont_fix", "the chorus really does repeat twice"), owner.Token);
+        await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[3], "fixed", null), owner.Token);
+        await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[3], "open", null), owner.Token);
+        await backdateAnswersAsync(review.Id, minutes: 10);
+
+        // ---- a game from before answers: none ----
+
+        var shipped = await GameRequests.PerformAsync(new GetMapReviewActivityRequest(MapReviewNotifier.BACKFILL_SINCE), reviewer.Token);
+
+        Assert.That(shipped.Items, Is.Empty);
+
+        // ---- a game that asks ----
+
+        var request = new GetMapReviewActivityRequest(MapReviewNotifier.BACKFILL_SINCE, answers: true);
+        var (status, body, description) = await GameRequests.SendAsync(request, reviewer.Token);
+        Assert.That(status, Is.EqualTo(HttpStatusCode.OK), $"{description}: {body}");
+
+        var answers = JsonConvert.DeserializeObject<APIMapReviewActivity>(body)!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(description, Does.Contain("answers=1"));
+            Assert.That(answers.More, Is.False);
+            Assert.That(answers.Items, Has.Count.EqualTo(1));
+
+            var item = answers.Items[0];
+            Assert.That(item.Kind, Is.EqualTo(APIMapReviewActivityItem.KIND_ANSWERS));
+            Assert.That(item.IsAnswers, Is.True);
+            Assert.That(item.IsAddedFlags, Is.False);
+            Assert.That(item.SetId, Is.EqualTo(setId));
+            Assert.That(item.Artist, Is.EqualTo("Harness"));
+            Assert.That(item.Title, Is.EqualTo("Wire Activity"));
+            Assert.That(item.ReviewId, Is.EqualTo(review.Id));
+            Assert.That(item.OwnerId, Is.EqualTo(owner.Id));
+            Assert.That(item.OwnerUsername, Is.EqualTo(owner.Username));
+            Assert.That(item.Fixed, Is.EqualTo(2));
+            Assert.That(item.WontFix, Is.EqualTo(1));
+            Assert.That(item.Reopened, Is.EqualTo(1));
+            Assert.That(item.At, Is.EqualTo(DateTimeOffset.UtcNow.AddMinutes(-10)).Within(TimeSpan.FromMinutes(1)));
+        });
+
+        // ---- the kept cursor has seen them; the owner is never told of their own answers ----
+
+        var next = await GameRequests.PerformAsync(new GetMapReviewActivityRequest(answers.Cursor, answers: true), reviewer.Token);
+        var forOwner = await GameRequests.PerformAsync(new GetMapReviewActivityRequest(MapReviewNotifier.BACKFILL_SINCE, answers: true), owner.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(next.Items, Is.Empty);
+            Assert.That(forOwner.Items.Where(i => i.IsAnswers), Is.Empty);
+        });
+    }
+
     // ---- helpers ----
+
+    /// <summary>Moves every answer on a review back in time, past the feed's settle margin.</summary>
+    private static async Task backdateAnswersAsync(long reviewId, int minutes)
+    {
+        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync(
+            """
+            UPDATE map_review_flags
+            SET answered_at = answered_at - make_interval(mins => @minutes), resolved_at = resolved_at - make_interval(mins => @minutes)
+            WHERE review_id = @reviewId AND answered_at IS NOT NULL
+            """,
+            new { reviewId, minutes });
+    }
 
     private static JObject rawJson(string body)
     {
