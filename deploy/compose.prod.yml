@@ -156,6 +156,8 @@ services:
       # Sender identity for outgoing mail; must be on a Resend-verified domain. Empty falls back to
       # the app default "type!beat <noreply@mingda.sh>".
       TYPEBEAT_EMAIL_FROM: "${TYPEBEAT_EMAIL_FROM:-}"
+      # A Resend-compatible endpoint to post sends to. Empty = https://api.resend.com/emails.
+      TYPEBEAT_RESEND_URL: "${TYPEBEAT_RESEND_URL:-}"
       # "Continue with Google" on /login, /register and Settings (OpenID Connect, see
       # Auth/GoogleOidc.cs). Both come from one Google Cloud OAuth client of type "Web application";
       # setup is in deploy/README.md. Empty (either one) = the feature is off: no Google buttons,

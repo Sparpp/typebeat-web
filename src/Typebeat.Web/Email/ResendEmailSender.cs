@@ -17,7 +17,11 @@ namespace Typebeat.Web.Email;
 public sealed class ResendEmailSender(IHttpClientFactory httpClientFactory, IConfiguration config, ILogger<ResendEmailSender> logger)
     : IEmailSender
 {
-    private const string endpoint = "https://api.resend.com/emails";
+    private const string default_endpoint = "https://api.resend.com/emails";
+
+    /// <summary>Where sends are posted: TYPEBEAT_RESEND_URL, for a Resend-compatible endpoint, else Resend itself.</summary>
+    public static string Endpoint(IConfiguration config)
+        => config["TYPEBEAT_RESEND_URL"] is { Length: > 0 } url ? url : default_endpoint;
 
     public static string FromAddress(IConfiguration config)
         => config["TYPEBEAT_EMAIL_FROM"] is { Length: > 0 } from ? from : "type!beat <noreply@mingda.sh>";
@@ -38,7 +42,7 @@ public sealed class ResendEmailSender(IHttpClientFactory httpClientFactory, ICon
         };
 
         using var client = httpClientFactory.CreateClient(nameof(ResendEmailSender));
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint(config))
         {
             Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
         };
