@@ -42,13 +42,14 @@ public class BssNegativeTest
     }
 
     [Test]
-    public async Task UnverifiedUser_Gets422()
+    public async Task UnverifiedUser_IsAskedForItsEmailCode()
     {
         using var response = await BssSubmissionFlowTest.SendAsync(
             HttpMethod.Put, "/bss/beatmapsets", unverifiedBearer,
             BssSubmissionFlowTest.JsonBody(new { beatmapset_id = (long?)null, beatmaps_to_create = 1, beatmaps_to_keep = Array.Empty<long>(), target = "WIP", notify_on_discussion_replies = false }));
 
-        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+        // Every signed-in route first asks an unverified account for its email code (401, method "mail").
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]

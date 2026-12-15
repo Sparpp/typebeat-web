@@ -65,7 +65,7 @@ public class ReuploadedLookupTest
             """,
             new { name = $"reupload typist {run}", email = $"reupload.typist.{run}@example.com" });
 
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
     }
 
     [OneTimeTearDown]

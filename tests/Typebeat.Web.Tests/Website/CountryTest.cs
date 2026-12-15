@@ -143,7 +143,7 @@ public class CountryTest
         long id = await insertUserAsync(uniqueName("bar"), Countries.Unknown, chosen: false);
 
         await using var ds = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
-        var pair = await new TokenService(new Db(ds)).IssueAsync(id);
+        var pair = await new TestTokens(new Db(ds)).IssueAsync(id);
 
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v2/me/");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);
@@ -443,7 +443,7 @@ public class CountryTest
     private static async Task<HttpClient> sessionClientAsync(long userId, string? cfCountry)
     {
         await using var ds = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
-        var pair = await new TokenService(new Db(ds)).IssueAsync(userId);
+        var pair = await new TestTokens(new Db(ds)).IssueAsync(userId);
 
         var (client, cookies) = WebsiteFixture.CreateBrowser();
         cookies.Add(WebsiteFixture.BaseAddress, new Cookie(SessionCookieAuth.CookieName, pair.AccessToken));

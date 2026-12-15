@@ -2032,7 +2032,7 @@ public class MapReviewsTest
             """,
             new { username, email = username.Replace(' ', '.') + "@example.com", mapReviewer, admin });
 
-        string bearer = (await new TokenService(new Db(dataSource)).IssueAsync(id)).AccessToken;
+        string bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(id)).AccessToken;
         return new Player(id, bearer);
     }
 

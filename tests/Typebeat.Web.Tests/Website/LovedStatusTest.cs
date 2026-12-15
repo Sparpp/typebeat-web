@@ -98,7 +98,7 @@ public class LovedStatusTest
             """,
             new { name = typist_name });
 
-        typistBearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        typistBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         pricedLovedSetId = await seedSetAsync(conn, priced_title, "loved", null, withRatings: true);
         (pricedLovedBeatmapId, pricedChecksum) = await conn.QuerySingleAsync<(long, string)>(

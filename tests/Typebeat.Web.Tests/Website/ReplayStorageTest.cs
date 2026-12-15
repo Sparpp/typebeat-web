@@ -55,7 +55,7 @@ public class ReplayStorageTest
         ownerId = await insertUserAsync(conn, "replay owner");
         long strangerId = await insertUserAsync(conn, "replay stranger");
 
-        var tokens = new TokenService(new Db(dataSource));
+        var tokens = new TestTokens(new Db(dataSource));
         ownerBearer = (await tokens.IssueAsync(ownerId)).AccessToken;
         strangerBearer = (await tokens.IssueAsync(strangerId)).AccessToken;
 

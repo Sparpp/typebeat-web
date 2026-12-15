@@ -63,7 +63,7 @@ public class HousekeepingTest
         long accessExpiredRefreshLive = await insertOAuthAsync(conn, userId, "now() - interval '20 days'", "now() + interval '10 days'");
 
         // A real bearer still works after the pass (the row TokenService reads is never touched).
-        var tokens = new TokenService(new Db(dataSource));
+        var tokens = new TestTokens(new Db(dataSource));
         string bearer = (await tokens.IssueAsync(userId)).AccessToken;
 
         var report = await Housekeeping.RunOnceAsync(conn, store, off, DateTimeOffset.UtcNow);
@@ -335,7 +335,7 @@ public class HousekeepingTest
         Assert.That(again.ReplayScoreIds.Where(mine.Contains), Is.Empty);
 
         // ---- a re-upload heals the row and clears the stamp ----
-        string bearer = (await new TokenService(new Db(dataSource)).IssueAsync(ownerId)).AccessToken;
+        string bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(ownerId)).AccessToken;
 
         using (var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v2/scores/{prunedA}/replay"))
         {
@@ -429,7 +429,7 @@ public class HousekeepingTest
         var report = await Housekeeping.RunOnceAsync(conn, store, new HousekeepingOptions { ReplaySweep = ReplaySweepMode.On }, DateTimeOffset.UtcNow);
         byte[]? recorded = await conn.ExecuteScalarAsync<byte[]?>("SELECT replay_sha256 FROM scores WHERE id = @pruned", new { pruned });
 
-        string bearer = (await new TokenService(new Db(dataSource)).IssueAsync(ownerId)).AccessToken;
+        string bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(ownerId)).AccessToken;
         byte[] other = (byte[])legacy.Clone();
         other[100] ^= 0xff;
 

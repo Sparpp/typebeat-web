@@ -167,7 +167,7 @@ public class AccountSettingsTest
 
         // Mint a real bearer for this user (the game-client path), same as BssFixture does.
         await using var ds = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
-        var pair = await new TokenService(new Db(ds)).IssueAsync(id);
+        var pair = await new TestTokens(new Db(ds)).IssueAsync(id);
 
         using var req = new HttpRequestMessage(HttpMethod.Get, "/api/v2/me/");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", pair.AccessToken);

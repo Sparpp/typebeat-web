@@ -65,7 +65,7 @@ public class ReplayViewsTest
         sessionWatcherId = await WebsiteFixture.SeedUserAsync(
             session_username, "views.session@example.com", session_password, verified: true);
 
-        var tokens = new TokenService(new Db(dataSource));
+        var tokens = new TestTokens(new Db(dataSource));
         ownerBearer = (await tokens.IssueAsync(ownerId)).AccessToken;
         watcherBearer = (await tokens.IssueAsync(watcherId)).AccessToken;
         otherWatcherBearer = (await tokens.IssueAsync(otherWatcherId)).AccessToken;

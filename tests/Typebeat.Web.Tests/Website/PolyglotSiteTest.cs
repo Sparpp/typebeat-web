@@ -75,7 +75,7 @@ public class PolyglotSiteTest
             RETURNING id
             """);
 
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         // The set: Russian, a romanised title and its Cyrillic original, and two difficulties of
         // which only the harder carries originals.

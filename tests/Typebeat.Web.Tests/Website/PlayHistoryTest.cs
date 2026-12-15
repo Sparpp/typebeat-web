@@ -54,7 +54,7 @@ public class PlayHistoryTest
         windowedId = await insertUserAsync(conn, "history windowed");
 
         playerId = await WebsiteFixture.SeedUserAsync(player_username, "history.player@example.com", player_password, verified: true);
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(playerId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(playerId)).AccessToken;
 
         // Submissions land on the seeded playable set (ranked, packaged, one map.osu difficulty),
         // so no new beatmapset is introduced into the listing/paging fixtures.

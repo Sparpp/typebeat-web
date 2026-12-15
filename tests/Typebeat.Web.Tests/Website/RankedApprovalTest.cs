@@ -69,7 +69,7 @@ public class RankedApprovalTest
             """);
 
         // A real bearer for the game-facing score endpoints (same monolith, same DB).
-        typistBearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        typistBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         // Past submitted_at keeps the seed's newest-sort assertions intact.
         setId = await conn.ExecuteScalarAsync<long>(

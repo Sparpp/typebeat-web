@@ -444,7 +444,7 @@ public class BssUploadSessionTest
         using (var unverified = await BssSubmissionFlowTest.SendAsync(
                    HttpMethod.Post, $"/bss/beatmapsets/{owner.SetId}/upload-sessions", unverifiedBearer,
                    BssSubmissionFlowTest.JsonBody(new { kind = "full", content_type = multipart_content_type, total_bytes = 100, sha256 = Sha256Hex(Noise(8)) })))
-            Assert.That(unverified.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(unverified.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
     }
 
     [Test]

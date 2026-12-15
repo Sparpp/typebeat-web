@@ -476,7 +476,7 @@ public class RoomChatTest
             new { username, email = username + "@example.com" });
 
         await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
-        string token = (await new TokenService(new Db(dataSource)).IssueAsync(id)).AccessToken;
+        string token = (await new TestTokens(new Db(dataSource)).IssueAsync(id)).AccessToken;
 
         return new TestUser(id, token);
     }

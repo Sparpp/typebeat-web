@@ -42,7 +42,7 @@ public class LazerOverlayWireTest
         mapperId = await insertUserAsync(conn, "lazer overlay mapper", "DE", coverKey: "user-covers/1/1.jpg");
         viewerId = await insertUserAsync(conn, "lazer overlay viewer", "DE", coverKey: null);
         long otherFollower = await insertUserAsync(conn, "lazer overlay fan", "US", coverKey: null);
-        viewerBearer = (await new TokenService(new Db(dataSource)).IssueAsync(viewerId)).AccessToken;
+        viewerBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(viewerId)).AccessToken;
 
         (rankedSetId, rankedBeatmapId) = await insertSetAsync(conn, "Ranked Song", "ranked", "japanese", explicitContent: false, stars: 5.0);
         (pendingSetId, pendingBeatmapId) = await insertSetAsync(conn, "Pending Song", "pending", "english", explicitContent: false, stars: 2.0);
@@ -594,7 +594,7 @@ public class LazerOverlayWireTest
     private static string? mapperBearer;
 
     private static string mapperBearerAsync()
-        => mapperBearer ??= new TokenService(new Db(dataSource)).IssueAsync(mapperId).GetAwaiter().GetResult().AccessToken;
+        => mapperBearer ??= new TestTokens(new Db(dataSource)).IssueAsync(mapperId).GetAwaiter().GetResult().AccessToken;
 
     /// <summary>The titles (tag stripped) a listing search returns, confined to this fixture's sets.</summary>
     private static async Task<List<string>> searchTitlesAsync(string query, string? bearer = null)

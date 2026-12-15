@@ -268,7 +268,7 @@ public class FriendsTest
     private static async Task<Player> playerAsync(string name)
     {
         long id = await userAsync(name);
-        string bearer = (await new TokenService(new Db(dataSource)).IssueAsync(id)).AccessToken;
+        string bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(id)).AccessToken;
         return new Player(id, bearer);
     }
 

@@ -51,7 +51,7 @@ public class VariableRateScoreTest
             RETURNING id
             """);
 
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         setId = await InsertRankedSetAsync(conn, "Rate Candidate");
 

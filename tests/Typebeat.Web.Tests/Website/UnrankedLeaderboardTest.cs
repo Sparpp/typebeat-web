@@ -60,7 +60,7 @@ public class UnrankedLeaderboardTest
         callerId = await InsertUserAsync(conn, "board caller");
         rivalId = await InsertUserAsync(conn, "board rival");
 
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(callerId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(callerId)).AccessToken;
 
         // ---- a pending set: awaiting review, takes plays, ranks nothing ----
         long pendingSetId = await InsertSetAsync(conn, "Board Pending", "pending");

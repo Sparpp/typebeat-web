@@ -27,7 +27,7 @@ namespace Typebeat.Web.Tests.Website;
 public class RestrictedBoardsTest
 {
     private static NpgsqlDataSource dataSource = null!;
-    private static TokenService tokens = null!;
+    private static TestTokens tokens = null!;
 
     private static long rankedSetId;
     private static long pendingSetId;
@@ -38,7 +38,7 @@ public class RestrictedBoardsTest
         await PublicSiteSeed.EnsureSeededAsync();
 
         dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
-        tokens = new TokenService(new Db(dataSource));
+        tokens = new TestTokens(new Db(dataSource));
 
         await using var conn = await dataSource.OpenConnectionAsync();
 

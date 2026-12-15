@@ -54,7 +54,7 @@ public class WipStatusTest
             VALUES ('wip viewer', 'wip.viewer@example.com', 'x', 'US')
             RETURNING id
             """);
-        viewerBearer = (await new TokenService(new Db(dataSource)).IssueAsync(viewerId)).AccessToken;
+        viewerBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(viewerId)).AccessToken;
 
         await conn.ExecuteAsync(
             """

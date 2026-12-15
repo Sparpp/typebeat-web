@@ -58,7 +58,7 @@ public class DiskGuardSiteTest
         await using var conn = await dataSource.OpenConnectionAsync();
 
         playerId = await WebsiteFixture.SeedUserAsync("disk guard player", "disk.guard.player@example.com", password, verified: true);
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(playerId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(playerId)).AccessToken;
 
         long setId = await conn.ExecuteScalarAsync<long>(
             """

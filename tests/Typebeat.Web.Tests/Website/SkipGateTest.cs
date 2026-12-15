@@ -54,7 +54,7 @@ public class SkipGateTest
             RETURNING id
             """);
 
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         setId = await conn.ExecuteScalarAsync<long>(
             """

@@ -344,7 +344,7 @@ public class RankHistoryTest
                 "INSERT INTO rank_highest (user_id, rank, updated_at) VALUES (@userId, 4, '2025-02-03T04:05:06Z')", new { userId });
         }
 
-        var tokens = new TokenService(new Db(dataSource));
+        var tokens = new TestTokens(new Db(dataSource));
         string bearer = (await tokens.IssueAsync(userId)).AccessToken;
 
         JObject profile, me;

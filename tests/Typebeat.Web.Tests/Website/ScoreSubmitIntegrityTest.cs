@@ -52,7 +52,7 @@ public class ScoreSubmitIntegrityTest
             """,
             new { name = typist_name });
 
-        typistBearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        typistBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         await WebsiteFixture.SeedUserAsync(browser_name, "integrity.browser@example.com", browser_password, verified: true);
     }

@@ -52,7 +52,7 @@ public class SongLanguageWireTest
             RETURNING id
             """);
 
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         (knownSetId, knownBeatmapId, knownChecksum) = await seedSetAsync(conn, "Kotoba no Uta", "japanese");
         (unknownSetId, unknownBeatmapId, unknownChecksum) = await seedSetAsync(conn, "Wordless Oldie", "");

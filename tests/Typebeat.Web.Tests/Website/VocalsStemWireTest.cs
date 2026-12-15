@@ -51,7 +51,7 @@ public class VocalsStemWireTest
             RETURNING id
             """);
 
-        bearer = (await new TokenService(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+        bearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
 
         // A set whose current version carries the stem: version 1 is the pre-stem snapshot, version 2
         // adds vocals.ogg (exactly what the backfill cuts) and current_version points at 2.
