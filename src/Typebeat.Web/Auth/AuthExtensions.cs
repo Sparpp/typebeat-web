@@ -16,7 +16,13 @@ public static class AuthExtensions
     /// </summary>
     public const string ResolvedBearerKey = "typebeat.bearer_user";
 
-    public static TBuilder RequireBearer<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
+    /// <param name="builder">The endpoint.</param>
+    /// <param name="allowUnverified">
+    /// Serve an account whose email is not verified yet. Only the routes the game calls while it waits
+    /// for the code (see <see cref="Endpoints.SessionVerificationEndpoints"/>) set this; every other
+    /// signed-in route answers such an account <see cref="Endpoints.SessionVerificationEndpoints.Required"/>.
+    /// </param>
+    public static TBuilder RequireBearer<TBuilder>(this TBuilder builder, bool allowUnverified = false) where TBuilder : IEndpointConventionBuilder
     {
         builder.Add(endpointBuilder =>
         {
@@ -28,6 +34,9 @@ public static class AuthExtensions
 
                 if (user == null)
                     return (object?)WireJson.Error(StatusCodes.Status401Unauthorized, "authentication failed");
+
+                if (!user.Verified && !allowUnverified)
+                    return Endpoints.SessionVerificationEndpoints.Required();
 
                 ctx.Items[item_key] = user;
                 return await next(invocationContext);

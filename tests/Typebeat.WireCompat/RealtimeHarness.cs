@@ -72,8 +72,8 @@ internal static class RealtimeHarness
 
         long id = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO users (username, email, password_hash, country_code)
-            VALUES (@username, @email, 'x', 'US')
+            INSERT INTO users (username, email, password_hash, country_code, verified_at)
+            VALUES (@username, @email, 'x', 'US', now())
             RETURNING id
             """,
             new { username, email = username + "@example.com" });

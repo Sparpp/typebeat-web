@@ -26,7 +26,7 @@ public static class StubEndpoints
                 notifications = Array.Empty<object>(),
                 notification_endpoint = $"{wsScheme}://{host}/ws/notifications",
             });
-        }).RequireBearer();
+        }).RequireBearer(allowUnverified: true); // the client connects it while it waits for the email code, as osu-web allows
 
         // GET /api/v2/seasonal-backgrounds -> APISeasonalBackgrounds (ends_at + backgrounds).
         // A far-future ends_at means the client never re-fetches expecting a new set. Anonymous

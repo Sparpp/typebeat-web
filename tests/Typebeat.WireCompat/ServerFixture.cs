@@ -173,17 +173,18 @@ public class ServerFixture
         await using var conn = new NpgsqlConnection(ConnectionString);
         await conn.OpenAsync();
 
+        // Both accounts have verified their email, as every signed-in route requires (SessionVerificationEndpoints).
         OwnerUserId = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO users (username, email, password_hash, country_code)
-            VALUES ('wc_owner', 'wc_owner@example.com', 'x', 'US')
+            INSERT INTO users (username, email, password_hash, country_code, verified_at)
+            VALUES ('wc_owner', 'wc_owner@example.com', 'x', 'US', now())
             RETURNING id
             """);
 
         PlayerUserId = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO users (username, email, password_hash, country_code)
-            VALUES (@username, 'wc_player@example.com', 'x', 'US')
+            INSERT INTO users (username, email, password_hash, country_code, verified_at)
+            VALUES (@username, 'wc_player@example.com', 'x', 'US', now())
             RETURNING id
             """,
             new { username = PlayerUsername });

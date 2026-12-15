@@ -72,9 +72,7 @@ public sealed class VerifyModel(
 
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
-            Error = result.Status == EmailCodeService.VerifyStatus.Burned
-                ? "Too many incorrect attempts. Request a new code"
-                : remainingHint(result.AttemptsRemaining);
+            Error = CodeRefusal(result);
             return Page();
         }
 
@@ -113,17 +111,12 @@ public sealed class VerifyModel(
         try
         {
             var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose, HttpContext.RequestAborted);
-            TempData[status_key] = result.Status switch
-            {
-                EmailCodeService.IssueStatus.Sent => "New code sent",
-                EmailCodeService.IssueStatus.TooSoon => "Please wait a moment before requesting another code",
-                _ => "You've requested too many codes recently. Please try again later",
-            };
+            TempData[status_key] = ResendStatus(result.Status);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to resend {Purpose} code to user {UserId}", pending.Purpose, pending.UserId);
-            TempData[error_key] = "We couldn't send the email. Please try again";
+            TempData[error_key] = SendFailed;
         }
 
         // Post/Redirect/Get. Rendering the page from this handler used to leave the browser on
@@ -134,6 +127,25 @@ public sealed class VerifyModel(
 
     private const string status_key = "verify.status";
     private const string error_key = "verify.error";
+
+    // The page's messages, shared with the game's code entry (Endpoints/SessionVerificationEndpoints.cs)
+    // so a player reads the same words in either place.
+
+    /// <summary>Why a code was not accepted.</summary>
+    public static string CodeRefusal(EmailCodeService.VerifyResult result)
+        => result.Status == EmailCodeService.VerifyStatus.Burned
+            ? "Too many incorrect attempts. Request a new code"
+            : remainingHint(result.AttemptsRemaining);
+
+    /// <summary>The outcome of asking for another code.</summary>
+    public static string ResendStatus(EmailCodeService.IssueStatus status) => status switch
+    {
+        EmailCodeService.IssueStatus.Sent => "New code sent",
+        EmailCodeService.IssueStatus.TooSoon => "Please wait a moment before requesting another code",
+        _ => "You've requested too many codes recently. Please try again later",
+    };
+
+    public const string SendFailed = "We couldn't send the email. Please try again";
 
     private static string remainingHint(int attemptsRemaining)
         => attemptsRemaining > 0

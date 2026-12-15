@@ -521,8 +521,8 @@ public static class PublicSiteSeed
     private static async Task<long> InsertUserAsync(NpgsqlConnection conn, string username)
         => await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO users (username, email, password_hash, country_code)
-            VALUES (@username, @email, 'not-a-real-hash', 'US')
+            INSERT INTO users (username, email, password_hash, country_code, verified_at)
+            VALUES (@username, @email, 'not-a-real-hash', 'US', now())
             RETURNING id
             """,
             new { username, email = username.Replace(' ', '.') + "@example.com" });

@@ -116,6 +116,20 @@ public sealed class EmailCodeService(Db db)
         return new IssueResult(IssueStatus.Sent, code, expiryMinutes);
     }
 
+    /// <summary>Whether the user holds a code of this purpose that can still be entered (unused and unexpired).</summary>
+    public async Task<bool> HasLiveCodeAsync(long userId, string purpose, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenAsync(ct);
+
+        return await conn.ExecuteScalarAsync<bool>(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM email_tokens
+                WHERE user_id = @userId AND purpose = @purpose AND used_at IS NULL AND expires_at > now())
+            """,
+            new { userId, purpose });
+    }
+
     /// <summary>
     /// Verifies a code against the user's active code of this purpose. Locks the row FOR UPDATE,
     /// increments its attempt counter, burns it after <see cref="MaxAttempts"/> wrong guesses, and

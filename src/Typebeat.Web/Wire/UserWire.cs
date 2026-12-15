@@ -1,3 +1,5 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Typebeat.Web.Auth;
 
 namespace Typebeat.Web.Wire;
@@ -6,9 +8,10 @@ namespace Typebeat.Web.Wire;
 /// Shared builder for the user JSON the client's APIUser/APIMe consume (Online/API/Requests/
 /// Responses/APIUser.cs). MemberSerialization.OptIn: only [JsonProperty]-named fields are read,
 /// and every one absent from the payload falls back to its C# default; so we emit only the
-/// handful the login/profile paths actually dereference. Deliberately OMITTED:
-/// <c>session_verification_method</c> (its absence leaves APIMe.SessionVerificationMethod null,
-/// which keeps APIAccess on the Online path instead of RequiresSecondFactorAuth).
+/// handful the login/profile paths actually dereference. <c>session_verification_method</c> is
+/// sent only for an account whose email is not verified yet (see <see cref="Me"/>); its absence
+/// leaves APIMe.SessionVerificationMethod null, which keeps APIAccess on the Online path instead of
+/// RequiresSecondFactorAuth.
 /// </summary>
 public static class UserWire
 {
@@ -23,8 +26,23 @@ public static class UserWire
     /// stand-in: the login response lands in the client's <c>api.LocalUser</c> and is read straight
     /// back out by anything holding an APIUser for the local player, so a placeholder there is simply
     /// a wrong number waiting to be printed. Its rank history fields ride along for the same reason.
+    /// <paramref name="sessionVerificationMethod"/>, when given, is added as
+    /// <c>session_verification_method</c> (the client's APIMe enum value, "mail"), which holds the client
+    /// on its code form; null leaves the payload exactly as it was.
     /// </summary>
-    public static object Me(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking) => new
+    public static object Me(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking, string? sessionVerificationMethod = null)
+    {
+        object me = meFields(user, scheme, host, ranking);
+
+        if (sessionVerificationMethod is null)
+            return me;
+
+        var withMethod = JObject.FromObject(me, JsonSerializer.Create(WireJson.Settings));
+        withMethod["session_verification_method"] = sessionVerificationMethod;
+        return withMethod;
+    }
+
+    private static object meFields(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking) => new
     {
         id = user.Id,
         username = user.Username,

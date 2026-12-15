@@ -383,6 +383,7 @@ if (Flags.IsEnabled(app.Configuration, "TYPEBEAT_ENABLE_DEBUG_THROW"))
 OAuthEndpoints.Map(app);
 RegistrationEndpoints.Map(app);
 MeEndpoints.Map(app);
+SessionVerificationEndpoints.Map(app);
 UserEndpoints.Map(app);
 ProfileScoreEndpoints.Map(app);
 ProfileBeatmapsetEndpoints.Map(app);

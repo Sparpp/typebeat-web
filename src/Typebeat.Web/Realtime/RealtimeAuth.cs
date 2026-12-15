@@ -14,7 +14,10 @@ namespace Typebeat.Web.Realtime;
 /// a header, from the <c>access_token</c> query parameter (what a SignalR client sends where it
 /// cannot set headers). Both go through the rules of <see cref="AuthExtensions.ResolveBearerAsync"/>,
 /// restricted players included, who resolve to nobody. Anything that resolves to nobody is answered
-/// 401 before it reaches a hub, so no hub method ever runs unauthenticated.
+/// 401 before it reaches a hub, so no hub method ever runs unauthenticated. An account whose email
+/// is not verified yet is refused as every signed-in API route refuses it
+/// (<see cref="Endpoints.SessionVerificationEndpoints.Required"/>); the game retries its hubs once it
+/// is verified.
 ///
 /// <para>A resolved user becomes the request's <see cref="ClaimsPrincipal"/>: its id is the
 /// <see cref="ClaimTypes.NameIdentifier"/>, which is SignalR's default user identifier (so
@@ -41,6 +44,12 @@ public static class RealtimeAuth
             if (user is null)
             {
                 await WireJson.Error(StatusCodes.Status401Unauthorized, "authentication failed").ExecuteAsync(ctx);
+                return;
+            }
+
+            if (!user.Verified)
+            {
+                await Endpoints.SessionVerificationEndpoints.Required().ExecuteAsync(ctx);
                 return;
             }
 
