@@ -8,8 +8,9 @@ namespace Typebeat.Web.Wire;
 /// <summary>
 /// The APIBeatmapSet "card" payload (a set plus its live difficulties, no typing stats) for every
 /// client surface that lists sets rather than showing one: the beatmap listing overlay's search
-/// (<see cref="BeatmapsetSearchEndpoints"/>) and the profile's Beatmaps section
-/// (<see cref="ProfileBeatmapsetEndpoints"/>). One builder, so a set reads the same in both.
+/// (<see cref="BeatmapsetSearchEndpoints"/>), the profile's Beatmaps section
+/// (<see cref="ProfileBeatmapsetEndpoints"/>) and the recommended maps
+/// (<see cref="RecommendedBeatmapsetEndpoints"/>). One builder, so a set reads the same in all three.
 /// </summary>
 public static class BeatmapsetCards
 {

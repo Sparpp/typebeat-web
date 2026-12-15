@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Dapper;
 using Npgsql;
+using Typebeat.Tools.Admin;
 
 // typebeat-web admin CLI — moderation levers over the M1 schema (see Data/Migrations/001_init.sql).
 // Plain console app: args[0] is the command, remaining args its operands. Every command prints
@@ -45,6 +46,9 @@ try
         "unrestrict-user" => await SetUserRestricted(conn, args, restricted: false),
         "issue-token"     => await IssueToken(conn, args),
         "revoke-token"    => await RevokeToken(conn, args),
+        "recommend-set"    => await RecommendedSets.RecommendAsync(conn, args, Console.Out, Console.Error),
+        "unrecommend-set"  => await RecommendedSets.UnrecommendAsync(conn, args, Console.Out, Console.Error),
+        "list-recommended" => await RecommendedSets.ListAsync(conn, Console.Out),
         "stats"           => await Stats(conn),
         _                 => Unknown(command),
     };
@@ -486,6 +490,9 @@ static void Usage()
           unrestrict-user <username>      lift a user's restriction
           issue-token <username> [mins]   mint a short-lived bearer token acting as a user
           revoke-token <token_id>         revoke one issued token (the cleanup half)
+          recommend-set <set_id> [pos]    add a set to the recommended maps, or move it (default: the end)
+          unrecommend-set <set_id>        take a set off the recommended maps
+          list-recommended                the recommended maps in order, and which are listed
           stats                           summary counts
 
         issue-token/revoke-token back the "Origin-side ingest" runbook in deploy/README.md.

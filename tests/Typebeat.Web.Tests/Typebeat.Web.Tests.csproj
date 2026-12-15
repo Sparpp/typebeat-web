@@ -37,6 +37,10 @@
          of pure functions over rows, which is what lets the tests drive every predicate on synthetic
          maps and scores with no database and no site. -->
     <ProjectReference Include="..\..\tools\reprice-report\Typebeat.Tools.RepriceReport.csproj" />
+
+    <!-- The admin CLI (tools/admin): the recommended maps commands are driven against the website
+         fixture's database (RecommendedMapsTest). -->
+    <ProjectReference Include="..\..\tools\admin\Typebeat.Tools.Admin.csproj" />
   </ItemGroup>
 
 </Project>

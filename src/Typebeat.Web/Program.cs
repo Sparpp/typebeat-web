@@ -396,6 +396,7 @@ app.MapTypebeatRealtime();
 BeatmapLookupEndpoints.Map(app);
 BeatmapsetEndpoints.Map(app);
 BeatmapsetSearchEndpoints.Map(app);
+RecommendedBeatmapsetEndpoints.Map(app);
 ScoreEndpoints.Map(app);
 RoomEndpoints.Map(app);
 ReplayEndpoints.Map(app);
