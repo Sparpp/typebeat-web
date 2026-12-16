@@ -242,6 +242,15 @@ public static class UserWire
     /// player has statistics for; every player here has this ruleset's, so it is always present,
     /// unranked players included, as the profile always sends its statistics block.
     /// </summary>
+    public static object CompactWithGlobalRank(ScoreUserWire compact, long? ppRank, int rulesetId) => new
+    {
+        id = compact.Id,
+        username = compact.Username,
+        country_code = compact.CountryCode,
+        avatar_url = compact.AvatarUrl,
+        global_rank = ppRank is long rank ? new { rank, ruleset_id = rulesetId } : null,
+    };
+
     public static object CompactWithRulesetStatistics(ScoreUserWire compact, long? ppRank) => new
     {
         id = compact.Id,

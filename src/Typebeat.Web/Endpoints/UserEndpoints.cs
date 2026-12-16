@@ -36,8 +36,9 @@ namespace Typebeat.Web.Endpoints;
 /// UserLookupCache (a replay's HUD team flag, chat and multiplayer user fills). Answers osu's
 /// <c>{ "users": [...] }</c> (GetUsersResponse) with the compact user, for the ids that exist and are
 /// visible, in no promised order (the cache matches by id). No statistics, as osu-web's
-/// LookupController sends none either (its only extra is a top-level <c>global_rank</c> when the
-/// request names a <c>ruleset_id</c>, which the game's UserLookupCache never does).
+/// LookupController sends none either. Its one extra is copied: a top-level <c>global_rank</c>
+/// (<c>{ rank, ruleset_id }</c>, the pp rank, null when unranked) when the request names a
+/// <c>ruleset_id</c>, which the dashboard's currently-online list does so its Rank sort has a rank.
 /// </para>
 ///
 /// <para>
@@ -81,7 +82,9 @@ public static class UserEndpoints
         if (!ctx.Request.Query.TryGetValue("ids[]", out var raw))
             return await Handle("lookup", ctx, db);
 
-        return await BatchAsync(raw, withRulesetStatistics: false, ctx, db);
+        int? rulesetId = int.TryParse(ctx.Request.Query["ruleset_id"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int r) ? r : null;
+
+        return await BatchAsync(raw, withRulesetStatistics: false, ctx, db, rulesetId);
     }
 
     /// <summary>
@@ -97,7 +100,7 @@ public static class UserEndpoints
     /// carrying <see cref="UserWire.CompactWithRulesetStatistics"/>'s statistics when
     /// <paramref name="withRulesetStatistics"/> asks for them.
     /// </summary>
-    private static async Task<IResult> BatchAsync(StringValues raw, bool withRulesetStatistics, HttpContext ctx, Db db)
+    private static async Task<IResult> BatchAsync(StringValues raw, bool withRulesetStatistics, HttpContext ctx, Db db, int? globalRankRulesetId = null)
     {
         long[] ids = raw
                      .Select(s => long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : 0)
@@ -113,7 +116,7 @@ public static class UserEndpoints
             await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
             var rows = await conn.QueryAsync<LookupRow>(new CommandDefinition(
-                withRulesetStatistics ? batch_with_ranks_sql : batch_sql,
+                withRulesetStatistics || globalRankRulesetId != null ? batch_with_ranks_sql : batch_sql,
                 new { ids }, cancellationToken: ctx.RequestAborted));
 
             string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host.Value ?? string.Empty}";
@@ -121,7 +124,9 @@ public static class UserEndpoints
             foreach (var r in rows)
             {
                 var compact = UserWire.Compact(urlBase, r.Id, r.Username, r.CountryCode, r.AvatarKey);
-                users.Add(withRulesetStatistics ? UserWire.CompactWithRulesetStatistics(compact, r.GlobalRank) : compact);
+                users.Add(withRulesetStatistics ? UserWire.CompactWithRulesetStatistics(compact, r.GlobalRank)
+                    : globalRankRulesetId is int rulesetId ? UserWire.CompactWithGlobalRank(compact, r.GlobalRank, rulesetId)
+                    : compact);
             }
         }
 

@@ -150,6 +150,31 @@ public class UsersRulesetStatisticsTest
         Assert.That(lookedUp.Values.Where(u => u.ContainsKey("statistics_rulesets")), Is.Empty);
     }
 
+    /// <summary>
+    /// The dashboard's currently-online list sorts by rank from a users/lookup that names a
+    /// <c>ruleset_id</c>: like osu-web, that lookup carries a top-level <c>global_rank</c> object (the
+    /// pp rank the users?ids[]= batch serves, null when unranked); a lookup without it still carries none.
+    /// </summary>
+    [Test]
+    public async Task ALookupNamingTheRuleset_CarriesEachUsersGlobalRank()
+    {
+        var withStatistics = await usersAsync($"/api/v2/users?ids[]={leaderId}&ids[]={chaserId}&ids[]={unrankedId}");
+        var ranked = await usersAsync($"/api/v2/users/lookup/?ids[]={leaderId}&ids[]={chaserId}&ids[]={unrankedId}&ruleset_id=0");
+        var plain = await usersAsync($"/api/v2/users/lookup/?ids[]={leaderId}");
+
+        Assert.Multiple(() =>
+        {
+            foreach (long id in new[] { leaderId, chaserId })
+            {
+                Assert.That((int?)ranked[id]["global_rank"]!["rank"], Is.EqualTo((int?)rankEntry(withStatistics[id])["global_rank"]), $"user {id}");
+                Assert.That((int?)ranked[id]["global_rank"]!["ruleset_id"], Is.EqualTo(0));
+            }
+
+            Assert.That(ranked[unrankedId]["global_rank"]!.Type, Is.EqualTo(JTokenType.Null), "unranked is a null rank");
+            Assert.That(plain[leaderId].ContainsKey("global_rank"), Is.False, "no ruleset named, no rank, as before");
+        });
+    }
+
     [Test]
     public async Task ABatchIsOneCommand_WhateverItsSize()
     {
