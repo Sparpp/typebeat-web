@@ -547,6 +547,106 @@ public class MapReviewsTest
         });
     }
 
+    // ---- edit (backlog 584) ----
+
+    [Test]
+    public async Task Edit_ChangesTheReviewersOwnOpenFlag_InPlace()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        var sent = review["flags"]![0]!;
+        long flagId = (long)sent["id"]!;
+
+        var edited = ok(await editAsync(reviewer, set, flagId, new JObject
+        {
+            ["kind"] = "subdivisions",
+            ["severity"] = "suggestion",
+            ["target_split"] = "wa|nna",
+        }));
+
+        var flag = edited["flags"]![0]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((long)edited["id"]!, Is.EqualTo((long)review["id"]!), "answers with the flag's review");
+            Assert.That((long)flag["id"]!, Is.EqualTo(flagId), "the same flag, changed in place");
+            Assert.That((string)flag["kind"]!, Is.EqualTo("subdivisions"));
+            Assert.That((string)flag["severity"]!, Is.EqualTo("suggestion"));
+            Assert.That((string)flag["target_split"]!, Is.EqualTo("wa|nna"));
+            Assert.That((string)flag["status"]!, Is.EqualTo("open"));
+
+            foreach (string kept in new[] { "scope", "line_index", "unit_index", "part", "line_text", "word_text", "anchor_ms",
+                                            "word_start_ms", "word_end_ms", "beatmap_id", "batch", "created_at" })
+                Assert.That(flag[kept]!.ToString(), Is.EqualTo(sent[kept]!.ToString()), $"{kept} does not change");
+        });
+
+        // Another edit replaces the detail rather than adding to it.
+        var again = ok(await editAsync(reviewer, set, flagId, new JObject { ["kind"] = "early", ["severity"] = "must_fix", ["target_ms"] = 900 }))["flags"]![0]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((string)again["kind"]!, Is.EqualTo("early"));
+            Assert.That((double)again["target_ms"]!, Is.EqualTo(900));
+            Assert.That(again["target_split"]!.Type, Is.EqualTo(JTokenType.Null));
+        });
+    }
+
+    [Test]
+    public async Task Edit_OnlyByTheReviewer_OnTheCurrentRound_WhileUnanswered_AndOnlyToAValidFlag()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var stranger = await playerAsync("rv stranger");
+        var set = await setAsync(owner.Id);
+
+        long[] flags = flagIds(await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set)));
+        var change = new JObject { ["kind"] = "other", ["severity"] = "suggestion", ["text"] = "try a comma" };
+
+        var byStranger = await editAsync(stranger, set, flags[0], change);
+        var byOwner = await editAsync(owner, set, flags[0], change);
+
+        // The submit check, with the flag's own place: a split that is not the word, a kind its part does not take,
+        // two details, and no body at all.
+        var badSplit = await editAsync(reviewer, set, flags[0], new JObject { ["kind"] = "subdivisions", ["severity"] = "must_fix", ["target_split"] = "wa|nn" });
+        var badKind = await editAsync(reviewer, set, flags[0], new JObject { ["kind"] = "sideways", ["severity"] = "must_fix" });
+        var twoDetails = await editAsync(reviewer, set, flags[0], new JObject { ["kind"] = "subdivisions", ["severity"] = "must_fix", ["target_count"] = 2, ["target_split"] = "wa|nna" });
+        var noBody = await sendAsync(HttpMethod.Patch, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[0]}", reviewer, "not json");
+
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "it is right");
+        var answered = await editAsync(reviewer, set, flags[1], change);
+
+        await withdrawOkAsync(reviewer, set, flags[2]);
+        var withdrawn = await editAsync(reviewer, set, flags[2], change);
+
+        await newVersionAsync(set.SetId, owner.Id, 2);
+        var olderRound = await editAsync(reviewer, set, flags[0], change);
+
+        var stored = (await listOkAsync(reviewer, set))["reviews"]![0]!["flags"]![0]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(byStranger.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(byOwner.Status, Is.EqualTo(HttpStatusCode.NotFound), "the owner answers flags, never edits them");
+            Assert.That(badSplit.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(badSplit.Body), Is.EqualTo(MapReviews.Refusal(word(f => { f.Kind = "subdivisions"; f.TargetSplit = "wa|nn"; }))));
+            Assert.That(badKind.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(twoDetails.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(noBody.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(error(noBody.Body), Is.EqualTo(MapReviews.UnreadableMessage));
+            Assert.That(answered.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(answered.Body), Is.EqualTo(MapReviews.FlagAnsweredMessage));
+            Assert.That(withdrawn.Status, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(olderRound.Status, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(error(olderRound.Body), Is.EqualTo(MapReviews.OlderVersionMessage));
+            Assert.That((string)stored["kind"]!, Is.EqualTo("other"), "no refused edit was stored");
+            Assert.That((string)stored["severity"]!, Is.EqualTo("must_fix"));
+            Assert.That(stored["text"]!.Type, Is.EqualTo(JTokenType.Null));
+        });
+    }
+
     // ---- resolve ----
 
     [Test]
@@ -994,6 +1094,12 @@ public class MapReviewsTest
         var withdrawLast = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[1]}", reviewer);
         var withdrawOver = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[2]}", reviewer);
 
+        long editFlag = flagIds(await submitOkAsync(reviewer, set, 1, flagJson(set)))[^1];
+        var change = new JObject { ["kind"] = "other", ["severity"] = "suggestion" };
+        spend(MapReviews.EditLimiter, reviewer, 299);
+        var editLast = await editAsync(reviewer, set, editFlag, change);
+        var editOver = await editAsync(reviewer, set, editFlag, change);
+
         // Hiding and deleting share one budget: an admin who owns a set may do both there.
         var adminOwner = await playerAsync("rv admin owner", admin: true);
         var adminSet = await setAsync(adminOwner.Id);
@@ -1011,6 +1117,8 @@ public class MapReviewsTest
             Assert.That(resolveOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
             Assert.That(withdrawLast.Status, Is.EqualTo(HttpStatusCode.OK), withdrawLast.Body);
             Assert.That(withdrawOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
+            Assert.That(editLast.Status, Is.EqualTo(HttpStatusCode.OK), editLast.Body);
+            Assert.That(editOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests));
             Assert.That(hideLast.Status, Is.EqualTo(HttpStatusCode.OK), hideLast.Body);
             Assert.That(deleteOver.Status, Is.EqualTo(HttpStatusCode.TooManyRequests), "the hide spent the delete's budget");
         });
@@ -2420,6 +2528,9 @@ public class MapReviewsTest
 
     private static async Task<JObject> withdrawOkAsync(Player player, ReviewSet set, long flagId)
         => ok(await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flagId}", player));
+
+    private static Task<(HttpStatusCode Status, string Body)> editAsync(Player player, ReviewSet set, long flagId, JObject change)
+        => sendAsync(HttpMethod.Patch, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flagId}", player, change.ToString());
 
     private static Task<(HttpStatusCode Status, string Body)> resolveAsync(Player player, ReviewSet set, long flagId, string status, string? note)
         => sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flagId}/resolve", player,

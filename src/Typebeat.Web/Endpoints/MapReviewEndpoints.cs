@@ -18,6 +18,8 @@ namespace Typebeat.Web.Endpoints;
 ///  - <c>GET /api/v2/beatmapsets/{setId}/reviews</c> (GetMapReviewsRequest): the set's reviews;
 ///  - <c>POST /api/v2/beatmapsets/{setId}/reviews</c> (SubmitMapReviewRequest): start or add to the caller's review;
 ///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/flags/{flagId}</c> (WithdrawMapReviewFlagRequest): withdraw an open flag;
+///  - <c>PATCH /api/v2/beatmapsets/{setId}/reviews/flags/{flagId}</c> (EditMapReviewFlagRequest): change an open flag's
+///    kind, severity and detail in place (backlog 584);
 ///  - <c>POST /api/v2/beatmapsets/{setId}/reviews/flags/{flagId}/resolve</c> (ResolveMapReviewFlagRequest): the owner's answer;
 ///  - <c>POST /api/v2/beatmapsets/{setId}/reviews/{reviewId}/hide</c> (HideMapReviewRequest): the owner's tray;
 ///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/{reviewId}</c> (DeleteMapReviewRequest): the author or a moderator;
@@ -54,6 +56,7 @@ public static class MapReviewEndpoints
         app.MapGet("/api/v2/beatmapsets/{setId:long}/reviews", ListAsync).RequireBearer();
         app.MapPost("/api/v2/beatmapsets/{setId:long}/reviews", SubmitAsync).RequireBearer().WithSubmitBodyLimit();
         app.MapDelete("/api/v2/beatmapsets/{setId:long}/reviews/flags/{flagId:long}", WithdrawAsync).RequireBearer();
+        app.MapPatch("/api/v2/beatmapsets/{setId:long}/reviews/flags/{flagId:long}", EditAsync).RequireBearer();
         app.MapPost("/api/v2/beatmapsets/{setId:long}/reviews/flags/{flagId:long}/resolve", ResolveAsync).RequireBearer();
         app.MapPost("/api/v2/beatmapsets/{setId:long}/reviews/{reviewId:long}/hide", HideAsync).RequireBearer();
         app.MapDelete("/api/v2/beatmapsets/{setId:long}/reviews/{reviewId:long}", DeleteAsync).RequireBearer();
@@ -338,6 +341,68 @@ public static class MapReviewEndpoints
             return tooFast();
 
         if (!await MapReviews.WithdrawAsync(conn, flag, user.Id, tx, ct))
+            return notFound();
+
+        await tx.CommitAsync(ct);
+
+        return await reviewAsync(ctx, conn, set!, flag.ReviewId, round, user);
+    }
+
+    /// <summary>
+    /// The reviewer changes their own sent flag in place (backlog 584): its kind, severity and detail, never its place.
+    /// The withdrawal's rules decide who and when (the flag's reviewer, on the current round, while the owner has not
+    /// answered it), and the changed flag must pass the same <see cref="MapReviews.Refusal"/> a submitted one does.
+    /// Like a submission it needs a reviewable set. Answers with the flag's review, as a withdrawal does.
+    /// </summary>
+    private static async Task<IResult> EditAsync(long setId, long flagId, HttpContext ctx, Db db)
+    {
+        var user = ctx.AuthedUser();
+        var ct = ctx.RequestAborted;
+
+        var body = await readAsync<MapReviewEditBody>(ctx);
+
+        await using var conn = await db.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        // FOR SHARE: a status change cannot land between the reviewable check and the edit.
+        var set = await MapReviews.FindSetAsync(conn, setId, tx, forShare: true, ct);
+
+        if (!visible(set, user))
+            return notFound();
+
+        var flag = await MapReviews.FindFlagAsync(conn, setId, flagId, tx, ct);
+
+        if (flag == null || flag.ReviewerId != user.Id)
+            return notFound();
+
+        int round = await MapReviews.RoundAsync(conn, setId, tx, ct);
+
+        if (flag.VersionNo != round)
+            return WireJson.Error(StatusCodes.Status409Conflict, MapReviews.OlderVersionMessage);
+
+        if (flag.Status != MapReviews.StatusOpen)
+            return WireJson.Error(StatusCodes.Status409Conflict, MapReviews.FlagAnsweredMessage);
+
+        if (!reviewable(set!, round))
+            return WireJson.Error(StatusCodes.Status409Conflict, MapReviews.NotReviewableMessage);
+
+        if (body == null)
+            return unreadable();
+
+        var edited = await MapReviews.EditedFlagAsync(conn, flag, body, tx, ct);
+
+        if (edited == null)
+            return notFound();
+
+        string? refusal = MapReviews.Refusal(edited);
+
+        if (refusal != null)
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, refusal);
+
+        if (!allow(MapReviews.EditLimiter, user))
+            return tooFast();
+
+        if (!await MapReviews.EditAsync(conn, flag, user.Id, edited, tx, ct))
             return notFound();
 
         await tx.CommitAsync(ct);

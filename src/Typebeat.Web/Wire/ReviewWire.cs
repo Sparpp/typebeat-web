@@ -465,6 +465,32 @@ public sealed class MapReviewResolveBody
     public string? Note { get; set; }
 }
 
+/// <summary>
+/// The body of the edit route (backlog 584), as the game's <c>EditMapReviewFlagRequest</c> builds it: what the reviewer
+/// chooses for a sent flag, its kind, severity and the kind's one detail, with the same names and meaning as in
+/// <see cref="MapReviewFlagInput"/>. The flag's place, snapshot and difficulty are not part of it: they never change.
+/// </summary>
+public sealed class MapReviewEditBody
+{
+    [JsonProperty("kind")]
+    public string? Kind { get; set; }
+
+    [JsonProperty("severity")]
+    public string? Severity { get; set; }
+
+    [JsonProperty("target_ms")]
+    public double? TargetMs { get; set; }
+
+    [JsonProperty("target_count")]
+    public int? TargetCount { get; set; }
+
+    [JsonProperty("target_split")]
+    public string? TargetSplit { get; set; }
+
+    [JsonProperty("text")]
+    public string? Text { get; set; }
+}
+
 /// <summary>The body of the hide route: <c>{"hidden": bool}</c>.</summary>
 public sealed class MapReviewHideBody
 {

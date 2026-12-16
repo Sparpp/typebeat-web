@@ -107,6 +107,9 @@ public static class MapReviews
     public static readonly FixedWindowLimiter ResolveLimiter = new(600, TimeSpan.FromMinutes(5));
     public static readonly FixedWindowLimiter WithdrawLimiter = new(300, TimeSpan.FromMinutes(5));
 
+    /// <summary>A reviewer changing a sent flag (backlog 584), one request per edit like a withdrawal.</summary>
+    public static readonly FixedWindowLimiter EditLimiter = new(300, TimeSpan.FromMinutes(5));
+
     /// <summary>Hiding and deleting share one budget.</summary>
     public static readonly FixedWindowLimiter ManageLimiter = new(60, TimeSpan.FromMinutes(5));
 
@@ -774,6 +777,93 @@ public static class MapReviews
               AND f.withdrawn_at IS NULL AND f.status = 'open'
             """,
             new { flagId = flag.Id, reviewerId }, transaction: tx, cancellationToken: ct));
+
+        if (changed > 0)
+            await touchAsync(conn, flag.ReviewId, tx, ct);
+
+        return changed > 0;
+    }
+
+    /// <summary>
+    /// A sent flag as it would stand with the reviewer's new choices (backlog 584): kind, severity and detail from
+    /// <paramref name="body"/>, and everything else (scope, place, snapshot, setting fields, difficulty) as stored. This
+    /// is what <see cref="Refusal"/> judges, the same predicate a submitted flag meets, before <see cref="EditAsync"/>
+    /// stores it. Null when the flag is gone.
+    /// </summary>
+    public static async Task<MapReviewFlagInput?> EditedFlagAsync(
+        NpgsqlConnection conn, FoundFlag flag, MapReviewEditBody body, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        var stored = await conn.QuerySingleOrDefaultAsync<FlagRow?>(new CommandDefinition(
+            """
+            SELECT f.id AS Id, f.beatmap_id AS BeatmapId, f.scope AS Scope, f.line_index AS LineIndex, f.line_count AS LineCount,
+                   f.unit_index AS UnitIndex, f.part AS Part, f.boundary_index AS BoundaryIndex, f.line_text AS LineText,
+                   f.word_text AS WordText, f.anchor_ms AS AnchorMs, f.word_start_ms AS WordStartMs, f.word_end_ms AS WordEndMs,
+                   f.setting_screen AS SettingScreen, f.setting_key AS SettingKey, f.setting_label AS SettingLabel
+            FROM map_review_flags f
+            WHERE f.id = @flagId AND f.withdrawn_at IS NULL
+            """,
+            new { flagId = flag.Id }, transaction: tx, cancellationToken: ct));
+
+        if (stored == null)
+            return null;
+
+        return new MapReviewFlagInput
+        {
+            BeatmapId = stored.BeatmapId,
+            Kind = body.Kind,
+            Severity = body.Severity,
+            Scope = stored.Scope,
+            LineIndex = stored.LineIndex,
+            LineCount = stored.LineCount,
+            UnitIndex = stored.UnitIndex,
+            Part = stored.Part,
+            BoundaryIndex = stored.BoundaryIndex,
+            LineText = stored.LineText,
+            WordText = stored.WordText,
+            AnchorMs = stored.AnchorMs,
+            WordStartMs = stored.WordStartMs,
+            WordEndMs = stored.WordEndMs,
+            TargetMs = body.TargetMs,
+            TargetCount = body.TargetCount,
+            TargetSplit = body.TargetSplit,
+            Text = body.Text,
+            SettingScreen = stored.SettingScreen,
+            SettingKey = stored.SettingKey,
+            SettingLabel = stored.SettingLabel,
+        };
+    }
+
+    /// <summary>
+    /// Stores the reviewer's new choices for their own open flag (backlog 584), one that passed <see cref="Refusal"/>
+    /// as <see cref="EditedFlagAsync"/> built it: kind, severity and the detail, and nothing else. Permission and state
+    /// are the WHERE, as a withdrawal's are. The flag keeps its batch and time, so the owner's activity feed does not
+    /// announce it again.
+    /// </summary>
+    /// <returns>Whether the flag was changed.</returns>
+    public static async Task<bool> EditAsync(
+        NpgsqlConnection conn, FoundFlag flag, long reviewerId, MapReviewFlagInput edited, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        int changed = await conn.ExecuteAsync(new CommandDefinition(
+            """
+            UPDATE map_review_flags f
+            SET kind = @kind, severity = @severity, target_ms = @targetMs, target_count = @targetCount,
+                target_split = @targetSplit, detail_text = @text
+            FROM map_reviews r
+            WHERE f.id = @flagId AND r.id = f.review_id AND r.reviewer_id = @reviewerId
+              AND f.withdrawn_at IS NULL AND f.status = 'open'
+            """,
+            new
+            {
+                flagId = flag.Id,
+                reviewerId,
+                kind = edited.Kind,
+                severity = edited.Severity,
+                targetMs = edited.TargetMs,
+                targetCount = edited.TargetCount,
+                targetSplit = edited.TargetSplit,
+                text = edited.Text,
+            },
+            transaction: tx, cancellationToken: ct));
 
         if (changed > 0)
             await touchAsync(conn, flag.ReviewId, tx, ct);

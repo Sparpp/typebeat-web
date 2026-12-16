@@ -19,8 +19,8 @@ namespace Typebeat.WireCompat;
 /// GAME's own request classes (<see cref="GameRequests"/>) from its own <see cref="APIMapReviewFlag"/> drafts, is
 /// accepted by the server, and every answer reads back through the game's own DTOs with its fields populated:
 /// the listing (<c>can_moderate</c> and <c>osu_history</c> included), a submission of every scope, appending, the
-/// owner's answers and tray, a withdrawal, and a moderator's delete; plus the refusals the player reads, as the game
-/// receives them; and the review copy and its file route (backlog 557).
+/// owner's answers and tray, a withdrawal, a reviewer's edit of a sent flag (backlog 584), and a moderator's delete;
+/// plus the refusals the player reads, as the game receives them; and the review copy and its file route (backlog 557).
 /// </summary>
 [TestFixture]
 public class MapReviewWireTest
@@ -221,6 +221,51 @@ public class MapReviewWireTest
         {
             Assert.That(answeredWithdraw.Status, Is.EqualTo(HttpStatusCode.Conflict), answeredWithdraw.Description);
             Assert.That(error(answeredWithdraw.Body), Is.EqualTo(MapReviews.FlagAnsweredMessage));
+        });
+
+        // ---- the reviewer changes an open flag in place (backlog 584); an answered or invalid one is refused ----
+
+        var edited = await GameRequests.PerformAsync(new EditMapReviewFlagRequest(setId, flags[3].Id, new APIMapReviewFlag
+        {
+            Kind = MapReviewWire.KIND_EARLY,
+            Severity = MapReviewWire.SEVERITY_SUGGESTION,
+            TargetMs = 29900.25,
+            Text = "comes in a beat early",
+        }), reviewer.Token);
+        var editedFlag = edited.Flags.Single(f => f.Id == flags[3].Id);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(edited.Id, Is.EqualTo(submitted.Id));
+            Assert.That(editedFlag.Kind, Is.EqualTo(MapReviewWire.KIND_EARLY));
+            Assert.That(editedFlag.Severity, Is.EqualTo(MapReviewWire.SEVERITY_SUGGESTION));
+            Assert.That(editedFlag.TargetMs, Is.EqualTo(29900.25));
+            Assert.That(editedFlag.Text, Is.EqualTo("comes in a beat early"));
+            Assert.That(editedFlag.Scope, Is.EqualTo(MapReviewWire.SCOPE_LINES), "the place never changes");
+            Assert.That(editedFlag.LineIndex, Is.EqualTo(3));
+            Assert.That(editedFlag.LineCount, Is.EqualTo(2));
+            Assert.That(editedFlag.AnchorMs, Is.EqualTo(30000));
+            Assert.That(editedFlag.BeatmapId, Is.EqualTo(beatmapId));
+            Assert.That(editedFlag.Batch, Is.EqualTo(flags[3].Batch));
+        });
+
+        var answeredEdit = await GameRequests.SendAsync(new EditMapReviewFlagRequest(setId, flags[0].Id, new APIMapReviewFlag
+        {
+            Kind = MapReviewWire.KIND_LATE,
+            Severity = MapReviewWire.SEVERITY_MUST_FIX,
+        }), reviewer.Token);
+        var invalidEdit = await GameRequests.SendAsync(new EditMapReviewFlagRequest(setId, flags[4].Id, new APIMapReviewFlag
+        {
+            Kind = MapReviewWire.KIND_SUBDIVISIONS,
+            Severity = MapReviewWire.SEVERITY_MUST_FIX,
+            TargetSplit = "wa|nna",
+        }), reviewer.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(answeredEdit.Status, Is.EqualTo(HttpStatusCode.Conflict), answeredEdit.Description);
+            Assert.That(error(answeredEdit.Body), Is.EqualTo(MapReviews.FlagAnsweredMessage));
+            Assert.That(invalidEdit.Status, Is.EqualTo(HttpStatusCode.UnprocessableEntity), invalidEdit.Description);
         });
 
         // ---- the owner's tray ----
