@@ -251,6 +251,9 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
     public async Task<IActionResult> OnPostReportAsync(long id, string? reason)
     {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
         reason = reason?.Trim() ?? string.Empty;
 
         if (reason.Length == 0)
@@ -265,7 +268,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (!exists)
             return NotFound();
 
-        await SetQueries.InsertReportAsync(conn, id, CurrentUser?.Id, reason);
+        await SetQueries.InsertReportAsync(conn, id, CurrentUser.Id, reason);
 
         // "true" not "1": the bool handler parameter binds via the default TypeConverter,
         // which rejects numeric strings.

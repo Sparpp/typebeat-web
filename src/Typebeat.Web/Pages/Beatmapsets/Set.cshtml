@@ -173,7 +173,7 @@
                     </form>
                 </details>
             }
-            else
+            else if (Model.CurrentUser is not null)
             {
                 <details class="report-box" @(Model.Reported ? "open" : null)>
                     <summary>Report this beatmap</summary>
