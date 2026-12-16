@@ -61,6 +61,10 @@ public class BuddyFeedShapeTest
         MinStars = 1.5,
         MaxStars = 3.25,
         LengthSeconds = 181.5,
+        ReviewContributors =
+        [
+            new BuddyEndpoints.ReviewContributorRow { EventId = 90, UserId = 8, Username = "helper", Fixed = 2, WontFix = 1, PreviousRankedContributions = 3 },
+        ],
     };
 
     private static readonly JsonSerializerSettings read_raw = new() { DateParseHandling = DateParseHandling.None };
@@ -100,6 +104,11 @@ public class BuddyFeedShapeTest
             Assert.That(wire["language"]!.Value<string>(), Is.EqualTo("japanese"));
             Assert.That(wire["languages"]!.Values<string>(), Is.EqualTo(new[] { "english", "japanese" }));
             Assert.That(wire.ContainsKey("languagesStored") || wire.ContainsKey("LanguagesStored"), Is.False);
+
+            // The review contributors ride last, and the event id that groups them never reaches the bot.
+            Assert.That(wire.Properties().Last().Name, Is.EqualTo("reviewContributors"));
+            Assert.That(wire["reviewContributors"]![0]!, Is.EqualTo(JObject.Parse(
+                """{"userId":8,"username":"helper","answered":3,"fixed":2,"wontFix":1,"previousRankedContributions":3}""")));
         });
     }
 

@@ -1,9 +1,11 @@
 using System.Globalization;
 using Dapper;
 using Newtonsoft.Json;
+using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Scoring;
+using Typebeat.Web.Social;
 using Typebeat.Web.Wire;
 
 namespace Typebeat.Web.Endpoints;
@@ -153,12 +155,96 @@ public static class BuddyEndpoints
 
         var list = rows.ToList();
 
+        await AttachReviewContributorsAsync(conn, list, ctx.RequestAborted);
+
         return WireJson.Ok(new
         {
             cursor = list.Count > 0 ? list[^1].EventId : afterId,
             count = list.Count,
             sets = list,
         });
+    }
+
+    /// <summary>
+    /// Fills each ranked set's <see cref="RankedSetRow.ReviewContributors"/>, in ONE query for the whole batch: the
+    /// players who are not beatmap nominators and had map review flags on the set (068) that its owner answered, so
+    /// staff can notice people whose reviews help maps rank.
+    ///
+    /// <para>A flag counts when its owner marked it fixed or won't fix, on any round of the set; a withdrawn flag, an
+    /// open one and a flag of a deleted review never do. A contributor is judged NOW: not a map reviewer, not an
+    /// admin, not the set's owner, and not restricted or deleted (the site-wide delisting convention, so staff are
+    /// never pointed at an account they could not promote).</para>
+    ///
+    /// <para><see cref="ReviewContributorRow.PreviousRankedContributions"/> counts the OTHER sets with at least one of
+    /// the contributor's answered flags that were ranked by an earlier rank event than this one, read from the same
+    /// audit rows and the same "still ranked" check as the feed itself.</para>
+    /// </summary>
+    public static async Task AttachReviewContributorsAsync(NpgsqlConnection conn, IReadOnlyList<RankedSetRow> sets, CancellationToken ct = default)
+    {
+        if (sets.Count == 0)
+            return;
+
+        long[] eventIds = sets.Select(s => s.EventId).ToArray();
+        long[] setIds = sets.Select(s => s.SetId).ToArray();
+
+        var contributors = await conn.QueryAsync<ReviewContributorRow>(new CommandDefinition(
+            $"""
+            WITH ev AS (
+                SELECT e.event_id, e.set_id
+                FROM unnest(@eventIds, @setIds) AS e(event_id, set_id)
+            ),
+            candidates AS (
+                SELECT DISTINCT r.reviewer_id
+                FROM map_reviews r
+                WHERE r.set_id = ANY(@setIds) AND r.deleted_at IS NULL
+            ),
+            answered AS (
+                SELECT r.set_id,
+                       r.reviewer_id,
+                       count(*) FILTER (WHERE f.status = '{MapReviews.StatusFixed}')::int   AS fixed,
+                       count(*) FILTER (WHERE f.status = '{MapReviews.StatusWontFix}')::int AS wont_fix
+                FROM map_reviews r
+                JOIN map_review_flags f ON f.review_id = r.id
+                WHERE r.reviewer_id IN (SELECT reviewer_id FROM candidates)
+                  AND r.deleted_at IS NULL
+                  AND f.withdrawn_at IS NULL
+                  AND f.status IN ('{MapReviews.StatusFixed}', '{MapReviews.StatusWontFix}')
+                GROUP BY r.set_id, r.reviewer_id
+            )
+            SELECT ev.event_id      AS EventId,
+                   u.id             AS UserId,
+                   u.username::text AS Username,
+                   a.fixed          AS Fixed,
+                   a.wont_fix       AS WontFix,
+                   (SELECT count(*)::int
+                      FROM answered o
+                     WHERE o.reviewer_id = a.reviewer_id
+                       AND o.set_id <> ev.set_id
+                       AND EXISTS (SELECT 1
+                                     FROM moderation_actions pm
+                                     JOIN beatmapsets ps ON ps.id = pm.set_id
+                                    WHERE pm.set_id = o.set_id
+                                      AND pm.action = 'rank'
+                                      AND pm.id < ev.event_id
+                                      AND ps.status = 'ranked'
+                                      AND ps.owner_id <> o.reviewer_id)) AS PreviousRankedContributions
+            FROM ev
+            JOIN answered a     ON a.set_id = ev.set_id
+            JOIN beatmapsets bs ON bs.id = ev.set_id
+            JOIN users u        ON u.id = a.reviewer_id
+            WHERE u.id <> bs.owner_id
+              AND NOT u.map_reviewer
+              AND NOT u.is_admin
+              AND NOT u.restricted
+              AND u.deleted_at IS NULL
+            ORDER BY ev.event_id, (a.fixed + a.wont_fix) DESC, u.id
+            """,
+            new { eventIds, setIds }, cancellationToken: ct));
+
+        var byEvent = contributors.ToLookup(c => c.EventId);
+
+        foreach (var set in sets)
+            set.ReviewContributors = byEvent[set.EventId].ToList();
     }
 
     /// <summary>
@@ -277,6 +363,42 @@ public static class BuddyEndpoints
 
         [JsonProperty("lengthSeconds")]
         public double? LengthSeconds { get; set; }
+
+        /// <summary>
+        /// The players who are not beatmap nominators and whose review flags on this set its owner answered
+        /// (<see cref="AttachReviewContributorsAsync"/>); empty when there are none. Not a column: filled by a second
+        /// query over the whole batch.
+        /// </summary>
+        [JsonProperty("reviewContributors")]
+        public List<ReviewContributorRow> ReviewContributors { get; set; } = [];
+    }
+
+    /// <summary>One entry of <see cref="RankedSetRow.ReviewContributors"/>. Mapped by NAME, as with <see cref="RecentScoreRow"/>.</summary>
+    public sealed class ReviewContributorRow
+    {
+        /// <summary>The rank event this entry belongs to; groups the batch query's rows and never reaches the bot.</summary>
+        [JsonIgnore, System.Text.Json.Serialization.JsonIgnore]
+        public long EventId { get; set; }
+
+        [JsonProperty("userId")]
+        public long UserId { get; set; }
+
+        [JsonProperty("username")]
+        public string Username { get; set; } = string.Empty;
+
+        /// <summary>The contributor's flags on this set, across every round, that the owner marked fixed or won't fix.</summary>
+        [JsonProperty("answered")]
+        public int Answered => Fixed + WontFix;
+
+        [JsonProperty("fixed")]
+        public int Fixed { get; set; }
+
+        [JsonProperty("wontFix")]
+        public int WontFix { get; set; }
+
+        /// <summary>Other sets, ranked before this rank event and still ranked, with at least one of their answered flags.</summary>
+        [JsonProperty("previousRankedContributions")]
+        public int PreviousRankedContributions { get; set; }
     }
 
     private static async Task<IResult> RecentAsync(HttpContext ctx, Db db, IConfiguration config)
