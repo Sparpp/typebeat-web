@@ -201,6 +201,7 @@ public class Migration004BackfillTest
             "072_map_review_answers.sql",
             "073_recommended_beatmapsets.sql",
             "074_map_review_changes.sql",
+            "075_presence_samples.sql",
         }));
     }
 

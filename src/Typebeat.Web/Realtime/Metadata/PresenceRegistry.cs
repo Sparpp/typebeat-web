@@ -283,6 +283,44 @@ public sealed class PresenceRegistry(IMetadataFanout fanout, IFriendships friend
         }
     }
 
+    /// <summary>
+    /// The counts a presence sample records (<see cref="PresenceSampler"/>), by distinct user: those
+    /// shown to others as online, those with any connection (appearing offline or with no status yet
+    /// included), and the online ones by activity kind. Copied under the gate; the restriction read,
+    /// as for a watcher's snapshot, happens after it is released, and leaves a player restricted while
+    /// connected out of the online counts.
+    /// </summary>
+    public async Task<PresenceSnapshot> SnapshotAsync(CancellationToken ct = default)
+    {
+        int connected;
+        (int UserId, string Kind)[] visible;
+
+        await gate.WaitAsync(ct);
+
+        try
+        {
+            connected = byConnection.Values.Select(c => c.UserId).Distinct().Count();
+            visible = byUser.Values
+                            .Where(c => c.Presence() != null)
+                            .Select(c => (c.UserId, PresenceSnapshot.KindOf(c.Activity)))
+                            .ToArray();
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        var restricted = await restrictions.RestrictedAmongAsync(visible.Select(v => v.UserId).ToArray());
+        var online = visible.Where(v => !restricted.Contains(v.UserId)).ToArray();
+
+        var byActivity = new SortedDictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var (_, kind) in online)
+            byActivity[kind] = byActivity.GetValueOrDefault(kind) + 1;
+
+        return new PresenceSnapshot(online.Length, connected, byActivity);
+    }
+
     private async Task<int?> userOfAsync(string connectionId)
     {
         await gate.WaitAsync();

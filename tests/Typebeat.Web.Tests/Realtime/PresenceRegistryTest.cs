@@ -231,6 +231,97 @@ public class PresenceRegistryTest
         Assert.That(lobby.RoomName, Has.Length.EqualTo(UserActivity.MAX_TEXT_LENGTH));
     }
 
+    [Test]
+    public async Task ASnapshot_CountsUsers_NotConnections()
+    {
+        await registry.UpdateStatusAsync(bob_conn, UserStatus.Online);
+
+        // A second connection of bob's, online too.
+        await registry.ConnectedAsync(bob, "b2");
+        await registry.UpdateStatusAsync("b2", UserStatus.Online);
+
+        var snapshot = await registry.SnapshotAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(snapshot.Connected, Is.EqualTo(3));
+            Assert.That(snapshot.Online, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task ASnapshot_CountsAppearingOffline_AsConnectedButNotOnline()
+    {
+        await registry.UpdateStatusAsync(alice_conn, UserStatus.Online);
+        await registry.UpdateStatusAsync(bob_conn, UserStatus.DoNotDisturb);
+        await registry.UpdateStatusAsync(carol_conn, UserStatus.Offline);
+        await registry.ConnectedAsync(4, "d"); // no status yet
+
+        var snapshot = await registry.SnapshotAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(snapshot.Connected, Is.EqualTo(4));
+            Assert.That(snapshot.Online, Is.EqualTo(2));
+            Assert.That(snapshot.OnlineByActivity, Is.EqualTo(new Dictionary<string, int> { ["idle"] = 2 }));
+        });
+    }
+
+    [Test]
+    public async Task ASnapshot_LeavesRestrictedPlayers_OutOfTheOnlineCounts()
+    {
+        await registry.UpdateStatusAsync(alice_conn, UserStatus.Online);
+        await registry.UpdateStatusAsync(bob_conn, UserStatus.Online);
+        await registry.UpdateActivityAsync(bob_conn, solo("Song A"));
+
+        // Restricted while connected, with no update since.
+        restrictions.Restrict(bob);
+
+        var snapshot = await registry.SnapshotAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(snapshot.Online, Is.EqualTo(1));
+            Assert.That(snapshot.Connected, Is.EqualTo(3));
+            Assert.That(snapshot.OnlineByActivity, Is.EqualTo(new Dictionary<string, int> { ["idle"] = 1 }));
+        });
+    }
+
+    [Test]
+    public async Task ASnapshot_BreaksTheOnlinePlayersDown_ByActivity()
+    {
+        await registry.UpdateStatusAsync(alice_conn, UserStatus.Online);
+        await registry.UpdateActivityAsync(alice_conn, solo("Song A"));
+        await registry.UpdateStatusAsync(bob_conn, UserStatus.Online);
+        await registry.UpdateActivityAsync(bob_conn, solo("Song B"));
+        await registry.UpdateStatusAsync(carol_conn, UserStatus.DoNotDisturb);
+        await registry.UpdateActivityAsync(carol_conn, new UserActivity.EditingBeatmap { BeatmapID = 5 });
+
+        await registry.ConnectedAsync(4, "d");
+        await registry.UpdateStatusAsync("d", UserStatus.Online);
+        await registry.UpdateActivityAsync("d", new UserActivity.TestingBeatmap { BeatmapID = 5 });
+
+        await registry.ConnectedAsync(5, "e");
+        await registry.UpdateStatusAsync("e", UserStatus.Online);
+        await registry.UpdateActivityAsync("e", new UserActivity.ChoosingBeatmap());
+
+        // Appearing offline: its activity is not counted.
+        await registry.ConnectedAsync(6, "f");
+        await registry.UpdateStatusAsync("f", UserStatus.Offline);
+        await registry.UpdateActivityAsync("f", solo("hidden"));
+
+        var snapshot = await registry.SnapshotAsync();
+
+        Assert.That(snapshot.OnlineByActivity, Is.EqualTo(new Dictionary<string, int>
+        {
+            ["choosing_beatmap"] = 1,
+            ["editing"] = 1,
+            ["playing"] = 2,
+            ["testing"] = 1,
+        }));
+        Assert.That(snapshot.Online, Is.EqualTo(5));
+    }
+
     private static UserActivity solo(string title) => new UserActivity.InSoloGame
     {
         BeatmapID = 5,

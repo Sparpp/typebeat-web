@@ -53,6 +53,7 @@ public static class RealtimeExtensions
         services.AddSingleton<PresenceRegistry>();
         services.AddSingleton<BeatmapChangeFeed>();
         services.AddHostedService<BeatmapChangeFeedPoller>();
+        services.AddHostedService<PresenceSampler>();
 
         return services;
     }
