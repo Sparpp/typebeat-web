@@ -1381,11 +1381,26 @@
         const frac = f32(f - lo);
         const held = (i) => i < tracks.length && f32(tracks[i]) > 0 && i < advances.length;
 
-        if (hi === lo + 1 && held(lo)) return f32(f32(lefts[lo]) + heldSungOffset(frac, advances[lo], tracks[lo]));
+        // Back to back holds (SungLocalX): the next letter is held too and crossed on the way in, but this hold
+        // leaves no time to cross it, so this ride crosses it as well and the playhead never jumps over it.
+        if (hi === lo + 1 && held(lo)) {
+            const track = f32(f32(tracks[lo]) + (held(hi) ? f32(advances[hi]) : 0));
+            return f32(f32(lefts[lo]) + heldSungOffset(frac, advances[lo], track));
+        }
 
         const from = f32(f32(lefts[lo]) + (held(lo) ? f32(advances[lo]) : 0));
         const to = f32(f32(lefts[hi]) + (held(hi) ? f32(advances[hi]) : 0));
         return f32(from + f32(f32(to - from) * frac));
+    }
+
+    /// LyricLineDisplay.HoldRidePoint: the player caret's row-local x while cell `cellIndex`'s hold is down, on
+    /// its track at `fill` of the way (the held letter's right edge at 0, the next letter's left edge at 1): the
+    /// same ride the sung caret makes, computed on the held cell itself.
+    function holdRideX(lefts, advances, tracks, cellIndex, fill) {
+        const n = Math.min(advances.length, lefts.length - 1);
+        if (n <= 0) return lefts[Math.min(cellIndex + 1, lefts.length - 1)] || 0;
+        const i = Math.max(0, Math.min(cellIndex, n - 1));
+        return f32(f32(lefts[i]) + heldSungOffset(clampTo(fill, 0, 1), advances[i], i < tracks.length ? tracks[i] : 0));
     }
 
     /// LyricStage.holdFillAt: the held share of a hold's span at `time`. Unclamped, as there: the
@@ -3631,7 +3646,14 @@
                 sungSnap = true;
             }
 
-            const caretTarget = active ? xAt(rowCur, engine.caretIndex) : caretX;
+            // The player caret stands on its cell's left edge (LyricLineDisplay.PositionOfCell), and while a hold on
+            // this row is down it rides that hold's track with the fill (HoldRidePoint), as LyricStage.Update does: the
+            // engine's caret is already past the held letter, but the caret reaches the next letter as the hold ends.
+            const held = engine.activeHold;
+            const caretTarget = !active ? caretX
+                : held !== null && held.lineIndex === rowCur.index && engine.caretIndex > held.cellIndex
+                    ? holdRideX(rowCur.offsets, rowCur.advances || [], rowCur.gaps || [], held.cellIndex, holdFillAt(time, held.startTime, held.endTime))
+                    : rowCur.offsets[Math.max(0, Math.min(engine.caretIndex, rowCur.offsets.length - 1))];
             const sungTarget = sungRow ? xAt(sungRow, sungPositionAt(sungPoints[sungRow.index], time)) : sungX;
             const lineHeight = rowCur.row.offsetHeight || 40;
 
@@ -4480,6 +4502,7 @@
         cellLefts,
         heldSungOffset,
         sungLocalX,
+        holdRideX,
         holdFillAt,
         holdTickFractions,
         holdTailNeverOpened,

@@ -139,6 +139,9 @@ public class HoldDisplayParityTest
         ([0, 21.3f, 76.4f, 98.9f, 147.4f, 166.6f], [21.3f, 22.6f, 22.5f, 19.2f, 19.2f], [0, 32.5f, 26.3f, 0, 0]),
     ];
 
+    /// <summary>The fills <see cref="LyricLineDisplay.HoldRideX"/> is probed at, on every cell of every <see cref="sung_x_lines"/> line.</summary>
+    private static readonly double[] ride_fills = [-0.25, 0, 1d / 3, 0.5, 0.999999, 1, 1.5];
+
     /// <summary>Eighths from before the line to past its end, and a few fractions that are not exact in binary.</summary>
     private static double[] sungXFractions(int cells)
         => Enumerable.Range(-2, cells * 8 + 5).Select(i => i / 8d).Concat([1d / 3, cells - 0.001, 0.999999]).ToArray();
@@ -175,6 +178,7 @@ public class HoldDisplayParityTest
                                        + ",\"paced\":" + json(paced_probes)
                                        + ",\"pace\":" + json(pace_probes)
                                        + ",\"heldSung\":" + json(held_sung_probes)
+                                       + ",\"rideFills\":" + JsonSerializer.Serialize(ride_fills)
                                        + ",\"sungX\":" + JsonSerializer.Serialize(sung_x_lines.Select(l => new
                                        {
                                            lefts = l.Lefts.Select(v => (double)v),
@@ -250,6 +254,7 @@ public class HoldDisplayParityTest
         var pace = nullableDoubles(root.GetProperty("pace"));
         var heldSung = root.GetProperty("heldSung");
         var sungX = root.GetProperty("sungX");
+        var holdRide = root.GetProperty("holdRide");
 
         Assert.Multiple(() =>
         {
@@ -291,6 +296,15 @@ public class HoldDisplayParityTest
 
                 for (int k = 0; k < at.Length && k < browserLine.GetArrayLength(); k++)
                     Assert.That(browserLine[k].GetDouble(), Is.EqualTo((double)LyricLineDisplay.SungLocalX(at[k], lefts, advances, tracks)), $"SungLocalX line {l} at {at[k]}");
+
+                for (int i = 0; i < advances.Length; i++)
+                {
+                    for (int k = 0; k < ride_fills.Length; k++)
+                    {
+                        Assert.That(holdRide[l][i][k].GetDouble(), Is.EqualTo((double)LyricLineDisplay.HoldRideX(lefts, advances, tracks, i, ride_fills[k])),
+                            $"HoldRideX line {l} cell {i} at {ride_fills[k]}");
+                    }
+                }
             }
         });
     }

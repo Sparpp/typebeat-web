@@ -73,6 +73,8 @@ const out = {
     heldSung: input.heldSung.map(p => D.heldSungOffset(p[0], p[1], p[2])),
     // SungLocalX: each case is one line's edges, advances and tracks, probed at its fractions.
     sungX: input.sungX.map(c => c.at.map(f => D.sungLocalX(f, c.lefts, c.advances, c.tracks))),
+    // HoldRideX: the player caret on each cell's hold track of the same lines, at each of the given fills.
+    holdRide: input.sungX.map(c => c.advances.map((_, i) => input.rideFills.map(f => D.holdRideX(c.lefts, c.advances, c.tracks, i, f)))),
     tones: ['Great', 'Ok', 'Meh', 'Miss'].map(D.holdResultTone),
     maps: maps
 };
