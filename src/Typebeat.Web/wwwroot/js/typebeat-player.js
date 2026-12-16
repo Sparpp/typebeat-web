@@ -3265,7 +3265,10 @@
                 return;
             }
             setHoldFill(j.lineIndex, j.cellIndex, Math.max(v.barFill, holdFillAt(j.releaseTime, cell.holdStart, cell.holdEnd)));
-            v.barTone = holdResultTone(j.type);
+            // A release that broke combo (a Miss, or a tick missed on the way: ticks are judged before their tail)
+            // shows the miss tone even when it grades Ok or Meh, as LyricStage.onHoldTailJudged does.
+            const brokeCombo = j.type === 'Miss' || v.ticks.some(t => t && !t.hit && !t.neutral);
+            v.barTone = brokeCombo ? 'miss' : holdResultTone(j.type);
             v.barAt = time;
         }
 
@@ -3273,7 +3276,7 @@
         // flash and no pop since backlog 493), a missed one dims to the miss track (HoldBar.MissTick).
         // A never-opened hold's neutral misses dim the same way.
         function showHoldTick(j) {
-            holdViewOf(j.lineIndex, j.cellIndex).ticks[j.tickIndex] = { hit: !!j.hit };
+            holdViewOf(j.lineIndex, j.cellIndex).ticks[j.tickIndex] = { hit: !!j.hit, neutral: !!j.neutral };
         }
 
         // A one-shot CSS animation started at `at` on the audio clock, resumed mid-way on a row that
