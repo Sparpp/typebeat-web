@@ -18,7 +18,7 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 /// </summary>
 public sealed class StartModel(GoogleOidc google, GoogleCookies cookies) : TypebeatPageModel
 {
-    public IActionResult OnGet(bool remember = false)
+    public IActionResult OnGet(string? remember = null)
     {
         if (!google.Enabled)
             return NotFound();
@@ -26,6 +26,14 @@ public sealed class StartModel(GoogleOidc google, GoogleCookies cookies) : Typeb
         if (CurrentUser is not null)
             return Redirect("/");
 
-        return Redirect(google.Begin(HttpContext, cookies, linkUserId: null, rememberMe: remember));
+        return Redirect(google.Begin(HttpContext, cookies, linkUserId: null, rememberMe: Remembers(remember)));
     }
+
+    /// <summary>
+    /// Whether the query's <c>remember</c> asks for the long session. Read as text, not bound as a bool:
+    /// model binding only takes "true" or "false" for a bool, so the login page's <c>?remember=1</c>
+    /// silently bound to false and no Google sign-in was ever remembered.
+    /// </summary>
+    public static bool Remembers(string? remember)
+        => remember == "1" || string.Equals(remember, "true", StringComparison.OrdinalIgnoreCase);
 }

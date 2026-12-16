@@ -29,6 +29,17 @@ public class GoogleRememberMeTest
         });
     }
 
+    // The login page's script sends ?remember=1, which a bool-bound handler parameter read as false.
+    [TestCase("1", true)]
+    [TestCase("true", true)]
+    [TestCase("True", true)]
+    [TestCase(null, false)]
+    [TestCase("", false)]
+    [TestCase("0", false)]
+    [TestCase("false", false)]
+    public void TheStartRoute_ReadsTheLoginPagesRememberQuery(string? query, bool remembered)
+        => Assert.That(Typebeat.Web.Pages.GoogleSignIn.StartModel.Remembers(query), Is.EqualTo(remembered));
+
     [TestCase(true)]
     [TestCase(false)]
     public void Begin_KeepsTheRememberChoice_InTheFlowCookie(bool remember)
