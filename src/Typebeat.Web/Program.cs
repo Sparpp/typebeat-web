@@ -418,6 +418,10 @@ ServerAlignEndpoints.Map(app);
 // TYPEBEAT_BUDDY_KEY is configured, so a deploy that has not opted in exposes nothing.
 BuddyEndpoints.Map(app);
 
+// The map review change feed for the same bot (backlog 585), which keeps a living post of each review in the map's
+// forum thread. Same gate.
+BuddyReviewEndpoints.Map(app);
+
 // Operational readouts for the same bot (disk occupancy), behind the same TYPEBEAT_BUDDY_KEY gate
 // and likewise 404 when it is unset. Added after the 2026-09-04 disk-full outage.
 OpsEndpoints.Map(app);

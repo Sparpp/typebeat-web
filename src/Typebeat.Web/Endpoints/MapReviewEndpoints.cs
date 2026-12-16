@@ -40,6 +40,12 @@ namespace Typebeat.Web.Endpoints;
 /// </para>
 ///
 /// <para>
+/// Every write that changes a review (submit, edit, withdraw, resolve, hide, delete) records it in the change log
+/// (<see cref="MapReviewChanges.RecordAsync"/>, backlog 585) as its transaction's last statement, which the Discord bot
+/// reads to keep each review's post in the map's forum thread current.
+/// </para>
+///
+/// <para>
 /// The two copy routes serve the same stored files as the set download (MediaEndpoints) but are NOT a download: they
 /// write no <c>beatmapset_downloads</c> row and leave <c>download_count</c> alone, since a reviewer's game rebuilds its
 /// copy whenever the upload changes and a count of that would mean nothing. Each copy route checks the visibility of
@@ -305,6 +311,7 @@ public static class MapReviewEndpoints
 
         long reviewId = review?.Id ?? await MapReviews.CreateReviewAsync(conn, setId, user.Id, round, stamp, tx, ct);
         await MapReviews.AddFlagsAsync(conn, reviewId, (review?.LastBatch ?? 0) + 1, flags.Select(f => f!).ToList(), stamp, tx, ct);
+        await MapReviewChanges.RecordAsync(conn, tx, reviewId, MapReviewChanges.ActionSubmit, ct);
 
         await tx.CommitAsync(ct);
 
@@ -343,6 +350,7 @@ public static class MapReviewEndpoints
         if (!await MapReviews.WithdrawAsync(conn, flag, user.Id, tx, ct))
             return notFound();
 
+        await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionWithdraw, ct);
         await tx.CommitAsync(ct);
 
         return await reviewAsync(ctx, conn, set!, flag.ReviewId, round, user);
@@ -405,6 +413,7 @@ public static class MapReviewEndpoints
         if (!await MapReviews.EditAsync(conn, flag, user.Id, edited, tx, ct))
             return notFound();
 
+        await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionEdit, ct);
         await tx.CommitAsync(ct);
 
         return await reviewAsync(ctx, conn, set!, flag.ReviewId, round, user);
@@ -457,6 +466,7 @@ public static class MapReviewEndpoints
         if (!await MapReviews.ResolveAsync(conn, flag, setId, user.Id, body.Status!, body.Note, stamp, tx, ct))
             return notFound();
 
+        await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionResolve, ct);
         await tx.CommitAsync(ct);
 
         return await reviewAsync(ctx, conn, set, flag.ReviewId, round, user);
@@ -492,6 +502,7 @@ public static class MapReviewEndpoints
         if (!await MapReviews.HideAsync(conn, setId, reviewId, user.Id, body.Hidden.Value, tx, ct))
             return notFound();
 
+        await MapReviewChanges.RecordAsync(conn, tx, reviewId, body.Hidden.Value ? MapReviewChanges.ActionHide : MapReviewChanges.ActionShow, ct);
         await tx.CommitAsync(ct);
 
         int round = await MapReviews.RoundAsync(conn, setId, null, ct);
@@ -532,6 +543,7 @@ public static class MapReviewEndpoints
         if (moderator && review.ReviewerId != user.Id)
             await ReviewModeration.RecordAsync(conn, user.Id, setId, reviewId, tx, ct);
 
+        await MapReviewChanges.RecordAsync(conn, tx, reviewId, MapReviewChanges.ActionDelete, ct);
         await tx.CommitAsync(ct);
 
         return WireJson.Ok(new MapReviewDeletedWire());
