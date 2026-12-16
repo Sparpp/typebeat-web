@@ -1255,7 +1255,7 @@
     // the text after it shifts right. The letter stays where it was typed (backlog 492: no lifted
     // copy, no ghost); the grey track beside it fills white from the left while the key is down,
     // and at the tail the held part (the fill and the ticks it passed) settles on the result colour
-    // while the rest of the track stays grey (backlog 493), and the bar blurs away. The engine half
+    // while the rest of the track stays grey (backlog 493), and the bar stays on screen. The engine half
     // (typing-engine.js's HOLDS section) is the scorer; nothing here reads back into it.
     //
     // The pure math below works in the desktop's own FLOAT arithmetic (Math.fround at every step
@@ -1274,8 +1274,6 @@
     const HOLD_TRACK_HEIGHT = 4;                  // LyricLineDisplay.HOLD_TRACK_HEIGHT
     const HOLD_TICK_WIDTH = 2;                    // LyricLineDisplay.HOLD_TICK_WIDTH
     const HOLD_TICK_HEIGHT = 12;                  // LyricLineDisplay.HOLD_TICK_HEIGHT
-    const HOLD_BLUR_DURATION_MS = 200;            // HoldBar.HOLD_BLUR_DURATION_MS, OutQuad
-    const HOLD_BLUR_SIGMA = 4;                    // HoldBar.HOLD_BLUR_SIGMA, px at the default font
     const HOLD_RESULT_FLASH_MS = 300;             // HoldBar.ShowResult's fade and ShowMissed's, OutQuint
 
     const f32 = Math.fround;
@@ -4514,7 +4512,7 @@
             HOLD_TRACK_LETTERS_PER_SECOND, HOLD_TRACK_MIN_LETTERS, HOLD_TRACK_MAX_LETTERS,
             HOLD_TRACK_PACED_MIN_LETTERS, HOLD_PACE_MIN_LETTERS_PER_SECOND, HOLD_PACE_MAX_LETTERS_PER_SECOND,
             HOLD_TRACK_HEIGHT, HOLD_TICK_WIDTH, HOLD_TICK_HEIGHT,
-            HOLD_BLUR_DURATION_MS, HOLD_BLUR_SIGMA, HOLD_RESULT_FLASH_MS
+            HOLD_RESULT_FLASH_MS
         },
         constants: {
             CUE_LEAD_MS, CUE_BAR_MAX_PX, CARET_DAMP_HALF_TIME, SUNG_DAMP_HALF_TIME,

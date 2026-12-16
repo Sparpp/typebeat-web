@@ -213,7 +213,7 @@ public class HoldDisplayParityTest
 
     /// <summary>
     /// Every hold constant the browser carries that the game makes public: the track's letters per
-    /// second and clamps, the pace clamps, the track's and a tick's sizes, and <see cref="HoldBar"/>'s blur.
+    /// second and clamps, the pace clamps, and the track's and a tick's sizes (a judged track no longer blurs away, so there is no blur to pin).
     /// The lift, the ghost, its pick-up and set-down and the tick pop went with backlogs 492 and 493 on
     /// both sides. Float constants compare as floats, which is what the desktop holds them in.
     /// </summary>
@@ -222,7 +222,6 @@ public class HoldDisplayParityTest
     {
         var k = browser.Value.GetProperty("constants");
         float single(string key) => (float)k.GetProperty(key).GetDouble();
-        double dbl(string key) => k.GetProperty(key).GetDouble();
 
         Assert.Multiple(() =>
         {
@@ -235,8 +234,6 @@ public class HoldDisplayParityTest
             Assert.That(single("HOLD_TRACK_HEIGHT"), Is.EqualTo(LyricLineDisplay.HOLD_TRACK_HEIGHT));
             Assert.That(single("HOLD_TICK_WIDTH"), Is.EqualTo(LyricLineDisplay.HOLD_TICK_WIDTH));
             Assert.That(single("HOLD_TICK_HEIGHT"), Is.EqualTo(LyricLineDisplay.HOLD_TICK_HEIGHT));
-            Assert.That(dbl("HOLD_BLUR_DURATION_MS"), Is.EqualTo(HoldBar.HOLD_BLUR_DURATION_MS));
-            Assert.That(single("HOLD_BLUR_SIGMA"), Is.EqualTo(HoldBar.HOLD_BLUR_SIGMA));
         });
     }
 
