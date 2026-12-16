@@ -140,11 +140,16 @@ public class SpikeSurvivalTest
     // ---- rate limits ----
 
     [Test]
-    public async Task AnonymousReports_ArePosted_UntilTheBrakeAnswers429()
+    public async Task Reports_ArePosted_UntilTheBrakeAnswers429()
     {
         long setId = PublicSiteSeed.SearchSetId;
         var (browser, _) = WebsiteFixture.CreateBrowser();
         using var _b = browser;
+
+        // Reports need an account; a reporter of its own, so no other test's reports share the window.
+        string name = "brake" + Guid.NewGuid().ToString("N")[..10];
+        await WebsiteFixture.SeedUserAsync(name, name + "@example.com", "brakepass-123456", verified: true);
+        using (await WebsiteFixture.LoginAndVerifyAsync(browser, name, "brakepass-123456")) { }
 
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(browser, $"/beatmapsets/{setId}");
 

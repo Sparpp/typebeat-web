@@ -137,7 +137,7 @@ public class SetCommentsTest
         var (client, _) = WebsiteFixture.CreateBrowser();
         using var __ = client;
 
-        using var response = await PostCommentAsync(client, setId, "drive-by");
+        using var response = await PostCommentAsync(client, setId, "drive-by", tokenPage: "/login");
 
         Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
     }
@@ -397,9 +397,10 @@ public class SetCommentsTest
         return client;
     }
 
-    private static async Task<HttpResponseMessage> PostCommentAsync(HttpClient client, long setId, string body)
+    // A guest's set page has no form any more (reports need an account), so a guest takes its token from /login.
+    private static async Task<HttpResponseMessage> PostCommentAsync(HttpClient client, long setId, string body, string? tokenPage = null)
     {
-        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, $"/beatmapsets/{setId}");
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, tokenPage ?? $"/beatmapsets/{setId}");
 
         return await client.PostAsync($"/beatmapsets/{setId}?handler=Comment",
             new FormUrlEncodedContent(new Dictionary<string, string>

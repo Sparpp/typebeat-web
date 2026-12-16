@@ -158,7 +158,7 @@ public class RankedApprovalTest
         // Anonymous fares no better.
         var (anonymous, _) = WebsiteFixture.CreateBrowser();
         using var ___ = anonymous;
-        using var anonymousResponse = await PostHandlerAsync(anonymous, "Rank");
+        using var anonymousResponse = await PostHandlerAsync(anonymous, "Rank", setId, tokenPage: "/login");
 
         string? status = await StatusAsync();
 
@@ -444,9 +444,10 @@ public class RankedApprovalTest
     private static Task<HttpResponseMessage> PostHandlerAsync(HttpClient client, string handler)
         => PostHandlerAsync(client, handler, setId);
 
-    private static async Task<HttpResponseMessage> PostHandlerAsync(HttpClient client, string handler, long id)
+    // A guest's set page has no form any more (reports need an account), so a guest takes its token from /login.
+    private static async Task<HttpResponseMessage> PostHandlerAsync(HttpClient client, string handler, long id, string? tokenPage = null)
     {
-        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, $"/beatmapsets/{id}");
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, tokenPage ?? $"/beatmapsets/{id}");
 
         return await client.PostAsync($"/beatmapsets/{id}?handler={handler}",
             new FormUrlEncodedContent(new Dictionary<string, string>

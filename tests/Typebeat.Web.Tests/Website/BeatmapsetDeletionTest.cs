@@ -87,7 +87,8 @@ public class BeatmapsetDeletionTest
         Assert.Multiple(() =>
         {
             Assert.That(ownPage, Does.Contain("handler=Delete\"").And.Not.Contain("handler=Report\""));
-            Assert.That(guestPage, Does.Contain("handler=Report\"").And.Not.Contain("handler=Delete\""));
+            // A guest is offered neither: reports need an account.
+            Assert.That(guestPage, Does.Not.Contain("handler=Report\"").And.Not.Contain("handler=Delete\""));
         });
         Assert.That(await boardCountAsync(beatmapId), Is.EqualTo(1));
 

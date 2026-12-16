@@ -137,7 +137,7 @@ public class SetDescriptionEditTest
         var (client, _) = WebsiteFixture.CreateBrowser();
         using var __ = client;
 
-        using var response = await PostDescriptionAsync(client, setId, "drive-by");
+        using var response = await PostDescriptionAsync(client, setId, "drive-by", tokenPage: "/login");
 
         Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
     }
@@ -182,9 +182,10 @@ public class SetDescriptionEditTest
             new { ownerId, title, description });
     }
 
-    private static async Task<HttpResponseMessage> PostDescriptionAsync(HttpClient client, long setId, string description)
+    // A guest's set page has no form any more (reports need an account), so a guest takes its token from /login.
+    private static async Task<HttpResponseMessage> PostDescriptionAsync(HttpClient client, long setId, string description, string? tokenPage = null)
     {
-        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, $"/beatmapsets/{setId}");
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, tokenPage ?? $"/beatmapsets/{setId}");
 
         return await client.PostAsync($"/beatmapsets/{setId}?handler=Description",
             new FormUrlEncodedContent(new Dictionary<string, string>

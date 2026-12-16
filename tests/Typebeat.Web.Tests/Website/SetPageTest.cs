@@ -324,7 +324,8 @@ public class SetPageTest
         var (client, cookies) = WebsiteFixture.CreateBrowser();
         using var __ = client;
 
-        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, $"/beatmapsets/{setId}");
+        // A guest's set page has no form, so the token comes from /login.
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/login");
 
         using var response = await client.PostAsync($"/beatmapsets/{setId}?handler=Favourite",
             new FormUrlEncodedContent(new Dictionary<string, string>
@@ -341,13 +342,47 @@ public class SetPageTest
     }
 
     [Test]
-    public async Task Report_Post_InsertsAnonymousReport_AndThanks()
+    public async Task Report_Anonymous_IsSentToLogin_AndStoresNothing()
+    {
+        long setId = PublicSiteSeed.LeaderboardSetId;
+
+        var (guest, _) = WebsiteFixture.CreateBrowser();
+        using var _g = guest;
+
+        string page = await guest.GetStringAsync($"/beatmapsets/{setId}");
+        string guestToken = await WebsiteFixture.GetAntiforgeryTokenAsync(guest, "/login");
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+        const string count_sql = "SELECT count(*) FROM reports WHERE set_id = @setId";
+        long before = await conn.ExecuteScalarAsync<long>(count_sql, new { setId });
+
+        using var refused = await guest.PostAsync($"/beatmapsets/{setId}?handler=Report",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = guestToken,
+                ["reason"] = "drive-by",
+            }));
+
+        long after = await conn.ExecuteScalarAsync<long>(count_sql, new { setId });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(page, Does.Not.Contain("handler=Report\""), "a guest is not offered the report box");
+            Assert.That(refused.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
+            Assert.That(after, Is.EqualTo(before), "nothing is stored");
+        });
+    }
+
+    [Test]
+    public async Task Report_Post_InsertsTheReportersReport_AndThanks()
     {
         long setId = PublicSiteSeed.LeaderboardSetId;
         const string reason = "stolen map - this is not the mapper's work";
 
         var (client, _) = WebsiteFixture.CreateBrowser();
         using var __ = client;
+        using (await WebsiteFixture.LoginAndVerifyAsync(client, WebsiteFixture.SeededUsername, WebsiteFixture.SeededPassword)) { }
 
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, $"/beatmapsets/{setId}");
 
@@ -357,8 +392,6 @@ public class SetPageTest
                 ["__RequestVerificationToken"] = token,
                 ["reason"] = reason,
             }));
-
-        string html = await response.Content.ReadAsStringAsync();
 
         Assert.Multiple(() =>
         {
@@ -382,7 +415,7 @@ public class SetPageTest
         Assert.Multiple(() =>
         {
             Assert.That(report.Reason, Is.EqualTo(reason));
-            Assert.That(report.ReporterId, Is.Null, "anonymous reports store a NULL reporter");
+            Assert.That(report.ReporterId, Is.Not.Null, "a report carries its reporter");
             Assert.That(report.Kind, Is.EqualTo("user_report"));
             Assert.That(report.Status, Is.EqualTo("open"));
         });

@@ -130,7 +130,7 @@ public static class RateLimits
             }));
 
             // On the set PAGE, whose handlers share one endpoint: only the Report POST is counted.
-            // Anonymous reports stay allowed (owner decision), so this is their only brake.
+            // Reports need an account (guests are sent to /login), and this still brakes a reporter's burst.
             o.AddPolicy(Report, ctx => isReportPost(ctx)
                 ? RateLimitPartition.GetSlidingWindowLimiter(RateLimitKeys.For(ctx), _ => sliding(ReportsPerWindow, ReportWindow))
                 : RateLimitPartition.GetNoLimiter(string.Empty));
