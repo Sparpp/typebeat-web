@@ -66,6 +66,8 @@ public static class BeatmapLanguages
         "latin",
         // Backlog 500: the game's persisted id 35.
         "arabic",
+        // The game's persisted id 36: Taiwanese Hokkien (Taigi).
+        "taiwanese",
     ];
 
     private static readonly HashSet<string> canonical = new(All, StringComparer.Ordinal);
@@ -95,6 +97,9 @@ public static class BeatmapLanguages
         ["la"] = "latin", ["lat"] = "latin", ["latina"] = "latin",
         ["ar"] = "arabic", ["ara"] = "arabic", ["arabi"] = "arabic",
         ["عربي"] = "arabic", ["العربية"] = "arabic",
+        ["taigi"] = "taiwanese", ["hokkien"] = "taiwanese", ["minnan"] = "taiwanese",
+        ["nan"] = "taiwanese", ["台語"] = "taiwanese", ["臺語"] = "taiwanese",
+        ["台语"] = "taiwanese",
     };
 
     /// <summary>True when <paramref name="value"/> is exactly a stored canonical name.</summary>
@@ -258,18 +263,21 @@ public static class BeatmapLanguages
         "romanian" => "ro",
         "latin" => "la",
         "arabic" => "ar",
+        // Min Nan, the ISO 639-3 code Taiwanese Hokkien is tagged with.
+        "taiwanese" => "nan",
         _ => null,
     };
 
     /// <summary>
     /// The tag for this language's ROMANISED text: <c>-Latn</c> appended for a language whose own
     /// script is not Latin (Japanese, Chinese, Korean, the Cyrillic Russian, Ukrainian, Belarusian,
-    /// Bulgarian and Serbian, and Arabic), the bare tag otherwise.
+    /// Bulgarian and Serbian, Arabic, and Taiwanese, mostly written in Han characters), the bare tag
+    /// otherwise.
     /// </summary>
     public static string? RomanisedLangTag(string? stored) => LangTag(stored) switch
     {
         null => null,
-        "ja" or "zh" or "ko" or "ru" or "uk" or "be" or "bg" or "sr" or "ar" => LangTag(stored) + "-Latn",
+        "ja" or "zh" or "ko" or "ru" or "uk" or "be" or "bg" or "sr" or "ar" or "nan" => LangTag(stored) + "-Latn",
         string tag => tag,
     };
 }
