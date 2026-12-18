@@ -8,7 +8,7 @@
     ViewData["MetaDescription"] = Seo.GAME_DESCRIPTION;
     // The site-name node is the landing's alone (backlog 418).
     ViewData["JsonLd"] = Seo.GameJsonLd(withWebSite: true);
-    ViewData["PreloadImage"] = "/media/widedemo-poster.jpg";
+    ViewData["PreloadImage"] = "/media/landing-demo-poster.jpg";
 }
 
 @if (Model.AccountDeleted)
@@ -59,8 +59,8 @@
     </p>
     <div class="hero-demo">
         <video class="hero-demo__video"
-               src="~/media/widedemo.mp4"
-               poster="~/media/widedemo-poster.jpg"
+               src="~/media/landing-demo.mp4"
+               poster="~/media/landing-demo-poster.jpg"
                autoplay muted loop playsinline preload="metadata" controls
                aria-label="type!beat gameplay demo">
         </video>

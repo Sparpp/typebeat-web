@@ -115,7 +115,7 @@ public class SeoTest
             Assert.That(game.GetProperty("description").GetString(), Is.EqualTo(Seo.GAME_DESCRIPTION));
             Assert.That(game.GetProperty("isAccessibleForFree").GetBoolean(), Is.True);
             Assert.That(game.GetProperty("downloadUrl").GetString(), Is.EqualTo("https://typebeat.sh/download"));
-            Assert.That(game.GetProperty("screenshot").GetString(), Is.EqualTo("https://typebeat.sh/media/widedemo-poster.jpg"));
+            Assert.That(game.GetProperty("screenshot").GetString(), Is.EqualTo("https://typebeat.sh/media/landing-demo-poster.jpg"));
             Assert.That(stringsOf(game.GetProperty("sameAs")),
                 Is.EqualTo(new[] { SiteLinks.SOURCE_REPOSITORY, SiteLinks.DISCORD_INVITE, SiteLinks.YOUTUBE_CHANNEL }));
 

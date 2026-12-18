@@ -196,7 +196,7 @@ public static class Seo
                     ["url"] = CanonicalUrl("/"),
                     ["description"] = GAME_DESCRIPTION,
                     ["image"] = DEFAULT_OG_IMAGE,
-                    ["screenshot"] = CANONICAL_ORIGIN + "/media/widedemo-poster.jpg",
+                    ["screenshot"] = CANONICAL_ORIGIN + "/media/landing-demo-poster.jpg",
                     ["genre"] = new[] { "Rhythm game", "Typing game", "Music game" },
                     ["gamePlatform"] = new[] { "Windows", "macOS", "Linux", "Web browser" },
                     ["applicationCategory"] = "GameApplication",
