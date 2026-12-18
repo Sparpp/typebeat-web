@@ -78,9 +78,9 @@ public sealed class GoogleOidc(GoogleOidcOptions options, IHttpClientFactory htt
     /// </summary>
     public string Begin(HttpContext ctx, GoogleCookies cookies, long? linkUserId, bool rememberMe = false)
     {
-        string state = randomToken();
-        string nonce = randomToken();
-        string verifier = randomToken();
+        string state = RandomToken();
+        string nonce = RandomToken();
+        string verifier = RandomToken();
 
         cookies.IssueFlow(ctx, new GoogleCookies.Flow(state, nonce, verifier, linkUserId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), rememberMe));
 
@@ -223,5 +223,5 @@ public sealed class GoogleOidc(GoogleOidcOptions options, IHttpClientFactory htt
     }
 
     // 32 CSPRNG bytes, base64url: 43 characters, which is also a valid PKCE verifier (43 to 128).
-    private static string randomToken() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+    internal static string RandomToken() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 }

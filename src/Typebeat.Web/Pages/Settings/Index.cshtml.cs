@@ -27,6 +27,9 @@ namespace Typebeat.Web.Pages.Settings;
 ///    configured). Link starts the Google flow in link mode, bound to this session's user; the
 ///    callback finishes it (<see cref="GoogleSignIn.CallbackModel"/>). Unlink is refused while the
 ///    account has no password, since that would leave it no way to sign in.
+///  - LinkDiscord / UnlinkDiscord: the "Discord account" section, the same way round
+///    (<see cref="DiscordLink.CallbackModel"/>). The linked account shows on the profile and is not a
+///    way to sign in, so unlinking is always allowed, even while linking is not configured.
 ///  - SendPasswordCode / SetPassword: an account created through Google has no password, and the
 ///    game client signs in with nothing else, so it can set one here. No current password exists to
 ///    ask for, so the proof is an emailed code (purpose 'password'), the same code machinery the
@@ -34,7 +37,7 @@ namespace Typebeat.Web.Pages.Settings;
 ///    Only ever sets a FIRST password: an account that has one changes it through /forgot-password.
 /// </summary>
 public sealed class IndexModel(
-    Db db, IFileStore store, TokenService tokens, GoogleOidc google, GoogleCookies googleCookies,
+    Db db, IFileStore store, TokenService tokens, GoogleOidc google, GoogleCookies googleCookies, DiscordOAuth discord, DiscordCookies discordCookies,
     PasswordService passwords, EmailCodeService codes, IEmailSender email, DiskGuard disk, ILogger<IndexModel> logger) : TypebeatPageModel
 {
     public const int MaxDescriptionLength = 2000;
@@ -68,6 +71,12 @@ public sealed class IndexModel(
     public bool GoogleLinked { get; private set; }
     public string? GoogleEmail { get; private set; }
 
+    /// <summary>Whether a Discord account can be linked (TYPEBEAT_DISCORD_* configured).</summary>
+    public bool DiscordEnabled => discord.Enabled;
+
+    /// <summary>The linked Discord username, or null when unlinked.</summary>
+    public string? DiscordUsername { get; private set; }
+
     /// <summary>False for an account created through Google that has not set a password yet.</summary>
     public bool HasPassword { get; private set; } = true;
 
@@ -81,7 +90,7 @@ public sealed class IndexModel(
     public string? AvatarUrl { get; private set; }
     public string? BannerUrl { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(string? saved = null, string? google = null)
+    public async Task<IActionResult> OnGetAsync(string? saved = null, string? google = null, string? discord = null)
     {
         if (CurrentUser is null)
             return Redirect("/login");
@@ -95,6 +104,8 @@ public sealed class IndexModel(
             "country" => "Country saved",
             "google-linked" => "Google account linked",
             "google-unlinked" => "Google account unlinked",
+            "discord-linked" => "Discord account linked",
+            "discord-unlinked" => "Discord account unlinked",
             "password-code" => "Code sent",
             "password" => "Password set",
             _ => null,
@@ -106,6 +117,14 @@ public sealed class IndexModel(
             "taken" => "That Google account is already linked to a different type!beat account",
             "already" => "Your account is already linked to a Google account. Unlink it first",
             "failed" => "Couldn't link Google, try again",
+            _ => null,
+        };
+
+        Error ??= discord switch
+        {
+            "taken" => "That Discord account is already linked to a different type!beat account",
+            "already" => "Your account is already linked to a Discord account. Unlink it first",
+            "failed" => "Couldn't link Discord, try again",
             _ => null,
         };
 
@@ -199,6 +218,32 @@ public sealed class IndexModel(
             return await failAsync(CurrentUser.Id, "Set a password first");
 
         return RedirectToPage(new { saved = "google-unlinked" });
+    }
+
+    public async Task<IActionResult> OnPostLinkDiscordAsync()
+    {
+        if (!discord.Enabled)
+            return NotFound();
+
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
+        {
+            if (await ExternalLogins.GetDiscordUsernameAsync(conn, CurrentUser.Id) is not null)
+                return RedirectToPage(new { discord = "already" });
+        }
+
+        return Redirect(discord.Begin(HttpContext, discordCookies, CurrentUser.Id));
+    }
+
+    public async Task<IActionResult> OnPostUnlinkDiscordAsync()
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await ExternalLogins.UnlinkDiscordAsync(db, CurrentUser.Id, HttpContext.RequestAborted);
+        return RedirectToPage(new { saved = "discord-unlinked" });
     }
 
     public async Task<IActionResult> OnPostSendPasswordCodeAsync()
@@ -398,5 +443,6 @@ public sealed class IndexModel(
         HasPassword = row.HasPassword;
         Country ??= Countries.IsCountry(row.CountryCode) ? row.CountryCode : Countries.Unknown;
         (GoogleLinked, GoogleEmail) = await ExternalLogins.GetGoogleLinkAsync(conn, id);
+        DiscordUsername = await ExternalLogins.GetDiscordUsernameAsync(conn, id);
     }
 }

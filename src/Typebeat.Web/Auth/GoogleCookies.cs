@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
 
@@ -52,57 +50,17 @@ public sealed class GoogleCookies(IDataProtectionProvider provider)
         public GoogleIdentity Identity => new(Subject, Email, Name);
     }
 
-    public void IssueFlow(HttpContext ctx, Flow flow) => issue(ctx, FlowCookieName, flowProtector, flow, FlowLifetime);
+    public void IssueFlow(HttpContext ctx, Flow flow) => ProtectedCookie.Issue(ctx, FlowCookieName, flowProtector, flow, FlowLifetime);
 
-    public Flow? ReadFlow(HttpContext ctx) => read<Flow>(ctx, FlowCookieName, flowProtector, f => f.IssuedUnix, FlowLifetime);
+    public Flow? ReadFlow(HttpContext ctx) => ProtectedCookie.Read<Flow>(ctx, FlowCookieName, flowProtector, f => f.IssuedUnix, FlowLifetime);
 
-    public void ClearFlow(HttpContext ctx) => clear(ctx, FlowCookieName);
+    public void ClearFlow(HttpContext ctx) => ProtectedCookie.Clear(ctx, FlowCookieName);
 
     public void IssuePending(HttpContext ctx, GoogleIdentity identity, bool rememberMe = false)
-        => issue(ctx, PendingCookieName, pendingProtector,
+        => ProtectedCookie.Issue(ctx, PendingCookieName, pendingProtector,
             new Pending(identity.Subject, identity.Email, identity.Name, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), rememberMe), PendingLifetime);
 
-    public Pending? ReadPending(HttpContext ctx) => read<Pending>(ctx, PendingCookieName, pendingProtector, p => p.IssuedUnix, PendingLifetime);
+    public Pending? ReadPending(HttpContext ctx) => ProtectedCookie.Read<Pending>(ctx, PendingCookieName, pendingProtector, p => p.IssuedUnix, PendingLifetime);
 
-    public void ClearPending(HttpContext ctx) => clear(ctx, PendingCookieName);
-
-    private static void issue<T>(HttpContext ctx, string name, IDataProtector protector, T payload, TimeSpan lifetime)
-        => ctx.Response.Cookies.Append(name, protector.Protect(JsonSerializer.Serialize(payload)), new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = true,
-            SameSite = SameSiteMode.Lax,
-            Path = "/",
-            MaxAge = lifetime,
-        });
-
-    // Fails closed on anything: absent, expired, tampered with, or from an older payload shape.
-    private static T? read<T>(HttpContext ctx, string name, IDataProtector protector, Func<T, long> issuedUnix, TimeSpan lifetime) where T : class
-    {
-        if (!ctx.Request.Cookies.TryGetValue(name, out string? raw) || string.IsNullOrEmpty(raw))
-            return null;
-
-        try
-        {
-            var payload = JsonSerializer.Deserialize<T>(protector.Unprotect(raw));
-            if (payload is null)
-                return null;
-
-            var issued = DateTimeOffset.FromUnixTimeSeconds(issuedUnix(payload));
-            return DateTimeOffset.UtcNow - issued > lifetime ? null : payload;
-        }
-        catch (Exception ex) when (ex is CryptographicException or JsonException or NotSupportedException)
-        {
-            return null;
-        }
-    }
-
-    private static void clear(HttpContext ctx, string name)
-        => ctx.Response.Cookies.Delete(name, new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = true,
-            SameSite = SameSiteMode.Lax,
-            Path = "/",
-        });
+    public void ClearPending(HttpContext ctx) => ProtectedCookie.Clear(ctx, PendingCookieName);
 }

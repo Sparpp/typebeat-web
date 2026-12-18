@@ -57,6 +57,12 @@ builder.Services.AddSingleton(_ => GoogleOidcOptions.FromConfiguration(builder.C
 builder.Services.AddSingleton<GoogleOidc>();
 builder.Services.AddSingleton<GoogleCookies>();
 
+// "Link Discord account" in Settings, shown on the profile (Auth/DiscordOAuth.cs); never a sign-in.
+// Off unless both TYPEBEAT_DISCORD_CLIENT_ID and TYPEBEAT_DISCORD_CLIENT_SECRET are set.
+builder.Services.AddSingleton(_ => DiscordOAuthOptions.FromConfiguration(builder.Configuration));
+builder.Services.AddSingleton<DiscordOAuth>();
+builder.Services.AddSingleton<DiscordCookies>();
+
 // Real delivery via Resend when TYPEBEAT_RESEND_API_KEY is set; otherwise the LogEmailSender
 // writes the code to the log so dev/tests and a not-yet-configured prod box still work. The
 // chosen sender is logged at startup.

@@ -164,6 +164,11 @@ services:
       # and every /auth/google route 404s.
       TYPEBEAT_GOOGLE_CLIENT_ID: "${TYPEBEAT_GOOGLE_CLIENT_ID:-}"
       TYPEBEAT_GOOGLE_CLIENT_SECRET: "${TYPEBEAT_GOOGLE_CLIENT_SECRET:-}"
+      # "Link Discord account" in Settings, shown on the profile (Auth/DiscordOAuth.cs). Both come
+      # from one Discord application's OAuth2 page; setup is in deploy/README.md. Empty (either one)
+      # = the button is hidden.
+      TYPEBEAT_DISCORD_CLIENT_ID: "${TYPEBEAT_DISCORD_CLIENT_ID:-}"
+      TYPEBEAT_DISCORD_CLIENT_SECRET: "${TYPEBEAT_DISCORD_CLIENT_SECRET:-}"
     # align_jobs is mounted over /data/align-jobs, where AlignJobStore looks for it, so the
     # aligner can share the job exchange without seeing the rest of appdata (S1-018).
     volumes:

@@ -60,8 +60,11 @@ public static class ProfileQueries
                    u.created_at  AS CreatedAt,
                    u.last_visit  AS LastVisit,
                    u.restricted  AS Restricted,
-                   u.country_code::text AS CountryCode
+                   u.country_code::text AS CountryCode,
+                   d.subject      AS DiscordId,
+                   d.display_name AS DiscordUsername
             FROM users u
+            LEFT JOIN user_external_logins d ON d.user_id = u.id AND d.provider = 'discord'
             WHERE u.id = @id
             """,
             new { id });

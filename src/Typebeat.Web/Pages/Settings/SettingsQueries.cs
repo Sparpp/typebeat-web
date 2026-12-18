@@ -102,7 +102,8 @@ public static class SettingsQueries
         DELETE FROM email_tokens          WHERE user_id = @id;
         DELETE FROM oauth_tokens          WHERE user_id = @id;
         -- Which Google account this person signed in with is personal data (035_google_sign_in.sql),
-        -- and dropping the link also frees that Google account to sign up afresh.
+        -- and dropping the link also frees that Google account to sign up afresh. The Discord account
+        -- shown on the profile (076_discord_link.sql) is a row here too.
         DELETE FROM user_external_logins  WHERE user_id = @id;
         -- Where the account signed in from (060_sign_ins.sql) is personal data too, and so is any
         -- review queued about it (moved to the anticheat schema by 061_anticheat_schema.sql).

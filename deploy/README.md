@@ -1093,6 +1093,29 @@ email was never confirmed is not auto-linked (anyone can register an unconfirmed
 game client); its owner signs in with the password once, or resets it, then links Google from
 Settings.
 
+## Enabling "Link Discord account"
+
+Players can link a Discord account in Settings, and it shows on their profile. The button is hidden
+until both `TYPEBEAT_DISCORD_CLIENT_ID` and `TYPEBEAT_DISCORD_CLIENT_SECRET` are set:
+
+1. In the [Discord developer portal](https://discord.com/developers/applications), create an
+   application named `type!beat` (its name and icon are what players see on the consent screen). No
+   bot is needed.
+2. On its **OAuth2** page, add exactly one redirect, then copy the client ID and client secret:
+   ```
+   https://typebeat.sh/auth/discord/callback
+   ```
+   A local dev run would need `http://localhost:5089/auth/discord/callback` added as well.
+3. Put both in `deploy/.env` on the box, then `./deploy/up.sh up -d app`:
+   ```
+   TYPEBEAT_DISCORD_CLIENT_ID=...
+   TYPEBEAT_DISCORD_CLIENT_SECRET=...
+   ```
+
+Only the Discord account id and username are kept (scope `identify`, no email); the access token is
+used once and dropped. It is never a way to sign in. Clearing the two keys stops new links; accounts
+already linked stay shown and can still be unlinked.
+
 ## Notes
 
 - The app auto-migrates (`Data/Migrations/*.sql`) and auto-creates the `citext` extension on

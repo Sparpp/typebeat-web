@@ -1,0 +1,11 @@
+-- typebeat-web migration 076: a linked Discord account, shown on the profile.
+--
+-- The link is a user_external_logins row (035_google_sign_in.sql) with provider = 'discord', so it
+-- inherits both constraints: one Discord account on at most one type!beat account, and one per
+-- account. Unlike 'google' it is only something to show, NEVER a way to sign in.
+--
+--   subject       the Discord account id (a snowflake, as text), which is what the profile links to.
+--   email         always NULL: the 'identify' scope does not include it, and it is not wanted.
+--   display_name  the Discord username at link time. Discord usernames can change; nothing matches
+--                 against this, and linking again picks up the new one.
+ALTER TABLE user_external_logins ADD COLUMN IF NOT EXISTS display_name text;

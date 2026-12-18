@@ -170,6 +170,30 @@
         </div>
     }
 
+    @if (Model.DiscordEnabled || Model.DiscordUsername is not null)
+    {
+        <div class="card settings-card">
+            <h2 class="card-title">Discord account</h2>
+            @if (Model.DiscordUsername is string discordUsername)
+            {
+                <p class="muted">
+                    Linked to <strong>@discordUsername</strong>
+                </p>
+                <form method="post" asp-page-handler="UnlinkDiscord">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="btn btn-ghost btn-small">Unlink</button>
+                </form>
+            }
+            else
+            {
+                <form method="post" asp-page-handler="LinkDiscord">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="btn btn-ghost btn-small">Link Discord account</button>
+                </form>
+            }
+        </div>
+    }
+
     <div class="card settings-card settings-danger">
         <h2 class="card-title">Delete account</h2>
         <p class="muted">

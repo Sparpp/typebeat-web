@@ -30,10 +30,14 @@ namespace Typebeat.Web.Auth;
 /// LINK and UNLINK are the Settings page's rules: linking refuses a Google account already linked
 /// to someone else and an account that already has one; unlinking refuses an account with no
 /// password, which would be left with no way to sign in at all.
+///
+/// DISCORD (076_discord_link.sql) is linked and unlinked by the same rules minus the password one: it is
+/// shown on the profile and is never a way to sign in, so nothing above ever looks at it.
 /// </summary>
 public static class ExternalLogins
 {
     public const string Google = "google";
+    public const string Discord = "discord";
 
     // Named in 035 so a racing INSERT can be told apart by which one it lost on.
     public const string SubjectConstraint = "uq_user_external_logins_subject";
@@ -105,7 +109,7 @@ public static class ExternalLogins
         if (!user.Verified)
             return SignInOutcome.No(UnconfirmedRefusal);
 
-        return await insertLinkAsync(conn, user.Id, identity, ct) switch
+        return await insertLinkAsync(conn, user.Id, Google, identity.Subject, identity.Email, null, ct) switch
         {
             LinkResult.Linked => SignInOutcome.In(user.Id),
             LinkResult.UserAlreadyLinked => SignInOutcome.No(OtherGoogleRefusal),
@@ -120,13 +124,20 @@ public static class ExternalLogins
     /// Settings' "Link Google account": attaches <paramref name="identity"/> to <paramref name="userId"/>.
     /// Linking the subject that is already this user's is a harmless success.
     /// </summary>
-    public static async Task<LinkResult> LinkAsync(Db db, long userId, GoogleIdentity identity, CancellationToken ct = default)
+    public static Task<LinkResult> LinkAsync(Db db, long userId, GoogleIdentity identity, CancellationToken ct = default)
+        => linkAsync(db, userId, Google, identity.Subject, identity.Email, null, ct);
+
+    /// <summary>Settings' "Link Discord account", by the same rules.</summary>
+    public static Task<LinkResult> LinkDiscordAsync(Db db, long userId, DiscordIdentity identity, CancellationToken ct = default)
+        => linkAsync(db, userId, Discord, identity.Id, null, identity.Username, ct);
+
+    private static async Task<LinkResult> linkAsync(Db db, long userId, string provider, string subject, string? email, string? displayName, CancellationToken ct)
     {
         await using var conn = await db.OpenAsync(ct);
 
         long? owner = await conn.ExecuteScalarAsync<long?>(
             "SELECT user_id FROM user_external_logins WHERE provider = @provider AND subject = @subject",
-            new { provider = Google, subject = identity.Subject });
+            new { provider, subject });
 
         if (owner == userId)
             return LinkResult.Linked;
@@ -134,7 +145,7 @@ public static class ExternalLogins
         if (owner is not null)
             return LinkResult.SubjectTaken;
 
-        return await insertLinkAsync(conn, userId, identity, ct);
+        return await insertLinkAsync(conn, userId, provider, subject, email, displayName, ct);
     }
 
     public enum UnlinkResult { Unlinked, NotLinked, NoPassword }
@@ -176,14 +187,30 @@ public static class ExternalLogins
         return row is { } r ? (true, r.Email) : (false, null);
     }
 
-    private static async Task<LinkResult> insertLinkAsync(NpgsqlConnection conn, long userId, GoogleIdentity identity, CancellationToken ct)
+    /// <summary>Settings' "Unlink" for Discord: no password rule, since nobody signs in with it.</summary>
+    public static async Task UnlinkDiscordAsync(Db db, long userId, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenAsync(ct);
+        await conn.ExecuteAsync(
+            "DELETE FROM user_external_logins WHERE user_id = @userId AND provider = @provider",
+            new { userId, provider = Discord });
+    }
+
+    /// <summary>The Discord username linked to <paramref name="userId"/>, or null when unlinked.</summary>
+    public static Task<string?> GetDiscordUsernameAsync(NpgsqlConnection conn, long userId)
+        => conn.ExecuteScalarAsync<string?>(
+            "SELECT display_name FROM user_external_logins WHERE user_id = @userId AND provider = @provider",
+            new { userId, provider = Discord });
+
+    private static async Task<LinkResult> insertLinkAsync(
+        NpgsqlConnection conn, long userId, string provider, string subject, string? email, string? displayName, CancellationToken ct)
     {
         try
         {
             await conn.ExecuteAsync(
                 new CommandDefinition(
-                    "INSERT INTO user_external_logins (user_id, provider, subject, email) VALUES (@userId, @provider, @subject, @email)",
-                    new { userId, provider = Google, subject = identity.Subject, email = identity.Email },
+                    "INSERT INTO user_external_logins (user_id, provider, subject, email, display_name) VALUES (@userId, @provider, @subject, @email, @displayName)",
+                    new { userId, provider, subject, email, displayName },
                     cancellationToken: ct));
             return LinkResult.Linked;
         }

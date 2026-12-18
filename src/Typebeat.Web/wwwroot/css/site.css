@@ -3863,6 +3863,26 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     border-radius: 3px;
 }
 
+/* The linked Discord account, after the flag. Wraps under the name where they do not fit together. */
+.profile-header__nameline { flex-wrap: wrap; }
+
+.profile-discord {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    margin-left: var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+
+.profile-discord:hover { color: var(--text); }
+
+.profile-discord__mark { flex-shrink: 0; color: #5865F2; }
+
+.profile-discord__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .settings-country {
     display: flex;
     align-items: center;
