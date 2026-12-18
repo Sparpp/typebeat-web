@@ -2207,6 +2207,8 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     .profile-avatar--fallback { font-size: var(--text-xl); }
 }
 
+.profile-header__who { min-width: 0; }
+
 .profile-header__name {
     margin: 0;
     font-size: var(--text-2xl);
@@ -3567,7 +3569,9 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 .follow-list > p { margin-bottom: var(--space-5); }
 
 @media (max-width: 560px) {
-    /* The identity column already wraps here; let the actions drop under it rather than squeeze. */
+    /* The identity column takes the rest of the avatar's line, so the actions drop under it rather than squeeze it. */
+    .profile-header__bar { flex-wrap: wrap; }
+    .profile-header__who { flex: 1; min-width: calc(100% - 64px - var(--space-4)); }
     .profile-header__actions { margin-left: 0; }
 }
 
