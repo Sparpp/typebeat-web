@@ -545,7 +545,8 @@ public class BeatmapSearchQueryTest
     [TestCase("stars!=4-6")]
     [TestCase("title>foo")]
     [TestCase("lyrics!=neon")]
-    [TestCase("lang!=japanese")]
+    [TestCase("lang!=klingon")]
+    [TestCase("lang>japanese")]
     [TestCase("date!=2026")]
     [TestCase("date>abc")]
     [TestCase("explicit>yes")]
@@ -855,6 +856,25 @@ public class BeatmapSearchQueryTest
             Assert.That(sql, Does.Contain("AND s.languages @> ARRAY[@op0]::text[]"));
             Assert.That(sql, Does.Not.Contain("ILIKE"));
             Assert.That(sql, Does.Not.Contain("EXISTS"));
+            Assert.That(param["op0"], Is.EqualTo("japanese"));
+        });
+    }
+
+    [Test]
+    public void LanguageOperator_NotEqualsExcludes()
+    {
+        var query = BeatmapSearchQuery.Parse("lang!=JP language!:en");
+        var (sql, param) = BeatmapSearchSql.Build(query);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(query.TextFilters, Is.EqualTo(new[]
+            {
+                new TextFilter(FilterField.Language, "japanese", Exclude: true),
+                new TextFilter(FilterField.Language, "english", Exclude: true),
+            }));
+            Assert.That(sql, Does.Contain("AND NOT (s.languages @> ARRAY[@op0]::text[])"));
+            Assert.That(sql, Does.Contain("AND NOT (s.languages @> ARRAY[@op1]::text[])"));
             Assert.That(param["op0"], Is.EqualTo("japanese"));
         });
     }

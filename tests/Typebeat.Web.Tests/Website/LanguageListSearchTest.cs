@@ -56,6 +56,8 @@ public class LanguageListSearchTest
     [TestCase("language:english", new[] { "Bilingual", "English Only", "Korean And English" })]
     [TestCase("lang:jp", new[] { "Bilingual", "Japanese Only" })]
     [TestCase("lang:en lang:jp", new[] { "Bilingual" })]
+    [TestCase("lang:en lang!=jp", new[] { "English Only", "Korean And English" })]
+    [TestCase("lang!=jp", new[] { "English Only", "Korean And English", "Unclassified" })]
     [TestCase("lang:ko lang:jp", new string[0])]
     public async Task TheLanguageOperatorMatchesAnyLanguage(string query, string[] expected)
         => Assert.That(await titlesAsync(Uri.EscapeDataString($"title={tag} {query}")), Is.EquivalentTo(expected));

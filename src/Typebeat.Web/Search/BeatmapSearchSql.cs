@@ -71,9 +71,13 @@ public static class BeatmapSearchSql
         // when the name is ANY of them; written as array containment because that is the form the
         // GIN index serves. Two language: filters therefore find the sets that declare both, as song
         // select's lang: does. Sets whose language is still unset hold '{}', which contains nothing,
-        // so they are simply invisible to this filter.
+        // so they are simply invisible to this filter. An exclusion (lang!=jp) is the negation of the
+        // same test, which such a set passes.
         foreach (var f in query.TextFilters.Where(f => f.Field == FilterField.Language))
-            sql.Append("\nAND s.languages @> ARRAY[@").Append(Next(f.Value)).Append("]::text[]");
+        {
+            string clause = $"s.languages @> ARRAY[@{Next(f.Value)}]::text[]";
+            sql.Append("\nAND ").Append(f.Exclude ? $"NOT ({clause})" : clause);
+        }
 
         // Lyrics text lives per difficulty (beatmaps.lyrics), so lyrics: joins the per-difficulty
         // EXISTS below rather than the set-scoped clauses here.

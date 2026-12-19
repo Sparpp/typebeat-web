@@ -12,6 +12,7 @@ using ClientCriteria = typebeat.Game.Screens.Select.FilterCriteria;
 using ClientMatcher = typebeat.Game.Screens.Select.BeatmapCarouselFilterMatching;
 using ClientParser = typebeat.Game.Screens.Select.FilterQueryParser;
 using ClientFormat = typebeat.Game.Utils.FormatUtils;
+using ClientGuide = typebeat.Game.Overlays.BeatmapListing.BeatmapListingSearchGuide;
 
 namespace Typebeat.WireCompat;
 
@@ -142,32 +143,87 @@ public class SearchOperatorParityTest
     }
 
     /// <summary>
-    /// BPM IS A SITE-ONLY OPERATOR SINCE PR 3. The game dropped the <c>bpm</c> keyword from song
-    /// select (with its BPM sort, group and HUD counter), so <c>bpm=128</c> is free search text there
-    /// now and there is no game half left to hold the site's against. The site KEEPS its operator, as
-    /// it keeps <c>lyrics:</c> and <c>explicit:</c> which the game never had: removing a
-    /// working website search operator is a product decision, not a mirror, and it is flagged for the
-    /// owner rather than taken here. This pins both halves of that: the game really does leave the
-    /// keyword unparsed (so if it ever comes back, this fails and the equality sweep this replaced
-    /// has to come back with it), and the site still reads it with the 0.5 tolerance the game used.
+    /// PR 3 took <c>bpm</c> out of song select with the rest of its BPM displays, and the filter alone came back with the
+    /// other keywords of the site's guide, so its equality is held to the site's again.
     /// </summary>
     [Test]
-    public async Task BpmIsASiteOnlyOperatorSinceTheGameDroppedIt()
+    public async Task BpmEquality_MatchesTheGame()
     {
-        foreach (string op in equalityOperators)
-        {
-            string query = "bpm" + op + "128";
-            var criteria = new ClientCriteria();
-            applyQueries.Invoke(null, [criteria, query]);
-
-            Assert.That(criteria.SearchText?.Trim(), Is.EqualTo(query), $"the game no longer parses {query}; it is search text there");
-        }
-
         // Quarter steps are exact in binary, so the 0.5 edges are hit exactly.
         double[] bpms = Enumerable.Range(400, 400).Select(i => i / 4.0).ToArray();
-        var site = await SiteMatchesAsync("bpm=128", "s", "bpm", bpms);
+        var mismatches = new List<string>();
 
-        Assert.That(site.OrderBy(v => v), Is.EqualTo(bpms.Where(v => v > 127.5 && v < 128.5)), "the site's own bpm= keeps the game's old 0.5 tolerance");
+        foreach (string op in equalityOperators)
+        {
+            foreach (string operand in new[] { "128", "120.5", "174.25" })
+            {
+                string query = "bpm" + op + operand;
+                var site = await SiteMatchesAsync(query, "s", "bpm", bpms);
+
+                Collect(mismatches, query, site, bpms.Where(v => GameMatches(query, new ClientBeatmap { BPM = v })).ToHashSet());
+            }
+        }
+
+        Assert.That(mismatches, Is.Empty, string.Join("\n", mismatches.Take(20)));
+    }
+
+    /// <summary>
+    /// The paces, over every operator and both of the colon's other forms: <c>target:</c>, <c>wpm:</c> and <c>cpm:</c>,
+    /// which the site reads off <c>wpm</c> too. Equality is on the whole number both sides show, the rest on the stored figure.
+    /// </summary>
+    [TestCase("target", "target_wpm")]
+    [TestCase("wpm", "wpm")]
+    [TestCase("cpm", "wpm")]
+    public async Task PaceFilters_MatchTheGame(string key, string column)
+    {
+        // Every quarter WPM up to 250, so the halves that round away from zero are hit exactly.
+        double[] paces = Enumerable.Range(0, 1001).Select(i => i / 4.0).Concat([119.4999, 120.4999, 119.6, 100.2]).ToArray();
+        string[] operands = ["120", "0", "100", "120.5", "600", "601"];
+        string[] queries = new[] { "=", ":", "!=", "!:", ">", ">=", ">:", "<", "<=", "<:", ":>", ":>=", ":<", ":<=", ":=" }
+            .SelectMany(op => operands.Select(operand => key + op + operand))
+            .Concat([key + ":100-120", key + "=100-120", key + ":100..120.5"])
+            .ToArray();
+        var mismatches = new List<string>();
+
+        foreach (string query in queries)
+        {
+            var site = await SiteMatchesAsync(query, "b", column, paces);
+            var game = paces.Where(v => GameMatches(query, key == "target" ? new ClientBeatmap { TargetWpm = v } : new ClientBeatmap { AverageWpm = v })).ToHashSet();
+
+            Collect(mismatches, query, site, game);
+        }
+
+        // One without a figure yet (NULL on the site) matches nothing on either side, exclusions included.
+        Assert.Multiple(() =>
+        {
+            Assert.That(mismatches, Is.Empty, string.Join("\n", mismatches.Take(20)));
+            Assert.That(queries.Where(q => GameMatches(q, new ClientBeatmap())), Is.Empty);
+        });
+    }
+
+    /// <summary>
+    /// The guide under the search box, which the game shows too: what it lists has to work in both boxes. The keywords song
+    /// select has nothing to look in for are the ones on <see cref="siteOnlyKeywords"/>.
+    /// </summary>
+    [Test]
+    public void EveryExampleInTheGuideWorksOnBothSides()
+    {
+        var rows = (Array)typeof(ClientGuide).GetField("rows", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var guide = rows.Cast<(string Keyword, string Description, string[] Examples)>().ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(guide, Is.Not.Empty);
+
+            foreach (var row in guide)
+            {
+                foreach (string example in row.Examples)
+                {
+                    Assert.That(SiteParses(example), Is.True, $"the site reads {example}");
+                    Assert.That(GameParses(example), Is.EqualTo(!siteOnlyKeywords.ContainsKey(row.Keyword.TrimEnd(':'))), $"the game reads {example}");
+                }
+            }
+        });
     }
 
     [Test]
@@ -285,23 +341,14 @@ public class SearchOperatorParityTest
 
     /// <summary>
     /// Keywords only the SITE reads, each with the reason the game does not. Song select searches what
-    /// it holds locally: it has no lyric text index, no explicit flag and no stored pace filters, and
-    /// the short spellings are the site's own aliases.
+    /// it holds locally: it has no lyric text index and no explicit flag.
     /// </summary>
     private static readonly Dictionary<string, string> siteOnlyKeywords = new()
     {
-        ["bpm"] = "dropped from song select in PR 3; see BpmIsASiteOnlyOperatorSinceTheGameDroppedIt",
         ["lyrics"] = "the site searches stored lyric text; song select has no lyric index",
         ["lyric"] = "alias of lyrics",
         ["explicit"] = "the explicit flag is a site column",
         ["nsfw"] = "alias of explicit",
-        ["wpm"] = "stored pace filter, site only",
-        ["cpm"] = "stored pace filter, site only",
-        ["target"] = "stored pace filter, site only",
-        ["date"] = "the site's upload date; the game has upstream's ranked:, created: and submitted:",
-        ["tags"] = "site alias of tag",
-        ["len"] = "site alias of length",
-        ["beatmapid"] = "the set's id; song select matches a bare number against the ids instead",
     };
 
     /// <summary>
@@ -320,8 +367,8 @@ public class SearchOperatorParityTest
         ["played"] = "the local player's history",
         ["status"] = "upstream online status",
         ["ranked"] = "upstream ranked date",
-        ["created"] = "upstream submitted date",
-        ["submitted"] = "upstream submitted date",
+        ["created"] = "upstream submitted date, the site's date:",
+        ["submitted"] = "upstream submitted date, the site's date:",
         ["author"] = "upstream alias of creator",
         ["diff"] = "upstream difficulty name",
     };
@@ -366,10 +413,11 @@ public class SearchOperatorParityTest
     /// <summary>
     /// <c>lang:</c> and <c>language:</c>, every spelling against every operator. The site folds the value
     /// through <see cref="BeatmapLanguages.Normalize"/> and compares <c>s.language</c> for equality; the
-    /// game must read exactly the same queries and match exactly that language. Every alias in the site's
-    /// table is swept (read by reflection, so a new alias is covered the day it is added), with every name
-    /// in three casings and the values that must stay free text on both sides: an unknown language,
-    /// "unspecified" (the unset state is not searchable), a number, and the inequality operators.
+    /// game must read exactly the same queries and match exactly that language, or with <c>!=</c> every other
+    /// and the unset state. Every alias in the site's table is swept (read by reflection, so a new alias is
+    /// covered the day it is added), with every name in three casings and the values that must stay free text
+    /// on both sides: an unknown language, "unspecified" (the unset state is not searchable), a number, and the
+    /// greater and less operators.
     /// </summary>
     [Test]
     public void LanguageFilter_MatchesTheSiteOnEveryAliasAndOperator()
@@ -393,7 +441,7 @@ public class SearchOperatorParityTest
                 foreach (string value in values)
                 {
                     string query = key + op + value;
-                    string? site = SiteLanguage(query);
+                    var site = SiteLanguage(query);
 
                     var criteria = new ClientCriteria();
                     applyQueries.Invoke(null, [criteria, query]);
@@ -406,15 +454,16 @@ public class SearchOperatorParityTest
                         continue;
                     }
 
-                    var expected = ClientLanguageNames.FromCanonicalName(site);
+                    var named = ClientLanguageNames.FromCanonicalName(site.Value);
+                    var expected = Enum.GetValues<ClientLanguage>().Where(l => l == named != site.Exclude).ToArray();
                     var game = Enum.GetValues<ClientLanguage>()
                                    .Where(l => ClientMatcher.CheckCriteriaMatch(new ClientBeatmap { Metadata = { Language = l } }, criteria))
                                    .ToArray();
 
                     if (!gameParsed)
-                        mismatches.Add($"{query}: the site filters on {site}, the game left it as text");
-                    else if (expected == ClientLanguage.Unspecified || !game.SequenceEqual([expected]))
-                        mismatches.Add($"{query}: the site matches {site}, the game matches [{string.Join(", ", game)}]");
+                        mismatches.Add($"{query}: the site filters on {site.Value}, the game left it as text");
+                    else if (named == ClientLanguage.Unspecified || !game.SequenceEqual(expected))
+                        mismatches.Add($"{query}: the site {(site.Exclude ? "excludes" : "matches")} {site.Value}, the game matches [{string.Join(", ", game)}]");
                 }
             }
         }
@@ -450,7 +499,8 @@ public class SearchOperatorParityTest
             [],
         ];
 
-        string[] queries = ["lang:en", "lang:jp", "lang:ko", "language:other", "lang:none", "lang:en lang:jp", "lang:ko lang:en", "lang:jp lang:ko"];
+        string[] queries = ["lang:en", "lang:jp", "lang:ko", "language:other", "lang:none", "lang:en lang:jp", "lang:ko lang:en", "lang:jp lang:ko",
+            "lang!=en", "lang!=en lang!=jp", "lang:en lang!=jp"];
 
         var mismatches = new List<string>();
 
@@ -461,8 +511,8 @@ public class SearchOperatorParityTest
             foreach (string query in queries)
             {
                 var parsed = BeatmapSearchQuery.Parse(query);
-                var filters = parsed.TextFilters.Where(f => f.Field == FilterField.Language).Select(f => f.Value).ToArray();
-                bool site = filters.Length > 0 && filters.All(siteList.Contains);
+                var filters = parsed.TextFilters.Where(f => f.Field == FilterField.Language).ToArray();
+                bool site = filters.Length > 0 && filters.All(f => siteList.Contains(f.Value) != f.Exclude);
                 bool game = GameMatches(query, new ClientBeatmap { Metadata = { Languages = languages } });
 
                 if (site != game)
@@ -522,15 +572,15 @@ public class SearchOperatorParityTest
         return string.IsNullOrWhiteSpace(criteria.SearchText);
     }
 
-    /// <summary>The canonical language the site filters <paramref name="query"/> on, or null when it reads it as free text.</summary>
-    private static string? SiteLanguage(string query)
+    /// <summary>The filter the site reads <paramref name="query"/> as, on a canonical language, or null when it reads it as free text.</summary>
+    private static TextFilter? SiteLanguage(string query)
     {
         var parsed = BeatmapSearchQuery.Parse(query);
 
         if (parsed.FreeText.Length > 0)
             return null;
 
-        return parsed.TextFilters.Single(f => f.Field == FilterField.Language).Value;
+        return parsed.TextFilters.Single(f => f.Field == FilterField.Language);
     }
 
     private static bool GameMatches(string query, ClientBeatmap beatmap)

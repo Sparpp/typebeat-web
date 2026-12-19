@@ -154,7 +154,7 @@ public sealed class BeatmapSearchQuery
                 return false;
 
             case FieldKind.Language:
-                return op == SearchOperator.Eq && TryAddOperator(field, value, text, numeric, date, boolean);
+                return op is SearchOperator.Eq or SearchOperator.Neq && TryAddLanguage(value, exclude: op == SearchOperator.Neq, text);
 
             case FieldKind.Numeric:
             {
@@ -230,18 +230,7 @@ public sealed class BeatmapSearchQuery
                 return true;
 
             case FieldKind.Language:
-                // The only closed-vocabulary text field: the value is folded onto a canonical
-                // language name here (so "lang:JP" and "language:Japanese" are the same filter,
-                // and the SQL builder receives something it can compare for equality), and an
-                // unrecognised one degrades to free text like every other malformed operator
-                // value, so "lang:klingon" searches for the word instead of matching nothing.
-                string canonical = BeatmapLanguages.Normalize(value);
-
-                if (canonical.Length == 0)
-                    return false;
-
-                text.Add(new TextFilter(field, canonical));
-                return true;
+                return TryAddLanguage(value, exclude: false, text);
 
             case FieldKind.Numeric:
                 if (NumericFilter.TryParse(field, value) is { } nf)
@@ -270,6 +259,24 @@ public sealed class BeatmapSearchQuery
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// The only closed-vocabulary text field: the value is folded onto a canonical language name here
+    /// (so "lang:JP" and "language:Japanese" are the same filter, and the SQL builder receives
+    /// something it can compare for equality), and an unrecognised one degrades to free text like
+    /// every other malformed operator value, so "lang:klingon" searches for the word instead of
+    /// matching nothing.
+    /// </summary>
+    private static bool TryAddLanguage(string value, bool exclude, List<TextFilter> text)
+    {
+        string canonical = BeatmapLanguages.Normalize(value);
+
+        if (canonical.Length == 0)
+            return false;
+
+        text.Add(new TextFilter(FilterField.Language, canonical, exclude));
+        return true;
     }
 
     /// <summary>The first <see cref="MaxQueryLength"/> characters, never ending on half a surrogate pair.</summary>
