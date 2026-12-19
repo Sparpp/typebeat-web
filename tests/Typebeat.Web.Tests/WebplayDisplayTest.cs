@@ -1085,7 +1085,7 @@ public class WebplayDisplayTest
     /// THE TRIGGER GATE, mirrored from TypeBeatPlayfield's key handler: a typeable key is swallowed
     /// for TYPING whenever a line is active and incomplete, and falls through to the skip only when
     /// no line is active, or the active line is complete with no live retype selection. That is what
-    /// keeps Space a word-gap character, and (see the next test) what keeps the WPM clock still.
+    /// keeps Space a word-gap character.
     /// </summary>
     [Test]
     public void SpaceReachesTheSkipOnlyWhereTheDesktopWouldFallThrough()
@@ -1162,8 +1162,7 @@ public class WebplayDisplayTest
     /// THE MANUAL NEWLINE'S SPACE REACHES THE ENGINE BEFORE THE SKIP (backlog 307), in the desktop's
     /// order: line 0 typed out and parked inside the instrumental's live skip window, the first Space
     /// is the newline (the engine takes it, no skip), the caret lands on line 1 AWAITING its window,
-    /// and only the SECOND Space, meeting the parked-head drop, falls through to the skip. The skip's
-    /// WPM-clock guard is untouched: it still fires only from a state the clock does not run in.
+    /// and only the SECOND Space, meeting the parked-head drop, falls through to the skip.
     /// </summary>
     [Test]
     public void TheManualNewlineTakesTheSpaceBeforeTheSkipDoes()
@@ -1263,30 +1262,6 @@ public class WebplayDisplayTest
             Assert.That(Num(gate, "caretAfterPlain"), Is.EqualTo(2));
             Assert.That(Num(gate, "caretAfterSelection"), Is.EqualTo(1), "the selection is still collapsed");
             Assert.That(gate.GetProperty("selectionLeft").ValueKind, Is.EqualTo(JsonValueKind.Null));
-        });
-    }
-
-    /// <summary>
-    /// THE WPM-CLOCK TRAP, pinned. TypingEngine accrues activeTimeMs only while the active line is
-    /// incomplete, so a skip taken from an allowed state adds nothing to the clock the submitted WPM
-    /// is computed from, and the browser stays byte-comparable with the desktop. The second arm is
-    /// the non-vacuity: the very same six seconds crossed with the line still owed DO land on the
-    /// clock, which is exactly what a skip fired from the wrong state would have injected.
-    /// </summary>
-    [Test]
-    public void ASkipFromAnAllowedStateLeavesTheWpmClockAlone()
-    {
-        var root = Harness();
-        var parked = root.GetProperty("activeTimeParked");
-        var typing = root.GetProperty("activeTimeTyping");
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(Num(parked, "moved"), Is.Zero, "a complete line's caret is not typing");
-            Assert.That(Num(parked, "after"), Is.EqualTo(Num(parked, "before")));
-
-            Assert.That(Num(typing, "moved"), Is.EqualTo(6000).Within(1e-9),
-                "the same span with the line owed is real typing time, which is why the gate matters");
         });
     }
 

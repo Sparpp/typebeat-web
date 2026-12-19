@@ -23,7 +23,7 @@ namespace Typebeat.WireCompat;
 /// the SAME leaderboards, so one engine holding the grace and the other not means the identical
 /// performance scores differently depending on where it was played.</para>
 ///
-/// <para>ONE COPY OF THE KEYSTROKES, the shape <see cref="WpmClockArmLiveParityTest"/> established:
+/// <para>ONE COPY OF THE KEYSTROKES, the shape <see cref="TypingAheadOfTheCueLiveParityTest"/> shares:
 /// the script, and the readings the browser made of it, come out of
 /// <c>CoreFlexibleLinesHarness.cjs</c>'s <c>lineSkip</c> section; this side replays the emitted steps
 /// through the game's real <see cref="TypingEngine"/> and compares after every one, with no

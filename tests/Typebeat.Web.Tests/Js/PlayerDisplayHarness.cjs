@@ -453,7 +453,7 @@ function gapReport(lyrics) {
     };
 }
 
-// --- the skip trigger, and the WPM clock it must not move ---
+// --- the skip trigger ---
 //
 // gapOsu is the exactlyTen fixture: line 0 "ab" sung 1000-2000, line 1 at 12000, so the qualifying
 // gap runs [3000, 9000] and the skip lands at 9000 (line 1's activation less SKIP_LEAD_MS).
@@ -477,16 +477,6 @@ function playGapMapIncomplete() {
     engine.update(1000);
     engine.processKey('a', 1000);
     return { engine, map };
-}
-
-// The WPM-clock trap, both arms. Advance from the gap's start to its skip target, which is exactly
-// what a skip makes the engine do on its next tick, and report what activeTimeMs did.
-function activeTimeAcrossSkip(run) {
-    const { engine } = run;
-    engine.update(3000);
-    const before = engine.activeTimeMs;
-    engine.update(9000);
-    return { before: before, after: engine.activeTimeMs, moved: engine.activeTimeMs - before };
 }
 
 // What a Space press does in a given state, expressed as the two facts the key handler branches on
@@ -948,7 +938,6 @@ function keyOrderRun(presses = KEY_ORDER_PRESSES, map = build(KEY_ORDER_OSU), en
             maxCombo: engine.maxCombo,
             comboBreaks: breaks,
             mistypes: engine.mistypes,
-            liveWpm: engine.liveWpm,
             counts: Object.assign({}, engine.counts),
             activeLineUntouched: engine.activeLineUntouched,
             songIsOnTheCaretsLine: engine.songIsOnTheCaretsLine,
@@ -1442,12 +1431,6 @@ const out = {
     })(),
     nudgeNoHook: D.nudgeUrlFor(undefined, { passed: true }),
     nudgeHtml: D.nudgeHtml(NUDGE_URL),
-
-    // THE WPM-CLOCK PIN. Crossing the gap with the line COMPLETE (the only state a skip is offered
-    // in) must not move activeTimeMs at all; crossing it with the line still owed does, which is
-    // exactly the divergence the gating exists to prevent.
-    activeTimeParked: activeTimeAcrossSkip(playGapMapComplete()),
-    activeTimeTyping: activeTimeAcrossSkip(playGapMapIncomplete()),
 
     // ---- the key handler (backlog 305) ----
     spaceParkedHead: spaceOnAParkedUntouchedHead(),

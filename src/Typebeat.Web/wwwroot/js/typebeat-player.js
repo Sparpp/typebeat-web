@@ -41,8 +41,8 @@
  *     TypeBeatPlayfield's key handler does), held by WireCompat's KeyHandlerOrderLiveParityTest,
  *     whose C# side is a hand copy of the playfield's gates rather than the playfield itself;
  *   - the instrumental-skip rule: computeGaps, skipAllowed and the skip targets, a third copy of
- *     InstrumentalGaps (game and server) and also the WPM-clock guard, held against the server's
- *     InstrumentalGaps.Compute by WebplayDisplayTest;
+ *     InstrumentalGaps (game and server), held against the server's InstrumentalGaps.Compute by
+ *     WebplayDisplayTest;
  *   - the playback-validity veto: makePlaybackValidity, the desktop's check on an audio clock that
  *     drifts from wall time (a flagged run is never submitted), pinned by PlaybackValidityHarness
  *     through PlaybackValidityTest.
@@ -1120,13 +1120,6 @@
     // which this predicate does not cover and routeKeyDown carries on its own: a Space on a caret
     // parked at the head of a line it has not touched, while the song is not on that line (see
     // spaceIsDropped). Everywhere else on an incomplete line a skip can never eat a live keystroke.
-    //
-    // This is also the WPM-CLOCK GUARD, and that is the load-bearing half. TypingEngine accrues
-    // activeTimeMs only while the active line is incomplete (and, under the flexible caret, only
-    // from that line's activationTime or its lazy arm), so a seek performed in any state this
-    // returns true for adds nothing to the clock: exactly the desktop's behaviour, where the skip is
-    // reachable from exactly these states. A seek from anywhere else would inject the whole skipped
-    // span into the engine's whole-run WPM (liveWpm).
     function skipAllowed(lineActive, lineComplete, hasSelection) {
         if (!lineActive) return true;
         return lineComplete && !hasSelection;
@@ -1600,7 +1593,7 @@
 
     // TypeBeatPlayfield's narrow Space carve-out for the UNPINNED caret: finishing a line parks the
     // caret at the head of the next one, and a habitual trailing space there must not be typed into
-    // it (where it would skip the line's first word, break combo and arm the WPM clock early). Only
+    // it (where it would skip the line's first word and break combo). Only
     // while the song is not on the caret's line and only before the player has started it; one
     // keystroke in, or once the song reaches the line, Space is a typing key again.
     function spaceIsDropped(engine) {
@@ -1769,8 +1762,7 @@
         // key: a press was judged on a line the desktop had already sealed, lost against a caret
         // the desktop had already moved on, or dropped in a dead zone the desktop had already left.
         //
-        // A rounded time can sit up to 0.5 ms under the last tick; both engines clamp the WPM
-        // clock's accrual at zero for that, and nothing else reads a backwards step.
+        // A rounded time can sit up to 0.5 ms under the last tick; nothing reads a backwards step.
         const t = pressTime;
         engine.update(t);
 
@@ -1851,9 +1843,9 @@
         // newline, and it reaches the ENGINE before the skip below, in the desktop's order: the
         // parked-head drop first (a caret whose line reads untouched and is not the song's keeps
         // falling through to the skip, which is also where a SECOND Space after a hand-over goes),
-        // then the engine, then the skip only for a press the engine refused. So the skip's
-        // WPM-clock guard is kept: it still fires only from a line that reads complete after the
-        // engine has declined the press. That desktop arm carries no repeat guard, so neither does
+        // then the engine, then the skip only for a press the engine refused. So the skip still
+        // fires only from a line that reads complete after the engine has declined the press. That
+        // desktop arm carries no repeat guard, so neither does
         // this one; a repeat that is dropped, or that the engine refuses, still ends here as before.
         if (isSpace(e) && !spaceIsDropped(engine) && completeLineTakesNewline(engine, host)) {
             if (engine.processKey(' ', t)) {
@@ -1880,7 +1872,7 @@
             // GlobalAction.SkipCutscene, and only while a skip window is actually live. Anywhere
             // else it falls straight into the typeable branch below and is a word-gap character,
             // which is the ONE thing that must not change: a skip that could fire mid-line would
-            // both eat a keystroke and inject the skipped span into the WPM clock.
+            // eat a keystroke.
             if (skipAllowedFor(engine, t, host.getSelection() !== null)) {
                 const target = pendingSkipTargetFor(engine, host.gaps, host.introTarget, t);
                 if (target !== null) {

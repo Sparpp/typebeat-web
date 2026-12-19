@@ -511,7 +511,7 @@ public static class LyricPace
 
     /// <summary>
     /// Typeable cells per word, the typing-test convention. Same 5 as the game's
-    /// <c>LyricPaceStatistics.CHARS_PER_WORD</c> and <c>TypingEngine.LiveWpm</c>, and as
+    /// <c>LyricPaceStatistics.CHARS_PER_WORD</c> and <c>TypingEngine.LiveRollingWpm</c>, and as
     /// <see cref="LyricWpmCurve.CHARS_PER_WORD"/> next door; all of them must agree or the map's
     /// advertised pace stops meaning what the HUD shows.
     /// </summary>

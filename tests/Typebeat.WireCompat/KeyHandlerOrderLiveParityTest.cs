@@ -32,7 +32,7 @@ namespace Typebeat.WireCompat;
 /// <c>Update(Math.Round(t))</c>, then the op the game's own <see cref="TypeBeatKeyGate"/> routes it
 /// to (the gate the playfield's key handler runs, including the parked-untouched-head Space drop),
 /// so a desktop-side change to an arm is a change on this side too. Every step is compared with
-/// zero tolerance on cells, judged deltas, combo, score, statistics and the WPM clock.</para>
+/// zero tolerance on cells, judged deltas, combo, score and statistics.</para>
 /// </summary>
 [TestFixture]
 public class KeyHandlerOrderLiveParityTest
@@ -437,7 +437,6 @@ public class KeyHandlerOrderLiveParityTest
             Eq(engine.MaxCombo, step.GetProperty("maxCombo").GetInt32(), "max combo");
             Eq(breaks, step.GetProperty("comboBreaks").GetInt32(), "combo breaks");
             Eq(engine.Mistypes, step.GetProperty("mistypes").GetInt32(), "mistypes");
-            Eq(engine.LiveWpm, step.GetProperty("liveWpm").GetDouble(), "live WPM (the WPM clock)");
             Eq(engine.ActiveLineUntouched, step.GetProperty("activeLineUntouched").GetBoolean(), "ActiveLineUntouched");
             Eq(engine.SongIsOnTheCaretsLine, step.GetProperty("songIsOnTheCaretsLine").GetBoolean(), "SongIsOnTheCaretsLine");
             Eq(engine.AwaitingEntry, step.GetProperty("awaiting").GetBoolean(), "AwaitingEntry");

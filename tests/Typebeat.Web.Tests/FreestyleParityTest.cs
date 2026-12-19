@@ -206,7 +206,7 @@ public class FreestyleParityTest
         Assert.Multiple(() =>
         {
             // Same map shape, letters only, played identically: every submitted number must match.
-            foreach (string field in new[] { "totalCells", "totalScore", "maxCombo", "accuracy", "completion", "wpm", "liveAccuracy" })
+            foreach (string field in new[] { "totalCells", "totalScore", "maxCombo", "accuracy", "completion", "liveAccuracy" })
                 Assert.That(Num(free, field), Is.EqualTo(Num(plain, field)), field);
 
             Assert.That(Str(free, "rank"), Is.EqualTo(Str(plain, "rank")));

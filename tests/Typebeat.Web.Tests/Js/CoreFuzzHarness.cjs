@@ -1500,8 +1500,7 @@ const SCRIPTED = [
         // PR 2, THE FIRST LINE'S HEAD START. "cat dog" activates on its first vocal at 1000, so its
         // head start opens at 700: the 'c' at 750 OPENS the line (refused outright before PR 2, and
         // on the C# arm with CONFIG bit 16 clear), and the 'a' at 900 then lands on an active line
-        // the song has not reached, which arms the WPM clock ahead of the cue exactly as a rushed
-        // press does. The rest of the line is typed on its targets.
+        // the song has not reached. The rest of the line is typed on its targets.
         name: 'scripted/firstLineHeadStart', fixture: 'catDog', spaceSkipsWord: false, skipPresses: 0,
         keys: [[750, 'c'], [900, 'a'], [2333, 't'], [3000, ' '], [3000, 'd'], [3667, 'o'], [4333, 'g']]
     },
