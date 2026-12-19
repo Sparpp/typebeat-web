@@ -201,8 +201,8 @@ public class BeatmapSearchOperatorTest
     {
         long id = PublicSiteSeed.OpAlphaId;
 
-        var exact = Ids(await GetHtml("/beatmapsets?q=" + Enc($"beatmapid:{id}")));
-        var others = Ids(await GetHtml("/beatmapsets?q=" + Enc($"operatorset beatmapid!={id}")));
+        var exact = Ids(await GetHtml("/beatmapsets?q=" + Enc($"id:{id}")));
+        var others = Ids(await GetHtml("/beatmapsets?q=" + Enc($"operatorset id!={id}")));
 
         Assert.Multiple(() =>
         {

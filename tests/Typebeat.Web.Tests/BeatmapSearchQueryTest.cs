@@ -430,7 +430,7 @@ public class BeatmapSearchQueryTest
     [Test]
     public void Sql_BeatmapId_IsTheSetsId_NotInExists()
     {
-        var (sql, param) = BeatmapSearchSql.Build(BeatmapSearchQuery.Parse("beatmapid:200"));
+        var (sql, param) = BeatmapSearchSql.Build(BeatmapSearchQuery.Parse("id:200"));
 
         Assert.Multiple(() =>
         {

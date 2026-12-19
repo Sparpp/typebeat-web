@@ -373,7 +373,7 @@ internal static class Fields
         ["len"] = FilterField.Length,
         ["bpm"] = FilterField.Bpm,
         // The SET's id, the first number in a /beatmapsets/{id} link; a difficulty's id is not matched.
-        ["beatmapid"] = FilterField.BeatmapId,
+        ["id"] = FilterField.BeatmapId,
         ["date"] = FilterField.Date,
         // Explicit-content marker; "nsfw" reads as the same thing to anyone arriving from osu.
         ["explicit"] = FilterField.Explicit,
