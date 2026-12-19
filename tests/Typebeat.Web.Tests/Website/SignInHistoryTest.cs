@@ -51,6 +51,31 @@ public class SignInHistoryTest
         Assert.That((await rowsAsync(userId)).Single().Instance, Is.Empty);
     }
 
+    /// <summary>
+    /// The computer's id stays when the install's changes, which is what it is for. A game that sends none, or a
+    /// malformed one, is recorded without it, and each computer an install is used on is a row of its own.
+    /// </summary>
+    [Test]
+    public async Task ADevice_IsRecordedWithItsInstance_AndAMissingOrMalformedOneAsNone()
+    {
+        long userId = await WebsiteFixture.SeedUserAsync("signin device", "signin-device@example.com", password, verified: true);
+        string bearer = await bearerAsync(userId);
+        string ip = WebsiteFixture.NextClientIp();
+        string device = Guid.NewGuid().ToString("N");
+        string before = Guid.NewGuid().ToString("N"), after = Guid.NewGuid().ToString("N");
+
+        foreach (var (instance, sent) in new[] { (before, (string?)null), (before, device), (before, device), (before, "not a valid id!"), (after, device) })
+        {
+            using var response = await meAsync(bearer, ip, instance, "type!beat", sent);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+
+        await using var conn = await openAsync();
+        var rows = await conn.QueryAsync<(string, string)>("SELECT instance, device FROM sign_ins WHERE user_id = @userId", new { userId });
+
+        Assert.That(rows, Is.EquivalentTo(new[] { (before, ""), (before, device), (after, device) }));
+    }
+
     [Test]
     public async Task AnAccountSeenWhereARestrictedAccountWas_IsOnlyRecorded()
     {
@@ -124,7 +149,7 @@ public class SignInHistoryTest
     private static async Task<string> bearerAsync(long userId)
         => (await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(userId)).AccessToken;
 
-    private static async Task<HttpResponseMessage> meAsync(string? bearer, string ip, string instance, string userAgent)
+    private static async Task<HttpResponseMessage> meAsync(string? bearer, string ip, string instance, string userAgent, string? device = null)
     {
         using var client = WebsiteFixture.CreateNoRedirectClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v2/me/");
@@ -134,6 +159,9 @@ public class SignInHistoryTest
 
         request.Headers.Add("X-Forwarded-For", ip);
         request.Headers.Add(SignInHistory.InstanceHeader, instance);
+        if (device != null)
+            request.Headers.Add(SignInHistory.DeviceHeader, device);
+
         request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
         return await client.SendAsync(request);
     }

@@ -6,10 +6,11 @@ using Typebeat.Web.Data;
 namespace Typebeat.Web.Auth;
 
 /// <summary>
-/// Records where signed-in accounts are used from (migration 060): the client address, the client
-/// instance (a game install's x-client-instance header, or a website cookie) and the user agent,
-/// one row per (account, address, instance). Only resolved users are recorded, never anonymous
-/// traffic, and a key already written in the last <see cref="RefreshInterval"/> costs nothing.
+/// Records where signed-in accounts are used from (migrations 060 and 078): the client address, the
+/// client instance (a game install's x-client-instance header, or a website cookie), the computer's
+/// id (the game's x-client-device header) and the user agent, one row per (account, address,
+/// instance, device). Only resolved users are recorded, never anonymous traffic, and a key already
+/// written in the last <see cref="RefreshInterval"/> costs nothing.
 ///
 /// <para>
 /// This only records. Nothing here compares accounts or acts on what it writes.
@@ -25,6 +26,12 @@ public static partial class SignInHistory
     /// <summary>The header a game install sends its instance id in.</summary>
     public const string InstanceHeader = "x-client-instance";
 
+    /// <summary>
+    /// The header the game sends its computer's id in: a one-way code that stays the same when the
+    /// game is reinstalled. Described in the privacy policy (Pages/Legal/Privacy.cshtml).
+    /// </summary>
+    public const string DeviceHeader = "x-client-device";
+
     /// <summary>The website's instance cookie, set on signed-in browsers that have none.</summary>
     public const string InstanceCookie = "typebeat_ci";
 
@@ -38,14 +45,14 @@ public static partial class SignInHistory
 
     private const int max_user_agent = 256;
 
-    private static readonly ConcurrentDictionary<(long UserId, string Ip, string Instance), DateTime> recently_written = new();
+    private static readonly ConcurrentDictionary<(long UserId, string Ip, string Instance, string Device), DateTime> recently_written = new();
 
     private static DateTime lastPrune = DateTime.MinValue;
 
     [GeneratedRegex("^[A-Za-z0-9-]{16,64}$")]
     private static partial Regex instancePattern();
 
-    /// <summary>Whether <paramref name="value"/> is a well-formed instance id (anything else is ignored).</summary>
+    /// <summary>Whether <paramref name="value"/> is a well-formed instance or device id (anything else is ignored).</summary>
     public static bool IsValidInstance(string? value) => !string.IsNullOrEmpty(value) && instancePattern().IsMatch(value);
 
     /// <summary>
@@ -73,7 +80,7 @@ public static partial class SignInHistory
             await next(ctx);
         });
 
-    /// <summary>Records <paramref name="userId"/> against this request's address and instance.</summary>
+    /// <summary>Records <paramref name="userId"/> against this request's address, instance and device.</summary>
     public static async Task RecordAsync(HttpContext ctx, long userId)
     {
         string ip = ctx.GetClientIp();
@@ -82,7 +89,8 @@ public static partial class SignInHistory
             return;
 
         string instance = instanceOf(ctx);
-        var key = (userId, ip, instance);
+        string device = deviceOf(ctx);
+        var key = (userId, ip, instance, device);
         var now = DateTime.UtcNow;
 
         if (recently_written.TryGetValue(key, out var last) && now - last < RefreshInterval)
@@ -99,12 +107,12 @@ public static partial class SignInHistory
 
         await conn.ExecuteAsync(
             """
-            INSERT INTO sign_ins (user_id, ip, instance, user_agent)
-            VALUES (@userId, @ip, @instance, @userAgent)
-            ON CONFLICT (user_id, ip, instance) DO UPDATE
+            INSERT INTO sign_ins (user_id, ip, instance, device, user_agent)
+            VALUES (@userId, @ip, @instance, @device, @userAgent)
+            ON CONFLICT (user_id, ip, instance, device) DO UPDATE
                 SET last_seen = now(), hits = sign_ins.hits + 1, user_agent = EXCLUDED.user_agent
             """,
-            new { userId, ip, instance, userAgent });
+            new { userId, ip, instance, device, userAgent });
 
         if (now - lastPrune > prune_interval)
         {
@@ -147,6 +155,13 @@ public static partial class SignInHistory
             MaxAge = TimeSpan.FromDays(730),
         });
         return issued;
+    }
+
+    /// <summary>The request's device id, or '' for a browser or a game that sent none.</summary>
+    private static string deviceOf(HttpContext ctx)
+    {
+        string header = ctx.Request.Headers[DeviceHeader].ToString();
+        return IsValidInstance(header) ? header : string.Empty;
     }
 
     private static void pruneMemo(DateTime now)
