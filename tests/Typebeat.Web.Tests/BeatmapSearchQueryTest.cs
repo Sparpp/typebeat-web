@@ -428,6 +428,19 @@ public class BeatmapSearchQueryTest
     }
 
     [Test]
+    public void Sql_BeatmapId_IsTheSetsId_NotInExists()
+    {
+        var (sql, param) = BeatmapSearchSql.Build(BeatmapSearchQuery.Parse("beatmapid:200"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sql, Does.Contain("s.id = @op0"));
+            Assert.That(sql, Does.Not.Contain("EXISTS"));
+            Assert.That(param["op0"], Is.EqualTo(200.0));
+        });
+    }
+
+    [Test]
     public void Sql_Date_UsesHalfOpenBounds()
     {
         var (sql, param) = BeatmapSearchSql.Build(BeatmapSearchQuery.Parse("date:2026"));

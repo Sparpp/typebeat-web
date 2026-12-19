@@ -197,6 +197,21 @@ public class BeatmapSearchOperatorTest
     }
 
     [Test]
+    public async Task BeatmapId_FindsTheSetWithThatId()
+    {
+        long id = PublicSiteSeed.OpAlphaId;
+
+        var exact = Ids(await GetHtml("/beatmapsets?q=" + Enc($"beatmapid:{id}")));
+        var others = Ids(await GetHtml("/beatmapsets?q=" + Enc($"operatorset beatmapid!={id}")));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(exact, Is.EquivalentTo(new[] { PublicSiteSeed.OpAlphaId }));
+            Assert.That(others, Is.EquivalentTo(new[] { PublicSiteSeed.OpBravoId }));
+        });
+    }
+
+    [Test]
     public async Task MultipleOperators_CombineWithAnd()
     {
         // star:>6 AND wpm:>150 both point at Bravo only.

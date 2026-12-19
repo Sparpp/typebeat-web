@@ -322,7 +322,7 @@ public sealed class BeatmapSearchQuery
 public enum FilterField
 {
     Title, Artist, Creator, Source, Tag, Lyrics, Language,
-    Stars, Wpm, Cpm, TargetWpm, Length, Bpm,
+    Stars, Wpm, Cpm, TargetWpm, Length, Bpm, BeatmapId,
     Date,
     Explicit,
 }
@@ -365,6 +365,8 @@ internal static class Fields
         ["length"] = FilterField.Length,
         ["len"] = FilterField.Length,
         ["bpm"] = FilterField.Bpm,
+        // The SET's id, the first number in a /beatmapsets/{id} link; a difficulty's id is not matched.
+        ["beatmapid"] = FilterField.BeatmapId,
         ["date"] = FilterField.Date,
         // Explicit-content marker; "nsfw" reads as the same thing to anyone arriving from osu.
         ["explicit"] = FilterField.Explicit,

@@ -99,7 +99,7 @@ public static class BeatmapSearchSql
         // the numeric stats, and the lyrics haystack. A lyrics: value is split on whitespace and
         // EVERY word must appear somewhere in that difficulty's lyrics (one ILIKE per word, ANDed),
         // so lyrics:"neon night" finds maps singing both words in any order.
-        var perDiff = query.NumericFilters.Where(n => n.Field != FilterField.Bpm).ToList();
+        var perDiff = query.NumericFilters.Where(n => !IsSetScoped(n.Field)).ToList();
         var lyricWords = query.TextFilters
             .Where(f => f.Field == FilterField.Lyrics)
             .SelectMany(f => f.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -126,7 +126,7 @@ public static class BeatmapSearchSql
                .Append(')');
         }
 
-        foreach (var n in query.NumericFilters.Where(n => n.Field == FilterField.Bpm))
+        foreach (var n in query.NumericFilters.Where(n => IsSetScoped(n.Field)))
             sql.Append("\nAND ").Append(Comparison(n, Next));
 
         foreach (var b in query.BoolFilters)
@@ -150,9 +150,17 @@ public static class BeatmapSearchSql
         return (sql.ToString(), param);
     }
 
+    /// <summary>The numerics that belong to the set rather than to one of its difficulties.</summary>
+    private static bool IsSetScoped(FilterField field) => field is FilterField.Bpm or FilterField.BeatmapId;
+
     /// <summary>The column expression a numeric field compares: <c>b.</c> per difficulty, and
-    /// <c>s.bpm</c> for the one set-scoped numeric.</summary>
-    private static string NumericExpr(FilterField field) => field == FilterField.Bpm ? "s.bpm" : BeatmapExpr(field);
+    /// <c>s.</c> for the set-scoped ones.</summary>
+    private static string NumericExpr(FilterField field) => field switch
+    {
+        FilterField.Bpm => "s.bpm",
+        FilterField.BeatmapId => "s.id",
+        _ => BeatmapExpr(field),
+    };
 
     /// <summary>
     /// One numeric predicate, exposed so a parity test can evaluate the very SQL the listing runs

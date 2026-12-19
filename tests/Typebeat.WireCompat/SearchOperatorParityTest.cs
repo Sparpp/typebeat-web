@@ -301,6 +301,7 @@ public class SearchOperatorParityTest
         ["date"] = "the site's upload date; the game has upstream's ranked:, created: and submitted:",
         ["tags"] = "site alias of tag",
         ["len"] = "site alias of length",
+        ["beatmapid"] = "the set's id; song select matches a bare number against the ids instead",
     };
 
     /// <summary>
