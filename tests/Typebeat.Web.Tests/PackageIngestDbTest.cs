@@ -1505,6 +1505,52 @@ public class PackageIngestDbTest
         }
     }
 
+    /// <summary>A reviewer hears of the owner's answers when the owner uploads a changed map (077), and an upload
+    /// that changes nothing is not one.</summary>
+    [Test]
+    [Order(22)]
+    public async Task AnUploadThatCutsAVersion_AnnouncesTheOwnersAnswers()
+    {
+        var (id, a, _) = await newRankedSetAsync(status: "pending");
+        long answered, open;
+
+        await using (var conn = await db.OpenAsync())
+        {
+            long reviewId = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO map_reviews (set_id, reviewer_id, version_no) VALUES (@id, @uploaderId, 1) RETURNING id", new { id, uploaderId });
+            answered = await conn.ExecuteScalarAsync<long>(
+                """
+                INSERT INTO map_review_flags (review_id, batch, kind, severity, scope, status, resolved_at, resolved_by, answered_at)
+                VALUES (@reviewId, 1, 'other', 'suggestion', 'set', 'fixed', now(), @uploaderId, now()) RETURNING id
+                """, new { reviewId, uploaderId });
+            open = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO map_review_flags (review_id, batch, kind, severity, scope) VALUES (@reviewId, 1, 'other', 'suggestion', 'set') RETURNING id",
+                new { reviewId });
+        }
+
+        (string, byte[])[] package(string? lyrics) =>
+        [
+            ("a.osu", SyntheticPackage.Utf8(lyrics is null
+                ? SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id)
+                : SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: lyrics))),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+            ("bg.jpg", SyntheticPackage.TinyPng()),
+        ];
+
+        async Task<DateTime?> announcedAsync(long flag)
+        {
+            await using var conn = await db.OpenAsync();
+            return await conn.ExecuteScalarAsync<DateTime?>("SELECT announced_at FROM map_review_flags WHERE id = @flag", new { flag });
+        }
+
+        await ingestRankedAsync(package(null));
+        Assert.That(await announcedAsync(answered), Is.Null, "the same map again");
+
+        await ingestRankedAsync(package(retimed_lyrics));
+        Assert.That(await announcedAsync(answered), Is.Not.Null);
+        Assert.That(await announcedAsync(open), Is.Null);
+    }
+
     [Test]
     [Order(22)]
     public async Task Demotion_LeavesExistingScoresAttachedAndRanked()

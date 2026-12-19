@@ -1599,6 +1599,7 @@ public class MapReviewsTest
         await resolveOkAsync(owner, set, flags[3], "wont_fix", "changed my mind");
         await resolveOkAsync(owner, set, flags[4], "fixed", null);
         await resolveOkAsync(owner, set, flags[4], "open", null);
+        await uploadAsync(set.SetId, owner.Id, 2);
         await backdateAnswersAsync(reviewId, minutes: 5);
 
         DateTime now = await dbNowAsync();
@@ -1628,11 +1629,98 @@ public class MapReviewsTest
             Assert.That((string)item["owner_username"]!, Does.StartWith("rv owner"));
             Assert.That((int)item["fixed"]!, Is.EqualTo(2));
             Assert.That((int)item["wont_fix"]!, Is.EqualTo(2), "a won't fix, and a fixed changed to won't fix, counted once");
-            Assert.That((int)item["reopened"]!, Is.EqualTo(1), "an answer taken back to open");
+            Assert.That((int)item["reopened"]!, Is.EqualTo(0), "an answer taken back before the reviewer ever heard of it");
             Assert.That(atOf(item), Is.EqualTo(now.AddMinutes(-5)).Within(TimeSpan.FromSeconds(10)));
             Assert.That((bool)optedIn["more"]!, Is.False);
 
             Assert.That(forOwner["items"]!, Is.Empty, "the owner is not told of their own answers");
+        });
+    }
+
+    [Test]
+    public async Task Answers_AreToldWithTheOwnersNextUpload_NotWhenTheyAreGiven()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long[] flags = flagIds(review);
+
+        await resolveOkAsync(owner, set, flags[0], "fixed", null);
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "on purpose");
+        await backdateAnswersAsync(reviewId, minutes: 5);
+        string since = cursorAt((await dbNowAsync()).AddMinutes(-30));
+
+        var whileWorking = await answersOkAsync(reviewer, since);
+
+        await uploadAsync(set.SetId, owner.Id, 2);
+        var justUploaded = await announcedOfAsync(flags);
+        await backdateAnswersAsync(reviewId, minutes: 5);
+        var uploaded = await answersOkAsync(reviewer, since);
+
+        // Nothing was answered between the two uploads.
+        await uploadAsync(set.SetId, owner.Id, 3);
+        var uploadedAgain = await answersOkAsync(reviewer, (string)uploaded["cursor"]!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(whileWorking["items"]!, Is.Empty, "the map with the fixes is not there to open yet");
+            Assert.That(justUploaded[0], Is.Not.Null.And.EqualTo(justUploaded[1]), "one instant for the whole upload");
+            Assert.That(justUploaded[2], Is.Null, "never answered");
+
+            var item = (JObject)uploaded["items"]!.Single();
+            Assert.That((int)item["fixed"]!, Is.EqualTo(1));
+            Assert.That((int)item["wont_fix"]!, Is.EqualTo(1));
+            Assert.That((int)item["reopened"]!, Is.EqualTo(0));
+
+            Assert.That(uploadedAgain["items"]!, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task Answers_AReviewThatIsAllWontFix_IsToldAtOnce_AndAChangeOfMindWithTheNextUpload()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set));
+        long reviewId = (long)review["id"]!;
+        long[] flags = flagIds(review);
+        await withdrawOkAsync(reviewer, set, flags[2]);
+
+        await resolveOkAsync(owner, set, flags[0], "wont_fix", "on purpose");
+        var halfway = await announcedOfAsync(flags);
+
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "also on purpose");
+        await backdateAnswersAsync(reviewId, minutes: 10);
+        string since = cursorAt((await dbNowAsync()).AddMinutes(-30));
+        var told = await answersOkAsync(reviewer, since);
+
+        await resolveOkAsync(owner, set, flags[0], "fixed", null);
+        await resolveOkAsync(owner, set, flags[1], "open", null);
+        await backdateAnswersAsync(reviewId, minutes: 1);
+        var changing = await answersOkAsync(reviewer, (string)told["cursor"]!);
+
+        await uploadAsync(set.SetId, owner.Id, 2);
+        await backdateAnswersAsync(reviewId, minutes: 2);
+        var uploaded = await answersOkAsync(reviewer, cursorAt((await dbNowAsync()).AddMinutes(-5)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(halfway, Is.All.Null, "the other flag may still be fixed");
+
+            var first = (JObject)told["items"]!.Single();
+            Assert.That((int)first["wont_fix"]!, Is.EqualTo(2), "nothing is being changed, so there may be no upload to wait for");
+
+            Assert.That(changing["items"]!, Is.Empty);
+
+            var second = (JObject)uploaded["items"]!.Single();
+            Assert.That((int)second["fixed"]!, Is.EqualTo(1));
+            Assert.That((int)second["wont_fix"]!, Is.EqualTo(0));
+            Assert.That((int)second["reopened"]!, Is.EqualTo(1), "the reviewer had been told it would not be fixed");
         });
     }
 
@@ -1684,8 +1772,8 @@ public class MapReviewsTest
             Assert.That(neverAnswered.AnsweredAt, Is.Null, "opening a flag that was never answered changes nothing");
         });
 
-        // Through the feed: everything up to the resends is one item; from the first answers' own instant on, only the
-        // later changes are new.
+        // Through the feed: one item, each flag by the answer it holds when the owner uploads.
+        await uploadAsync(set.SetId, owner.Id, 2);
         await backdateAnswersAsync(reviewId, minutes: 5);
         DateTime now = await dbNowAsync();
         var all = await answersOkAsync(reviewer, cursorAt(now.AddMinutes(-30)));
@@ -1695,7 +1783,7 @@ public class MapReviewsTest
             var item = (JObject)all["items"]!.Single();
             Assert.That((int)item["fixed"]!, Is.EqualTo(0));
             Assert.That((int)item["wont_fix"]!, Is.EqualTo(1));
-            Assert.That((int)item["reopened"]!, Is.EqualTo(1));
+            Assert.That((int)item["reopened"]!, Is.EqualTo(0));
         });
     }
 
@@ -1786,6 +1874,9 @@ public class MapReviewsTest
         await using (var conn = await dataSource.OpenConnectionAsync())
             await conn.ExecuteAsync("UPDATE users SET restricted = true WHERE id = @id", new { id = restrictedOwner.Id });
 
+        // The others are all won't fix, which waits for no upload.
+        await uploadAsync(kept.SetId, keptOwner.Id, 2);
+
         foreach (long id in reviews.Values)
             await backdateAnswersAsync(id, minutes: 5);
 
@@ -1814,6 +1905,7 @@ public class MapReviewsTest
         var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
         long reviewId = (long)review["id"]!;
         await resolveOkAsync(owner, set, flagIds(review).Single(), "fixed", null);
+        await uploadAsync(set.SetId, owner.Id, 2);
 
         var fresh = await answersOkAsync(reviewer, cursorAt(now.AddMinutes(-10)));
 
@@ -1869,8 +1961,8 @@ public class MapReviewsTest
                 DateTime at = start.AddSeconds(k < 24 ? 2 * k + 1 : k < 26 ? 48 : 50 + 2 * (k - 26));
                 await conn.ExecuteAsync(
                     """
-                    INSERT INTO map_review_flags (review_id, batch, kind, severity, scope, status, resolved_at, resolved_by, answered_at, created_at)
-                    VALUES (@reviewId, 1, 'other', 'suggestion', 'set', 'fixed', @at, @ownerId, @at, @created)
+                    INSERT INTO map_review_flags (review_id, batch, kind, severity, scope, status, resolved_at, resolved_by, answered_at, announced_at, created_at)
+                    VALUES (@reviewId, 1, 'other', 'suggestion', 'set', 'fixed', @at, @ownerId, @at, @at, @created)
                     """,
                     new { reviewId = reviewersReview, at, ownerId = otherOwner.Id, created = start.AddHours(-1) });
             }
@@ -1912,6 +2004,7 @@ public class MapReviewsTest
         long onTheirSet = (long)(await submitOkAsync(owner, reviewersSet, 1, flagJson(reviewersSet)))["id"]!;
         var review = await submitOkAsync(reviewer, set, 1, flagJson(set));
         await resolveOkAsync(owner, set, flagIds(review).Single(), "fixed", null);
+        await uploadAsync(set.SetId, owner.Id, 2);
         await backdateAsync(onTheirSet, minutes: 5);
         await backdateAnswersAsync((long)review["id"]!, minutes: 5);
 
@@ -2482,7 +2575,25 @@ public class MapReviewsTest
     /// <summary>The activity feed as a game that asks for answers (backlog 572) reads it.</summary>
     private static Task<JObject> answersOkAsync(Player player, string? since) => activityOkAsync(player, since, "1");
 
-    /// <summary>Moves every answer on a review back in time, as if given that long ago.</summary>
+    /// <summary>A new version, with what its upload does for the reviews: the owner's answers are announced
+    /// (<c>PackageIngestDbTest</c> pins that the real upload does it).</summary>
+    private static async Task uploadAsync(long setId, long ownerId, int versionNo)
+    {
+        await newVersionAsync(setId, ownerId, versionNo);
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await MapReviews.AnnounceAnswersAsync(conn, setId, tx, CancellationToken.None);
+        await tx.CommitAsync();
+    }
+
+    private static async Task<DateTime?[]> announcedOfAsync(long[] flags)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return (await conn.QueryAsync<DateTime?>("SELECT announced_at FROM map_review_flags WHERE id = ANY(@flags) ORDER BY id", new { flags })).ToArray();
+    }
+
+    /// <summary>Moves every answer on a review back in time, as if given, and announced, that long ago.</summary>
     private static async Task backdateAnswersAsync(long reviewId, int minutes)
     {
         await using var conn = await dataSource.OpenConnectionAsync();
@@ -2490,6 +2601,7 @@ public class MapReviewsTest
             """
             UPDATE map_review_flags
             SET answered_at = answered_at - make_interval(mins => @minutes),
+                announced_at = announced_at - make_interval(mins => @minutes),
                 resolved_at = resolved_at - make_interval(mins => @minutes)
             WHERE review_id = @reviewId AND answered_at IS NOT NULL
             """,

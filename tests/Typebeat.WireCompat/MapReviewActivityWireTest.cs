@@ -121,7 +121,9 @@ public class MapReviewActivityWireTest
         await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[1], "fixed", null), owner.Token);
         await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[2], "wont_fix", "the chorus really does repeat twice"), owner.Token);
         await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[3], "fixed", null), owner.Token);
+        await announceAsync(setId);
         await GameRequests.PerformAsync(new ResolveMapReviewFlagRequest(setId, flags[3], "open", null), owner.Token);
+        await announceAsync(setId);
         await backdateAnswersAsync(review.Id, minutes: 10);
 
         // ---- a game from before answers: none ----
@@ -156,7 +158,7 @@ public class MapReviewActivityWireTest
             Assert.That(item.OwnerUsername, Is.EqualTo(owner.Username));
             Assert.That(item.Fixed, Is.EqualTo(2));
             Assert.That(item.WontFix, Is.EqualTo(1));
-            Assert.That(item.Reopened, Is.EqualTo(1));
+            Assert.That(item.Reopened, Is.EqualTo(1), "taken back after the reviewer was told it was fixed");
             Assert.That(item.At, Is.EqualTo(DateTimeOffset.UtcNow.AddMinutes(-10)).Within(TimeSpan.FromMinutes(1)));
         });
 
@@ -174,6 +176,16 @@ public class MapReviewActivityWireTest
 
     // ---- helpers ----
 
+    /// <summary>What the owner's upload does for the reviews of the set: their answers so far are announced.</summary>
+    private static async Task announceAsync(long setId)
+    {
+        await using var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync();
+        await Typebeat.Web.Social.MapReviews.AnnounceAnswersAsync(conn, setId, tx, CancellationToken.None);
+        await tx.CommitAsync();
+    }
+
     /// <summary>Moves every answer on a review back in time, past the feed's settle margin.</summary>
     private static async Task backdateAnswersAsync(long reviewId, int minutes)
     {
@@ -182,7 +194,8 @@ public class MapReviewActivityWireTest
         await conn.ExecuteAsync(
             """
             UPDATE map_review_flags
-            SET answered_at = answered_at - make_interval(mins => @minutes), resolved_at = resolved_at - make_interval(mins => @minutes)
+            SET answered_at = answered_at - make_interval(mins => @minutes), resolved_at = resolved_at - make_interval(mins => @minutes),
+                announced_at = announced_at - make_interval(mins => @minutes)
             WHERE review_id = @reviewId AND answered_at IS NOT NULL
             """,
             new { reviewId, minutes });

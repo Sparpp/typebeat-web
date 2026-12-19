@@ -203,6 +203,7 @@ public class Migration004BackfillTest
             "074_map_review_changes.sql",
             "075_presence_samples.sql",
             "076_discord_link.sql",
+            "077_map_review_answers_on_upload.sql",
         }));
     }
 

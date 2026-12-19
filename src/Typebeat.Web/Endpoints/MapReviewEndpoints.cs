@@ -460,11 +460,14 @@ public static class MapReviewEndpoints
             return tooFast();
 
         // Stamped now that the flag's row lock is held, so the answer carries a time just before its commit, as a
-        // submission's rows do (StampAsync): the reviewer's activity feed reads it.
+        // submission's rows do (StampAsync): the reviewer's activity feed reads it when the answer is announced here.
         DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
 
         if (!await MapReviews.ResolveAsync(conn, flag, setId, user.Id, body.Status!, body.Note, stamp, tx, ct))
             return notFound();
+
+        // The reviewer is told with the owner's next upload, unless the review leaves nothing to upload.
+        await MapReviews.AnnounceWontFixAsync(conn, flag.ReviewId, stamp, tx, ct);
 
         await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionResolve, ct);
         await tx.CommitAsync(ct);

@@ -877,8 +877,8 @@ public static class MapReviews
     ///
     /// <para>
     /// <c>answered_at</c> (072) moves to <paramref name="stamp"/> only when the status or the reason actually changes,
-    /// reopening included, which is what the reviewer's activity feed reads (<see cref="ActivityAsync"/>); the same
-    /// answer sent again leaves it, so the reviewer is not told twice.
+    /// reopening included; the same answer sent again leaves it, so the reviewer is not told twice. The reviewer hears of
+    /// it when it is announced: <see cref="AnnounceAnswersAsync"/>, <see cref="AnnounceWontFixAsync"/>.
     /// </para>
     /// </summary>
     /// <param name="stamp">
@@ -916,6 +916,61 @@ public static class MapReviews
 
         return changed > 0;
     }
+
+    /// <summary>
+    /// A flag <c>f</c> holding an answer its reviewer has not been told of: never announced, or changed since. One
+    /// answered and taken back to open before it was ever announced has nothing to tell.
+    /// </summary>
+    private const string unannounced_predicate =
+        "f.withdrawn_at IS NULL AND f.answered_at IS NOT NULL AND (f.announced_at IS NULL AND f.status <> 'open' OR f.answered_at > f.announced_at)";
+
+    /// <summary>
+    /// Announces the owner's answers to the set's reviews (077): called by the upload of a new version, so a reviewer
+    /// is told (<see cref="ActivityAsync"/>) when the map with the fixes in it is there to open, not while the owner is
+    /// still marking flags. No answer can slip in behind it: one can only be given on the current version, under a lock
+    /// on the set's row that the upload holds by now.
+    /// </summary>
+    /// <remarks>
+    /// The time is read after the flags' rows are locked (<see cref="StampAsync"/>), for the reason a submission's is.
+    /// </remarks>
+    public static async Task AnnounceAnswersAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        long[] flags = (await conn.QueryAsync<long>(new CommandDefinition(
+            $"""
+             SELECT f.id
+             FROM map_review_flags f
+             JOIN map_reviews r ON r.id = f.review_id
+             WHERE r.set_id = @setId AND {unannounced_predicate}
+             ORDER BY r.id, f.id
+             FOR UPDATE OF r, f
+             """,
+            new { setId }, transaction: tx, cancellationToken: ct))).ToArray();
+
+        if (flags.Length == 0)
+            return;
+
+        DateTime stamp = await StampAsync(conn, tx, ct);
+        await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE map_review_flags SET announced_at = @stamp WHERE id = ANY(@flags)",
+            new { stamp, flags }, transaction: tx, cancellationToken: ct));
+    }
+
+    /// <summary>
+    /// Announces a review's answers at once when every flag it has is won't fix: the owner is changing nothing for it, so
+    /// there may never be an upload for <see cref="AnnounceAnswersAsync"/> to tell the reviewer with.
+    /// </summary>
+    /// <param name="stamp">The answer's <see cref="StampAsync"/>.</param>
+    public static Task AnnounceWontFixAsync(NpgsqlConnection conn, long reviewId, DateTime stamp, NpgsqlTransaction tx, CancellationToken ct)
+        => conn.ExecuteAsync(new CommandDefinition(
+            $"""
+             UPDATE map_review_flags f
+             SET announced_at = @stamp
+             WHERE f.review_id = @reviewId AND {unannounced_predicate}
+               AND NOT EXISTS (
+                   SELECT 1 FROM map_review_flags other
+                   WHERE other.review_id = @reviewId AND other.withdrawn_at IS NULL AND other.status <> '{StatusWontFix}')
+             """,
+            new { reviewId, stamp }, transaction: tx, cancellationToken: ct));
 
     // ---- reviews: hide and delete ----
 
@@ -999,8 +1054,9 @@ public static class MapReviews
     ///
     /// <para>
     /// With <paramref name="answers"/> (backlog 572), also one <see cref="ActivityAnswers"/> item per review of the
-    /// caller's whose flags the set's owner answered after the cursor (<c>answered_at</c>, 072): each such flag is
-    /// counted once, by the answer it holds now (fixed, won't fix, or open again after an answer). Withdrawn flags never
+    /// caller's whose flags the set's owner answered, once the answers are announced (<c>announced_at</c>, 077: with the
+    /// owner's next upload, or at once when the whole review is won't fix) after the cursor: each such flag is
+    /// counted once, by the answer it holds now (fixed, won't fix, or open again after an announced answer). Withdrawn flags never
     /// count. Left out entirely: deleted reviews, the caller's reviews while they are restricted (the same delisting,
     /// which also stops their owner answering), sets no longer published (deleted, or taken back to the owner alone,
     /// which the reviewer can no longer open) and sets whose owner is restricted. A review the owner hid from their
@@ -1052,13 +1108,13 @@ public static class MapReviews
              """,
             new { ownerId = userId, after, until, take = MaxActivitySubmissions + 1 }, cancellationToken: ct))).ToList();
 
-        // One row per answered flag of the caller's own reviews: an answer is one flag's, stamped on its own. A flag
-        // carries only its latest answer's time, so it is in at most one window, counted as the answer it holds now.
+        // One row per announced flag of the caller's own reviews. A flag carries only the time it was last announced, so
+        // it is in at most one window, counted as the answer it holds now.
         List<ActivityAnswerRow> answered = !answers
             ? []
             : (await conn.QueryAsync<ActivityAnswerRow>(new CommandDefinition(
                 $"""
-                 SELECT r.id AS ReviewId, f.id AS FlagId, f.answered_at AS StampedAt, f.status AS Status,
+                 SELECT r.id AS ReviewId, f.id AS FlagId, f.announced_at AS StampedAt, f.status AS Status,
                         r.set_id AS SetId, s.artist AS Artist, s.title AS Title,
                         s.owner_id AS OwnerId, o.username::text AS OwnerUsername
                  FROM map_review_flags f
@@ -1066,7 +1122,7 @@ public static class MapReviews
                  JOIN beatmapsets s ON s.id = r.set_id
                  JOIN users o ON o.id = s.owner_id
                  JOIN users u ON u.id = r.reviewer_id
-                 WHERE f.withdrawn_at IS NULL AND f.answered_at > @after AND f.answered_at <= @until
+                 WHERE f.withdrawn_at IS NULL AND f.announced_at > @after AND f.announced_at <= @until
                    AND r.reviewer_id = @reviewerId AND s.owner_id <> @reviewerId
                    AND s.status IN {BeatmapsetEndpoints.PublishedSql} AND NOT o.restricted AND {listed_predicate}
                  ORDER BY StampedAt, f.id

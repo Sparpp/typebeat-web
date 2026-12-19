@@ -574,6 +574,11 @@ public sealed class PackageIngest(
         string coverStatus = await generateCoversAsync(conn, package, primary, setId, versionNo, ct);
         string previewStatus = await generatePreviewAsync(conn, package, primary, setId, ct);
 
+        // ---- the owner's answers to this map's reviews: the reviewers are told now that the version
+        //      carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
+
+        await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct);
+
         // ---- the change feed (backlog 560), the last statement before the commit (it takes the
         //      feed's lock, held to the commit): players holding the set look it up again. ----
 
