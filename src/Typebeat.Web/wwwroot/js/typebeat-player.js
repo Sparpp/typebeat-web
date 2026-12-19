@@ -82,6 +82,8 @@
     const CARET_FADE_MS = 120;              // LyricStage.setCaretsVisible, OutQuint
     const ROLLING_WPM_WINDOW_MS = 5000;     // TypingEngine.rolling_wpm_window_ms
     const ROLLING_WPM_MINIMUM_MS = 2500;    // TypingEngine.rolling_wpm_minimum_ms
+    const STEADY_WPM_HALF_TIME_MS = 300;    // SteadyWpmReadout.HALF_TIME_MS
+    const STEADY_WPM_REFRESH_MS = 250;      // SteadyWpmReadout.REFRESH_MS
     // No desktop analogue: how long a dead stretch has to be before the chip is worth drawing at
     // all. Shorter than a qualifying SKIP gap by an order of magnitude, so plenty of chips are
     // pure countdowns with no skip behind them.
@@ -356,6 +358,30 @@
                 if (samples.length === 0) return 0;
                 const spanMs = Math.min(ROLLING_WPM_WINDOW_MS, Math.max(ROLLING_WPM_MINIMUM_MS, nowMs - first));
                 return (samples.length / 5.0) / (spanMs / 60000.0);
+            }
+        };
+    }
+
+    // SteadyWpmReadout, what the HUD shows of the number above. That number moves by 2.4 WPM each time
+    // a press enters or leaves its window, twenty times a second at speed, so drawn as it is the digits
+    // flicker. This follows it smoothly and changes the shown number only every STEADY_WPM_REFRESH_MS.
+    // The first reading, and any reading earlier than the last, is taken as it is.
+    function makeSteadyWpm() {
+        let smoothed = 0, shown = 0, last = null, shownAt = 0;
+        return {
+            read(wpm, nowMs) {
+                if (last === null || nowMs < last) {
+                    smoothed = shown = wpm;
+                    shownAt = nowMs;
+                } else {
+                    smoothed = dampContinuously(smoothed, wpm, STEADY_WPM_HALF_TIME_MS, nowMs - last);
+                    if (nowMs - shownAt >= STEADY_WPM_REFRESH_MS) {
+                        shown = smoothed;
+                        shownAt = nowMs;
+                    }
+                }
+                last = nowMs;
+                return shown;
             }
         };
     }
@@ -3437,6 +3463,7 @@
         // The skip the chip is currently offering (its button reads this), or null for none.
         let skipTarget = null;
         let rolling = makeRollingWpm();
+        let steadyWpm = makeSteadyWpm();
 
         // Order matters: the spans must carry their glyphs BEFORE the row is fitted and measured,
         // or every cell offset would be read off an empty box and the caret, sweep and cue bars
@@ -3918,7 +3945,7 @@
             // processor mirror); the two agree in strict vanilla play, which is all /play has.
             comboEl.textContent = engine.combo + 'x';
             accEl.textContent = fmtAccuracy(readouts.accuracy);
-            wpmEl.textContent = Math.round(rolling.value(engine.lastUpdateTime));
+            wpmEl.textContent = Math.round(steadyWpm.read(rolling.value(engine.lastUpdateTime), engine.lastUpdateTime));
 
             const bar = healthBar(engine.health);
             healthFill.style.width = bar.widthPct + '%';
@@ -4114,6 +4141,7 @@
             wrongLayer.textContent = '';
             setSelection(null);
             rolling = makeRollingWpm();
+            steadyWpm = makeSteadyWpm();
             removeStartKey();
             // A fresh play (including "play again") starts a new scoring session; let the host
             // mint a fresh score token here so its min-play-time gate keys off this play's start.
@@ -4379,6 +4407,7 @@
         caretAlpha,
         makeCaretFade,
         makeRollingWpm,
+        makeSteadyWpm,
         cellClass,
         cellGlyph,
         // The syllable and pace reading aids (backlog 317): the sung-syllable feed and the underline

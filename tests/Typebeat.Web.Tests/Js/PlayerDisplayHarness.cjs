@@ -564,6 +564,26 @@ function rollingReadings() {
     return readings;
 }
 
+// The readings of the game's SteadyWpmReadoutTest: a measurement flickering between two numbers, one
+// that jumps to 100 and then to 0, and one read at an earlier time than the last.
+function steadyReadings() {
+    const flicker = D.makeSteadyWpm();
+    const changes = [];
+    let last = Math.round(flicker.read(0, 0));
+    for (let t = 10; t <= 6000; t += 10) {
+        const text = Math.round(flicker.read(Math.floor(t / 50) % 2 === 0 ? 120 : 122.4, t));
+        if (text !== last) changes.push(t);
+        last = text;
+    }
+    const step = D.makeSteadyWpm();
+    const shown = { 0: step.read(0, 0) };
+    for (let t = 10; t <= 10000; t += 10) shown[t] = step.read(t <= 5000 ? 100 : 0, t);
+    const back = D.makeSteadyWpm();
+    back.read(0, 0);
+    back.read(100, 4000);
+    return { flickerChanges: changes, flickerSettled: last, shown: shown, earlier: back.read(37, 1000) };
+}
+
 // --- the key handler (backlog 305), driven through the shipped router ---
 //
 // routeKeyDown is the whole of mountPlayer's keydown listener, over a host. This one stands in for
@@ -1307,6 +1327,7 @@ const out = {
     caretAlphaNoBlink: D.caretAlpha(99999, false, false),
 
     rolling: rollingReadings(),
+    steady: steadyReadings(),
     rollingFirstTwoPresses: (() => { const r = D.makeRollingWpm(); r.push(1000); r.push(1001); return r.value(1001); })(),
 
     // Backlog 251 removed the browser's sync quality readout and its tint ramp (syncQuality,

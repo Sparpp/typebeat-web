@@ -500,6 +500,34 @@ public class WebplayDisplayTest
         });
     }
 
+    /// <summary>
+    /// The number the HUD shows of that WPM (mirrors SteadyWpmReadout). The same readings and numbers as
+    /// the game's SteadyWpmReadoutTest, which is what holds the two together.
+    /// </summary>
+    [Test]
+    public void SteadyWpmHoldsStillAndFollowsChanges()
+    {
+        var steady = Harness().GetProperty("steady");
+        var shown = steady.GetProperty("shown");
+        double[] changes = steady.GetProperty("flickerChanges").EnumerateArray().Select(c => c.GetDouble()).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Num(steady, "flickerSettled"), Is.EqualTo(121));
+            Assert.That(changes[^1], Is.LessThanOrEqualTo(3000), "the number holds once it has caught up");
+            Assert.That(changes.Zip(changes.Skip(1), (a, b) => b - a), Is.All.GreaterThanOrEqualTo(250));
+
+            Assert.That(Num(shown, "240"), Is.Zero, "held until the first refresh");
+            Assert.That(Num(shown, "250"), Is.EqualTo(43.8769).Within(1e-4));
+            Assert.That(Num(shown, "500"), Is.EqualTo(68.5020).Within(1e-4));
+            Assert.That(Num(shown, "1000"), Is.EqualTo(90.0787).Within(1e-4));
+            Assert.That(Math.Round(Num(shown, "5000")), Is.EqualTo(100));
+            Assert.That(Math.Round(Num(shown, "8000")), Is.Zero);
+
+            Assert.That(Num(steady, "earlier"), Is.EqualTo(37), "a replayed song starts from the new number");
+        });
+    }
+
     // SyncQualityDecaysToTheOkWindowEdges (Judgement.SyncQuality) removed by backlog 251: the
     // browser's sync readout it fed is gone, and syncQuality/syncTintFill/SYNC_TINT_FLOOR no longer
     // exist in typebeat-player.js to test.
