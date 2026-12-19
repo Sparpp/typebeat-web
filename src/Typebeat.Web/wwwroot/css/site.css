@@ -1380,6 +1380,11 @@ img { max-width: 100%; }
 
 .search-guide__table td:first-child code { color: var(--violet); }
 
+.search-guide__table + p { margin: var(--space-3) 0 0; }
+
+/* The font joins != into one sign, which reads as something other than what is typed. */
+.search-guide code, .listing-search .input { font-variant-ligatures: none; }
+
 @media (max-width: 640px) {
     .search-guide__table td { white-space: normal; }
 }
