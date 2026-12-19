@@ -43,8 +43,8 @@ public static class BeatmapsetEndpoints
 {
     public static void Map(IEndpointRouteBuilder app)
     {
-        // Output-cached for anonymous callers only (backlog 366): an authed one gets has_favourited
-        // and their own hidden sets, so the policy refuses any bearer or session request outright.
+        // Output-cached for anonymous callers only (backlog 366): an authed one gets has_favourited,
+        // their own play counts and their own hidden sets, so the policy refuses any bearer or session request outright.
         app.MapGet("/api/v2/beatmapsets/{setId:long}/state", GetStateAsync);
 
         app.MapGet("/api/v2/beatmapsets/{setId:long}", GetBeatmapSetAsync).CacheOutput(CachePolicies.SetApi);
@@ -141,7 +141,7 @@ public static class BeatmapsetEndpoints
     private static async Task<IResult> GetBeatmapSetAsync(long setId, HttpContext ctx, Db db)
     {
         // Optional auth (bearer for the game, session cookie for the website): only needed to
-        // see one's own hidden/removed sets and the has_favourited flag.
+        // see one's own hidden/removed sets, the has_favourited flag and one's own play counts.
         var requester = await ctx.ResolveBearerAsync() ?? ctx.SessionUser();
 
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
@@ -221,6 +221,19 @@ public static class BeatmapsetEndpoints
             "SELECT EXISTS (SELECT 1 FROM favourites WHERE user_id = @userId AND set_id = @setId)",
             new { userId = requester!.Id, setId });
 
+        // The caller's own plays per difficulty, counted as the profile's "most played" counts them.
+        var ownPlays = requester == null
+            ? null
+            : (await conn.QueryAsync<(long BeatmapId, int Plays)>(
+                """
+                SELECT sc.beatmap_id, count(*)::int
+                FROM scores sc
+                JOIN beatmaps b ON b.id = sc.beatmap_id
+                WHERE sc.user_id = @userId AND b.set_id = @setId
+                GROUP BY sc.beatmap_id
+                """,
+                new { userId = requester.Id, setId })).ToDictionary(r => r.BeatmapId, r => r.Plays);
+
         // The tracked files the set's current version carries (backlog 396), and the vocals stem flag
         // read off the same list: the same set-level values the lookup emits. The client's offer reads
         // the manifest; the submission wizard's update flow and older clients read the flag. Computed
@@ -281,6 +294,7 @@ public static class BeatmapsetEndpoints
                 LastUpdated = set.UpdatedAt,
                 PlayCount = b.PlayCount,
                 PassCount = b.PassCount,
+                CurrentUserPlayCount = ownPlays?.GetValueOrDefault(b.Id),
                 WordCount = b.WordCount,
                 CharCount = b.CharCount,
                 Wpm = b.Wpm,

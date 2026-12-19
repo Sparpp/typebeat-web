@@ -227,6 +227,21 @@ public class LazerOverlayWireTest
     }
 
     [Test]
+    public async Task SetGet_CarriesTheCallersOwnPlayCount()
+    {
+        var asPlayer = await getObjectAsync($"/api/v2/beatmapsets/{rankedSetId}");
+        var asSomeoneElse = await getObjectAsync($"/api/v2/beatmapsets/{rankedSetId}", mapperBearerAsync());
+        var signedOut = JObject.Parse(await WebsiteFixture.Client.GetStringAsync($"/api/v2/beatmapsets/{rankedSetId}"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((int?)asPlayer["beatmaps"]![0]!["current_user_playcount"], Is.EqualTo(1));
+            Assert.That((int?)asSomeoneElse["beatmaps"]![0]!["current_user_playcount"], Is.EqualTo(0));
+            Assert.That(signedOut["beatmaps"]![0]!["current_user_playcount"], Is.Null);
+        });
+    }
+
+    [Test]
     public async Task SetGet_CarriesTheCreatorWithAnAvatar()
     {
         var set = await getObjectAsync($"/api/v2/beatmapsets/{rankedSetId}");

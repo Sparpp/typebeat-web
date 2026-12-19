@@ -67,6 +67,11 @@ public sealed class APIBeatmapResponse
     [JsonProperty("passcount", NullValueHandling = NullValueHandling.Ignore)]
     public int? PassCount { get; init; }
 
+    // The caller's own submitted plays, the "Personal Plays" beside playcount in song select. Set GET
+    // only, and omitted for a signed-out caller.
+    [JsonProperty("current_user_playcount", NullValueHandling = NullValueHandling.Ignore)]
+    public int? CurrentUserPlayCount { get; init; }
+
     // ---- Typing stats for the client's set overlay (additive; absent on every route but the set GET). ----
     // Null on any row the pace backfills have not reached, and the key is then omitted entirely.
 
