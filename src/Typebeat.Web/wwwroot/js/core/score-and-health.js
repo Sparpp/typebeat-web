@@ -652,8 +652,7 @@
             statistics: statistics,
             maximumStatistics: maximumStatistics,
             // convenience for the results screen
-            counts: { great, ok, meh, typos, miss, mistypes, tickHits, tickMisses },
-            wpm: engine.liveWpm
+            counts: { great, ok, meh, typos, miss, mistypes, tickHits, tickMisses }
         };
     }
 

@@ -126,7 +126,7 @@ function playThrough(osuText, middle) {
         rank: results.rank,
         passed: results.passed,
         counts: results.counts,
-        wpm: results.wpm,
+        wpm: engine.liveWpm,
         liveAccuracy: engine.liveAccuracy
     };
 }

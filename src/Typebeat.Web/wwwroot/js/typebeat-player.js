@@ -80,7 +80,8 @@
     const CARET_MOVING_EPSILON = 0.75;      // Caret.Update: "still moving" threshold, px
     const PERFECT_POP_MS = 120;             // LyricLineDisplay.PlayJudgementFeedback, OutQuint
     const CARET_FADE_MS = 120;              // LyricStage.setCaretsVisible, OutQuint
-    const ROLLING_WPM_WINDOW = 30;          // TypingEngine.rolling_wpm_window
+    const ROLLING_WPM_WINDOW_MS = 5000;     // TypingEngine.rolling_wpm_window_ms
+    const ROLLING_WPM_MINIMUM_MS = 2500;    // TypingEngine.rolling_wpm_minimum_ms
     // No desktop analogue: how long a dead stretch has to be before the chip is worth drawing at
     // all. Shorter than a qualifying SKIP gap by an order of magnitude, so plenty of chips are
     // pure countdowns with no skip behind them.
@@ -332,33 +333,29 @@
         };
     }
 
-    // Gross WPM implied by `count` presses spanning `spanMs` of ACTIVE time (mirrors
-    // TypingEngine.LiveRollingWpm): n presses bound n-1 inter-key gaps, so the span covers
-    // (n-1) chars' worth of typing. Falls back until the window is meaningful.
-    function rollingWpmValue(count, spanMs, fallback) {
-        if (count < 2 || !(spanMs > 0)) return fallback;
-        return ((count - 1) / 5.0) / (spanMs / 60000.0);
-    }
-
-    // Ring buffer of the ACTIVE-TIME stamps of the last `size` correct keypresses. The desktop
-    // engine keeps this inside TypingEngine; here it lives in the renderer, fed from the engine's
-    // onCharJudged hook, so typebeat-core.js stays untouched. Backspace deliberately does not pop:
-    // the buffer records keystrokes, not cell states.
-    function makeRollingWpm(size) {
-        const samples = new Array(size).fill(0);
-        let count = 0, next = 0;
+    // TypingEngine.LiveRollingWpm, the HUD's WPM: the accepted keypresses of the last
+    // ROLLING_WPM_WINDOW_MS, whatever the player was doing in it. The clock never stops, so waiting
+    // for the next line or sitting out an instrumental brings the number down, to 0 once the window
+    // is empty. At the start of a run it divides by at least ROLLING_WPM_MINIMUM_MS, so the number
+    // climbs from zero rather than reading two quick presses as thousands of WPM.
+    //
+    // The desktop engine keeps this inside TypingEngine; here it lives in the renderer, fed from the
+    // engine's onCharJudged hook, so typebeat-core.js stays untouched. Times are the engine's own
+    // clock, which is real time because /play has no speed mod. Backspace deliberately does not pop:
+    // the window records keystrokes, not cell states.
+    function makeRollingWpm() {
+        const samples = [];
+        let first = null;
         return {
-            push(activeTimeMs) {
-                samples[next] = activeTimeMs;
-                next = (next + 1) % size;
-                if (count < size) count++;
+            push(timeMs) {
+                if (first === null) first = timeMs;
+                samples.push(timeMs);
             },
-            value(fallback) {
-                if (count < 2) return fallback;
-                // Once the ring is full, the next slot to write is also the oldest entry.
-                const oldest = samples[count < size ? 0 : next];
-                const newest = samples[(next + size - 1) % size];
-                return rollingWpmValue(count, newest - oldest, fallback);
+            value(nowMs) {
+                while (samples.length > 0 && nowMs - samples[0] >= ROLLING_WPM_WINDOW_MS) samples.shift();
+                if (samples.length === 0) return 0;
+                const spanMs = Math.min(ROLLING_WPM_WINDOW_MS, Math.max(ROLLING_WPM_MINIMUM_MS, nowMs - first));
+                return (samples.length / 5.0) / (spanMs / 60000.0);
             }
         };
     }
@@ -1129,7 +1126,7 @@
     // from that line's activationTime or its lazy arm), so a seek performed in any state this
     // returns true for adds nothing to the clock: exactly the desktop's behaviour, where the skip is
     // reachable from exactly these states. A seek from anywhere else would inject the whole skipped
-    // span into the WPM the score is submitted with.
+    // span into the engine's whole-run WPM (liveWpm).
     function skipAllowed(lineActive, lineComplete, hasSelection) {
         if (!lineActive) return true;
         return lineComplete && !hasSelection;
@@ -2126,7 +2123,6 @@
                 { key: 'typed', label: 'typed', value: fmtPct(results.completion) },
                 { key: 'accuracy', label: 'accuracy', value: fmtPct(judgedOnly ? results.accuracyJudged : results.accuracy) },
                 { key: 'combo', label: 'max combo', value: comboMax > 0 ? results.maxCombo + ' / ' + comboMax : results.maxCombo + 'x', perfect: perfect },
-                { key: 'wpm', label: 'wpm', value: String(Math.round(results.wpm)) },
                 { key: 'typos', label: 'typos', value: String(counts.mistypes) }
             ],
             tiers: [
@@ -3448,7 +3444,7 @@
         let gapActive = false, gapFrom = 0, gapTo = 0;
         // The skip the chip is currently offering (its button reads this), or null for none.
         let skipTarget = null;
-        let rolling = makeRollingWpm(ROLLING_WPM_WINDOW);
+        let rolling = makeRollingWpm();
 
         // Order matters: the spans must carry their glyphs BEFORE the row is fitted and measured,
         // or every cell offset would be read off an empty box and the caret, sweep and cue bars
@@ -3930,7 +3926,7 @@
             // processor mirror); the two agree in strict vanilla play, which is all /play has.
             comboEl.textContent = engine.combo + 'x';
             accEl.textContent = fmtAccuracy(readouts.accuracy);
-            wpmEl.textContent = Math.round(rolling.value(engine.liveWpm));
+            wpmEl.textContent = Math.round(rolling.value(engine.lastUpdateTime));
 
             const bar = healthBar(engine.health);
             healthFill.style.width = bar.widthPct + '%';
@@ -4087,7 +4083,7 @@
             engine.onCharJudged = function (index, type) {
                 // The desktop engine logs every ACCEPTED press (scoring-inert retypes included)
                 // for its rolling WPM, and resets the caret blink on each one.
-                rolling.push(engine.activeTimeMs);
+                rolling.push(engine.lastUpdateTime);
                 lastTypedAt = nowMs();
                 if (type === 'Great' && index < popEnd.length) popEnd[index] = nowMs() + PERFECT_POP_MS;
             };
@@ -4125,7 +4121,7 @@
             stack.style.transform = 'none';
             wrongLayer.textContent = '';
             setSelection(null);
-            rolling = makeRollingWpm(ROLLING_WPM_WINDOW);
+            rolling = makeRollingWpm();
             removeStartKey();
             // A fresh play (including "play again") starts a new scoring session; let the host
             // mint a fresh score token here so its min-play-time gate keys off this play's start.
@@ -4390,7 +4386,6 @@
         cueBar,
         caretAlpha,
         makeCaretFade,
-        rollingWpmValue,
         makeRollingWpm,
         cellClass,
         cellGlyph,
@@ -4517,7 +4512,7 @@
         constants: {
             CUE_LEAD_MS, CUE_BAR_MAX_PX, CARET_DAMP_HALF_TIME, SUNG_DAMP_HALF_TIME,
             CARET_BLINK_PERIOD, LINE_SCROLL_MS, CARET_SNAP_FACTOR, PERFECT_POP_MS,
-            ROLLING_WPM_WINDOW, GAP_CHIP_MIN_MS,
+            ROLLING_WPM_WINDOW_MS, ROLLING_WPM_MINIMUM_MS, GAP_CHIP_MIN_MS,
             MIN_GAP_MS, GAP_START_SETTLE_MS, MIN_SKIP_WINDOW_MS, SKIP_LEAD_MS,
             CARET_FADE_MS
         }

@@ -557,11 +557,21 @@ function nudgeOn(storage, passed) {
     return { url: url, html: url === null ? null : D.nudgeHtml(url) };
 }
 
-// --- rolling WPM ring ---
-function ring(pushes) {
-    const r = D.makeRollingWpm(D.constants.ROLLING_WPM_WINDOW);
-    for (let i = 0; i < pushes; i++) r.push(i * 100);
-    return r.value(-1);
+// --- rolling WPM ---
+//
+// The presses and readings of the game's RollingWpmReadsTheLastFiveSeconds (TypingEngineTest): 12
+// presses one per 500 ms, then 24 one per 100 ms, then nothing, read on every 100 ms frame.
+function rollingReadings() {
+    const r = D.makeRollingWpm();
+    const presses = [];
+    for (let i = 0; i < 12; i++) presses.push(1000 + i * 500);
+    for (let i = 0; i < 24; i++) presses.push(6600 + i * 100);
+    const readings = { empty: r.value(0) };
+    for (let t = 100, next = 0; t <= 14000; t += 100) {
+        if (presses[next] === t) { r.push(t); next++; }
+        readings[t] = r.value(t);
+    }
+    return readings;
 }
 
 // --- the key handler (backlog 305), driven through the shipped router ---
@@ -1307,13 +1317,8 @@ const out = {
     caretAlphaCrest: D.caretAlpha(530 + 530, false, true),
     caretAlphaNoBlink: D.caretAlpha(99999, false, false),
 
-    // Rolling WPM: 30 presses 100ms apart span 2900ms of active time, and the ring must report
-    // the same once it has wrapped (the window slides, it does not reset).
-    rollingEmpty: ring(0),
-    rollingOne: ring(1),
-    rollingFull: ring(30),
-    rollingWrapped: ring(40),
-    rollingZeroSpan: (() => { const r = D.makeRollingWpm(30); r.push(500); r.push(500); return r.value(-1); })(),
+    rolling: rollingReadings(),
+    rollingFirstTwoPresses: (() => { const r = D.makeRollingWpm(); r.push(1000); r.push(1001); return r.value(1001); })(),
 
     // Backlog 251 removed the browser's sync quality readout and its tint ramp (syncQuality,
     // syncTintFill, SYNC_TINT_FLOOR are gone from typebeat-player.js), so there is nothing left to

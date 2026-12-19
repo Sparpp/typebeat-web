@@ -475,26 +475,28 @@ public class WebplayDisplayTest
     }
 
     /// <summary>
-    /// Rolling WPM over the last 30 keypresses (mirrors TypingEngine.LiveRollingWpm), so the HUD
-    /// tracks current pace instead of flattening the whole run. n presses bound n-1 gaps, and the
-    /// ring must keep sliding once it wraps rather than resetting.
+    /// The HUD's WPM over the last five seconds (mirrors TypingEngine.LiveRollingWpm). The same
+    /// presses and the same readings as the game's own RollingWpmReadsTheLastFiveSeconds
+    /// (TypingEngineTest), which is what holds the two counters together.
     /// </summary>
     [Test]
-    public void RollingWpmAveragesTheLastThirtyPresses()
+    public void RollingWpmReadsTheLastFiveSeconds()
     {
         var root = Harness();
+        var rolling = root.GetProperty("rolling");
 
         Assert.Multiple(() =>
         {
-            // Under two presses, or a window with no span, defers to the caller's whole-run figure
-            // (-1 is the harness's sentinel for "fell back").
-            Assert.That(Num(root, "rollingEmpty"), Is.EqualTo(-1));
-            Assert.That(Num(root, "rollingOne"), Is.EqualTo(-1));
-            Assert.That(Num(root, "rollingZeroSpan"), Is.EqualTo(-1));
+            Assert.That(Num(rolling, "empty"), Is.Zero);
+            Assert.That(Num(rolling, "1000"), Is.EqualTo(4.8).Within(1e-9), "the first press divides by 2500 ms");
+            Assert.That(Num(rolling, "3500"), Is.EqualTo(28.8).Within(1e-9));
+            Assert.That(Num(rolling, "6000"), Is.EqualTo(24).Within(1e-9), "a whole window of 2 presses a second");
+            Assert.That(Num(rolling, "8900"), Is.EqualTo(72).Within(1e-9));
+            Assert.That(Num(rolling, "12000"), Is.EqualTo(45.6).Within(1e-9), "it falls once the player stops");
+            Assert.That(Num(rolling, "13800"), Is.EqualTo(2.4).Within(1e-9));
+            Assert.That(Num(rolling, "13900"), Is.Zero);
 
-            // 30 presses 100ms apart span 2900ms of active time: (29 / 5) / (2900 / 60000) = 120.
-            Assert.That(Num(root, "rollingFull"), Is.EqualTo(120).Within(1e-9));
-            Assert.That(Num(root, "rollingWrapped"), Is.EqualTo(120).Within(1e-9));
+            Assert.That(Num(root, "rollingFirstTwoPresses"), Is.EqualTo(9.6).Within(1e-9), "two presses 1 ms apart do not spike");
         });
     }
 

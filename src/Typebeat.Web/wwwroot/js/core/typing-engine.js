@@ -759,9 +759,7 @@
         // sits there from entryOpensAt, which is FLETCHER_DRAG_GRACE_MS BEFORE that line's
         // activation, and processKey has no time gate of its own: the player really can type there,
         // up to 1500 ms per line. Every character they land is counted by countCorrectCells for the
-        // rest of the run, so counting them against a stopped clock walked liveWpm (and the HUD's
-        // rolling readout in typebeat-player.js, which stamps its samples in this same currency)
-        // upward for free.
+        // rest of the run, so counting them against a stopped clock walked liveWpm upward for free.
         //
         // THE LAZY ARM. So the clock arms on the FIRST press the player puts on such a line
         // (armWpmClockAheadOfTheCue) and runs from that press's own time onward. Not from
