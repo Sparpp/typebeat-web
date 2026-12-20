@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Framework/**/*.cs" />
+    <Compile Include="../../.local/play/Engine.g.cs" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../.local/play/game/typebeat.Game.Rulesets.TypeBeat/typebeat.Game.Rulesets.TypeBeat.csproj" />
   </ItemGroup>

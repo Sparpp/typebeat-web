@@ -25,6 +25,10 @@ public sealed partial class BrowserRenderer : DummyRenderer
         [JSMarshalAs<JSType.MemoryView>] Span<byte> data,
         [JSMarshalAs<JSType.MemoryView>] Span<byte> state);
 
+    // Browser-decoded images use negative handles and bypass the framework upload queue.
+    public Texture External(int id, int width, int height) =>
+        new(new BrowserTexture(this,id,width,height,TextureFilteringMode.Linear),WrapMode.ClampToEdge,WrapMode.ClampToEdge);
+
     private int nextId;
     private int bound;
     private BlendingParameters blend;

@@ -313,6 +313,20 @@ app.UseWhen(
 
 app.UseWebSockets();
 
+// The .NET browser runtime fetches ICU data next to its WebAssembly modules.
+var clientTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+clientTypes.Mappings[".dat"] = "application/octet-stream";
+clientTypes.Mappings[".wasm"] = "application/wasm";
+app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/client"), branch =>
+    branch.UseStaticFiles(new StaticFileOptions
+    {
+        ContentTypeProvider = clientTypes,
+        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl =
+            ctx.File.Name.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+                ? "no-cache"
+                : "public,max-age=86400",
+    }));
+
 // Website assets (css/fonts/favicon) from wwwroot, with browser caching (backlog 417):
 // StaticAssetCaching.Apply says which files may be kept, and for how long.
 app.UseStaticFiles(new StaticFileOptions

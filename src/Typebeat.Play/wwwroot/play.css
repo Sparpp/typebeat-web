@@ -1,0 +1,4 @@
+.notice:not(:empty){position:fixed;bottom:18px;right:18px;max-width:60vw;padding:18px;background:#232633;color:white;border-left:4px solid #dafa60}
+html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden;background:#181923;color:#eee;font:18px system-ui}
+canvas{display:block;touch-action:none}#loading{position:fixed;inset:0;display:grid;place-content:center;text-align:center;white-space:pre-wrap;pointer-events:none}
+progress{accent-color:#c1ef50;width:240px;margin:24px auto}

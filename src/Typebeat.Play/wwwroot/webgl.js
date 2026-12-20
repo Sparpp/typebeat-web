@@ -76,6 +76,19 @@ export function graphics(canvas) {
     const stateBytes = new Uint8Array(30*4), s = new Float32Array(stateBytes.buffer);
     let scratch = new Uint8Array(65536);
     return {
+        async image(id,bytes) {
+            const bitmap = await createImageBitmap(new Blob([bytes]));
+            const texture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D,texture);
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,bitmap);
+            gl.generateMipmap(gl.TEXTURE_2D);
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+            const size = [bitmap.width,bitmap.height];
+            bitmap.close();
+            if (textures.has(id)) gl.deleteTexture(textures.get(id));
+            textures.set(id,texture);
+            return size;
+        },
         begin() {
             gl.disable(gl.SCISSOR_TEST);
             gl.viewport(0,0,canvas.width,canvas.height);

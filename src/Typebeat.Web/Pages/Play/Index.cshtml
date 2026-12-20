@@ -10,6 +10,41 @@
     bool preferOriginal = user?.PreferOriginalMetadata ?? false;
 }
 
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Hosting
+@if (Hosting.WebRootFileProvider.GetFileInfo("client/main.js").Exists && Request.Query["classic"] != "1")
+{
+    Layout = null;
+    var sets = Model.Maps.AsEnumerable();
+    if (auto is not null && !sets.Any(m => m.Id == auto.Id))
+        sets = sets.Prepend(auto);
+    var catalog = sets.SelectMany(set => set.Diffs.Select(d => new
+    {
+        id = set.Id,
+        title = set.DisplayTitle(preferOriginal),
+        artist = set.DisplayArtist(preferOriginal),
+        cover = set.CoverUrl,
+        diff = d.Id,
+        version = d.Name
+    }));
+    <!doctype html>
+    <html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Play online · type!beat</title>
+        <link rel="icon" href="/favicon.png" />
+        <link rel="stylesheet" href="/client/play.css" asp-append-version="true" />
+    </head>
+    <body>
+        <canvas aria-label="type!beat"></canvas>
+        <div id="loading">Loading type!beat<progress></progress></div>
+        <script>window.typebeatMaps = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(catalog));</script>
+        <script type="module" src="/client/main.js" asp-append-version="true"></script>
+    </body>
+    </html>
+    return;
+}
+
 <section class="play-head">
     <h1>play in your browser</h1>
     @* The sign-in prompt is the only thing left under the heading, so the whole

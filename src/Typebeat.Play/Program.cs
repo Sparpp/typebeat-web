@@ -33,7 +33,16 @@ public static partial class Player
     public static void Main() { }
 
     [JSExport]
-    public static async Task Start()
+    public static byte[] Background()
+    {
+        using var stream = resources.GetManifestResourceStream("typebeat.Game.Resources.Textures.Menu.menu-background-1.jpg")!;
+        var data = new byte[stream.Length];
+        stream.ReadExactly(data);
+        return data;
+    }
+
+    [JSExport]
+    public static async Task Start(int width, int height)
     {
         host = new BrowserHost();
         var deps = host.Services;
@@ -45,6 +54,7 @@ public static partial class Player
         var fonts = new FontStore(host.Renderer, minFilterMode: TextureFilteringMode.Linear);
         var config = new FrameworkConfigManager(new NativeStorage("/typebeat"));
         deps.Cache(config);
+        deps.Cache(new typebeat.Game.Configuration.OsuConfigManager(new NativeStorage("/typebeat")));
         deps.Cache(new LocalisationManager(config));
         deps.Cache(new ShaderManager(host.Renderer, new NamespacedResourceStore<byte[]>(files, "Shaders")));
         deps.Cache(textures);
@@ -60,20 +70,40 @@ public static partial class Player
         fonts.AddStore(new OsuIcon.OsuIconStore(textures));
 
         scene = new DrawSizePreservingFillContainer();
-        scene.Add(new Sprite
+        home = new Container { RelativeSizeAxes = Axes.Both };
+        scene.Add(home);
+        home.Add(new Sprite
         {
-            Texture = textures.Get("Menu/menu-background-1"), RelativeSizeAxes = Axes.Both,
+            Texture = host.Renderer.External(-1,width,height), RelativeSizeAxes = Axes.Both, Size = Vector2.One,
             Origin = Anchor.Centre, Anchor = Anchor.Centre, FillMode = FillMode.Fill,
-            Colour = Colour4.FromHex("777777")
+            Colour = Colour4.FromHex("bebebe")
         });
-        scene.Add(buttons = new ButtonSystem());
-        scene.Add(logo = new OsuLogo { RelativePositionAxes = Axes.Both, Position = new Vector2(.5f) });
+        home.Add(new typebeat.Game.Graphics.Containers.ParallaxContainer { ParallaxAmount = .01f, Child = buttons = new ButtonSystem() });
+        home.Add(logo = new OsuLogo { RelativePositionAxes = Axes.Both, Position = new Vector2(.5f) });
+        buttons.OnSolo = () => Go(Select);
+        buttons.OnImportLyrics = () => Command("import");
+        buttons.OnBrowse = () => Go(Browse);
+        buttons.OnSettings = () => Go(Settings);
+        buttons.OnMultiplayer = () => Go(Multiplayer);
+        buttons.OnExit = _ => Command("exit");
+        buttons.StateChanged += state => Sound(state == ButtonSystemState.Play ? "button-play-select" : "button-default-select");
+        scene.Add(screen = new Container { RelativeSizeAxes = Axes.Both });
         host.Start(scene);
         buttons.SetOsuLogo(logo);
     }
 
     [JSExport]
-    public static void Frame(double ms, int width, int height) => host.Frame(ms,width,height);
+    public static void Frame(double ms, int width, int height, double songTime)
+    {
+        if (pending != null)
+        {
+            var next = pending;
+            pending = null;
+            next();
+        }
+        if (mode == Mode.Play) Tick(songTime);
+        host.Frame(ms,width,height);
+    }
 
     [JSExport]
     public static void Pointer(double x, double y, int action)
@@ -83,8 +113,18 @@ public static partial class Player
     }
 
     [JSExport]
-    public static void Keyboard(string code, bool down)
+    public static void Keyboard(string code, string text, bool down, double songTime)
     {
+        if (mode != Mode.Home)
+        {
+            HandleKey(code,text,down,songTime);
+            return;
+        }
+        if (code == "Escape" && down)
+        {
+            buttons.State = buttons.State == ButtonSystemState.Play ? ButtonSystemState.TopLevel : ButtonSystemState.Initial;
+            return;
+        }
         if (code.StartsWith("Key")) code = code[3..];
         if (Enum.TryParse<Key>(code, out var key))
             host.Input(new KeyboardKeyInput(key, down));
