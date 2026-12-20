@@ -81,6 +81,9 @@ public sealed class ParsedDifficulty
     /// <summary>From the first uninherited [TimingPoints] entry (60000 / beatLength); null when absent.</summary>
     public double? Bpm { get; init; }
 
+    /// <summary>The beat length at a beatmap time, from the uninherited [TimingPoints] rows; paces the holds' rating.</summary>
+    public Func<double, double>? BeatLengthAt { get; init; }
+
     // [Lyrics]-derived.
 
     /// <summary>
@@ -105,6 +108,9 @@ public sealed class ParsedDifficulty
 
     /// <summary>Whether any word carries objects (holds), recorded on the beatmap row (055_uses_word_objects.sql).</summary>
     public bool UsesWordObjects => Lines.Any(l => l.Units.Any(u => !u.Objects.IsEmpty));
+
+    /// <summary>Whether any hold is under 100 ms, which older game builds ignore (080_holds_under_100ms.sql).</summary>
+    public bool HoldsUnder100Ms => Lines.Any(l => l.Units.Any(u => u.Objects.Holds.Any(h => h.EndTime - h.StartTime < 100)));
 
     public required LyricPace.PaceStatistics Pace { get; init; }
 
@@ -134,7 +140,7 @@ public sealed class ParsedDifficulty
     /// than computed a second time for that reason, and for a better one: a cell and its column are
     /// then the same number by construction rather than by two evaluations agreeing.</para>
     /// </summary>
-    public BeatmapRatings Ratings => ratings ??= BeatmapRatings.Compute(Lines, PolyglotLines, Language);
+    public BeatmapRatings Ratings => ratings ??= BeatmapRatings.Compute(Lines, PolyglotLines, Language, BeatLengthAt);
 
     /// <summary>
     /// Whether the <c>[Lyrics]</c> parse strips bracketed backing vocals (a format version before the
@@ -171,7 +177,7 @@ public sealed class ParsedDifficulty
     private double ArmNoneStars(bool literate, double rate)
         => Ratings.TryGet(LyricDifficulty.JudgementArm.None, literate, rate) is MapRating cell
             ? cell.Stars
-            : LyricDifficulty.Compute(Lines, rate, literate);
+            : LyricDifficulty.Compute(Lines, rate, literate, beatLengthAt: BeatLengthAt);
 
     /// <summary>
     /// Star rating at Double Time's BASE clock rate (1.50x), stored on the beatmap row as

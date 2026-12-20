@@ -53,7 +53,7 @@
         FIRST_LINE_LEAD_MS, TypingEngine, rankFromAccuracy, rankFromStatistics,
         uncachedMaxComboPortion, maxComboPortionOf, totalScoreOf, computeScore, SHIMMER_INTERVAL_MS,
         freestyleTick, freestyleGlyph, holdSlack, inHoldHandoffWindow, gradeHoldTail, usableHolds,
-        usableTicks, MIN_HOLD_MS, dotnetListSort, TICK_HEALTH_INCREASE, TICK_MISS_HEALTH_DRAIN
+        usableTicks, dotnetListSort, TICK_HEALTH_INCREASE, TICK_MISS_HEALTH_DRAIN
     } = parts;
 
     global.TypeBeatCore = {
@@ -99,9 +99,9 @@
             // epsilon against osu-framework's own Precision.DOUBLE_EPSILON.
             GREAT_HEALTH_INCREASE, OK_HEALTH_INCREASE, MEH_HEALTH_INCREASE, MISS_HEALTH_DRAIN,
             WRONG_KEY_HP_DRAIN, HEALTH_EPSILON,
-            // HOLDS: the shortest hold a play honours (HeldWord.MIN_HOLD_MS) and a tick's two HP
-            // moves (TypeBeatHealthProcessor.TICK_HEALTH_INCREASE / TICK_MISS_HEALTH_DRAIN).
-            MIN_HOLD_MS, TICK_HEALTH_INCREASE, TICK_MISS_HEALTH_DRAIN
+            // HOLDS: a tick's two HP moves (TypeBeatHealthProcessor.TICK_HEALTH_INCREASE /
+            // TICK_MISS_HEALTH_DRAIN).
+            TICK_HEALTH_INCREASE, TICK_MISS_HEALTH_DRAIN
         },
         // Precision.AlmostBigger with its default difference, exported for the same pin.
         almostBigger,

@@ -495,6 +495,9 @@ public static class LyricPace
     /// <para>v29 = WORD OBJECTS: each hold's release is credited. A map without holds rates as at
     /// v28. pp is unchanged.</para>
     ///
+    /// <para>v30 = a hold rates as its key pressed every half beat (the BPM at its start) instead of a
+    /// release. A map without holds rates as at v29. pp is unchanged.</para>
+    ///
     /// <para>The paragraph below is now SPENT HISTORY, kept because it explains what v9 dragged
     /// along with it. It was NOT bumped for the punctuation change (backlog 59) at the time. The
     /// arithmetic now
@@ -507,7 +510,7 @@ public static class LyricPace
     /// what kept the backfill away from them: existing rows were not touched, and only a re-upload
     /// re-derived. v9 is that moment, so no deferral remains.</para>
     /// </summary>
-    public const int VERSION = 29;
+    public const int VERSION = 30;
 
     /// <summary>
     /// Typeable cells per word, the typing-test convention. Same 5 as the game's
@@ -695,7 +698,8 @@ public static class LyricPace
     /// either parameter says: it is the stored <c>difficulty_rating</c>, and the rated variants live
     /// in <c>beatmaps.ratings</c>.
     /// </param>
-    public static PaceStatistics Compute(IReadOnlyList<LyricLine> lines, bool literate = false, double rate = 1)
+    /// <param name="beatLengthAt">The map's beat length at a beatmap time, which paces its holds in the target and the rating.</param>
+    public static PaceStatistics Compute(IReadOnlyList<LyricLine> lines, bool literate = false, double rate = 1, Func<double, double>? beatLengthAt = null)
     {
         int totalCells = 0;
         int totalWords = 0;
@@ -806,7 +810,7 @@ public static class LyricPace
             // means: a faster clock does not merely scale the figures it finds, it moves the reading
             // durations (the timeline is binned in REAL milliseconds) and can therefore name a
             // different window. Scaling the rate-1 target would answer a different question.
-            targetWpm = LyricDifficulty.TargetWpm(lines, rate, literate);
+            targetWpm = LyricDifficulty.TargetWpm(lines, rate, literate, beatLengthAt);
         }
         catch (InvalidOperationException)
         {
@@ -820,7 +824,7 @@ public static class LyricPace
             averageCpm,
             totalCells,
             totalWords,
-            LyricDifficulty.Compute(lines),
+            LyricDifficulty.Compute(lines, beatLengthAt: beatLengthAt),
             totalFreestyle,
             targetWpm,
             cpmSum / lineCount * rate);
