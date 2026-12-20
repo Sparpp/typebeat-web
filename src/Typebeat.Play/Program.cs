@@ -41,6 +41,10 @@ public static partial class Program
             FriendlyGameName = OsuGameBase.GAME_NAME,
         });
 
+        // The database saves itself to its file; files are written back to the browser's storage.
+        BrowserStorage.Flushing += Realms.BrowserStore.FlushAll;
+        BrowserStorage.Start();
+
         // The host returns once the game is set up; the page then drives frames.
         host.Run(new BrowserGame());
     }

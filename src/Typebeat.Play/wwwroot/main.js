@@ -3,6 +3,7 @@
 import { createGL } from './gl.js';
 import { createAudio } from './audio.js';
 import { createHost } from './host.js';
+import { openStorage } from './storage.js';
 
 const canvas = document.querySelector('canvas');
 const loading = document.querySelector('#loading');
@@ -71,6 +72,7 @@ function waitForClick() {
 try {
     status.textContent = 'Loading type!beat';
     const { dotnet } = await import(new URL('_framework/dotnet.js', base).href);
+    const storage = openStorage();
     const corePack = fetchBytes('packs/core.pack', 'core');
     const shaderPack = fetchBytes('packs/shaders.pack', 'shaders');
 
@@ -92,6 +94,15 @@ try {
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);
     runtime.setModuleImports('host', host.imports);
+
+    // The player's files from earlier visits go back into the runtime's file system first.
+    const saved = await storage;
+    runtime.setModuleImports('storage', saved.imports);
+    const restored = await saved.restore((path, data) => browser.BrowserStorage.Restore(path, data));
+    if (restored.count) console.log(`Restored ${restored.count} files (${(restored.bytes / 1048576).toFixed(1)} MB).`);
+    const sync = () => { try { browser.BrowserStorage.Sync(); } catch (error) { console.error(error); } };
+    addEventListener('pagehide', sync);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && sync());
 
     browser.BrowserResources.AddGamePack(await corePack);
     browser.BrowserShaders.AddPack(await shaderPack);
