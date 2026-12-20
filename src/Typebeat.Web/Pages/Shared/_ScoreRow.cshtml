@@ -26,10 +26,6 @@
             <a class="score-row__map" href="/beatmapsets/@Model.SetId" title="@displayTitle [@displayArtist]">
                 @displayTitle <span class="score-row__artist">[@displayArtist]</span>
             </a>
-            @if (Model.Explicit)
-            {
-                <partial name="_ExplicitBadge" />
-            }
         </span>
         @if (!string.IsNullOrEmpty(Model.Version))
         {

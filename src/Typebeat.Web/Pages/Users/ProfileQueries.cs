@@ -22,7 +22,6 @@ public static class ProfileQueries
                s.artist        AS Artist,
                s.title_unicode  AS TitleUnicode,
                s.artist_unicode AS ArtistUnicode,
-               s.explicit       AS Explicit,
                b.version_name   AS Version,
                CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                best.rank       AS Rank,
@@ -216,7 +215,6 @@ public static class ProfileQueries
                     s.artist AS Artist,
                     s.title_unicode  AS TitleUnicode,
                     s.artist_unicode AS ArtistUnicode,
-                    s.explicit       AS Explicit,
                     CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                     mp.plays AS Plays
              FROM ({ProfileScores.MostPlayedOfUserSql}) mp

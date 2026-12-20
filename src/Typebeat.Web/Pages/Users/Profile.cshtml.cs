@@ -639,7 +639,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
 
     public sealed record GradeCounts(int Ss, int S, int A, int B, int C, int D);
 
-    public sealed record MostPlayedRow(long SetId, string Title, string Artist, string? TitleUnicode, string? ArtistUnicode, bool Explicit, string? CoverUrl, long Plays)
+    public sealed record MostPlayedRow(long SetId, string Title, string Artist, string? TitleUnicode, string? ArtistUnicode, string? CoverUrl, long Plays)
     {
         /// <summary>Title, or its original non-romanized text when the viewer prefers that.</summary>
         public string DisplayTitle(bool preferOriginal) => MetadataDisplay.Pick(Title, TitleUnicode, preferOriginal);

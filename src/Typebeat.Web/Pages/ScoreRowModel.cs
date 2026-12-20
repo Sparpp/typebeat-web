@@ -11,8 +11,6 @@ namespace Typebeat.Web.Pages;
 /// <param name="Rank">Raw ScoreRank string from scores.rank (X/XH read as SS, like the game).</param>
 /// <param name="Completion">% of the map typed (0..1), the metric the grade is awarded on.</param>
 /// <param name="Date">ended_at; timestamptz arrives from Npgsql as UTC DateTime.</param>
-/// <param name="Explicit">Creator-declared explicit content: renders the EXPLICIT badge beside
-/// the set title, the same marker the set page and the set cards show.</param>
 /// <param name="ScoreId">The score's own id; the replay download link is built from it.</param>
 /// <param name="HasReplay">A replay was uploaded for this score (scores.replay_key IS NOT NULL),
 /// so the row can offer the .osr download at /api/v2/scores/{ScoreId}/replay.</param>
@@ -24,7 +22,6 @@ public sealed record ScoreRowModel(
     string Artist,
     string? TitleUnicode,
     string? ArtistUnicode,
-    bool Explicit,
     string? Version,
     string? CoverUrl,
     string Rank,

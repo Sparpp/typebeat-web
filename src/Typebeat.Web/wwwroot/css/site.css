@@ -2517,8 +2517,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     gap: 1px;
 }
 
-/* Title line inside the map column: the link keeps its ellipsis, the explicit badge rides
-   beside it instead of being pushed onto its own line by the column flex. */
+/* Title line inside the map column: it keeps the link only as wide as its text, ellipsis included. */
 .score-row__titlerow {
     display: flex;
     align-items: center;
