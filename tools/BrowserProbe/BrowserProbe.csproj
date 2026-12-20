@@ -8,6 +8,7 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <Content Update="wwwroot/index.html" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../external/typebeat-osu/typebeat.Game.Rulesets.TypeBeat/typebeat.Game.Rulesets.TypeBeat.csproj" />
   </ItemGroup>
 </Project>
