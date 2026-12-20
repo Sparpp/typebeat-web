@@ -923,7 +923,7 @@ img { max-width: 100%; }
 }
 
 @media (max-width: 700px) {
-    .card-grid { grid-template-columns: 1fr; }
+    .card-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* position: relative is for the download panel (.bset-card__dl), which covers exactly this box.
@@ -2229,7 +2229,8 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 }
 
 @media (max-width: 860px) {
-    .profile-grid { grid-template-columns: 1fr; }
+    /* minmax(0, ...): a bare 1fr is never narrower than its content, so one long song title would widen the whole page. */
+    .profile-grid { grid-template-columns: minmax(0, 1fr); }
     .profile-side { order: -1; } /* stats card reads first on small screens, like osu's header */
 }
 
@@ -2712,6 +2713,24 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 @media (max-width: 560px) {
     .score-row__date, .score-row__acc { display: none; }
+}
+
+/* In a narrow list (a phone, or the column beside the stats card on a tablet) the title keeps the cover's line to itself,
+   with the owner's pin button at its end, and the figures go under it: side by side they leave it no width. Asked of the
+   list, as the column is narrower on a tablet with the stats card beside it than on one without, and only below the full
+   page width (.container), so a desktop window keeps the single line. */
+.score-list { container-type: inline-size; }
+
+@media (max-width: 1079px) {
+    @container (max-width: 740px) {
+        .score-row { flex-wrap: wrap; gap: var(--space-2); }
+        .score-row:has(.score-row__pinform) { --pin-width: 48px; }
+        .score-row__thumb { order: -2; }
+        .score-row__mapcol { order: -1; flex-basis: calc(100% - 40px - 2 * var(--space-2) - var(--pin-width, 0px)); }
+        .score-row__pinform { order: -1; width: var(--pin-width); justify-content: flex-end; }
+        .score-row > .score-row__map { flex: 1 1 0; }
+        .score-row__replay { min-width: 0; margin-left: auto; }
+    }
 }
 
 /* ===================================================================================
