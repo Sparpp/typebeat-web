@@ -1,0 +1,217 @@
+// The page side of the browser game host (see Framework/Browser/BrowserWindow.cs and BrowserGameHost.cs):
+// DOM events in, window and system requests out.
+
+// KeyboardEvent.code to osuTK.Input.Key. Physical positions, as SDL scancodes are on desktop.
+const keys = (() => {
+    const map = {
+        ShiftLeft: 1, ShiftRight: 2, ControlLeft: 3, ControlRight: 4, AltLeft: 5, AltRight: 6, MetaLeft: 7, MetaRight: 8, OSLeft: 7, OSRight: 8, ContextMenu: 9,
+        ArrowUp: 45, ArrowDown: 46, ArrowLeft: 47, ArrowRight: 48, Enter: 49, Escape: 50, Space: 51, Tab: 52, Backspace: 53,
+        Insert: 54, Delete: 55, PageUp: 56, PageDown: 57, Home: 58, End: 59, CapsLock: 60, ScrollLock: 61, PrintScreen: 62, Pause: 63, NumLock: 64,
+        NumpadDivide: 77, NumpadMultiply: 78, NumpadSubtract: 79, NumpadAdd: 80, NumpadDecimal: 81, NumpadEnter: 82,
+        Backquote: 119, Minus: 120, Equal: 121, BracketLeft: 122, BracketRight: 123, Semicolon: 124, Quote: 125, Comma: 126, Period: 127, Slash: 128, Backslash: 129, IntlBackslash: 130,
+        AudioVolumeMute: 256, MediaPlayPause: 257, MediaStop: 258, AudioVolumeUp: 259, AudioVolumeDown: 260, MediaTrackPrevious: 261, MediaTrackNext: 262,
+    };
+    for (let i = 1; i <= 24; i++) map['F' + i] = 9 + i;
+    for (let i = 0; i <= 9; i++) {
+        map['Numpad' + i] = 67 + i;
+        map['Digit' + i] = 109 + i;
+    }
+    for (let i = 0; i < 26; i++) map['Key' + String.fromCharCode(65 + i)] = 83 + i;
+    return map;
+})();
+
+// Keys the browser keeps: reloading, developer tools, fullscreen and the clipboard shortcuts (whose
+// paste event carries the text the game reads).
+function browserKeeps(event) {
+    if (['F5', 'F11', 'F12'].includes(event.code)) return true;
+    const command = event.ctrlKey || event.metaKey;
+    if (!command) return false;
+    if (['KeyR', 'KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyL', 'KeyV', 'KeyC', 'KeyX'].includes(event.code)) return true;
+    return event.shiftKey && ['KeyI', 'KeyJ', 'KeyC'].includes(event.code);
+}
+
+export function createHost(canvas, { window: win, clipboard }) {
+    let textActive = false;
+    let composing = false;
+    let locked = false;
+
+    // A hidden text field receives typed text and IME compositions, so the OS keyboard layout,
+    // dead keys, input methods and on-screen keyboards all work as they do for any web page.
+    const field = document.createElement('textarea');
+    field.setAttribute('autocomplete', 'off');
+    field.setAttribute('autocorrect', 'off');
+    field.setAttribute('autocapitalize', 'off');
+    field.setAttribute('spellcheck', 'false');
+    field.setAttribute('aria-hidden', 'true');
+    field.className = 'text-input';
+    document.body.append(field);
+
+    const scale = () => Math.min(window.devicePixelRatio || 1, 2);
+    const point = event => {
+        const rect = canvas.getBoundingClientRect();
+        return [(event.clientX - rect.left) * canvas.width / rect.width, (event.clientY - rect.top) * canvas.height / rect.height];
+    };
+
+    // Keyboard.
+    function key(event, down) {
+        const code = keys[event.code];
+        if (code) win.KeyEvent(code, down);
+        if (event.getModifierState) win.CapsLock(event.getModifierState('CapsLock'));
+
+        if (!down || browserKeeps(event)) return;
+
+        // With text input active, keys that produce text go on to the text field.
+        const producesText = !event.ctrlKey && !event.metaKey && (event.key.length === 1 || event.key === 'Dead' || event.key === 'Process' || event.isComposing);
+        if (textActive && (producesText || composing)) return;
+
+        event.preventDefault();
+    }
+
+    window.addEventListener('keydown', event => key(event, true), { capture: true });
+    window.addEventListener('keyup', event => key(event, false), { capture: true });
+
+    field.addEventListener('input', event => {
+        if (composing || event.isComposing) return;
+        if (event.data && (event.inputType === 'insertText' || event.inputType === 'insertReplacementText' || event.inputType === 'insertFromPaste'))
+            win.Text(event.data);
+        field.value = '';
+    });
+    field.addEventListener('compositionstart', () => { composing = true; });
+    field.addEventListener('compositionupdate', event => {
+        const text = event.data ?? '';
+        win.Composition(text, text.length, 0);
+    });
+    field.addEventListener('compositionend', event => {
+        composing = false;
+        win.Composition('', 0, 0);
+        if (event.data) win.Text(event.data);
+        field.value = '';
+    });
+    field.addEventListener('blur', () => {
+        if (textActive) setTimeout(() => textActive && field.focus({ preventScroll: true }), 0);
+    });
+
+    document.addEventListener('paste', event => {
+        const text = event.clipboardData?.getData('text/plain');
+        if (text != null) clipboard.Pasted(text);
+    });
+
+    // Pointer: the mouse as a mouse, fingers as touches.
+    const touches = new Map();
+    canvas.addEventListener('pointermove', event => {
+        if (event.pointerType === 'touch') {
+            const index = touches.get(event.pointerId);
+            if (index !== undefined) win.TouchEvent(index, ...point(event), true);
+            return;
+        }
+        if (locked) win.MouseMoveBy(event.movementX * scale(), event.movementY * scale());
+        else win.MouseMoveTo(...point(event));
+    });
+    canvas.addEventListener('pointerdown', event => {
+        canvas.setPointerCapture?.(event.pointerId);
+        if (textActive) field.focus({ preventScroll: true });
+        if (event.pointerType === 'touch') {
+            let index = 0;
+            const used = new Set(touches.values());
+            while (used.has(index)) index++;
+            if (index > 9) return;
+            touches.set(event.pointerId, index);
+            win.TouchEvent(index, ...point(event), true);
+            return;
+        }
+        win.MouseMoveTo(...point(event));
+        win.Button(event.button, true);
+        event.preventDefault();
+    });
+    const release = event => {
+        if (event.pointerType === 'touch') {
+            const index = touches.get(event.pointerId);
+            if (index === undefined) return;
+            touches.delete(event.pointerId);
+            win.TouchEvent(index, ...point(event), false);
+            return;
+        }
+        win.Button(event.button, false);
+    };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+    canvas.addEventListener('pointerenter', () => win.PointerInside(true));
+    canvas.addEventListener('pointerleave', () => win.PointerInside(false));
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
+    canvas.addEventListener('wheel', event => {
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 1 / 3 : event.deltaMode === 2 ? 1 : 1 / 100;
+        win.Wheel(-event.deltaX * unit, -event.deltaY * unit, event.deltaMode === 0);
+    }, { passive: false });
+
+    document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
+
+    window.addEventListener('focus', () => win.Focus(true));
+    window.addEventListener('blur', () => win.Focus(false));
+    document.addEventListener('visibilitychange', () => win.Visibility(document.visibilityState === 'visible'));
+
+    // Files dropped on the page are written to the game's storage and handed to it as paths.
+    let dropped = null;
+    canvas.addEventListener('dragover', event => event.preventDefault());
+    canvas.addEventListener('drop', async event => {
+        event.preventDefault();
+        for (const file of event.dataTransfer?.files ?? [])
+            dropped?.(file);
+    });
+
+    const imports = {
+        setTitle: title => { document.title = title; },
+        setCursor: visible => { canvas.style.cursor = visible ? 'default' : 'none'; },
+        startTextInput: (type, allowIme) => {
+            textActive = true;
+            // TextInputType.Password and NumericalPassword.
+            field.type = type === 5 || type === 6 ? 'password' : 'text';
+            field.inputMode = type === 4 || type === 6 ? 'numeric' : 'text';
+            field.focus({ preventScroll: true });
+        },
+        stopTextInput: () => {
+            textActive = false;
+            composing = false;
+            field.blur();
+            field.value = '';
+        },
+        setTextInputRect: (x, y, width, height) => {
+            field.style.left = `${x}px`;
+            field.style.top = `${y + height}px`;
+        },
+        resetIme: () => {
+            field.blur();
+            field.value = '';
+            if (textActive) field.focus({ preventScroll: true });
+        },
+        setFullscreen: fullscreen => {
+            if (fullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+            else if (!fullscreen && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+        },
+        pointerLock: lock => {
+            if (lock) canvas.requestPointerLock?.()?.catch?.(() => {});
+            else if (document.pointerLockElement === canvas) document.exitPointerLock();
+        },
+        openUrl: url => {
+            try {
+                const target = new URL(url, location.href);
+                if (target.protocol === 'http:' || target.protocol === 'https:') window.open(target.href, '_blank', 'noopener');
+            } catch { }
+        },
+        download: (name, view) => {
+            const blob = new Blob([view.slice()]);
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = name;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        },
+        writeClipboard: text => { navigator.clipboard?.writeText(text).catch(() => {}); },
+    };
+
+    return {
+        imports,
+        scale,
+        onDrop: handler => { dropped = handler; },
+    };
+}

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Cross-compiles the client's shaders for WebGL2 at build time (the browser has no SPIR-V
+       compiler); see src/Typebeat.Play/prepare.py. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../.local/play/osu-framework-163d3f6d5f43403781dde2610ec9b5cb064a4858/osu.Framework/osu.Framework.csproj" />
+  </ItemGroup>
+</Project>
