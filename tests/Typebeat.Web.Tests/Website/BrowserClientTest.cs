@@ -8,6 +8,13 @@ namespace Typebeat.Web.Tests.Website;
 public class BrowserClientTest
 {
     [Test]
+    public void PlayCookie_RestoresSafePreferencesWhenFullSettingsAreMissing()
+    {
+        var result = JsHarness.Run("PlayPreferencesHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
     public async Task StagedClient_BootsFromPlayAndHasItsRuntimeAndDictionary()
     {
         string root = Path.Combine(JsHarness.RepoRoot(), "src", "Typebeat.Web", "wwwroot", "client");
@@ -20,10 +27,11 @@ public class BrowserClientTest
         Assert.That(html, Does.Contain("<canvas"));
 
         Assert.That(html, Does.Not.Contain("Choose song"));
+        Assert.That(html, Does.Not.Contain("start-game"));
         foreach (var link in new[] { "/play", "/beatmapsets", "/rankings", "/download" })
             Assert.That(html, Does.Contain($"href=\"{link}\""));
 
-        foreach (string name in new[] { "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
+        foreach (string name in new[] { "preferences.js", "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
         {
             using var response = await WebsiteFixture.Client.GetAsync("/client/" + name, HttpCompletionOption.ResponseHeadersRead);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), name);

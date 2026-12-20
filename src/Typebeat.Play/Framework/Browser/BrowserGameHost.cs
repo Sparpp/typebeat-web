@@ -24,6 +24,8 @@ namespace osu.Framework.Platform.Browser
 
         public const string STORAGE_ROOT = "/data";
 
+        public void SaveSettings() => Config?.Save();
+
         public BrowserGameHost(string gameName, HostOptions? options = null)
             : base(gameName, options)
         {

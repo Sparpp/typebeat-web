@@ -15,8 +15,6 @@ function fail(error) {
     console.error(error, error?.stack);
     loading.hidden = false;
     loading.classList.add('failed');
-    loading.classList.remove('ready');
-    if (startButton) startButton.hidden = true;
     const classic = loading.querySelector('.classic-link');
     if (classic) classic.hidden = false;
     status.textContent = `type!beat could not start. ${String(error?.message ?? error).split('\n')[0]}`;
@@ -57,7 +55,6 @@ async function fetchBytes(path, key) {
     return data;
 }
 
-const startButton = document.getElementById('start-game');
 const message = document.getElementById('song-status');
 const fullscreen = document.getElementById('game-fullscreen');
 if (window.self !== window.top) document.body.classList.add('embedded');
@@ -72,46 +69,42 @@ function id(key) {
     return /^\d+$/.test(value) && Number(value) <= 2147483647 ? Number(value) : 0;
 }
 const set = id('set');
+let statusTimer;
+function songStatus(text, temporary = false) {
+    if (!message) return;
+    clearTimeout(statusTimer);
+    message.textContent = text;
+    message.hidden = !text;
+    if (temporary) statusTimer = setTimeout(() => { message.hidden = true; }, 6000);
+}
+
 async function openSong(client) {
     if (!set) return;
-    if (message) {
-        message.hidden = false;
-        message.textContent = 'Opening song…';
-    }
+    songStatus('Opening song…');
     let opened = false;
     try {
         opened = await client.OpenBeatmap(set, id('diff'));
     } catch (error) {
         console.error(error);
     }
-    if (!message) return;
-    message.hidden = opened;
-    if (!opened) {
-        message.textContent = 'Could not open this song. Try again from Beatmaps.';
-        setTimeout(() => { message.hidden = true; }, 6000);
-    }
+    songStatus(opened ? '' : 'Could not open this song. Try again from Beatmaps.', true);
 }
 
-function waitForClick() {
-    loading.classList.add('ready');
-    bar.hidden = true;
-    if (startButton) {
-        status.textContent = '';
-        startButton.textContent = set ? 'Open song' : 'Start game';
-        startButton.hidden = false;
-    } else status.textContent = 'Click anywhere to start';
-    let start;
-    const gesture = new Promise(resolve => { start = resolve; });
-    const key = event => {
-        if (['Enter', 'Space'].includes(event.code) && event.target === document.body) start();
-    };
-    loading.addEventListener('click', start);
-    document.addEventListener('keydown', key);
-    return gesture.then(() => {
-        loading.removeEventListener('click', start);
-        document.removeEventListener('keydown', key);
-        if (startButton) startButton.hidden = true;
-    });
+// Fetch only the site's playable metadata. The native carousel requests a package
+// through the normal game downloader when the player makes a selection.
+async function loadCatalog(client) {
+    let next = '/beatmapsets?mode=play';
+    const seen = new Set();
+    while (next) {
+        const url = new URL(next, location.origin);
+        if (url.origin !== location.origin || seen.has(url.href)) throw new Error('Invalid song catalog cursor');
+        seen.add(url.href);
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`Song catalog returned ${response.status}`);
+        const page = await response.json();
+        next = page.next;
+        client.AddSongs(JSON.stringify(page.songs), !next);
+    }
 }
 
 try {
@@ -142,6 +135,7 @@ try {
     // For diagnostics in the browser console.
     globalThis.typebeat = { runtime, audio };
 
+    runtime.setModuleImports('catalog', { songStatus });
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);
     runtime.setModuleImports('host', host.imports);
@@ -151,10 +145,6 @@ try {
     runtime.setModuleImports('storage', saved.imports);
     const restored = await saved.restore((path, data) => browser.BrowserStorage.Restore(path, data));
     if (restored.count) console.log(`Restored ${restored.count} files (${(restored.bytes / 1048576).toFixed(1)} MB).`);
-    const sync = () => { try { browser.BrowserStorage.Sync(); } catch (error) { console.error(error); } };
-    addEventListener('pagehide', sync);
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && sync());
-
     browser.BrowserResources.AddGamePack(core);
     browser.BrowserShaders.AddPack(shaders);
 
@@ -163,10 +153,6 @@ try {
         Typebeat.Play.Program.InstallDictionary(name, data);
     files.length = 0; // the shared managed arrays now own the dictionary
 
-    // Browsers only let a page make sound after the player interacts with it.
-    await waitForClick();
-    audio.resume?.();
-    loading.classList.remove('ready');
     status.textContent = 'Starting';
 
     // Main does nothing, but running it makes Typebeat.Play the entry assembly, as on desktop.
@@ -185,12 +171,25 @@ try {
     size();
 
     Typebeat.Play.Program.Boot(location.origin);
+    const sync = () => {
+        try {
+            Typebeat.Play.Program.SaveSettings();
+            browser.BrowserStorage.Sync();
+        } catch (error) { console.error(error); }
+    };
+    addEventListener('pagehide', sync);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && sync());
+
     loading.hidden = true;
     canvas.focus({ preventScroll: true });
 
     // What only some screens use arrives in the background.
     fetchBytes('packs/extra.pack', 'extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
 
+    loadCatalog(Typebeat.Play.Program).catch(error => {
+        console.warn(error);
+        songStatus('Some songs could not be listed. Reload to try again.', true);
+    });
     openSong(Typebeat.Play.Program);
 
     const gameWindow = browser.BrowserWindow;

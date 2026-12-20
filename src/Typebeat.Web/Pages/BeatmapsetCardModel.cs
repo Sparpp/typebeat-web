@@ -178,7 +178,8 @@ public sealed record BeatmapsetCardModel(
 /// chip reads, per row. <paramref name="Polyglot"/> is whether the difficulty carries its lyrics in
 /// their original script (039_lyrics_original.sql, backlog 332), which is what makes the desktop
 /// client's Polyglot mod available on it; absent from the json reads as false.</summary>
-public sealed record CardDifficulty(long Id, string Name, double Stars, double? Wpm, bool Polyglot = false);
+public sealed record CardDifficulty(long Id, string Name, double Stars, double? Wpm, bool Polyglot = false,
+    double LengthSeconds = 0, double Bpm = 0);
 
 /// <summary>Status wording shared by the card partial and the set page.</summary>
 public static class BeatmapsetDisplay
@@ -278,6 +279,8 @@ public static class BeatmapsetCardSql
                        'id', b.id,
                        'name', b.version_name,
                        'stars', b.difficulty_rating,
+                       'lengthSeconds', coalesce(b.total_length_s, 0),
+                       'bpm', coalesce(s.bpm, 0),
                        'wpm', coalesce(b.target_wpm, b.wpm::double precision),
                        -- 039_lyrics_original.sql (backlog 332): the difficulty carries its original
                        -- script, so the chip marks Polyglot available on it.

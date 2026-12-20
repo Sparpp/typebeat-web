@@ -398,18 +398,74 @@ patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protec
             this.ShowPopover();''')
 
 
-# On a fresh device the desktop solo screen has no songs. Use the game’s own
-# Browse overlay until the first song is imported.
-menu = client / 'Screens/Menu/MainMenu.cs'
-patch(menu, 'OsuConfigManager config, SessionStatics statics, AudioManager audio)',
-      'OsuConfigManager config, SessionStatics statics, AudioManager audio, typebeat.Game.Beatmaps.BeatmapManager maps)')
-patch(menu, '                            OnSolo = loadSongSelect,', '''                            OnSolo = () =>
-                            {
-                                if (maps.QueryBeatmapSet(s => !s.DeletePending) == null)
-                                    beatmapListing.ShowWithSearch(string.Empty);
-                                else
-                                    loadSongSelect();
-                            },''')
+# A dismissed wizard counts as seen on the web. It remains available from Settings.
+patch(client / 'Overlays/FirstRunSetupOverlay.cs', '                base.Show();', '''                base.Show();
+                showFirstRunSetup.Value = false;''')
+
+# Merge detached song metadata into Solo's normal filter, search and card pipeline.
+select = client / 'Screens/Select'
+shutil.copy2(src / 'Game/BrowserCatalog.cs', select)
+carousel = select / 'BeatmapCarousel.cs'
+patch(carousel, 'detachedBeatmaps.BindCollectionChanged(beatmapSetsChanged, true);',
+      'detachedBeatmaps.BindCollectionChanged(beatmapSetsChanged, true);\n            bindCatalog();')
+patch(carousel, '''                    Items.Clear();
+                    break;
+            }''', '''                    Items.Clear();
+                    break;
+            }
+            refreshCatalog();''')
+# Filtering down to one song is not an explicit selection.
+patch(carousel, '            // do not request recommended selection', '''            if (beatmapSetInfo != null && BrowserCatalog.IsRemote(beatmapSetInfo.Beatmaps.FirstOrDefault()))
+                return;
+
+            // do not request recommended selection''')
+song = select / 'SongSelect.cs'
+patch(song, '                RequestSelection = queueBeatmapSelection,', '''                IncludeCatalog = this is SoloSongSelect,
+                RequestSelection = queueBeatmapSelection,''')
+patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                if (BrowserCatalog.IsRemote(debounceQueuedSelection))
+                {
+                    requestOnline(debounceQueuedSelection);
+                    return;
+                }
+
+                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))''')
+patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (BrowserCatalog.IsRemote(beatmap))
+            {
+                cancelDebounceSelection();
+                requestOnline(beatmap, startAction);
+                return;
+            }
+
+            // To ensure sanity, cancel any pending selection''')
+patch(song, '            carousel.CurrentGroupedBeatmap = groupedBeatmap;', '''            if (requested != groupedBeatmap.Beatmap)
+                cancelOnlineSelection();
+            carousel.CurrentGroupedBeatmap = groupedBeatmap;''')
+patch(song, '            // While filtering, let', '''            if (requested != null || (carousel.IncludeCatalog && Beatmap.IsDefault))
+                return false;
+
+            // While filtering, let''')
+patch(song, '        private void onLeavingScreen()\n        {', '''        private void onLeavingScreen()
+        {
+            cancelOnlineSelection();''')
+patch(song, '                    SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);',
+      '                    SelectAndRun(requested ?? Beatmap.Value.BeatmapInfo, OnStart);')
+
+# Only visible cards need cover thumbnails. Never decode or calculate difficulty
+# from an uninstalled map.
+patch(select / 'PanelSetBackground.cs', '                if (working == null && value == null)',
+      '                clearThumbnail();\n                if (working == null && value == null)')
+patch(select / 'HandCardMapset.cs', 'setBackground.Beatmap = beatmaps.GetWorkingBeatmap(s.Beatmaps.MinBy(b => b.OnlineID));',
+      'setBackground.ShowCard(s.Beatmaps.MinBy(b => b.OnlineID)!, beatmaps);')
+for card, panel in [('Standalone', 'beatmapBackground'), ('Difficulty', 'background')]:
+    patch(select / f'HandCard{card}.cs', f'{panel}.Beatmap = beatmaps.GetWorkingBeatmap(b)', f'{panel}.ShowCard(b, beatmaps)')
+patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            lock (bindableUpdateLock)\n            {\n                var linkedSource',
+      '''            if (beatmapInfo is BeatmapInfo map && Screens.Select.BrowserCatalog.IsRemote(map))
+                return bindable;
+
+            lock (bindableUpdateLock)
+            {
+                var linkedSource''')
+
 # Decode network images asynchronously. Keep local textures synchronous and leave
 # both online sources behind the game's own domain and loopback policy.
 textures = fw / 'Graphics/Textures/TextureStore.cs'

@@ -263,6 +263,8 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
                 title = set.DisplayTitle(original),
                 artist = set.DisplayArtist(original),
                 creator = set.Creator,
+                creatorId = set.OwnerId,
+                submitted = set.Date,
                 cover = set.CoverUrl,
                 explicitContent = set.Explicit,
                 status = set.StatusLabel,
@@ -270,6 +272,8 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
                 {
                     id = d.Id,
                     name = d.Name,
+                    lengthSeconds = d.LengthSeconds,
+                    bpm = d.Bpm,
                     stars = BeatmapsetCardModel.FormatStars(d.Stars),
                     wpm = d.Wpm is double w ? BeatmapsetCardModel.FormatWpm(w) : null,
                     colour = DifficultyColour.ForStars(d.Stars),

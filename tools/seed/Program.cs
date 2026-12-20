@@ -115,7 +115,7 @@ static class Seed
         long setId = await conn.QuerySingleAsync<long>(
             """
             INSERT INTO beatmapsets (owner_id, title, artist, status)
-            VALUES (@ownerId, @title, @artist, 'public')
+            VALUES (@ownerId, @title, @artist, 'unranked')
             RETURNING id
             """,
             new { ownerId, title, artist }, tx);

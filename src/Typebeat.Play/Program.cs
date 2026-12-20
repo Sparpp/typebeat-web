@@ -13,6 +13,8 @@ using typebeat.Game.Online.API;
 using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Rulesets.TypeBeat.Import;
 using typebeat.Game.Screens.ImportLyrics;
+using typebeat.Game.Screens.Select;
+using Newtonsoft.Json;
 
 namespace Typebeat.Play;
 
@@ -34,6 +36,19 @@ public static partial class Program
 
     [JSExport]
     public static string Romanise(string text) => typebeat.Game.Rulesets.TypeBeat.Beatmaps.LyricOriginals.RomaniseWord(text, "ja").Text;
+
+    [JSExport]
+    public static void SaveSettings()
+    {
+        host?.SaveSettings();
+        game?.SaveSettings();
+    }
+
+    [JSImport("songStatus", "catalog")]
+    internal static partial void SongStatus(string message, bool temporary);
+
+    [JSExport]
+    public static void AddSongs(string json, bool lastPage) => game?.AddSongs(json, lastPage);
 
     [JSExport]
     public static void Boot(string apiUrl)
@@ -86,13 +101,65 @@ public partial class BrowserGame : OsuGame
     {
         base.LoadComplete();
         Add(lyricMapImporter);
+        BrowserCatalog.Download = (set, diff) => OpenBeatmap(set, diff, present: false);
+        BrowserCatalog.Status = Program.SongStatus;
+    }
+
+    internal void SaveSettings() => LocalConfig?.Save();
+
+    private sealed record Song(int Id, string Title, string Artist, int CreatorId, string Creator,
+                               string? Cover, DateTimeOffset Submitted, string Status, Difficulty[] Difficulties);
+    private sealed record Difficulty(int Id, string Name, double Stars, double? Wpm, double LengthSeconds, double Bpm);
+    private readonly Dictionary<int, BeatmapSetInfo> catalog = new();
+
+    internal void AddSongs(string json, bool lastPage)
+    {
+        var page = JsonConvert.DeserializeObject<Song[]>(json) ?? [];
+        Schedule(() =>
+        {
+            var ruleset = RulesetStore.GetRuleset("typebeat")!;
+            var origin = new Uri(Environment.GetEnvironmentVariable("TYPEBEAT_API_URL")!);
+            foreach (var song in page)
+            {
+                if (song.Difficulties.Length == 0 || catalog.ContainsKey(song.Id))
+                    continue;
+
+                Enum.TryParse<BeatmapOnlineStatus>(song.Status, true, out var status);
+                var set = new BeatmapSetInfo
+                {
+                    OnlineID = song.Id, Status = status, Hash = $"catalog:{song.Id}",
+                    DateSubmitted = song.Submitted, DateAdded = song.Submitted,
+                };
+                foreach (var diff in song.Difficulties)
+                {
+                    var map = new BeatmapInfo(ruleset)
+                    {
+                        OnlineID = diff.Id, BeatmapSet = set, DifficultyName = diff.Name, Status = status,
+                        Length = diff.LengthSeconds * 1000, BPM = diff.Bpm,
+                        Hash = $"catalog:{diff.Id}", StarRating = diff.Stars, TargetWpm = diff.Wpm ?? -1,
+                    };
+                    map.Metadata.Title = song.Title;
+                    map.Metadata.Artist = song.Artist;
+                    map.Metadata.Author.OnlineID = song.CreatorId;
+                    map.Metadata.Author.Username = song.Creator;
+                    if (song.Cover != null)
+                        map.Metadata.BackgroundFile = new Uri(origin, song.Cover).AbsoluteUri;
+                    set.Beatmaps.Add(map);
+                }
+                catalog.Add(song.Id, set);
+            }
+
+            // Avoid re-filtering the entire carousel on every network page.
+            if (lastPage || BrowserCatalog.Sets.Value.Length == 0)
+                BrowserCatalog.Sets.Value = catalog.Values.ToArray();
+        });
     }
 
     private Action? cancelSelection;
 
     // All map selection runs on the game update thread. A previous download can
     // still populate the library, but only the latest pick can switch screens.
-    public Task<bool> OpenBeatmap(int setId, int beatmapId)
+    public Task<bool> OpenBeatmap(int setId, int beatmapId, bool present = true)
     {
         if (setId <= 0)
             return Task.FromResult(false);
@@ -128,7 +195,8 @@ public partial class BrowserGame : OsuGame
                 if (local == null || (beatmapId > 0 && !local.Value.Beatmaps.Any(b => b.OnlineID == beatmapId)))
                     return false;
 
-                PresentBeatmap(local.Value, b => beatmapId <= 0 || b.OnlineID == beatmapId);
+                if (present)
+                    PresentBeatmap(local.Value, b => beatmapId <= 0 || b.OnlineID == beatmapId);
                 complete(true);
                 return true;
             }

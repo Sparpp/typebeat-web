@@ -14,7 +14,9 @@ python3 src/Typebeat.Play/build.py
 dotnet run --project src/Typebeat.Web --launch-profile http
 ```
 
-Open `/play` from the website navigation. **Start game** opens the desktop menu and the first-run setup on a fresh origin. Use **Browse** in the game or **Beatmaps** in the website navigation. On an empty device, **Play → Solo** opens the game's Browse overlay. Fullscreen hides the site navigation until you exit fullscreen.
+Open **Play** in the website navigation to start the game automatically. Browsers may keep audio muted until the first click, tap or key press. The first-run wizard opens once on a fresh profile. Dismissing it counts as having seen it, and the player can still reopen setup in the game. Fullscreen hides the site navigation until you exit fullscreen.
+
+**Play → Solo** uses the game's song selector. The page follows the site's `/beatmapsets?mode=play` cursors in the background. The carousel shows detached metadata for playable difficulties alongside installed maps. Search and sorting work before installation. Visible cards request small cover images. Selecting a song downloads its set, including its sibling difficulties, through the game's regular downloader. After import, the playable entries replace the catalog cards. **Browse** in the game and **Beatmaps** on the website remain available.
 
 A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged.
 
@@ -39,7 +41,11 @@ The checked-in game pin is [0cbf2a2](https://github.com/Sparpp/typebeat/tree/0cb
 
 The resource assembly retains its code and localisation tables. The game reads the original binary assets from `core.pack` and `extra.pack` in memory. The latter downloads after boot. [PlayShaders](../tools/PlayShaders/Program.cs) compiles shader pairs to GLSL ES at build time. The framework's renderer uses WebGL2, and the browser host handles audio, input and file selection.
 
-The game connects to the serving origin. Its browser Realm adapter and player files persist in IndexedDB per origin. Clearing site data removes those local files. Online covers, avatars, backgrounds and flags use the game's trusted-domain checks, share pending requests, decode with the browser and fill sprites on update. Local textures stay synchronous.
+The game connects to the serving origin. Its browser Realm adapter, settings and imported files persist in IndexedDB per origin. A one-year first-party cookie (`tb_play_prefs`, scoped to `/play`) backs up the setup flag and selected audio, display, input and language settings. The game prefers the full settings files when available. The cookie excludes credentials and account data. Clearing site data removes the saved preferences and local library.
+
+The browser restores earlier imports into memory on startup. This cost grows with the songs a player has imported. Unselected catalog entries only require metadata and any thumbnails shown in the carousel.
+
+Online covers, avatars, backgrounds and flags use the game's trusted-domain checks, share pending requests, decode with the browser and fill sprites on update. Local textures stay synchronous.
 
 ## Japanese lyrics
 
@@ -65,7 +71,7 @@ With the test database configured as in the README, run
 dotnet test tests/Typebeat.Web.Tests -c Release --filter 'FullyQualifiedName~Website.'
 ```
 
-The browser client tests cover catalog paging, map visibility and difficulty selection. With the client staged they also verify the shared navigation and delivery of the runtime and dictionary. The classic picker tests request that route explicitly. For a browser smoke test, verify first-run setup, the menu, a map download, and persistence on reload. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
+The browser client tests cover catalog paging, map visibility and difficulty selection. With the client staged they also verify the shared navigation and delivery of the runtime and dictionary. The classic picker tests request that route explicitly. For a browser smoke test, open Play in a fresh browser profile, dismiss setup, enter Solo and search for a single song. Check the Network panel for zero package downloads until selection, then one `/api/v2/beatmapsets/{id}/download` request. Start gameplay and refresh. Setup should stay closed, the selected set should remain playable and there should be no duplicate cards. Clear only IndexedDB to check that the cookie still suppresses setup. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
 
 ## Remaining differences
 

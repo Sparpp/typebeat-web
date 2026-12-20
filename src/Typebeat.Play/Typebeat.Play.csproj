@@ -16,7 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Framework/ compiles into osu.Framework (see prepare.py). -->
-    <Compile Remove="Framework/**/*.cs;MemoryMappedFileLoader.cs" />
+    <Compile Remove="Framework/**/*.cs;Game/**/*.cs;MemoryMappedFileLoader.cs" />
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The game's resources, split out of its resource assembly by tools/PlayAssets. -->
     <Content Include="../../.local/play/assets/*.pack" Link="wwwroot/packs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
