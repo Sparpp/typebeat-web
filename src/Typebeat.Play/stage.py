@@ -14,7 +14,7 @@ subprocess.run(['dotnet', 'publish', src / 'Typebeat.Play.csproj', '-c', 'Releas
 assets = output / 'wwwroot'
 required = [
     '_framework/dotnet.js', '_framework/Typebeat.Play.*wasm', '_framework/typebeat.Game.Rulesets.TypeBeat.*wasm',
-    'main.js', 'songs.js', 'logo.png', 'menu-background-4.jpg', 'host.js', 'gl.js', 'audio.js', 'storage.js', 'play.css',
+    'main.js', 'logo.png', 'menu-background-4.jpg', 'host.js', 'gl.js', 'audio.js', 'storage.js', 'play.css',
     'packs/core.pack', 'packs/extra.pack', 'packs/shaders.pack', 'packs/notices.txt',
     'packs/char.bin.pack', 'packs/matrix.bin.pack', 'packs/sys.dic.pack', 'packs/unk.dic.pack',
 ]

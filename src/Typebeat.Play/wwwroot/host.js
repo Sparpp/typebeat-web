@@ -53,17 +53,12 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         return [(event.clientX - rect.left) * canvas.width / rect.width, (event.clientY - rect.top) * canvas.height / rect.height];
     };
 
-    // Site controls and the picker own their input, even while a game screen
+    // Site controls own their input, even while a game screen
     // (e.g. song select) has requested text entry or an IME composition.
-    const ownsInput = () => !document.querySelector('dialog[open], .site-nav :focus') && document.getElementById('loading')?.hidden;
+    const ownsInput = () => !document.querySelector('.site-nav :focus') && document.getElementById('loading')?.hidden;
     const focusField = () => {
         if (textActive && ownsInput()) field.focus({ preventScroll: true });
     };
-    document.getElementById('songs')?.addEventListener('close', () => {
-        if (document.getElementById('loading').hidden) canvas.focus({ preventScroll: true });
-        focusField();
-    });
-
     // Keyboard.
     function key(event, down) {
         if (down && !ownsInput()) return;
@@ -162,7 +157,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
     document.addEventListener('fullscreenchange', () => {
         win.FullscreenChanged(!!document.fullscreenElement);
-        if (document.getElementById('loading').hidden && !document.querySelector('dialog[open]')) {
+        if (document.getElementById('loading').hidden) {
             canvas.focus({ preventScroll: true });
             focusField();
         }
@@ -196,12 +191,6 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     document.body.append(picker);
 
     const imports = {
-        chooseSong: () => {
-            const button = document.querySelector('.game-actions .open-songs');
-            if (!button) return false;
-            button.click();
-            return true;
-        },
         setTitle: title => { document.title = title; },
         setCursor: visible => { canvas.style.cursor = visible ? 'default' : 'none'; },
         startTextInput: (type, allowIme) => {

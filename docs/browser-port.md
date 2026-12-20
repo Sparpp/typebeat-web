@@ -14,9 +14,9 @@ python3 src/Typebeat.Play/build.py
 dotnet run --project src/Typebeat.Web --launch-profile http
 ```
 
-Open `/play` from the website navigation. **Start game** opens the desktop menu and the first-run setup on a fresh origin. **Choose song** opens the website catalog before launch or from the navigation bar during play. On an empty device, the game's **Play → Solo** also opens this picker. Fullscreen hides the site navigation until you exit fullscreen.
+Open `/play` from the website navigation. **Start game** opens the desktop menu and the first-run setup on a fresh origin. Use **Browse** in the game or **Beatmaps** in the website navigation. On an empty device, **Play → Solo** opens the game's Browse overlay. Fullscreen hides the site navigation until you exit fullscreen.
 
-The picker uses `/beatmapsets?mode=play`, which shares search, sorting, visibility and cursor paging with the Beatmaps page. It lists published sets with an available package and a live `.osu` difficulty, including pending and unranked songs. Selecting a difficulty imports only that set and opens the game's song select. A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged.
+A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged.
 
 The complete build packs the resources project at the version specified by the game, prepares browser sources and stages the release publish. The local NuGet feed is `external/packages`. Keep that feed, `.local/` and `src/Typebeat.Web/wwwroot/client/` out of Git.
 

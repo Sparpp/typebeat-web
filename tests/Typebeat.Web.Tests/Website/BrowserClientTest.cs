@@ -19,11 +19,11 @@ public class BrowserClientTest
         Assert.That(html, Does.Contain("/client/main.js"));
         Assert.That(html, Does.Contain("<canvas"));
 
-        Assert.That(html, Does.Contain("id=\"songs\""));
+        Assert.That(html, Does.Not.Contain("Choose song"));
         foreach (var link in new[] { "/play", "/beatmapsets", "/rankings", "/download" })
             Assert.That(html, Does.Contain($"href=\"{link}\""));
 
-        foreach (string name in new[] { "songs.js", "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
+        foreach (string name in new[] { "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
         {
             using var response = await WebsiteFixture.Client.GetAsync("/client/" + name, HttpCompletionOption.ResponseHeadersRead);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), name);

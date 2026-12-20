@@ -20,30 +20,10 @@
             <span class="status" role="status">Loading type!beat</span>
             <progress aria-label="Download progress"></progress>
             <button type="button" id="start-game" class="btn btn-primary" hidden>Start game</button>
-            <button type="button" class="open-songs" aria-haspopup="dialog" aria-controls="songs">Choose song</button>
             <a class="classic-link" href="/play?classic=1" hidden>Use classic player</a>
         </div>
     </div>
     <div id="song-status" role="status" hidden></div>
-    <dialog id="songs" aria-labelledby="songs-title">
-        <header>
-            <h1 id="songs-title">Choose song</h1>
-            <button type="button" class="close-songs" aria-label="Close song picker">×</button>
-        </header>
-        <div class="song-filters">
-            <input type="search" placeholder="Search songs, artists or mappers" aria-label="Search songs, artists or mappers" autocomplete="off" autofocus />
-            <select aria-label="Sort songs">
-                <option value="plays">Most played</option>
-                <option value="newest">Newest</option>
-                <option value="favs">Most favourited</option>
-            </select>
-        </div>
-        <p class="song-count" role="status"></p>
-        <div class="song-scroll">
-            <div class="song-list"></div>
-            <button type="button" class="more-songs" hidden>Show more</button>
-        </div>
-    </dialog>
     <script type="module" src="~/client/main.js" asp-append-version="true"></script>
     return;
 }

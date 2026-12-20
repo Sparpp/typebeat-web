@@ -3,7 +3,6 @@
 import { createGL } from './gl.js';
 import { createAudio } from './audio.js';
 import { createHost } from './host.js';
-import { mountSongs } from './songs.js';
 import { openStorage } from './storage.js';
 
 const canvas = document.querySelector('canvas');
@@ -72,60 +71,44 @@ function id(key) {
     const value = query.get(key);
     return /^\d+$/.test(value) && Number(value) <= 2147483647 ? Number(value) : 0;
 }
-let selection = { set: id('set'), diff: id('diff') };
-let client, hideMessage, start;
-const gesture = new Promise(resolve => { start = resolve; });
-
-async function openSong(choice) {
-    if (!choice.set || !client) return;
-    clearTimeout(hideMessage);
+const set = id('set');
+async function openSong(client) {
+    if (!set) return;
     if (message) {
         message.hidden = false;
-        message.textContent = choice.title ? 'Opening ' + choice.title + '…' : 'Opening song…';
+        message.textContent = 'Opening song…';
     }
     let opened = false;
     try {
-        opened = await client.OpenBeatmap(choice.set, choice.diff);
+        opened = await client.OpenBeatmap(set, id('diff'));
     } catch (error) {
         console.error(error);
     }
-    if (!message || choice !== selection) return;
+    if (!message) return;
     message.hidden = opened;
     if (!opened) {
-        message.textContent = 'Could not open this song. Choose another or try again.';
-        hideMessage = setTimeout(() => { message.hidden = true; }, 6000);
+        message.textContent = 'Could not open this song. Try again from Beatmaps.';
+        setTimeout(() => { message.hidden = true; }, 6000);
     }
 }
-
-mountSongs((set, diff, title) => {
-    selection = { set, diff, title };
-    if (client) {
-        canvas.focus({ preventScroll: true });
-        openSong(selection);
-    } else {
-        status.textContent = 'Loading ' + title + '…';
-        start();
-    }
-});
 
 function waitForClick() {
     loading.classList.add('ready');
     bar.hidden = true;
     if (startButton) {
         status.textContent = '';
-        startButton.textContent = selection.set ? 'Open song' : 'Start game';
+        startButton.textContent = set ? 'Open song' : 'Start game';
         startButton.hidden = false;
     } else status.textContent = 'Click anywhere to start';
-    const click = event => {
-        if (!event.target.closest('.open-songs')) start();
-    };
+    let start;
+    const gesture = new Promise(resolve => { start = resolve; });
     const key = event => {
         if (['Enter', 'Space'].includes(event.code) && event.target === document.body) start();
     };
-    loading.addEventListener('click', click);
+    loading.addEventListener('click', start);
     document.addEventListener('keydown', key);
     return gesture.then(() => {
-        loading.removeEventListener('click', click);
+        loading.removeEventListener('click', start);
         document.removeEventListener('keydown', key);
         if (startButton) startButton.hidden = true;
     });
@@ -203,13 +186,12 @@ try {
 
     Typebeat.Play.Program.Boot(location.origin);
     loading.hidden = true;
-    client = Typebeat.Play.Program;
-    if (!document.querySelector('dialog[open]')) canvas.focus({ preventScroll: true });
+    canvas.focus({ preventScroll: true });
 
     // What only some screens use arrives in the background.
     fetchBytes('packs/extra.pack', 'extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
 
-    openSong(selection);
+    openSong(Typebeat.Play.Program);
 
     const gameWindow = browser.BrowserWindow;
     let stopped = false;

@@ -398,23 +398,18 @@ patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protec
             this.ShowPopover();''')
 
 
-# On a fresh device the desktop solo screen has no songs. Offer the website
-# library in that case, keeping normal local song select after the first import.
+# On a fresh device the desktop solo screen has no songs. Use the game’s own
+# Browse overlay until the first song is imported.
 menu = client / 'Screens/Menu/MainMenu.cs'
 patch(menu, 'OsuConfigManager config, SessionStatics statics, AudioManager audio)',
       'OsuConfigManager config, SessionStatics statics, AudioManager audio, typebeat.Game.Beatmaps.BeatmapManager maps)')
 patch(menu, '                            OnSolo = loadSongSelect,', '''                            OnSolo = () =>
                             {
-                                if (maps.QueryBeatmapSet(s => !s.DeletePending) == null && chooseOnlineSong())
-                                    return;
-
-                                loadSongSelect();
+                                if (maps.QueryBeatmapSet(s => !s.DeletePending) == null)
+                                    beatmapListing.ShowWithSearch(string.Empty);
+                                else
+                                    loadSongSelect();
                             },''')
-patch(menu, '        private void loadSongSelect() => this.Push(new SoloSongSelect());', '''        [System.Runtime.InteropServices.JavaScript.JSImport("chooseSong", "host")]
-        private static partial bool chooseOnlineSong();
-
-        private void loadSongSelect() => this.Push(new SoloSongSelect());''')
-
 # Decode network images asynchronously. Keep local textures synchronous and leave
 # both online sources behind the game's own domain and loopback policy.
 textures = fw / 'Graphics/Textures/TextureStore.cs'
