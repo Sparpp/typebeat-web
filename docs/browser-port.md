@@ -16,7 +16,11 @@ dotnet run --project src/Typebeat.Web --launch-profile http
 
 Open **Play** in the website navigation to start the game automatically. Browsers may keep audio muted until the first click, tap or key press. The first-run wizard opens once on a fresh profile. Dismissing it counts as having seen it, and the player can still reopen setup in the game. Fullscreen hides the site navigation until you exit fullscreen.
 
-**Play → Solo** uses the game's song selector. The page follows the site's `/beatmapsets?mode=play` cursors in the background. The carousel shows detached metadata for playable difficulties alongside installed maps. Search and sorting work before installation. Visible cards request small cover images. Selecting a song downloads its set, including its sibling difficulties, through the game's regular downloader. After import, the playable entries replace the catalog cards. **Browse** in the game and **Beatmaps** on the website remain available.
+**Play → Solo** uses the game's song selector. The page follows the site's `/beatmapsets?mode=play` cursors in the background. The carousel shows detached metadata for playable difficulties alongside installed maps. Search and sorting work before installation. Visible cards request small cover images. Selecting a song downloads its set, including its sibling difficulties, through the game's regular downloader. After import, the playable entries replace the catalog cards.
+
+Confirming a difficulty during download opens the game's start screen immediately. It uses catalog metadata and waits for the same set download that started in the selector. The bar shows a percentage when the server supplies a length, or bytes received with an animated bar otherwise. For cached songs the screen indicates a local load. Gameplay waits for the selected chart to be ready. Going back leaves the download free to finish without starting gameplay.
+
+**Browse** in the game and **Beatmaps** on the website remain available.
 
 A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged.
 

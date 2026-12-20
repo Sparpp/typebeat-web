@@ -102,6 +102,7 @@ public partial class BrowserGame : OsuGame
         Add(lyricMapImporter);
         BrowserCatalog.Download = (set, diff) => OpenBeatmap(set, diff, present: false);
         BrowserCatalog.Status = Program.SongStatus;
+        BrowserCatalog.Transfer = set => BeatmapDownloader.GetExistingDownload(set);
         BrowserCatalog.Cover = id => catalog.GetValueOrDefault(id)?.Beatmaps.FirstOrDefault()?.Metadata.BackgroundFile;
         Beatmap.BindValueChanged(e => BrowserStorage.SelectSong(e.NewValue.BeatmapSetInfo.ID.ToString()), true);
     }

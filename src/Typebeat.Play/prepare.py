@@ -450,6 +450,86 @@ patch(song, '        private void onLeavingScreen()\n        {', '''        priv
 patch(song, '                    SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);',
       '                    SelectAndRun(requested ?? Beatmap.Value.BeatmapInfo, OnStart);')
 
+# A confirmed difficulty can enter the actual desktop loader with catalog
+# metadata. Transfer the preview task and defer gameplay until import succeeds.
+play = client / 'Screens/Play'
+shutil.copy2(src / 'Game/BrowserPlayerLoader.cs', play)
+patch(song, '                IncludeCatalog = this is SoloSongSelect,', '''                IncludeCatalog = this is SoloSongSelect,
+                ConfirmDownloadingDifficulty = confirmDownloadingDifficulty,''')
+patch(select / 'HandCard.cs', '                carousel?.Activate(item);', '''            {
+                if (item.Model is GroupedBeatmap difficulty && carousel?.ConfirmDownloadingDifficulty?.Invoke(difficulty.Beatmap) == true)
+                    return true;
+                carousel?.Activate(item);
+            }''')
+solo = select / 'SoloSongSelect.cs'
+patch(solo, 'if (BlankBeatmap.IsBlank(Beatmap.Value))', 'if (PendingLaunch == null && BlankBeatmap.IsBlank(Beatmap.Value))')
+patch(solo, 'this.Push(playerLoader = new PlayerLoader(createPlayer));',
+      'this.Push(playerLoader = new PlayerLoader(createPlayer) { PendingSong = PendingLaunch });')
+loader = play / 'PlayerLoader.cs'
+patch(loader, 'MetadataInfo = new BeatmapMetadataDisplay(Beatmap.Value, Mods, content.LogoFacade)\n                    {',
+      '''MetadataInfo = new BeatmapMetadataDisplay(Beatmap.Value, Mods, content.LogoFacade)
+                    {
+                        PendingSong = PendingSong,''')
+patch(loader, 'if (Beatmap.Value.Beatmap.EpilepsyWarning)', 'if (PendingSong == null && Beatmap.Value.Beatmap.EpilepsyWarning)')
+patch(loader, 'switch (Beatmap.Value.BeatmapInfo.Status)', 'switch (PendingSong?.Map.Status ?? Beatmap.Value.BeatmapInfo.Status)')
+patch(loader, '            refetchLeaderboard(force: false);', '            if (PendingSong == null) refetchLeaderboard(force: false);')
+patch(loader, '            CurrentPlayer = createPlayer();', '''            if (PendingSong != null)
+            {
+                _ = finishDownload(PendingSong);
+                return;
+            }
+
+            CurrentPlayer = createPlayer();''')
+patch(loader, 'AudioSettings = new AudioSettings(),', 'AudioSettings = new AudioSettings { DeferOffset = PendingSong != null },')
+patch(play / 'PlayerSettings/AudioSettings.cs', '''                new BeatmapOffsetControl
+                {
+                    ReferenceScore = { BindTarget = referenceScore },
+                },
+            };''', '''            };
+            if (!DeferOffset) AddBeatmapOffset();
+        }
+
+        internal bool DeferOffset { get; init; }
+
+        internal void AddBeatmapOffset()
+        {
+            Add(new BeatmapOffsetControl { ReferenceScore = { BindTarget = referenceScore } });''')
+
+display = play / 'BeatmapMetadataDisplay.cs'
+patch(display, '            var metadata = beatmap.BeatmapInfo.Metadata;', '''            IBeatmapInfo info = PendingSong?.Map ?? beatmap.BeatmapInfo;
+            var metadata = info.Metadata;''')
+patch(display, 'Text = beatmap.BeatmapInfo.DifficultyName,', 'Text = info.DifficultyName,')
+patch(display, '''                                new Sprite
+                                {
+                                    RelativeSizeAxes = Axes.Both,
+                                    Texture = beatmap.GetBackground(),
+                                    Origin = Anchor.Centre,
+                                    Anchor = Anchor.Centre,
+                                    FillMode = FillMode.Fill,
+                                },''', '''                                browserCover.With(sprite =>
+                                {
+                                    sprite.RelativeSizeAxes = Axes.Both;
+                                    if (PendingSong == null) sprite.Texture = beatmap.GetBackground();
+                                    sprite.Origin = sprite.Anchor = Anchor.Centre;
+                                    sprite.FillMode = FillMode.Fill;
+                                }),''')
+patch(display, '            starDifficulty = difficultyCache.GetBindableDifficulty(beatmap.BeatmapInfo);',
+      '''            if (PendingSong != null) showDownload(PendingSong);
+            starDifficulty = difficultyCache.GetBindableDifficulty(info);''')
+api_download = client / 'Online/API/APIDownloadRequest.cs'
+patch(api_download, '            base.Success += () => Success?.Invoke(filename);', '''            base.Success += () =>
+            {
+                TransferFinished = true;
+                Success?.Invoke(filename);
+            };''')
+patch(api_download, '        private void request_Progress(long current, long total)\n        {',
+      '''        internal bool TransferFinished { get; private set; }
+        internal long ReceivedBytes { get; private set; }
+
+        private void request_Progress(long current, long total)
+        {
+            ReceivedBytes = current;''')
+
 # Only visible cards need cover thumbnails. Never decode or calculate difficulty
 # from an uninstalled map.
 patch(select / 'PanelSetBackground.cs', '                if (working == null && value == null)',
