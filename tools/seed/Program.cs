@@ -19,6 +19,8 @@
 //   --out    directory for the finalized .osz (default: alongside the input as <name>.online.osz)
 //   --owner  owning user id (default 1)
 //   --db     Npgsql connection string (default env TYPEBEAT_DB, else the standard localhost string)
+//   --files  the server's file root (its TYPEBEAT_FILE_ROOT): also stores the finalized .osz there as the
+//            set's first package version, so the site serves it for download (/beatmapsets/<id>/download)
 
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -167,11 +169,25 @@ static class Seed
             injected[e.FileName] = finalBytes;
         }
 
-        await tx.CommitAsync();
-
         // ---- Write the finalized .osz --------------------------------------------------------
         string outPath = ResolveOutputPath(opts);
         WriteFinalizedOsz(opts.InputPath, outPath, injected);
+
+        // ---- Store it as the set's package, where the server's file store keeps packages -----
+        // (StoreKeys.Package in src/Typebeat.Web/Storage/IFileStore.cs).
+        if (opts.FileRoot is { } fileRoot)
+        {
+            string packageKey = $"packages/{setId}/1.typb";
+            await conn.ExecuteAsync(
+                "INSERT INTO set_versions (set_id, version_no, package_key, uploader_id) VALUES (@setId, 1, @packageKey, @ownerId)",
+                new { setId, packageKey, ownerId }, tx);
+            string packagePath = Path.Combine(Path.GetFullPath(fileRoot), packageKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(packagePath)!);
+            File.Copy(outPath, packagePath, overwrite: true);
+            Console.WriteLine($"Stored the package at {packagePath}");
+        }
+
+        await tx.CommitAsync();
 
         // ---- Summary -------------------------------------------------------------------------
         Console.WriteLine();
@@ -332,6 +348,7 @@ sealed class SeedOptions
     public string? OutDir { get; init; }
     public long OwnerId { get; init; }
     public required string ConnectionString { get; init; }
+    public string? FileRoot { get; init; }
 
     // Mirror of Db.ResolveConnectionString's default so the tool and server agree out of the box.
     const string DEFAULT_CONNECTION = "Host=localhost;Port=5432;Database=typebeat;Username=typebeat;Password=typebeat";
@@ -342,6 +359,7 @@ sealed class SeedOptions
         string? outDir = null;
         long owner = 1;
         string? db = null;
+        string? files = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -364,6 +382,10 @@ sealed class SeedOptions
                     db = RequireValue(args, ref i, "--db");
                     break;
 
+                case "--files":
+                    files = RequireValue(args, ref i, "--files");
+                    break;
+
                 default:
                     if (args[i].StartsWith("--", StringComparison.Ordinal))
                     {
@@ -382,7 +404,7 @@ sealed class SeedOptions
 
         if (input is null)
         {
-            Console.Error.WriteLine("usage: seed <path-to.osz> [--out <dir>] [--owner <userId>] [--db <connection string>]");
+            Console.Error.WriteLine("usage: seed <path-to.osz> [--out <dir>] [--owner <userId>] [--db <connection string>] [--files <server file root>]");
             return null;
         }
 
@@ -396,6 +418,7 @@ sealed class SeedOptions
             OutDir = outDir,
             OwnerId = owner,
             ConnectionString = connection,
+            FileRoot = files,
         };
     }
 

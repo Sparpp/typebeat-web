@@ -96,6 +96,21 @@ jobs:
       - name: Wire-compat tests (against the client's own DTOs)
         run: dotnet test tests/Typebeat.WireCompat -c Release --no-build
 
+      # The staged client in headless Chrome against this build of the site, on its own database in the
+      # service above: a map link, an autoplay, sign-in with the emailed code, the realtime hubs and a
+      # typed play whose score is submitted (tests/BrowserSmoke/smoke.py).
+      - name: Browser smoke test
+        if: github.event_name == 'pull_request'
+        run: python3 tests/BrowserSmoke/smoke.py --out "$RUNNER_TEMP/browser-smoke"
+
+      - name: Keep the smoke test's screenshots and logs
+        if: failure() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-smoke
+          path: ${{ runner.temp }}/browser-smoke
+          if-no-files-found: ignore
+
   # Deploys only after green tests, or without them on a fast ship. A slower run that finishes its
   # tests after a newer commit was fast-shipped must not put the older code back, so it stops here.
   gate:

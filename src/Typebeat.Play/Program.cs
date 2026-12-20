@@ -5,10 +5,12 @@ using osu.Framework;
 using osu.Framework.Platform;
 using osu.Framework.Platform.Browser;
 using osu.Framework.Allocation;
+using osu.Framework.Graphics.Containers;
 using osu.Framework.Logging;
 using osu.Framework.Threading;
 using typebeat.Game;
 using typebeat.Game.Beatmaps;
+using typebeat.Game.Configuration;
 using typebeat.Game.Online.API;
 using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Rulesets.TypeBeat.Import;
@@ -190,6 +192,7 @@ public partial class BrowserGame : OsuGame
             }
 
             bool restoring = false;
+            bool awaitingFirstRun = false;
             async Task restore(Guid id)
             {
                 bool loaded = await BrowserStorage.EnsureSong(id);
@@ -215,6 +218,24 @@ public partial class BrowserGame : OsuGame
                     {
                         restoring = true;
                         _ = restore(local.Value.ID);
+                    }
+                    return true;
+                }
+
+                // A first visit opens the first-run setup, which takes over the game's one pending
+                // screen change (PerformFromScreen) and so would drop the map; it is opened once the
+                // setup has been closed.
+                if (present && firstRunPending())
+                {
+                    if (!awaitingFirstRun)
+                    {
+                        awaitingFirstRun = true;
+                        Scheduler.AddDelayed(() =>
+                        {
+                            awaitingFirstRun = false;
+                            if (!result.Task.IsCompleted && !presentIfAvailable())
+                                complete(false);
+                        }, 500);
                     }
                     return true;
                 }
@@ -263,6 +284,10 @@ public partial class BrowserGame : OsuGame
         });
         return result.Task;
     }
+
+    /// <summary>Whether the first-run setup is open, or will open (prepare.py clears the setting as it opens).</summary>
+    private bool firstRunPending() =>
+        FirstRunOverlay?.State.Value == Visibility.Visible || LocalConfig?.Get<bool>(OsuSetting.ShowFirstRunSetup) == true;
 
     public override void SetHost(GameHost host)
     {
