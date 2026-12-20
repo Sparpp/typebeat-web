@@ -30,14 +30,15 @@ function browserKeeps(event) {
     return event.shiftKey && ['KeyI', 'KeyJ', 'KeyC'].includes(event.code);
 }
 
-export function createHost(canvas, { window: win, clipboard }) {
+export function createHost(canvas, { window: win, clipboard, files }) {
     let textActive = false;
     let composing = false;
     let locked = false;
 
     // A hidden text field receives typed text and IME compositions, so the OS keyboard layout,
     // dead keys, input methods and on-screen keyboards all work as they do for any web page.
-    const field = document.createElement('textarea');
+    const field = document.createElement('input');
+    field.type = 'text';
     field.setAttribute('autocomplete', 'off');
     field.setAttribute('autocorrect', 'off');
     field.setAttribute('autocapitalize', 'off');
@@ -108,7 +109,7 @@ export function createHost(canvas, { window: win, clipboard }) {
         else win.MouseMoveTo(...point(event));
     });
     canvas.addEventListener('pointerdown', event => {
-        canvas.setPointerCapture?.(event.pointerId);
+        try { canvas.setPointerCapture?.(event.pointerId); } catch { }
         if (textActive) field.focus({ preventScroll: true });
         if (event.pointerType === 'touch') {
             let index = 0;
@@ -145,19 +146,34 @@ export function createHost(canvas, { window: win, clipboard }) {
     }, { passive: false });
 
     document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
+    document.addEventListener('fullscreenchange', () => win.FullscreenChanged(!!document.fullscreenElement));
 
     window.addEventListener('focus', () => win.Focus(true));
     window.addEventListener('blur', () => win.Focus(false));
     document.addEventListener('visibilitychange', () => win.Visibility(document.visibilityState === 'visible'));
 
-    // Files dropped on the page are written to the game's storage and handed to it as paths.
-    let dropped = null;
-    canvas.addEventListener('dragover', event => event.preventDefault());
+    // Files from the player's computer are written into the runtime's file system and handed over as paths.
+    const store = async file => files.Store(file.name, new Uint8Array(await file.arrayBuffer()));
+
+    canvas.addEventListener('dragover', event => {
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
     canvas.addEventListener('drop', async event => {
         event.preventDefault();
-        for (const file of event.dataTransfer?.files ?? [])
-            dropped?.(file);
+        for (const file of event.dataTransfer?.files ?? []) {
+            try {
+                win.Dropped(await store(file));
+            } catch (error) {
+                console.error(`Could not read ${file.name}`, error);
+            }
+        }
     });
+
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.hidden = true;
+    document.body.append(picker);
 
     const imports = {
         setTitle: title => { document.title = title; },
@@ -207,11 +223,34 @@ export function createHost(canvas, { window: win, clipboard }) {
             setTimeout(() => URL.revokeObjectURL(link.href), 10000);
         },
         writeClipboard: text => { navigator.clipboard?.writeText(text).catch(() => {}); },
+        pickFiles: (request, accept, multiple) => {
+            picker.accept = accept;
+            picker.multiple = multiple;
+            picker.value = '';
+            let answered = false;
+            const answer = paths => {
+                if (answered) return;
+                answered = true;
+                files.Picked(request, paths);
+            };
+            picker.onchange = async () => {
+                const paths = [];
+                for (const file of picker.files ?? []) {
+                    try {
+                        paths.push(await store(file));
+                    } catch (error) {
+                        console.error(`Could not read ${file.name}`, error);
+                    }
+                }
+                answer(paths);
+            };
+            picker.oncancel = () => answer([]);
+            picker.click();
+        },
     };
 
     return {
         imports,
         scale,
-        onDrop: handler => { dropped = handler; },
     };
 }

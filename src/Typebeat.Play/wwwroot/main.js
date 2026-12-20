@@ -84,7 +84,10 @@ try {
     const framework = await runtime.getAssemblyExports('osu.Framework.dll');
     const browser = framework.osu.Framework.Platform.Browser;
     const audio = createAudio(browser.WebAudio);
-    const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard });
+    const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard, files: browser.BrowserFiles });
+
+    // For diagnostics in the browser console.
+    globalThis.typebeat = { runtime, audio };
 
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);

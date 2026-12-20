@@ -4,7 +4,10 @@ using System.Runtime.InteropServices.JavaScript;
 using osu.Framework;
 using osu.Framework.Platform;
 using osu.Framework.Platform.Browser;
+using osu.Framework.Allocation;
 using typebeat.Game;
+using typebeat.Game.Rulesets.TypeBeat.Import;
+using typebeat.Game.Screens.ImportLyrics;
 
 namespace Typebeat.Play;
 
@@ -43,7 +46,27 @@ public static partial class Program
     }
 }
 
-/// <summary>The game as it runs in a browser tab.</summary>
+/// <summary>
+/// The game as it runs in a browser tab: what <c>OsuGameDesktop</c> adds on desktop, less what needs the
+/// desktop (IPC, Discord, updates, the OS integrations).
+/// </summary>
 public partial class BrowserGame : OsuGame
 {
+    // As on desktop, the ruleset's lyric-map importer backs the game's import screen. Its server
+    // aligner runs over the API; the local aligner needs a desktop.
+    [Cached(typeof(ILyricMapImporter))]
+    [Cached(typeof(ILocalAlignerManager))]
+    private readonly LyricMapImportService lyricMapImporter = new LyricMapImportService();
+
+    protected override void LoadComplete()
+    {
+        base.LoadComplete();
+        Add(lyricMapImporter);
+    }
+
+    public override void SetHost(GameHost host)
+    {
+        base.SetHost(host);
+        host.Window.Title = Name;
+    }
 }

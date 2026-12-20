@@ -38,6 +38,16 @@ export function createAudio(exports) {
         resume,
         now,
 
+        // For diagnostics in the browser console.
+        stats: () => ({
+            state: context.state,
+            time: context.currentTime,
+            buffers: buffers.size,
+            mixers: mixers.size,
+            voices: voices.size,
+            sources: [...voices.values()].filter(v => v.source).length,
+        }),
+
         decode(view) {
             const id = nextBuffer++;
             const bytes = view.slice();

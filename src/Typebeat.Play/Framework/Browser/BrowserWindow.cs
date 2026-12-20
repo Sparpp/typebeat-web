@@ -186,12 +186,12 @@ namespace osu.Framework.Platform.Browser
         private readonly Bindable<DisplayMode> currentDisplayMode = new Bindable<DisplayMode>();
         private ImmutableArray<Display> displays = ImmutableArray<Display>.Empty;
 
-        private void resize(int width, int height, float scale)
+        private void resize(int width, int height, float scale, bool force = false)
         {
             width = Math.Max(1, width);
             height = Math.Max(1, height);
 
-            if (width == ClientSize.Width && height == ClientSize.Height && scale == Scale)
+            if (!force && width == ClientSize.Width && height == ClientSize.Height && scale == Scale)
                 return;
 
             ClientSize = new Size(width, height);
@@ -233,10 +233,31 @@ namespace osu.Framework.Platform.Browser
         public void SetupWindow(FrameworkConfigManager config)
         {
             config.BindWith(FrameworkSetting.WindowMode, WindowMode);
-            WindowMode.BindValueChanged(mode => setFullscreen(mode.NewValue != Configuration.WindowMode.Windowed));
+
+            // A page starts in its tab, and only a click or key press may take it fullscreen.
+            WindowMode.Value = Configuration.WindowMode.Windowed;
+            WindowMode.BindValueChanged(mode =>
+            {
+                if (!syncingFullscreen)
+                    setFullscreen(mode.NewValue != Configuration.WindowMode.Windowed);
+            });
         }
 
-        public void Create() => resize(ClientSize.Width, ClientSize.Height, Scale);
+        private bool syncingFullscreen;
+
+        /// <summary>The page entered or left fullscreen, possibly by the browser's own controls.</summary>
+        [JSExport]
+        internal static void FullscreenChanged(bool fullscreen)
+        {
+            var window = Current;
+            if (window == null) return;
+
+            window.syncingFullscreen = true;
+            window.WindowMode.Value = fullscreen ? Configuration.WindowMode.Borderless : Configuration.WindowMode.Windowed;
+            window.syncingFullscreen = false;
+        }
+
+        public void Create() => resize(ClientSize.Width, ClientSize.Height, Scale, true);
 
         /// <summary>The page drives frames, so running the window returns at once.</summary>
         public void Run()

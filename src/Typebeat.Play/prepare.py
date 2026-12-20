@@ -124,6 +124,9 @@ patch(samples, 'return factory?.CreateSample();', 'return factory is SampleBassF
 net = 'osu.Framework.Platform.Browser.BrowserNet'
 request = fw / 'IO/Network/WebRequest.cs'
 patch(request, 'new WebException(', f'{net}.WebException(', count=3)
+patch(request, 'private static bool useIPv6 = Socket.OSSupportsIPv6;', f'private static bool useIPv6 = !{browser} && Socket.OSSupportsIPv6;')
+# Requests go through the browser's fetch (HttpClientHandler), which decompresses and connects by itself.
+patch(request, 'private static readonly HttpClient client = new HttpClient(\n            new SocketsHttpHandler', f'private static readonly HttpClient client = new HttpClient(\n            {browser} ? new HttpClientHandler() : new SocketsHttpHandler')
 patch(request, 'wasTimeout = we.Status == WebExceptionStatus.Timeout;', f'wasTimeout = {net}.Status(we) == WebExceptionStatus.Timeout;')
 
 # ---------------------------------------------------------------------------------------------
@@ -158,13 +161,31 @@ patch(api, '(we.Status == WebExceptionStatus.UnknownError', f'({net}.Status(we) 
 patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClient.cs', 'throw new WebException(', f'throw {net}.WebException(')
 patch(client / 'Utils/SentryLogger.cs', 'return we.Status == WebExceptionStatus.Timeout;', f'return {net}.Status(we) == WebExceptionStatus.Timeout;')
 
+# File choosers open the browser's file picker instead of browsing the (empty) in-memory disk.
+patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protected override bool OnClick(ClickEvent e)
+        {
+            this.ShowPopover();''', f'''        protected override bool OnClick(ClickEvent e)
+        {{
+            if ({browser})
+            {{
+                if (!Current.Disabled)
+                    osu.Framework.Platform.Browser.BrowserFiles.Pick(handledExtensions, false, paths => host.UpdateThread.Scheduler.Add(() =>
+                    {{
+                        if (!IsDisposed && paths.Length > 0)
+                            Current.Value = new FileInfo(paths[0]);
+                    }}));
+                return true;
+            }}
+
+            this.ShowPopover();''')
+
 # The API client blocks a thread per request loop; until it runs on the page's event loop, start offline.
 patch(client / 'Online/API/APIAccess.cs', '            thread.Start();\n        }', f'            if (!{browser}) thread.Start();\n        }}')
 
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'
 outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
-inputs = [root / 'tools/PlayAssets/Program.cs', root / 'tools/PlayShaders/Program.cs', Path(__file__)]
+inputs = [root / 'tools/PlayAssets/Program.cs', root / 'tools/PlayShaders/Program.cs']
 if not all(o.exists() for o in outputs) or min(o.stat().st_mtime for o in outputs) < max(i.stat().st_mtime for i in inputs):
     subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayAssets', '-c', 'Release', '--', assets], check=True)
     subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayShaders', '-c', 'Release', '--', assets / 'core.pack', assets / 'shaders.pack'], check=True)
