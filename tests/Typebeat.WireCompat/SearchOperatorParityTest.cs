@@ -202,6 +202,35 @@ public class SearchOperatorParityTest
     }
 
     /// <summary>
+    /// The freestyle share, over every operator: equality is on the whole number but for 0 and 100, which are exact.
+    /// How each side works the share out is <see cref="FreestylePercentageParityTest"/>.
+    /// </summary>
+    [TestCase("freestyle")]
+    [TestCase("fs")]
+    public async Task FreestyleFilter_MatchesTheGame(string key)
+    {
+        // Every quarter of a percent, so the halves that round away from zero are hit exactly, and the ends' neighbours.
+        double[] shares = Enumerable.Range(0, 401).Select(i => i / 4.0).Concat([0.01, 99.99, 100.0 / 3]).ToArray();
+        string[] queries = new[] { "=", ":", "!=", "!:", ">", ">=", ">:", "<", "<=", "<:", ":>", ":>=", ":<", ":<=", ":=" }
+            .SelectMany(op => new[] { "0", "1", "33", "50", "50.5", "99", "100" }.Select(operand => key + op + operand))
+            .Concat([key + ":0-50", key + "=50-100", key + ":0..100"])
+            .ToArray();
+        var mismatches = new List<string>();
+
+        foreach (string query in queries)
+        {
+            var site = await SiteMatchesAsync(query, "b", "freestyle_percentage", shares);
+            Collect(mismatches, query, site, shares.Where(v => GameMatches(query, new ClientBeatmap { FreestylePercentage = v })).ToHashSet());
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mismatches, Is.Empty, string.Join("\n", mismatches.Take(20)));
+            Assert.That(queries.Where(q => GameMatches(q, new ClientBeatmap())), Is.Empty, "a map not measured yet matches nothing");
+        });
+    }
+
+    /// <summary>
     /// The guide under the search box, which the game shows too: what it lists has to work in both boxes. The keywords song
     /// select has nothing to look in for are the ones on <see cref="siteOnlyKeywords"/>.
     /// </summary>

@@ -682,6 +682,20 @@ public class BeatmapSearchQueryTest
     }
 
     [Test]
+    public void Sql_Freestyle_IsRounded_ButExactForNoneAndAll()
+    {
+        var (sql, _) = BeatmapSearchSql.Build(BeatmapSearchQuery.Parse("fs=0 freestyle!=100 fs:50 fs>10"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sql, Does.Contain("b.freestyle_percentage = @op0"));
+            Assert.That(sql, Does.Contain("NOT (b.freestyle_percentage = @op1)"));
+            Assert.That(sql, Does.Contain("round((b.freestyle_percentage)::numeric) = @op2"));
+            Assert.That(sql, Does.Contain("b.freestyle_percentage > @op3"));
+        });
+    }
+
+    [Test]
     public void Sql_BpmAndLength_UseTheGameTolerance()
     {
         var (sql, param) = BeatmapSearchSql.Build(BeatmapSearchQuery.Parse("bpm=128 length=2m"));

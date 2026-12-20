@@ -54,6 +54,20 @@ public class BeatmapSearchOperatorTest
     }
 
     [Test]
+    public async Task Freestyle_ReadsTheLyrics()
+    {
+        // Neither map has a freestyle character in its lyrics.
+        var without = Ids(await GetHtml("/beatmapsets?q=" + Enc("operatorset fs=0")));
+        var with = Ids(await GetHtml("/beatmapsets?q=" + Enc("operatorset freestyle:>0")));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(without, Is.SupersetOf(new[] { PublicSiteSeed.OpAlphaId, PublicSiteSeed.OpBravoId }));
+            Assert.That(with, Is.Empty);
+        });
+    }
+
+    [Test]
     public async Task Wpm_ComparatorFilters()
     {
         var fast = Ids(await GetHtml("/beatmapsets?q=" + Enc("operatorset wpm:>150")));

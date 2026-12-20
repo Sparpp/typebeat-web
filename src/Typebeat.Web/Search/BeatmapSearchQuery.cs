@@ -329,7 +329,7 @@ public sealed class BeatmapSearchQuery
 public enum FilterField
 {
     Title, Artist, Creator, Source, Tag, Lyrics, Language,
-    Stars, Wpm, Cpm, TargetWpm, Length, Bpm, BeatmapId,
+    Stars, Wpm, Cpm, TargetWpm, Freestyle, Length, Bpm, BeatmapId,
     Date,
     Explicit,
 }
@@ -369,6 +369,9 @@ internal static class Fields
         // were, on the LyricPace v15 precedent: a saved search or a shared URL carrying either keeps
         // working and keeps meaning the stored average.
         ["target"] = FilterField.TargetWpm,
+        // How much of the map is freestyle, in percent (079_freestyle_percentage.sql).
+        ["freestyle"] = FilterField.Freestyle,
+        ["fs"] = FilterField.Freestyle,
         ["length"] = FilterField.Length,
         ["len"] = FilterField.Length,
         ["bpm"] = FilterField.Bpm,

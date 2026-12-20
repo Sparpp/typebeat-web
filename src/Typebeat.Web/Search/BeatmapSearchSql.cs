@@ -10,7 +10,7 @@ namespace Typebeat.Web.Search;
 /// listing's base predicate, and every value is a Dapper parameter; column references come
 /// only from the parser's whitelist, values are NEVER interpolated. Aliases assumed by the
 /// generated SQL match <see cref="Pages.BeatmapsetCardSql"/>: <c>s</c> = beatmapsets,
-/// <c>u</c> = owner. Per-difficulty filters (the stars/wpm/cpm/target/length numerics and the
+/// <c>u</c> = owner. Per-difficulty filters (the stars/wpm/cpm/target/freestyle/length numerics and the
 /// lyrics: words) resolve through an EXISTS over <c>beatmaps</c>, so a set matches when ONE of its live
 /// difficulties satisfies all of them together; everything else (including language:) is
 /// set-scoped.
@@ -42,6 +42,7 @@ public static class BeatmapSearchSql
         // v18 backfill has not reached holds NULL here, and NULL fails every comparison, so such a
         // difficulty is simply invisible to target: rather than being matched on a stand-in.
         FilterField.TargetWpm => "b.target_wpm",
+        FilterField.Freestyle => "b.freestyle_percentage",
         FilterField.Length => "b.total_length_s",
         _ => throw new ArgumentOutOfRangeException(nameof(field), field, "not a per-difficulty numeric field"),
     };
@@ -198,6 +199,8 @@ public static class BeatmapSearchSql
     /// epsilon included (<see cref="STAR_FLOOR_EPSILON"/>), so a 4.10 is <c>stars=4.1</c>.</item>
     /// <item>wpm, cpm, target: the value rounded to a whole number, as every page prints it
     /// (<c>ToString("0")</c>, half away from zero, which is <c>round(numeric)</c>).</item>
+    /// <item>freestyle: the percentage rounded the same way, but for none and all of the map (0 and
+    /// 100), which are exact: <c>fs=0</c> leaves out a map with a single freestyle character.</item>
     /// <item>bpm: within 0.5 either side, exclusive, the game's tolerance.</item>
     /// <item>length: within half the smallest unit the operand was written in, exclusive
     /// (<see cref="NumericFilter.Tolerance"/>), the game's rule.</item>
@@ -245,7 +248,10 @@ public static class BeatmapSearchSql
             case FilterField.Stars:
                 return $"floor({expr} * 100 + {STAR_FLOOR_EPSILON_SQL}) / 100 = @{next(n.Low)}";
 
-            case FilterField.Wpm or FilterField.Cpm or FilterField.TargetWpm:
+            case FilterField.Freestyle when n.Low is 0 or 100:
+                return $"{expr} = @{next(n.Low)}";
+
+            case FilterField.Wpm or FilterField.Cpm or FilterField.TargetWpm or FilterField.Freestyle:
                 return $"round(({expr})::numeric) = @{next(n.Low)}";
 
             case FilterField.Bpm:
