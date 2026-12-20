@@ -313,18 +313,22 @@ app.UseWhen(
 
 app.UseWebSockets();
 
-// The .NET browser runtime fetches ICU data next to its WebAssembly modules.
+// The browser client (/play): the .NET runtime fetches ICU data next to its WebAssembly modules,
+// and the game's resources and precompiled shaders come as .pack files. The runtime's own files carry
+// a content hash in their names and can be kept; the page scripts and the packs keep one name across
+// releases, so they are revalidated (a 304 when unchanged) on every visit.
 var clientTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
 clientTypes.Mappings[".dat"] = "application/octet-stream";
 clientTypes.Mappings[".wasm"] = "application/wasm";
+clientTypes.Mappings[".pack"] = "application/octet-stream";
 app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/client"), branch =>
     branch.UseStaticFiles(new StaticFileOptions
     {
         ContentTypeProvider = clientTypes,
         OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl =
-            ctx.File.Name.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+            ctx.File.Name.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || ctx.File.Name.EndsWith(".pack", StringComparison.OrdinalIgnoreCase)
                 ? "no-cache"
-                : "public,max-age=86400",
+                : "public,max-age=604800,immutable",
     }));
 
 // Website assets (css/fonts/favicon) from wwwroot, with browser caching (backlog 417):

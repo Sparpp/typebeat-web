@@ -135,6 +135,11 @@ try {
     // What only some screens use arrives in the background.
     fetchBytes('packs/extra.pack', 'extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
 
+    // /play?set={id}[&diff={beatmapId}] opens that beatmap once the game is up.
+    const query = new URLSearchParams(location.search);
+    const set = Number.parseInt(query.get('set') ?? '', 10);
+    if (set > 0) Typebeat.Play.Program.OpenBeatmap(set, Number.parseInt(query.get('diff') ?? '', 10) || 0);
+
     const gameWindow = browser.BrowserWindow;
     let stopped = false;
     const frame = () => {

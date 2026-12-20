@@ -37,12 +37,17 @@ public static class RegistrationEndpoints
     /// </summary>
     private const string client_user_agent = "type!beat";
 
+    /// <summary>Where the browser client, which cannot set User-Agent, sends the game's.</summary>
+    private const string browser_user_agent_header = "X-Typebeat-User-Agent";
+
     public static void Map(IEndpointRouteBuilder app)
     {
         app.MapPost("/users", async (HttpContext ctx, Db db, PasswordService passwords, EmailCodeService codes, IEmailSender emailSender, ILoggerFactory loggerFactory) =>
         {
-            // UA gate (speed bump only, see client_user_agent).
-            if (ctx.Request.Headers.UserAgent.ToString() != client_user_agent)
+            // UA gate (speed bump only, see client_user_agent). The browser client (/play) cannot set
+            // User-Agent, so it sends the same value as X-Typebeat-User-Agent.
+            if (ctx.Request.Headers.UserAgent.ToString() != client_user_agent
+                && ctx.Request.Headers[browser_user_agent_header].ToString() != client_user_agent)
                 return WireJson.Error(StatusCodes.Status403Forbidden, "forbidden");
 
             // Per-IP rate limit: every POST counts, so this also throttles enumeration probes.

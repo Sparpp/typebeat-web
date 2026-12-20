@@ -11,7 +11,7 @@ if output.exists():
     shutil.rmtree(output)
 subprocess.run(['dotnet','publish',src/'Typebeat.Play.csproj','-c','Release','-p:CompressionEnabled=false','-o',output],check=True)
 assets = output/'wwwroot'
-for required in ['_framework/dotnet.js','main.js','webgl.js','client.js','play.css']:
+for required in ['_framework/dotnet.js','main.js','host.js','gl.js','audio.js','storage.js','play.css','packs/core.pack','packs/extra.pack','packs/shaders.pack']:
     if not (assets/required).is_file():
         raise SystemExit('Missing browser asset ' + required)
 if target.exists():

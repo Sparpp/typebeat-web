@@ -5,7 +5,10 @@ using osu.Framework;
 using osu.Framework.Platform;
 using osu.Framework.Platform.Browser;
 using osu.Framework.Allocation;
+using osu.Framework.Logging;
+using osu.Framework.Threading;
 using typebeat.Game;
+using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Rulesets.TypeBeat.Import;
 using typebeat.Game.Screens.ImportLyrics;
 
@@ -22,6 +25,7 @@ public static partial class Program
     }
 
     private static BrowserGameHost? host;
+    private static BrowserGame? game;
 
     [JSExport]
     public static void Boot(string apiUrl)
@@ -46,8 +50,15 @@ public static partial class Program
         BrowserStorage.Start();
 
         // The host returns once the game is set up; the page then drives frames.
-        host.Run(new BrowserGame());
+        host.Run(game = new BrowserGame());
     }
+
+    /// <summary>
+    /// Opens a beatmap from the site (the /play?set= and &amp;diff= link): plays it if it is already here,
+    /// otherwise shows it and downloads it, then plays it once imported.
+    /// </summary>
+    [JSExport]
+    public static void OpenBeatmap(int setId, int beatmapId) => game?.OpenBeatmap(setId, beatmapId);
 }
 
 /// <summary>
@@ -67,6 +78,44 @@ public partial class BrowserGame : OsuGame
         base.LoadComplete();
         Add(lyricMapImporter);
     }
+
+    public void OpenBeatmap(int setId, int beatmapId) => Schedule(() =>
+    {
+        if (setId <= 0)
+            return;
+
+        bool presentIfPresent()
+        {
+            var local = BeatmapManager.QueryBeatmapSet(s => s.OnlineID == setId && !s.DeletePending);
+            if (local == null)
+                return false;
+
+            PresentBeatmap(local.Value, b => beatmapId <= 0 || b.OnlineID == beatmapId);
+            return true;
+        }
+
+        if (presentIfPresent())
+            return;
+
+        if (beatmapId > 0)
+            ShowBeatmap(beatmapId);
+        else
+            ShowBeatmapSet(setId);
+
+        var request = new GetBeatmapSetRequest(setId);
+        request.Success += set => BeatmapDownloader.Download(set);
+        request.Failure += e => Logger.Log($"Could not look up beatmap set {setId}: {e.Message}");
+        API.Queue(request);
+
+        // Played as soon as the download has been imported (for up to five minutes).
+        double started = Clock.CurrentTime;
+        ScheduledDelegate? check = null;
+        check = Scheduler.AddDelayed(() =>
+        {
+            if (Clock.CurrentTime - started > 300_000 || presentIfPresent())
+                check?.Cancel();
+        }, 1000, true);
+    });
 
     public override void SetHost(GameHost host)
     {

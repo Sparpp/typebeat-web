@@ -223,6 +223,26 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             setTimeout(() => URL.revokeObjectURL(link.href), 10000);
         },
         writeClipboard: text => { navigator.clipboard?.writeText(text).catch(() => {}); },
+        // A request the game makes synchronously (see BrowserNet.Send). The page waits for it.
+        requestSync: (method, url, headers, body) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open(method, url, false);
+            // Bytes come back unchanged as the low byte of each character.
+            xhr.overrideMimeType('text/plain; charset=x-user-defined');
+            for (let i = 0; i + 1 < headers.length; i += 2) {
+                try { xhr.setRequestHeader(headers[i], headers[i + 1]); } catch { }
+            }
+            try {
+                xhr.send(body && body.length ? new Uint8Array(body) : null);
+            } catch (error) {
+                return { status: 0, error: String(error), headers: '', body: new Uint8Array(0) };
+            }
+            const text = xhr.responseText;
+            const bytes = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff;
+            return { status: xhr.status, headers: xhr.getAllResponseHeaders(), body: bytes };
+        },
+
         pickFiles: (request, accept, multiple) => {
             picker.accept = accept;
             picker.multiple = multiple;

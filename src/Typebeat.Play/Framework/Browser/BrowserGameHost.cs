@@ -89,7 +89,9 @@ namespace osu.Framework.Platform.Browser
         protected override IEnumerable<InputHandler> CreateAvailableInputHandlers() => new InputHandler[]
         {
             new KeyboardHandler(),
-            new MouseHandler(),
+            // Relative mode is the page's pointer lock, which the browser announces with a banner and ends on
+            // Escape (the game's back key), so it is off unless the player turns on high precision mouse.
+            new MouseHandler { UseRelativeMode = { Default = false, Value = false } },
             new TouchHandler(),
         };
 

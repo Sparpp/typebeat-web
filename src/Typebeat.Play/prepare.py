@@ -35,6 +35,21 @@ with tarfile.open(archive) as tar:
         if f.isfile() and f.name.split('/')[1] in ['osu.Framework', 'LICENCE', 'CodeAnalysis', 'Directory.Build.props', 'osu-framework.licenseheader', 'assets']:
             tar.extract(f, build, filter='data')
 
+# The browser build reports the pinned client's release version (YYYY.MDD.0 from its commit date), so
+# the server sees the same API version as that desktop release and a version hash of its own.
+commit, stamp = subprocess.run(['git', '-C', upstream, 'log', '-1', '--format=%H %cd', '--date=format-local:%Y %m %d'],
+                               check=True, capture_output=True, text=True, env={'TZ': 'UTC', 'PATH': '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin'}).stdout.split(' ', 1)
+year, month, day = (int(x) for x in stamp.split())
+version = f'{year}.{month}{day:02}.0'
+(build / 'Version.props').write_text(f'''<Project>
+  <PropertyGroup>
+    <Version>{version}</Version>
+    <InformationalVersion>{version}+{commit}</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>
+''')
+
 game = build / 'game'
 for item in ('typebeat.Game', 'typebeat.Game.Rulesets.TypeBeat', 'Directory.Build.props', 'CodeAnalysis', 'FodyWeavers.xml', 'app.manifest', 'typebeat.licenseheader', 'assets', 'tools/upstream-sync/UPSTREAM'):
     target = game / item
@@ -54,6 +69,40 @@ def patch(path, old, new, count=1):
     if found != count:
         raise RuntimeError(f'Upstream change in {path}: expected {count} of {old!r}, found {found}')
     path.write_text(text.replace(old, new))
+
+
+def region(text, start, end):
+    """The text from start up to (not including) end, each found exactly once."""
+    if text.count(start) != 1:
+        raise RuntimeError(f'Upstream change: expected one {start!r}')
+    begin = text.index(start)
+    stop = text.index(end, begin)
+    return text[begin:stop]
+
+
+def patch_region(path, start, end, replacements):
+    """Exact-text replacements applied only between start and end (each old text once in that span)."""
+    text = path.read_text()
+    old = region(text, start, end)
+    new = old
+    for a, b in replacements:
+        if new.count(a) != 1:
+            raise RuntimeError(f'Upstream change in {path}: expected one {a!r} in {start!r}')
+        new = new.replace(a, b)
+    path.write_text(text.replace(old, new))
+
+
+def copy_region(path, start, end, replacements, before):
+    """Inserts a changed copy of the text between start and end ahead of before."""
+    text = path.read_text()
+    copy = region(text, start, end)
+    for a, b in replacements:
+        if copy.count(a) != 1:
+            raise RuntimeError(f'Upstream change in {path}: expected one {a!r} in {start!r}')
+        copy = copy.replace(a, b)
+    if text.count(before) != 1:
+        raise RuntimeError(f'Upstream change in {path}: expected one {before!r}')
+    path.write_text(text.replace(before, copy + before))
 
 
 browser = 'OperatingSystem.IsBrowser()'
@@ -128,6 +177,19 @@ patch(request, 'private static bool useIPv6 = Socket.OSSupportsIPv6;', f'private
 # Requests go through the browser's fetch (HttpClientHandler), which decompresses and connects by itself.
 patch(request, 'private static readonly HttpClient client = new HttpClient(\n            new SocketsHttpHandler', f'private static readonly HttpClient client = new HttpClient(\n            {browser} ? new HttpClientHandler() : new SocketsHttpHandler')
 patch(request, 'wasTimeout = we.Status == WebExceptionStatus.Timeout;', f'wasTimeout = {net}.Status(we) == WebExceptionStatus.Timeout;')
+# One thread cannot block on fetch: a synchronous Perform goes out as a synchronous XMLHttpRequest
+# (see BrowserNet.Send). Everything the API client queues or performs asynchronously uses fetch.
+patch(request, '        private async Task internalPerform(', '        private bool synchronous;\n\n        private async Task internalPerform(')
+patch(request, '                Task.Factory.StartNew(() => PerformAsync().WaitSafely(), TaskCreationOptions.LongRunning).WaitSafely();',
+      f'                if ({browser})\n                {{\n                    synchronous = true;\n                    PerformAsync().WaitSafely();\n                }}\n                else\n                    Task.Factory.StartNew(() => PerformAsync().WaitSafely(), TaskCreationOptions.LongRunning).WaitSafely();')
+patch(request, '                        response = await client', f'                        response = synchronous ? {net}.Send(request) : await client')
+# The browser sends its own User-Agent; the game's goes along as X-Typebeat-User-Agent (the server's
+# registration route accepts either).
+patch(request, '                    request.Headers.UserAgent.TryParseAdd(UserAgent);',
+      f'                    request.Headers.UserAgent.TryParseAdd(UserAgent);\n                    if ({browser})\n                        request.Headers.TryAddWithoutValidation("X-Typebeat-User-Agent", UserAgent);')
+# Response bodies stream as they arrive, so download progress moves (fetch otherwise buffers the whole body first).
+patch(request, '                    reportForwardProgress();\n\n                    using (request)',
+      f'                    if ({browser} && !synchronous)\n                        request.Options.Set(new HttpRequestOptionsKey<bool>("WebAssemblyEnableStreamingResponse"), true);\n\n                    reportForwardProgress();\n\n                    using (request)')
 
 # ---------------------------------------------------------------------------------------------
 # Client
@@ -159,7 +221,163 @@ patch(api, 'new WebException(', f'{net}.WebException(', count=2)
 patch(api, '(we.Response as HttpWebResponse)?.StatusCode', f'({net}.Response(we) as HttpWebResponse)?.StatusCode')
 patch(api, '(we.Status == WebExceptionStatus.UnknownError', f'({net}.Status(we) == WebExceptionStatus.UnknownError')
 patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClient.cs', 'throw new WebException(', f'throw {net}.WebException(')
+# Browsers set no proxy and no WebSocket headers. The hubs' SignalR client already sends the token as the
+# access_token query on a browser; the notification socket does the same (the server accepts either).
+patch(client / 'Online/HubClientConnector.cs', 'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS)', f'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS && !{browser})')
+patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClientConnector.cs', '''            socket.Options.SetRequestHeader(@"Authorization", @$"Bearer {api.AccessToken}");
+            socket.Options.Proxy = WebRequest.DefaultWebProxy;
+            socket.Options.Proxy?.Credentials = CredentialCache.DefaultCredentials;''', f'''            if ({browser})
+                endpoint += (endpoint.Contains('?') ? "&" : "?") + "access_token=" + Uri.EscapeDataString(api.AccessToken ?? string.Empty);
+            else
+            {{
+                socket.Options.SetRequestHeader(@"Authorization", @$"Bearer {{api.AccessToken}}");
+                socket.Options.Proxy = WebRequest.DefaultWebProxy;
+                socket.Options.Proxy?.Credentials = CredentialCache.DefaultCredentials;
+            }}''')
+# Gameplay waits for the score token, which on desktop the load thread blocks for. A blocked page
+# cannot run the request it waits on, so the token is fetched asynchronously during loading and the
+# loader holds the player back until it has arrived (or failed), keeping the desktop order.
+submitting = client / 'Screens/Play/SubmittingPlayer.cs'
+patch(submitting, '''        protected override void LoadAsyncComplete()
+        {
+            base.LoadAsyncComplete();
+            handleTokenRetrieval();
+        }
+
+        private bool handleTokenRetrieval()''', '''        /// <summary>
+        /// The score token request, which has finished once gameplay may start.
+        /// </summary>
+        public Task TokenRetrieval { get; private set; } = Task.CompletedTask;
+
+        protected override void LoadAsyncComplete()
+        {
+            base.LoadAsyncComplete();
+            TokenRetrieval = handleTokenRetrieval();
+        }
+
+        private async Task<bool> handleTokenRetrieval()''')
+patch(submitting, 'var failure = runTokenRequest(req);', 'var failure = await runTokenRequest(req);')
+patch(submitting, 'failure = runTokenRequest(retry);', 'failure = await runTokenRequest(retry);')
+patch(submitting, 'private Exception runTokenRequest(APIRequest<APIScoreToken> req)', 'private async Task<Exception> runTokenRequest(APIRequest<APIScoreToken> req)')
+patch(submitting, 'if (!tcs.Task.Wait(30000))', 'if (await Task.WhenAny(tcs.Task, Task.Delay(30000)).ConfigureAwait(false) != tcs.Task)')
+patch(submitting, '            return tcs.Task.GetResultSafely();\n        }', '            return await tcs.Task.ConfigureAwait(false);\n        }')
+patch(client / 'Screens/Play/PlayerLoader.cs', '''                // don't push unless the player is ready to start gameplay
+                && ReadyForGameplay;''', '''                // don't push unless the player is ready to start gameplay
+                && ReadyForGameplay
+                // nor before its score token has arrived (see SubmittingPlayer.TokenRetrieval)
+                && (CurrentPlayer as SubmittingPlayer)?.TokenRetrieval.IsCompleted != false;''')
+# Images from a loopback dev server: fetched without blocking where the caller can wait asynchronously,
+# and as a synchronous request where it cannot (see BrowserNet.Send).
+loopback = client / 'Online/LoopbackAwareStore.cs'
+patch(loopback, '            return Task.Run(() => fetch(url, cancellationToken)!, cancellationToken);',
+      f'            if ({browser})\n                return fetchAsync(url, cancellationToken)!;\n\n            return Task.Run(() => fetch(url, cancellationToken)!, cancellationToken);')
+patch(loopback, '                request.PerformAsync(cancellationToken).GetAwaiter().GetResult();',
+      f'                if ({browser})\n                    request.Perform();\n                else\n                    request.PerformAsync(cancellationToken).GetAwaiter().GetResult();')
+patch(loopback, '        private static byte[]? fetch(string url, CancellationToken cancellationToken)', '''        private static async Task<byte[]?> fetchAsync(string url, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var request = new WebRequest(url) { AllowInsecureRequests = true };
+                await request.PerformAsync(cancellationToken).ConfigureAwait(false);
+                return request.GetResponseData();
+            }
+            catch (Exception e)
+            {
+                Logger.Log($@"Failed to fetch {url} from the local dev server: {e.Message}", LoggingTarget.Network, LogLevel.Verbose);
+                return null;
+            }
+        }
+
+        private static byte[]? fetch(string url, CancellationToken cancellationToken)''')
 patch(client / 'Utils/SentryLogger.cs', 'return we.Status == WebExceptionStatus.Timeout;', f'return {net}.Status(we) == WebExceptionStatus.Timeout;')
+
+# The API client runs its request loop on a thread that blocks on each request. In the browser the
+# same loop runs as an async loop between frames, awaiting each request instead of blocking on it.
+apireq = client / 'Online/API/APIRequest.cs'
+copy_region(apireq, '        public void Perform()\n        {\n            if (API == null)', '        /// <summary>\n        /// Perform any post-processing actions after a successful request.',
+            [('public void Perform()', 'public async System.Threading.Tasks.Task PerformAsync()'),
+             ('WebRequest.Perform();', 'await WebRequest.PerformAsync().ConfigureAwait(false);')],
+            '        /// <summary>\n        /// Perform any post-processing actions after a successful request.')
+
+oauth = client / 'Online/API/OAuth.cs'
+lock_marker = '        private static readonly Lock access_token_retrieval_lock'
+copy_region(oauth, '        internal bool AuthenticateWithRefresh(string refresh)', lock_marker,
+            [('internal bool AuthenticateWithRefresh(', 'internal async System.Threading.Tasks.Task<bool> AuthenticateWithRefreshAsync('),
+             ('refreshRequest.Perform();', 'await refreshRequest.PerformAsync().ConfigureAwait(false);')], lock_marker)
+copy_region(oauth, '        internal void AuthenticateWithLogin(string username, string password)', '        internal bool AuthenticateWithRefresh(string refresh)',
+            [('internal void AuthenticateWithLogin(', 'internal async System.Threading.Tasks.Task AuthenticateWithLoginAsync('),
+             ('accessTokenRequest.Perform();', 'await accessTokenRequest.PerformAsync().ConfigureAwait(false);')], lock_marker)
+patch(oauth, '        internal void Clear()', '''        /// <summary>
+        /// The access token, refreshed first if it is about to expire. Only the API loop refreshes in the browser,
+        /// so a refresh token is never spent twice by two requests racing.
+        /// </summary>
+        internal async System.Threading.Tasks.Task<string> RequestAccessTokenAsync()
+        {
+            if (!accessTokenValid && !string.IsNullOrEmpty(Token.Value?.RefreshToken))
+                await AuthenticateWithRefreshAsync(Token.Value.RefreshToken).ConfigureAwait(false);
+
+            return accessTokenValid ? Token.Value.AccessToken : null;
+        }
+
+        internal void Clear()''')
+# Elsewhere the current token is used until it actually expires; the loop refreshes it 30 seconds ahead.
+patch(oauth, '            // if we already have a valid access token, let\'s use it.\n            if (accessTokenValid) return true;',
+      f'            // if we already have a valid access token, let\'s use it.\n            if (accessTokenValid) return true;\n\n            if ({browser})\n                return !string.IsNullOrEmpty(Token.Value?.AccessToken) && Token.Value.ExpiresIn > 0;')
+
+patch(api, '            var thread = new Thread(run)', '            var thread = new Thread(() => run().GetAwaiter().GetResult())')
+patch(api, '            thread.Start();\n        }',
+      f'            if ({browser})\n                Task.Run(run).ContinueWith(t => Logger.Error(t.Exception, "The API loop stopped."), TaskContinuationOptions.OnlyOnFaulted);\n            else\n                thread.Start();\n        }}')
+patch_region(api, '        private void run()', '        /// <summary>\n        /// Query the liveness probe', [
+    ('private void run()', 'private async Task run()'),
+    ('Thread.Sleep(5000);', 'await Task.Delay(5000);'),
+    ('if (!probeLiveness(out _))', 'if (!(await probeLiveness()).Alive)'),
+    ('processQueuedRequests(anonymousOnly: true);\n\n                    Thread.Sleep(50);', 'await processQueuedRequests(anonymousOnly: true);\n\n                    await Task.Delay(50);'),
+    ('                    attemptConnect();\n\n                    if (state.Value != APIState.Online)\n                    {\n                        Thread.Sleep(50);',
+     '                    await attemptConnect();\n\n                    if (state.Value != APIState.Online)\n                    {\n                        await Task.Delay(50);'),
+    ('if (authentication.RequestAccessToken() == null)', 'if (await authentication.RequestAccessTokenAsync() == null)'),
+    ('bool alive = probeLiveness(out string reason);', 'var (alive, reason) = await probeLiveness();'),
+    ('                processQueuedRequests();\n                Thread.Sleep(50);', '                await processQueuedRequests();\n                await Task.Delay(50);'),
+])
+patch_region(api, '        private bool probeLiveness([CanBeNull] out string reason)', '        private void triggerOutage(string reason)', [
+    ('private bool probeLiveness([CanBeNull] out string reason)', 'private async Task<(bool Alive, string Reason)> probeLiveness()'),
+    ('            if (Endpoints.LivenessProbeUrl == null)\n            {\n                reason = null;\n                return true;', '            if (Endpoints.LivenessProbeUrl == null)\n            {\n                return (true, null);'),
+    ('req.Perform();', 'await req.PerformAsync();'),
+    ('                Logger.Log($"Liveness probe failed: {ex}", LoggingTarget.Network);\n                reason = null;\n                return true;', '                Logger.Log($"Liveness probe failed: {ex}", LoggingTarget.Network);\n                return (true, null);'),
+    ('            if (req.Aborted || req.ResponseObject == null)\n            {\n                reason = null;\n                return true;', '            if (req.Aborted || req.ResponseObject == null)\n            {\n                return (true, null);'),
+    ('            reason = req.ResponseObject.Reason;\n            return req.ResponseObject.Status != LivenessProbeResponse.LivenessStatus.Down;',
+     '            return (req.ResponseObject.Status != LivenessProbeResponse.LivenessStatus.Down, req.ResponseObject.Reason);'),
+])
+patch_region(api, '        private void processQueuedRequests(bool anonymousOnly = false)', '        /// <summary>\n        /// From a non-connected state', [
+    ('private void processQueuedRequests(', 'private async Task processQueuedRequests('),
+    ('                handleRequest(req, sentAnonymously: anonymousOnly);', '                await handleRequest(req, sentAnonymously: anonymousOnly);'),
+])
+patch_region(api, '        private void attemptConnect()', '        public void Perform(APIRequest request)', [
+    ('private void attemptConnect()', 'private async Task attemptConnect()'),
+    ('!probeLiveness(out string reason))', 'await probeLiveness() is (false, var reason))'),
+    ('if (!authentication.HasValidAccessToken)', 'if (await authentication.RequestAccessTokenAsync() == null)'),
+    ('authentication.AuthenticateWithLogin(ProvidedUsername, password);', 'await authentication.AuthenticateWithLoginAsync(ProvidedUsername, password);'),
+    ('if (!handleRequest(verificationRequest))', 'if (!await handleRequest(verificationRequest))'),
+    ('if (!handleRequest(userReq))', 'if (!await handleRequest(userReq))'),
+    ('Thread.Sleep(500);', 'await Task.Delay(500);'),
+])
+patch(api, '''        public Task PerformAsync(APIRequest request) =>
+            Task.Factory.StartNew(() => Perform(request), TaskCreationOptions.LongRunning);''', '''        public async Task PerformAsync(APIRequest request)
+        {
+            try
+            {
+                request.AttachAPI(this);
+                await request.PerformAsync().ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // todo: fix exception handling
+                request.Fail(e);
+            }
+        }''')
+patch_region(api, '        private bool handleRequest(APIRequest req, bool sentAnonymously = false)', '        private readonly Bindable<APIState> state', [
+    ('private bool handleRequest(', 'private async Task<bool> handleRequest('),
+    ('req.Perform();', 'await req.PerformAsync();'),
+])
 
 # File choosers open the browser's file picker instead of browsing the (empty) in-memory disk.
 patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protected override bool OnClick(ClickEvent e)
@@ -179,8 +397,6 @@ patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protec
 
             this.ShowPopover();''')
 
-# The API client blocks a thread per request loop; until it runs on the page's event loop, start offline.
-patch(client / 'Online/API/APIAccess.cs', '            thread.Start();\n        }', f'            if (!{browser}) thread.Start();\n        }}')
 
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'

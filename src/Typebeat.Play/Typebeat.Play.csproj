@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- The pinned client release version, written by prepare.py. -->
+  <Import Project="../../.local/play/Version.props" Condition="Exists('../../.local/play/Version.props')" />
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>

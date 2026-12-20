@@ -32,8 +32,10 @@ public static class NotificationsSocket
             }
 
             // The client authenticates the upgrade with an "Authorization: Bearer {token}" header
-            // (WebSocketNotificationsClientConnector). Reject the handshake if it doesn't resolve.
-            var user = await ctx.ResolveBearerAsync();
+            // (WebSocketNotificationsClientConnector), or, from a browser, which cannot set headers on a
+            // WebSocket, with the access_token query the realtime hubs take. Reject the handshake if it
+            // doesn't resolve.
+            var user = await Realtime.RealtimeAuth.ResolveAsync(ctx);
             if (user == null)
             {
                 ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
