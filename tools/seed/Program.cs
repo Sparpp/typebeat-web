@@ -155,11 +155,12 @@ static class Seed
                 UPDATE beatmaps
                 SET checksum_md5   = @checksum,
                     version_name   = @version,
+                    filename       = @filename,
                     total_length_s = @length,
                     drain_length_s = @length
                 WHERE id = @beatmapId
                 """,
-                new { checksum, version = e.Version, length = e.LengthSeconds, beatmapId }, tx);
+                new { checksum, version = e.Version, filename = e.FileName, length = e.LengthSeconds, beatmapId }, tx);
 
             e.OnlineId = beatmapId;
             e.Checksum = checksum;

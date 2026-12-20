@@ -20,6 +20,7 @@
     <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
     <!-- The game's resources, split out of its resource assembly by tools/PlayAssets. -->
     <Content Include="../../.local/play/assets/*.pack" Link="wwwroot/packs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../.local/play/assets/logo.png;../../.local/play/assets/menu-background-4.jpg" Link="wwwroot/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../.local/play/assets/notices.txt" Link="wwwroot/packs/notices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../../.local/play/game/typebeat.Game.Rulesets.TypeBeat/typebeat.Game.Rulesets.TypeBeat.csproj" />
   </ItemGroup>

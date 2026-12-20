@@ -53,8 +53,20 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         return [(event.clientX - rect.left) * canvas.width / rect.width, (event.clientY - rect.top) * canvas.height / rect.height];
     };
 
+    // Site controls and the picker own their input, even while a game screen
+    // (e.g. song select) has requested text entry or an IME composition.
+    const ownsInput = () => !document.querySelector('dialog[open], .site-nav :focus') && document.getElementById('loading')?.hidden;
+    const focusField = () => {
+        if (textActive && ownsInput()) field.focus({ preventScroll: true });
+    };
+    document.getElementById('songs')?.addEventListener('close', () => {
+        if (document.getElementById('loading').hidden) canvas.focus({ preventScroll: true });
+        focusField();
+    });
+
     // Keyboard.
     function key(event, down) {
+        if (down && !ownsInput()) return;
         const code = keys[event.code];
         if (code) win.KeyEvent(code, down);
         if (event.getModifierState) win.CapsLock(event.getModifierState('CapsLock'));
@@ -89,10 +101,11 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         field.value = '';
     });
     field.addEventListener('blur', () => {
-        if (textActive) setTimeout(() => textActive && field.focus({ preventScroll: true }), 0);
+        if (textActive) setTimeout(focusField, 0);
     });
 
     document.addEventListener('paste', event => {
+        if (!ownsInput()) return;
         const text = event.clipboardData?.getData('text/plain');
         if (text != null) clipboard.Pasted(text);
     });
@@ -110,7 +123,8 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     });
     canvas.addEventListener('pointerdown', event => {
         try { canvas.setPointerCapture?.(event.pointerId); } catch { }
-        if (textActive) field.focus({ preventScroll: true });
+        canvas.focus({ preventScroll: true });
+        focusField();
         if (event.pointerType === 'touch') {
             let index = 0;
             const used = new Set(touches.values());
@@ -146,7 +160,13 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     }, { passive: false });
 
     document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
-    document.addEventListener('fullscreenchange', () => win.FullscreenChanged(!!document.fullscreenElement));
+    document.addEventListener('fullscreenchange', () => {
+        win.FullscreenChanged(!!document.fullscreenElement);
+        if (document.getElementById('loading').hidden && !document.querySelector('dialog[open]')) {
+            canvas.focus({ preventScroll: true });
+            focusField();
+        }
+    });
 
     window.addEventListener('focus', () => win.Focus(true));
     window.addEventListener('blur', () => win.Focus(false));
@@ -176,6 +196,12 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     document.body.append(picker);
 
     const imports = {
+        chooseSong: () => {
+            const button = document.querySelector('.game-actions .open-songs');
+            if (!button) return false;
+            button.click();
+            return true;
+        },
         setTitle: title => { document.title = title; },
         setCursor: visible => { canvas.style.cursor = visible ? 'default' : 'none'; },
         startTextInput: (type, allowIme) => {
@@ -183,7 +209,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             // TextInputType.Password and NumericalPassword.
             field.type = type === 5 || type === 6 ? 'password' : 'text';
             field.inputMode = type === 4 || type === 6 ? 'numeric' : 'text';
-            field.focus({ preventScroll: true });
+            focusField();
         },
         stopTextInput: () => {
             textActive = false;
@@ -192,13 +218,14 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             field.value = '';
         },
         setTextInputRect: (x, y, width, height) => {
-            field.style.left = `${x}px`;
-            field.style.top = `${y + height}px`;
+            const bounds = canvas.getBoundingClientRect();
+            field.style.left = `${bounds.left + x}px`;
+            field.style.top = `${bounds.top + y + height}px`;
         },
         resetIme: () => {
             field.blur();
             field.value = '';
-            if (textActive) field.focus({ preventScroll: true });
+            focusField();
         },
         setFullscreen: fullscreen => {
             if (fullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});

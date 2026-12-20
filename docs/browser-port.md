@@ -14,7 +14,9 @@ python3 src/Typebeat.Play/build.py
 dotnet run --project src/Typebeat.Web --launch-profile http
 ```
 
-Open `/play` and click to enable audio. A fresh origin shows first-run setup. A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged.
+Open `/play` from the website navigation. **Start game** opens the desktop menu and the first-run setup on a fresh origin. **Choose song** opens the website catalog before launch or from the navigation bar during play. On an empty device, the game's **Play → Solo** also opens this picker. Fullscreen hides the site navigation until you exit fullscreen.
+
+The picker uses `/beatmapsets?mode=play`, which shares search, sorting, visibility and cursor paging with the Beatmaps page. It lists published sets with an available package and a live `.osu` difficulty, including pending and unranked songs. Selecting a difficulty imports only that set and opens the game's song select. A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged.
 
 The complete build packs the resources project at the version specified by the game, prepares browser sources and stages the release publish. The local NuGet feed is `external/packages`. Keep that feed, `.local/` and `src/Typebeat.Web/wwwroot/client/` out of Git.
 
@@ -63,7 +65,7 @@ With the test database configured as in the README, run
 dotnet test tests/Typebeat.Web.Tests -c Release --filter 'FullyQualifiedName~Website.'
 ```
 
-The browser client test exercises the default page and HTTP delivery of the runtime and dictionary when staged. The classic picker tests request that route explicitly. For a browser smoke test, verify first-run setup, the menu, a map download, and persistence on reload. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
+The browser client tests cover catalog paging, map visibility and difficulty selection. With the client staged they also verify the shared navigation and delivery of the runtime and dictionary. The classic picker tests request that route explicitly. For a browser smoke test, verify first-run setup, the menu, a map download, and persistence on reload. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
 
 ## Remaining differences
 

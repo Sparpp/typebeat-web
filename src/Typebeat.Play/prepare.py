@@ -398,6 +398,23 @@ patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protec
             this.ShowPopover();''')
 
 
+# On a fresh device the desktop solo screen has no songs. Offer the website
+# library in that case, keeping normal local song select after the first import.
+menu = client / 'Screens/Menu/MainMenu.cs'
+patch(menu, 'OsuConfigManager config, SessionStatics statics, AudioManager audio)',
+      'OsuConfigManager config, SessionStatics statics, AudioManager audio, typebeat.Game.Beatmaps.BeatmapManager maps)')
+patch(menu, '                            OnSolo = loadSongSelect,', '''                            OnSolo = () =>
+                            {
+                                if (maps.QueryBeatmapSet(s => !s.DeletePending) == null && chooseOnlineSong())
+                                    return;
+
+                                loadSongSelect();
+                            },''')
+patch(menu, '        private void loadSongSelect() => this.Push(new SoloSongSelect());', '''        [System.Runtime.InteropServices.JavaScript.JSImport("chooseSong", "host")]
+        private static partial bool chooseOnlineSong();
+
+        private void loadSongSelect() => this.Push(new SoloSongSelect());''')
+
 # Decode network images asynchronously. Keep local textures synchronous and leave
 # both online sources behind the game's own domain and loopback policy.
 textures = fw / 'Graphics/Textures/TextureStore.cs'
@@ -506,7 +523,7 @@ patch(reading, region(reading.read_text(), '            // Kawazu awaits', '\n  
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'
 outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
-outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt')]
+outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt', 'logo.png', 'menu-background-4.jpg')]
 inputs = [f for name in ('PlayAssets', 'PlayShaders') for f in (root / 'tools' / name).iterdir() if f.suffix in ('.cs', '.csproj')]
 package = root / 'external/packages/typebeat.Game.Resources.2026.1025.0.nupkg'
 if package.exists():

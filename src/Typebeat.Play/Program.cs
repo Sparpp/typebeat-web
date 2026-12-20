@@ -8,6 +8,8 @@ using osu.Framework.Allocation;
 using osu.Framework.Logging;
 using osu.Framework.Threading;
 using typebeat.Game;
+using typebeat.Game.Beatmaps;
+using typebeat.Game.Online.API;
 using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Rulesets.TypeBeat.Import;
 using typebeat.Game.Screens.ImportLyrics;
@@ -61,10 +63,11 @@ public static partial class Program
 
     /// <summary>
     /// Opens a beatmap from the site (the /play?set= and &amp;diff= link): plays it if it is already here,
-    /// otherwise shows it and downloads it, then plays it once imported.
+    /// otherwise downloads it and opens the chosen difficulty once imported.
     /// </summary>
     [JSExport]
-    public static void OpenBeatmap(int setId, int beatmapId) => game?.OpenBeatmap(setId, beatmapId);
+    public static Task<bool> OpenBeatmap(int setId, int beatmapId) =>
+        game?.OpenBeatmap(setId, beatmapId) ?? Task.FromResult(false);
 }
 
 /// <summary>
@@ -85,43 +88,89 @@ public partial class BrowserGame : OsuGame
         Add(lyricMapImporter);
     }
 
-    public void OpenBeatmap(int setId, int beatmapId) => Schedule(() =>
+    private Action? cancelSelection;
+
+    // All map selection runs on the game update thread. A previous download can
+    // still populate the library, but only the latest pick can switch screens.
+    public Task<bool> OpenBeatmap(int setId, int beatmapId)
     {
         if (setId <= 0)
-            return;
+            return Task.FromResult(false);
 
-        bool presentIfPresent()
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Schedule(() =>
         {
-            var local = BeatmapManager.QueryBeatmapSet(s => s.OnlineID == setId && !s.DeletePending);
-            if (local == null)
-                return false;
+            cancelSelection?.Invoke();
+            ScheduledDelegate? check = null;
 
-            PresentBeatmap(local.Value, b => beatmapId <= 0 || b.OnlineID == beatmapId);
-            return true;
-        }
+            void complete(bool presented)
+            {
+                if (result.Task.IsCompleted)
+                    return;
 
-        if (presentIfPresent())
-            return;
-
-        if (beatmapId > 0)
-            ShowBeatmap(beatmapId);
-        else
-            ShowBeatmapSet(setId);
-
-        var request = new GetBeatmapSetRequest(setId);
-        request.Success += set => BeatmapDownloader.Download(set);
-        request.Failure += e => Logger.Log($"Could not look up beatmap set {setId}: {e.Message}");
-        API.Queue(request);
-
-        // Played as soon as the download has been imported (for up to five minutes).
-        double started = Clock.CurrentTime;
-        ScheduledDelegate? check = null;
-        check = Scheduler.AddDelayed(() =>
-        {
-            if (Clock.CurrentTime - started > 300_000 || presentIfPresent())
                 check?.Cancel();
-        }, 1000, true);
-    });
+                BeatmapDownloader.DownloadFailed -= failed;
+                cancelSelection = null;
+                result.SetResult(presented);
+            }
+
+            void failed(ArchiveDownloadRequest<IBeatmapSetInfo> download)
+            {
+                if (download.Model.OnlineID == setId)
+                    Schedule(() => complete(false));
+            }
+
+            bool presentIfAvailable()
+            {
+                var local = BeatmapManager.QueryBeatmapSet(s => s.OnlineID == setId && !s.DeletePending);
+                // A website link can point to a newly published difficulty in
+                // a set cached before that difficulty existed.
+                if (local == null || (beatmapId > 0 && !local.Value.Beatmaps.Any(b => b.OnlineID == beatmapId)))
+                    return false;
+
+                PresentBeatmap(local.Value, b => beatmapId <= 0 || b.OnlineID == beatmapId);
+                complete(true);
+                return true;
+            }
+
+            if (presentIfAvailable())
+                return;
+
+            cancelSelection = () => complete(false);
+            BeatmapDownloader.DownloadFailed += failed;
+            double started = Clock.CurrentTime;
+            check = Scheduler.AddDelayed(() =>
+            {
+                if (!result.Task.IsCompleted && !presentIfAvailable() && Clock.CurrentTime - started > 300_000)
+                    complete(false);
+            }, 500, true);
+
+            var request = new GetBeatmapSetRequest(setId);
+            request.Success += set =>
+            {
+                if (result.Task.IsCompleted)
+                    return;
+                // Ignore a stale or foreign difficulty link, as the website does.
+                if (beatmapId > 0 && !set.Beatmaps.Any(b => b.OnlineID == beatmapId))
+                    beatmapId = 0;
+
+                if (presentIfAvailable())
+                    return;
+
+                if (!set.HasPackage)
+                    complete(false);
+                else
+                    BeatmapDownloader.Download(set);
+            };
+            request.Failure += e =>
+            {
+                Logger.Log($"Could not look up beatmap set {setId}: {e.Message}");
+                complete(false);
+            };
+            API.Queue(request);
+        });
+        return result.Task;
+    }
 
     public override void SetHost(GameHost host)
     {

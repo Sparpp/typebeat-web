@@ -40,10 +40,10 @@ public static class CachePolicies
             o.AddPolicy(Landing, new AnonymousOnlyPolicy(TimeSpan.FromSeconds(60), ["deleted"], [CacheTags.Landing],
                 "public, max-age=0, s-maxage=60"));
 
-            // ListingModel.OnGetAsync binds q, s, status, after, after_id, after_tier (and
+            // ListingModel.OnGetAsync binds mode, q, s, status, after, after_id, after_tier (and
             // unplayed, which only a signed-in viewer can use, and they never reach the cache).
             o.AddPolicy(Listing, new AnonymousOnlyPolicy(TimeSpan.FromSeconds(30),
-                ["q", "s", "status", "after", "after_id", "after_tier"], [CacheTags.Listing],
+                ["mode", "q", "s", "status", "after", "after_id", "after_tier"], [CacheTags.Listing],
                 "public, max-age=0, s-maxage=30"));
 
             // Rankings/IndexModel.OnGetAsync binds board, page and q (the player search, backlog

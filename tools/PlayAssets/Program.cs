@@ -70,6 +70,10 @@ foreach (var item in resources.OfType<EmbeddedResource>().ToArray())
     resources.Remove(item);
 }
 
+// The launch screen is visible before the runtime can read its in-memory packs.
+foreach (string name in new[] { "logo.png", "menu-background-4.jpg" })
+    File.WriteAllBytes(Path.Combine(output.FullName, name), core.Single(r => r.Name == "Textures.Menu." + name).Data);
+
 writePack(Path.Combine(output.FullName, "core.pack"), core);
 writePack(Path.Combine(output.FullName, "extra.pack"), extra);
 assembly.Write(Path.Combine(output.FullName, file));
