@@ -39,9 +39,9 @@ If the exact resources package is already in the NuGet cache, the prepare and st
 
 ## Source and assets
 
-The checked-in game pin is [0cbf2a2](https://github.com/Sparpp/typebeat/tree/0cbf2a25d310c93a42903ef4bfd969c4a8a2e4dd) for release 2026.1220.0. The private resources pin is `eaa627e` for package 2026.1025.0. [prepare.py](../src/Typebeat.Play/prepare.py) copies the game and extracts digest-checked osu-framework and NMeCab archives into `.local/play`. Edit the overlay, never the generated files. Each replacement checks its expected upstream match count.
+The game is the `external/typebeat-osu` gitlink and the private resources are the `external/type-beat-assets` gitlink, at the tag of the package version the game references. [upstream.json](../src/Typebeat.Play/upstream.json) pins the osu-framework release the game references (its tag's commit and the archive's digest) and the payload digest of the resources version. [prepare.py](../src/Typebeat.Play/prepare.py) copies the game and extracts digest-checked osu-framework and NMeCab archives into `.local/play`. It stops when the game references a framework or resources version other than the pinned one. Edit the overlay, never the generated files. Each replacement checks its expected upstream match count, and every replacement is tried before the build stops, so one run lists everything an upstream change broke. `prepare.py --check` applies them all and stops before the packs.
 
-[PlayAssets](../tools/PlayAssets/Program.cs) checks every embedded resource against the verified release payload. It hashes each resource, then hashes the UTF-8 names followed by their binary digests in ordinal name order. Building the same files on a different machine can change the DLL header. A mismatch in the payload still stops the build. When updating pins, compare the embedded files against the new official client before updating the expected digest.
+[PlayAssets](../tools/PlayAssets/Program.cs) checks every embedded resource against the payload digest pinned in upstream.json. It hashes each resource, then hashes the UTF-8 names followed by their binary digests in ordinal name order. Building the same files on a different machine can change the DLL header. A mismatch in the payload still stops the build. When the resources version moves, the updater takes the new digest from what the assets tag builds (`dotnet run --project tools/PlayAssets -c Release -- --payload-of <nupkg>` prints it). Before that update is merged, compare the embedded files against the new official client.
 
 The resource assembly retains its code and localisation tables. The game reads the original binary assets from `core.pack` and `extra.pack` in memory. The latter downloads after boot. [PlayShaders](../tools/PlayShaders/Program.cs) compiles shader pairs to GLSL ES at build time. The framework's renderer uses WebGL2, and the browser host handles audio, input and file selection.
 
@@ -65,6 +65,45 @@ const { Typebeat } = await typebeat.runtime.getAssemblyExports('Typebeat.Play.dl
 // ['nihongo', 'toukyou', 'ongaku', 'konnichiha', 'nihongo']
 ```
 
+## Updating the game
+
+[update.py](../src/Typebeat.Play/update.py) moves the game gitlink to a newer game commit and does what follows from it:
+
+- it moves the osu-framework pin when the game references another framework release;
+- it moves the assets gitlink to the tag of a new resources version, and takes the new payload digest from it;
+- it tries every browser patch against the new code.
+
+It changes only the working tree. It reports what still needs a person:
+
+- browser patches that no longer apply;
+- packages the game added, which must run in WebAssembly;
+- new blocking waits in the game's code, which can freeze a single-threaded tab;
+- game files whose logic the website ports by hand, with the website files that cite them;
+- a new resources payload to check against the official client.
+
+```sh
+python3 src/Typebeat.Play/update.py                  # the game's main
+python3 src/Typebeat.Play/update.py --ref <commit>   # or a given commit, branch or tag
+python3 src/Typebeat.Play/build.py && dotnet build typebeat-web.slnx -c Release
+python3 tests/BrowserSmoke/smoke.py
+```
+
+`update.py --sync` leaves the game where it is and only brings upstream.json and the assets gitlink in line with it, after the game gitlink was moved by hand.
+
+The [Game update workflow](../.github/workflows/game-update.yml) does this on GitHub. Every hour it compares the game's main with the pin on main and with the open update. When either is behind, it moves the pins, builds the client, runs the unit, parity and wire-compat tests and the browser smoke test, and pushes the result to `automation/game-update`. One pull request carries the report and a table of the checks. Its title starts with "Game update needs a person" when a check failed. A person merges it, and the merge deploys as any push to main does. When someone pushes a fix to that branch, later updates are added on top of it instead of replacing it. The workflow can also be started by hand from the Actions tab, optionally for a given game commit.
+
+- `SUBMODULE_TOKEN` is the read token CI already uses.
+- `GAME_UPDATE_TOKEN` is optional: a fine-grained token with Contents and Pull requests write access to this repository. Without it the workflow pushes and opens the pull request with its own token. GitHub then starts no CI on that pull request; close and reopen it to run CI, though the update workflow has already run the same checks.
+- The repository variable `GAME_UPDATE_AUTOMERGE` set to `true` merges an update when every check passed and nothing needs a person. It requires `GAME_UPDATE_TOKEN`, since a merge with the workflow's own token would not start the deploy. It is off unless set.
+
+To update within a minute of a game push rather than within the hour, the game repository can send a dispatch from its own workflow on pushes to main. This needs a token there with Contents write access to this repository:
+
+```yaml
+- run: gh api repos/Sparpp/typebeat-web/dispatches -f event_type=game-updated
+  env:
+    GH_TOKEN: ${{ secrets.WEB_DISPATCH_TOKEN }}
+```
+
 ## Production and checks
 
 The [workflow](../.github/workflows/ci.yml) uses `SUBMODULE_TOKEN` for checkout with read access to the private resources. Pull requests stage the browser files before the website tests. Deployment builds the client on the runner, including fast ships. Only the staged client and the existing aligner copy travel with the website source. The submodules, NuGet feed, generated sources and build intermediates stay off the server.
@@ -77,7 +116,11 @@ With the test database configured as in the README, run
 dotnet test tests/Typebeat.Web.Tests -c Release --filter 'FullyQualifiedName~Website.'
 ```
 
-The browser client tests cover catalog paging, map visibility and difficulty selection. With the client staged they also verify the shared navigation and delivery of the runtime and dictionary. The classic picker tests request that route explicitly. For a browser smoke test, open Play in a fresh browser profile, dismiss setup, enter Solo and search for a single song. Check the Network panel for zero package downloads until selection, then one `/api/v2/beatmapsets/{id}/download` request. Start gameplay and refresh. Setup should stay closed, the selected set should remain playable and there should be no duplicate cards. Cache two sets and reload again. Check that opening Solo reads no song bodies, switching sets restores only the selected files and playing the first set again needs no further package download. Clear only IndexedDB to check that the cookie still suppresses setup. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
+The browser client tests cover catalog paging, map visibility and difficulty selection. With the client staged they also verify the shared navigation and delivery of the runtime and dictionary. The classic picker tests request that route explicitly.
+
+The automated [browser smoke test](../tests/BrowserSmoke/smoke.py) runs on pull requests and in the game update. It needs a full build, `dotnet build typebeat-web.slnx -c Release`, Google Chrome and Node. It starts the site on a throwaway database, registers a player and seeds a generated map. It then drives the staged client in headless Chrome through a map link, an autoplay to the results screen, sign-in with the emailed code, the realtime connections and a typed play whose score must reach the database. It fails on a page error or on a page that stops drawing for 10 seconds, which is how an unfinished blocking wait shows. Screenshots and logs go to `.local/smoke`. `TYPEBEAT_TEST_PG_ADMIN` overrides the PostgreSQL login, as for the wire-compat tests.
+
+For a manual check of caching, open Play in a fresh browser profile, dismiss setup, enter Solo and search for a single song. Check the Network panel for zero package downloads until selection, then one `/api/v2/beatmapsets/{id}/download` request. Start gameplay and refresh. Setup should stay closed, the selected set should remain playable and there should be no duplicate cards. Cache two sets and reload again. Check that opening Solo reads no song bodies, switching sets restores only the selected files and playing the first set again needs no further package download. Clear only IndexedDB to check that the cookie still suppresses setup. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
 
 ## Remaining differences
 

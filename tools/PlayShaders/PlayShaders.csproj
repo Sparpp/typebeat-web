@@ -8,6 +8,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../.local/play/osu-framework-163d3f6d5f43403781dde2610ec9b5cb064a4858/osu.Framework/osu.Framework.csproj" />
+    <ProjectReference Include="../../.local/play/osu-framework/osu.Framework/osu.Framework.csproj" />
   </ItemGroup>
 </Project>

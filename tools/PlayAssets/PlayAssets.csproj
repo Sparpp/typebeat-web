@@ -3,11 +3,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The resources version the pinned game references, so moving the game pin needs no edit here. -->
+    <TypebeatResourcesVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../external/typebeat-osu/typebeat.Game/typebeat.Game.csproj')), 'Include="typebeat\.Game\.Resources" Version="([^"]+)"').Groups[1].Value)</TypebeatResourcesVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
     <PackageReference Include="Kawazu" Version="1.1.4" />
     <PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />
-    <PackageReference Include="typebeat.Game.Resources" Version="2026.1025.0" />
+    <PackageReference Include="typebeat.Game.Resources" Version="$(TypebeatResourcesVersion)" />
   </ItemGroup>
 </Project>

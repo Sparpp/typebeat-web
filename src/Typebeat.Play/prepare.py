@@ -4,35 +4,72 @@ The overlay is the pinned client (external/typebeat-osu) and the pinned osu-fram
 .local/play and changed only where a browser tab differs from a desktop: one thread, no native
 libraries (BASS, SDL, Realm, SPIR-V), WebGL2 for OpenGL ES and Web Audio for BASS. Every change is an
 exact-text patch that fails loudly if upstream moves, so a submodule bump cannot silently drift.
+Every patch is tried before the build stops, so one run lists all the patches an upstream change broke.
+
+upstream.json pins the osu-framework release (its commit and archive digest) and the payload digest of
+the typebeat.Game.Resources version, both of which must be the ones the pinned game references;
+src/Typebeat.Play/update.py moves them with the game.
+
+    python3 src/Typebeat.Play/prepare.py            prepare the overlay and build the packs
+    python3 src/Typebeat.Play/prepare.py --check    only apply the patches and report the ones that fail
 """
 from pathlib import Path
+import argparse
 import hashlib
+import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument('--check', action='store_true', help='apply every patch, report the failures, and stop before building the packs')
+parser.add_argument('--failures', type=Path, help='also write the failed patches to this file as JSON')
+args = parser.parse_args()
 
 src = Path(__file__).resolve().parent
 root = src.parents[1]
 build = root / '.local/play'
 build.mkdir(parents=True, exist_ok=True)
-rev = '163d3f6d5f43403781dde2610ec9b5cb064a4858'
-archive = build / 'framework.tar.gz'
 upstream = root / 'external/typebeat-osu'
 if not (upstream / 'typebeat.Game').is_dir():
     raise SystemExit('Run git submodule update --init external/typebeat-osu first')
+
+
+def package_version(project, name):
+    """The version a game project references a package at."""
+    found = re.findall(rf'<PackageReference Include="{re.escape(name)}" Version="([^"]+)"', project.read_text())
+    if len(found) != 1:
+        raise SystemExit(f'Expected one {name} reference in {project}, found {len(found)}')
+    return found[0]
+
+
+game_project = upstream / 'typebeat.Game/typebeat.Game.csproj'
+resources_version = package_version(game_project, 'typebeat.Game.Resources')
+framework = json.loads((src / 'upstream.json').read_text())['osu-framework']
+rev = framework['commit']
+if package_version(game_project, 'ppy.osu.Framework') != framework['version']:
+    raise SystemExit(f"The game references osu-framework {package_version(game_project, 'ppy.osu.Framework')} but "
+                     f"src/Typebeat.Play/upstream.json pins {framework['version']}: run python3 src/Typebeat.Play/update.py --sync")
+
+archive = build / f'framework-{rev}.tar.gz'
 if not archive.exists():
     subprocess.run(['curl', '-fLsS', f'https://codeload.github.com/ppy/osu-framework/tar.gz/{rev}', '-o', archive], check=True)
-if hashlib.sha256(archive.read_bytes()).hexdigest() != '22540cf5bd35fc00c403a34c4511b5076d865d4852d1084f52be4f72ee108d72':
+if hashlib.sha256(archive.read_bytes()).hexdigest() != framework['sha256']:
     raise SystemExit('Unexpected framework archive digest')
 
-fw_root = build / f'osu-framework-{rev}'
+# Extracted under a fixed name, so the projects that reference it (the overlay, tools/PlayShaders)
+# need no change when the pin moves.
+fw_root = build / 'osu-framework'
 fw = fw_root / 'osu.Framework'
-if fw.exists():
-    shutil.rmtree(fw)
+if fw_root.exists():
+    shutil.rmtree(fw_root)
 with tarfile.open(archive) as tar:
     for f in tar:
-        if f.isfile() and f.name.split('/')[1] in ['osu.Framework', 'LICENCE', 'CodeAnalysis', 'Directory.Build.props', 'osu-framework.licenseheader', 'assets']:
+        parts = f.name.split('/')
+        if f.isfile() and len(parts) > 1 and parts[1] in ['osu.Framework', 'LICENCE', 'CodeAnalysis', 'Directory.Build.props', 'osu-framework.licenseheader', 'assets']:
+            f.name = '/'.join(['osu-framework', *parts[1:]])
             tar.extract(f, build, filter='data')
 
 # The browser build reports the pinned client's release version (YYYY.MDD.0 from its commit date), so
@@ -63,18 +100,61 @@ for item in ('typebeat.Game', 'typebeat.Game.Rulesets.TypeBeat', 'Directory.Buil
         shutil.copy2(original, target)
 
 
+failures = []
+# What region() gives back for text it could not find: patches over it are skipped, as the failure
+# that caused it is already recorded.
+MISSING = '\0 missing region \0'
+
+
+def fail(path, message):
+    """Records a patch that no longer applies; the run stops once every patch has been tried."""
+    shown = path.relative_to(build) if isinstance(path, Path) and path.is_relative_to(build) else path
+    failures.append({'file': str(shown), 'problem': message})
+    print(f'Upstream change in {shown}: {message}', file=sys.stderr)
+
+
+def found(text, old):
+    return f'expected one of {old[:200]!r}, found {text.count(old)}'
+
+
+def text_of(path):
+    """The file's text, or nothing (with the failure recorded) when upstream removed it."""
+    if path.exists():
+        return path.read_text()
+    fail(path, 'the file no longer exists')
+    return ''
+
+
+def cut_from(path, marker, tail):
+    """Replaces everything from marker (found once) to the end of the file with tail."""
+    text = text_of(path)
+    if text.count(marker) != 1:
+        return fail(path, found(text, marker))
+    path.write_text(text[:text.index(marker)] + tail)
+
+
+def remove(path):
+    if not path.exists():
+        return fail(path, 'the file no longer exists')
+    path.unlink()
+
+
 def patch(path, old, new, count=1):
+    if old == MISSING:
+        return
+    if not path.exists():
+        return fail(path, 'the file no longer exists')
     text = path.read_text()
-    found = text.count(old)
-    if found != count:
-        raise RuntimeError(f'Upstream change in {path}: expected {count} of {old!r}, found {found}')
+    if text.count(old) != count:
+        return fail(path, f'expected {count} of {old[:200]!r}, found {text.count(old)}')
     path.write_text(text.replace(old, new))
 
 
-def region(text, start, end):
+def region(text, start, end, path='(region)'):
     """The text from start up to (not including) end, each found exactly once."""
-    if text.count(start) != 1:
-        raise RuntimeError(f'Upstream change: expected one {start!r}')
+    if text.count(start) != 1 or text.find(end, text.find(start)) < 0:
+        fail(path, f'expected one {start[:200]!r} followed by {end[:120]!r}')
+        return MISSING
     begin = text.index(start)
     stop = text.index(end, begin)
     return text[begin:stop]
@@ -82,26 +162,30 @@ def region(text, start, end):
 
 def patch_region(path, start, end, replacements):
     """Exact-text replacements applied only between start and end (each old text once in that span)."""
-    text = path.read_text()
-    old = region(text, start, end)
+    text = text_of(path)
+    old = region(text, start, end, path)
+    if old == MISSING:
+        return
     new = old
     for a, b in replacements:
         if new.count(a) != 1:
-            raise RuntimeError(f'Upstream change in {path}: expected one {a!r} in {start!r}')
+            return fail(path, f'{found(new, a)} between {start[:120]!r} and {end[:120]!r}')
         new = new.replace(a, b)
     path.write_text(text.replace(old, new))
 
 
 def copy_region(path, start, end, replacements, before):
     """Inserts a changed copy of the text between start and end ahead of before."""
-    text = path.read_text()
-    copy = region(text, start, end)
+    text = text_of(path)
+    copy = region(text, start, end, path)
+    if copy == MISSING:
+        return
     for a, b in replacements:
         if copy.count(a) != 1:
-            raise RuntimeError(f'Upstream change in {path}: expected one {a!r} in {start!r}')
+            return fail(path, f'{found(copy, a)} between {start[:120]!r} and {end[:120]!r}')
         copy = copy.replace(a, b)
     if text.count(before) != 1:
-        raise RuntimeError(f'Upstream change in {path}: expected one {before!r}')
+        return fail(path, found(text, before))
     path.write_text(text.replace(before, copy + before))
 
 
@@ -198,9 +282,12 @@ patch(request, '                    reportForwardProgress();\n\n                
 client = game / 'typebeat.Game'
 
 csproj = client / 'typebeat.Game.csproj'
-patch(csproj, '<PackageReference Include="ppy.osu.Framework" Version="2026.1203.0"/>', f'<ProjectReference Include="../../osu-framework-{rev}/osu.Framework/osu.Framework.csproj"/>')
+patch(csproj, f'<PackageReference Include="ppy.osu.Framework" Version="{framework["version"]}"/>', '<ProjectReference Include="../../osu-framework/osu.Framework/osu.Framework.csproj"/>')
 # Realm is native; the client's models are kept by a managed in-memory database with the same API.
-patch(csproj, '<PackageReference Include="Realm" Version="20.1.0"/>', '<ProjectReference Include="../../../../src/Typebeat.Realm/Realm.csproj"/>')
+patch(csproj, f'<PackageReference Include="Realm" Version="{package_version(csproj, "Realm")}"/>', '<ProjectReference Include="../../../../src/Typebeat.Realm/Realm.csproj"/>')
+# The resources are read from the assembly the packs below are cut from.
+patch(csproj, f'<PackageReference Include="typebeat.Game.Resources" Version="{resources_version}"/>',
+      '<Reference Include="typebeat.Game.Resources"><HintPath>../../assets/typebeat.Game.Resources.dll</HintPath></Reference>')
 
 # Without Realm's weaver, lists are plain lists and backlinks are queries over the database.
 for model in sorted(client.rglob('*.cs')):
@@ -634,7 +721,7 @@ patch(online_play, 'lookupCache.GetBeatmapAsync(beatmapId, cancellationToken).Ge
 patch(online_play, 'Sprite.Texture = textures.Get(coverImage);', 'textures.LoadImage(Sprite, coverImage);')
 
 banner = client / 'Screens/Menu/OnlineMenuBanner.cs'
-patch(banner, region(banner.read_text(), '                Texture? texture = textureStore.Get(Image.Image);', '                Action = () =>'), '''                var image = new Sprite();
+patch(banner, region(text_of(banner), '                Texture? texture = textureStore.Get(Image.Image);', '                Action = () =>', banner), '''                var image = new Sprite();
                 Children = new Drawable[] { image, flash = new Sprite { Blending = BlendingParameters.Additive } };
                 float scale = Image.Image.Contains(@"@2x") ? 2 : 1;
                 textureStore.LoadImage(image, Image.Image, scale);
@@ -680,24 +767,23 @@ for suffix, count in [('', 2), ('.SurfaceReadings', 1)]:
 # The browser has no Python environment or installer. Keep the native server
 # client, language handling and timestamped-lyrics fallback in the import service.
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenLocalAligner>();\n', '')
-(client / 'Overlays/FirstRunSetup/ScreenLocalAligner.cs').unlink()
+remove(client / 'Overlays/FirstRunSetup/ScreenLocalAligner.cs')
 service = rules / 'Import/LyricMapImportService.cs'
 patch(service, 'Component, ILyricMapImporter, ILocalAlignerManager', 'Component, ILyricMapImporter')
-patch(service, region(service.read_text(), '        /// <summary>The managed install folder', '        [Resolved'), '')
+patch(service, region(text_of(service), '        /// <summary>The managed install folder', '        [Resolved', service), '')
 patch(service, '        [Resolved(CanBeNull = true)]\n        private Storage? storage { get; set; }\n\n', '')
-patch(service, region(service.read_text(), '        /// <summary>\n        /// Whether an import runs the aligner', '        private TypeBeatRulesetConfigManager? config()'), '')
-patch(service, region(service.read_text(), '                : LyricMapImporter.BuildOszAsync(', '        public Task<(LyricImportResult'), '''                : LyricMapImporter.BuildOszAsync(audioPath, lyricsPath, artist, title, null, Array.Empty<string>(), progress, token,
+patch(service, region(text_of(service), '        /// <summary>\n        /// Whether an import runs the aligner', '        private TypeBeatRulesetConfigManager? config()', service), '')
+patch(service, region(text_of(service), '                : LyricMapImporter.BuildOszAsync(', '        public Task<(LyricImportResult', service), '''                : LyricMapImporter.BuildOszAsync(audioPath, lyricsPath, artist, title, null, Array.Empty<string>(), progress, token,
                     useAutomaticAlignment && useServerAligner, languages: languages, vocalMode: vocalMode,
                     remoteAlign: useServerAligner ? ServerAligner(api) : null);
 
 ''')
-patch(service, region(service.read_text(), '            => LyricMapImporter.ProduceTimingJsonAsync(', '        public Bindable<bool>? ServerAlignerPreference'), '''            => LyricMapImporter.ProduceTimingJsonAsync(audioPath, lyricsContent, artist, title, null, Array.Empty<string>(), progress, token,
+patch(service, region(text_of(service), '            => LyricMapImporter.ProduceTimingJsonAsync(', '        public Bindable<bool>? ServerAlignerPreference', service), '''            => LyricMapImporter.ProduceTimingJsonAsync(audioPath, lyricsContent, artist, title, null, Array.Empty<string>(), progress, token,
                 false, language, vocalMode: vocalMode, allowLineFallback: allowLineFallback);
 
 ''')
 # The remaining desktop methods discover, bootstrap and run the local tools.
-text = service.read_text()
-service.write_text(text[:text.index('        /// <summary>\n        /// The configured lyric')] + '    }\n}\n')
+cut_from(service, '        /// <summary>\n        /// The configured lyric', '    }\n}\n')
 
 lyrics = client / 'Screens/ImportLyrics/ImportLyricsScreen.cs'
 patch(lyrics, '            => IO.SystemFileDialog.Open(host, filterName, extensions, closed, failed);',
@@ -713,11 +799,11 @@ patch(lyrics, 'Isolating the vocals is unavailable in this build',
 patch(lyrics, "use server aligner (only use if you can't run the local one!)", 'Use server auto-aligner')
 patch(lyrics, 'LabelText = "automatic alignment",', '''LabelText = "Use local auto-aligner",
                                         TooltipText = ALIGNER_UNAVAILABLE_TOOLTIP,''')
-patch(lyrics, region(lyrics.read_text(), '            // Estimated vocals only change', '            serverAlignerPreference = importer'), '''            automaticAlignmentCheckbox.Current.Disabled = true;
+patch(lyrics, region(text_of(lyrics), '            // Estimated vocals only change', '            serverAlignerPreference = importer', lyrics), '''            automaticAlignmentCheckbox.Current.Disabled = true;
             estimatedVocalsCheckbox.Current.Disabled = true;
 
 ''')
-patch(lyrics, region(lyrics.read_text(), '                string? reason = AlignerUnavailableReason(alignerManager);', '            }\n            finally'), '''                var estimated = estimatedVocalsCheckbox.Current;
+patch(lyrics, region(text_of(lyrics), '                string? reason = AlignerUnavailableReason(alignerManager);', '            }\n            finally', lyrics), '''                var estimated = estimatedVocalsCheckbox.Current;
                 if (!server.Value && !estimated.Disabled)
                     estimated.Value = false;
                 estimated.Disabled = !server.Value;
@@ -737,8 +823,7 @@ for button, tooltip, action in [('Install', 'ALIGNER', 'startInstall'), ('Demucs
                         Action = {action},''',
           f'''                        TooltipText = ImportLyricsScreen.{tooltip}_UNAVAILABLE_TOOLTIP,
                         Enabled = {{ Value = false }},''')
-text = settings.read_text()
-settings.write_text(text[:text.index('        private void startDemucsInstall()')] + '''        private partial class DesktopOnlyCheckbox : FormCheckBox, osu.Framework.Graphics.Cursor.IHasTooltip
+cut_from(settings, '        private void startDemucsInstall()', '''        private partial class DesktopOnlyCheckbox : FormCheckBox, osu.Framework.Graphics.Cursor.IHasTooltip
         {
             public LocalisableString TooltipText => HintText;
         }
@@ -752,23 +837,42 @@ reading = rules / 'Beatmaps/JapaneseReading.cs'
 patch(reading, 'using System.Threading.Tasks;', 'using NMeCab.Specialized;')
 patch(reading, 'Lazy<KawazuConverter> converter = new Lazy<KawazuConverter>(() => new KawazuConverter());',
       'Lazy<MeCabIpaDicTagger> tagger = new Lazy<MeCabIpaDicTagger>(() => MeCabIpaDicTagger.Create());')
-patch(reading, region(reading.read_text(), '            // Kawazu awaits', '\n        }'),
+patch(reading, region(text_of(reading), '            // Kawazu awaits', '\n        }', reading),
       '''            lock (gate)
                 return tagger.Value.Parse(source).Select(node => new Division(node, Utilities.GetTextType(node.Surface), RomajiSystem.Hepburn)).ToList();''')
+
+if failures:
+    if args.failures:
+        args.failures.write_text(json.dumps(failures, indent=2) + '\n')
+    raise SystemExit(f'{len(failures)} browser patches no longer apply to the pinned game or framework (listed above).')
+if args.failures:
+    args.failures.write_text('[]\n')
+if args.check:
+    print('Every browser patch applies.')
+    raise SystemExit(0)
 
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'
 outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
 outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt', 'logo.png', 'menu-background-4.jpg')]
 inputs = [f for name in ('PlayAssets', 'PlayShaders') for f in (root / 'tools' / name).iterdir() if f.suffix in ('.cs', '.csproj')]
-package = root / 'external/packages/typebeat.Game.Resources.2026.1025.0.nupkg'
+# The resources the packs are cut from are checked against the payload digest pinned for their version.
+pinned_resources = json.loads((src / 'upstream.json').read_text())['typebeat.Game.Resources']
+if pinned_resources['version'] != resources_version:
+    raise SystemExit(f"The game references typebeat.Game.Resources {resources_version} but src/Typebeat.Play/upstream.json pins "
+                     f"{pinned_resources['version']}: run python3 src/Typebeat.Play/update.py --sync")
+package = root / f'external/packages/typebeat.Game.Resources.{resources_version}.nupkg'
 if package.exists():
     inputs.append(package)
-if not all(o.exists() for o in outputs) or min(o.stat().st_mtime for o in outputs) < max(i.stat().st_mtime for i in inputs):
-    subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayAssets', '-c', 'Release', '--', assets, *([package] if package.exists() else [])], check=True)
+# Which resources and framework the packs were cut from, so moving either pin rebuilds them.
+stamp = assets / 'built-from.txt'
+built_from = f"typebeat.Game.Resources {resources_version} ({pinned_resources['payload'][:12]}), osu-framework {rev}\n"
+if (not all(o.exists() for o in outputs) or min(o.stat().st_mtime for o in outputs) < max(i.stat().st_mtime for i in inputs)
+        or not stamp.exists() or stamp.read_text() != built_from):
+    subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayAssets', '-c', 'Release', '--', assets, pinned_resources['payload'],
+                    *([package] if package.exists() else [])], check=True)
     subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayShaders', '-c', 'Release', '--', assets / 'core.pack', assets / 'shaders.pack'], check=True)
-patch(csproj, '<PackageReference Include="typebeat.Game.Resources" Version="2026.1025.0"/>',
-      '<Reference Include="typebeat.Game.Resources"><HintPath>../../assets/typebeat.Game.Resources.dll</HintPath></Reference>')
+    stamp.write_text(built_from)
 
 with (assets / 'notices.txt').open('wb') as notices:
     notices.write(b'Kawazu 1.1.4 by Cutano (GetTextType exposed for single-threaded use)\n')

@@ -13,23 +13,28 @@ using System.Text;
 const string file = "typebeat.Game.Resources.dll";
 const string prefix = "typebeat.Game.Resources.";
 
+//   PlayAssets <output folder> <payload digest> [package]    cut the packs, from the package when given
+//   PlayAssets --payload-of <package>                          print the package's payload digest
+//
+// The payload digest is pinned in src/Typebeat.Play/upstream.json beside the resources version.
+if (args.Length == 2 && args[0] == "--payload-of")
+{
+    using var probe = openResources(args[1]);
+    using var probed = AssemblyDefinition.ReadAssembly(probe);
+    Console.WriteLine(payloadDigest(probed.MainModule.Resources));
+    return;
+}
+
 // When CI packs a gitlink, always use that exact package even if a previous
 // restore put another assembly with the same version in the global NuGet cache.
 var output = Directory.CreateDirectory(args[0]);
-using var input = openResources(args);
+using var input = openResources(args.Length > 2 ? args[2] : null);
 using var assembly = AssemblyDefinition.ReadAssembly(input);
 var resources = assembly.MainModule.Resources;
 
-// Rebuilding the private package changes the PE metadata. Check the actual release
-// payload, including localisation tables, in a stable order on every platform.
-using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-foreach (var item in resources.OfType<EmbeddedResource>().OrderBy(r => r.Name, StringComparer.Ordinal))
-{
-    hash.AppendData(Encoding.UTF8.GetBytes(item.Name));
-    hash.AppendData(SHA256.HashData(item.GetResourceData()));
-}
-if (Convert.ToHexString(hash.GetHashAndReset()) != "CBE6CE002C61EFD79724D803FA69B5FDC201A566CA36E65ACB2F3157EBAB58DD")
-    throw new InvalidDataException("Resource payload differs from the verified release. Check the assets pin.");
+string payload = payloadDigest(resources);
+if (!payload.Equals(args[1], StringComparison.OrdinalIgnoreCase))
+    throw new InvalidDataException($"Resource payload {payload} differs from the verified release ({args[1]}). Check the assets pin.");
 
 // Make Kawazu's classifier available to the synchronous browser parse path.
 using (var kawazu = AssemblyDefinition.ReadAssembly(Path.Combine(AppContext.BaseDirectory, "Kawazu.dll")))
@@ -80,12 +85,25 @@ assembly.Write(Path.Combine(output.FullName, file));
 
 Console.WriteLine($"Packed {core.Count} core and {extra.Count} extra resources ({core.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB + {extra.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB); {resources.Count} stay in the assembly.");
 
-static Stream openResources(string[] args)
+// Rebuilding the private package changes the PE metadata. Check the actual release
+// payload, including localisation tables, in a stable order on every platform.
+static string payloadDigest(IEnumerable<Resource> resources)
 {
-    if (args.Length == 1)
+    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    foreach (var item in resources.OfType<EmbeddedResource>().OrderBy(r => r.Name, StringComparer.Ordinal))
+    {
+        hash.AppendData(Encoding.UTF8.GetBytes(item.Name));
+        hash.AppendData(SHA256.HashData(item.GetResourceData()));
+    }
+    return Convert.ToHexString(hash.GetHashAndReset());
+}
+
+static Stream openResources(string? path)
+{
+    if (path == null)
         return File.OpenRead(Path.Combine(AppContext.BaseDirectory, file));
 
-    using var package = ZipFile.OpenRead(args[1]);
+    using var package = ZipFile.OpenRead(path);
     using var source = package.GetEntry("lib/net8.0/" + file)?.Open()
         ?? throw new InvalidDataException("Game resources missing from package");
     var data = new MemoryStream();
