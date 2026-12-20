@@ -55,7 +55,7 @@ public class ExplicitBadgeTest
     {
         // /play reuses the card SQL through a subquery (SELECT card.* FROM (...) card), so it is
         // the one consumer that would break if the new column were added out of position.
-        string html = await GetHtml("/play");
+        string html = await GetHtml("/play?classic=1");
 
         Assert.Multiple(() =>
         {

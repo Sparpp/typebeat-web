@@ -469,7 +469,7 @@ public class ScoreSubmitIntegrityTest
         using var _c = client;
         using (await WebsiteFixture.LoginAndVerifyAsync(client, browser_name, browser_password)) { }
 
-        string page = await (await client.GetAsync("/play")).Content.ReadAsStringAsync();
+        string page = await (await client.GetAsync("/play?classic=1")).Content.ReadAsStringAsync();
         var csrfMatch = Regex.Match(page, "csrf:\\s*\"([^\"]+)\"");
         Assert.That(csrfMatch.Success, Is.True, "the /play page must publish an antiforgery token");
         string csrf = csrfMatch.Groups[1].Value;

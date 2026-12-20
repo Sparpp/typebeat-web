@@ -56,19 +56,15 @@ jobs:
             8.0.x
             10.0.x
 
-      # typebeat.Game requires the typebeat.Game.Resources package, which is too large to keep
-      # in git (116 MB). Pack it from the assets submodule at exactly the version the game
-      # demands, into the local feed declared in nuget.config.
-      - name: Pack typebeat.Game.Resources into local feed
-        run: |
-          # sed, not grep -P: portable across locales, and guard against an empty match:
-          # an empty -p:Version fails the pack with an opaque MSB4044.
-          VER=$(sed -n 's/.*Include="typebeat.Game.Resources" Version="\([^"]*\)".*/\1/p' external/typebeat-osu/typebeat.Game/typebeat.Game.csproj)
-          if [ -z "$VER" ]; then echo "::error::could not extract typebeat.Game.Resources version from the game csproj"; exit 1; fi
-          echo "game requires typebeat.Game.Resources $VER"
-          dotnet pack external/type-beat-assets/typebeat.Game.Resources/typebeat.Game.Resources.csproj \
-            -c Release -o external/packages -p:PackageVersion="$VER" -p:Version="$VER"
-          ls -la external/packages
+      # Pull requests exercise the complete client build. Main builds it in deploy,
+      # including fast ships which skip this job.
+      - name: Pack typebeat.Game.Resources for the wire tests
+        if: github.event_name != 'pull_request'
+        run: python3 src/Typebeat.Play/build.py --pack-only
+
+      - name: Build and stage the WebAssembly client
+        if: github.event_name == 'pull_request'
+        run: python3 src/Typebeat.Play/build.py
 
       # The game submodule ships its own nuget.config: a dev-local feed with a Windows-style
       # relative path (..\type-beat-assets\artifacts) that doesn't resolve on the Linux CI layout
@@ -134,21 +130,24 @@ jobs:
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        # no submodules here: the app image builds only src/Typebeat.Web; deploy ships the repo
-        # tree minus external/ (see tar below), and deploy/.env on the box is never overwritten
-        # because it is git-ignored and therefore absent from the checkout. The one thing the box
-        # needs from a submodule is staged by the next step.
+        with:
+          submodules: true
+          token: ${{ secrets.SUBMODULE_TOKEN }}
+          persist-credentials: false
 
-      # The aligner worker image (backlog 413) runs the aligner script the GAME PIN ships, not a
-      # copy in this repo, and the box's build context has no submodules (the tar below excludes
-      # external/, as does .dockerignore). So stage the pinned game's lyriclab/ into
-      # deploy/aligner/lyriclab/ (git-ignored), which the tar then carries like any other file and
-      # deploy/aligner/Dockerfile copies. Only the game submodule, shallow, at exactly the gitlink
-      # SHA; Sparpp/typebeat is public, so no token. ship-website.ps1 publishes the pin to the game
-      # remote before it pushes this repo, so the SHA is fetchable by the time this runs.
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # Only the published browser files and the pinned aligner enter the server
+      # build context. Both submodules and the generated source stay on the runner.
+      - name: Build and stage the WebAssembly client
+        run: python3 src/Typebeat.Play/build.py
+
       - name: Stage the aligner from the game pin
         run: |
-          git submodule update --init --depth 1 external/typebeat-osu
           test -f external/typebeat-osu/lyriclab/align_lyrics.py
           rm -rf deploy/aligner/lyriclab
           cp -r external/typebeat-osu/lyriclab deploy/aligner/lyriclab
@@ -168,7 +167,7 @@ jobs:
 
       - name: Ship source to server
         run: |
-          tar czf - --exclude=.git --exclude=external . \
+          tar czf - --exclude=.git --exclude=external --exclude=.local --exclude=bin --exclude=obj . \
             | ssh -i ~/.ssh/deploy_key root@46.62.142.5 'rm -rf /opt/typebeat-web/src /opt/typebeat-web/deploy/aligner/lyriclab && tar xzf - -C /opt/typebeat-web && chmod +x /opt/typebeat-web/deploy/up.sh'
           # src/ and the staged aligner dir are removed first because tar only adds and overwrites:
           # a file deleted from the repo would otherwise linger on the box and be compiled into every

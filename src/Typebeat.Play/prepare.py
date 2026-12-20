@@ -398,12 +398,127 @@ patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protec
             this.ShowPopover();''')
 
 
+# Decode network images asynchronously. Keep local textures synchronous and leave
+# both online sources behind the game's own domain and loopback policy.
+textures = fw / 'Graphics/Textures/TextureStore.cs'
+patch(textures, 'public class TextureStore : ITextureStore', 'public partial class TextureStore : ITextureStore')
+patch(textures, 'uploadStore.Dispose();', 'BrowserOnlineSource?.Dispose();\n                uploadStore.Dispose();')
+patch(client / 'OsuGameBase.cs', '''new NamespacedResourceStore<byte[]>(Resources, @"Textures")));
+            largeStore.AddTextureSource(Host.CreateTextureLoaderStore(createOnlineResourceStore()));''',
+      '''new NamespacedResourceStore<byte[]>(Resources, @"Textures")))
+            {
+                BrowserOnlineSource = createOnlineResourceStore()
+            };''')
+cache = client / 'Graphics/OnlineAssetCachingStore.cs'
+patch(cache, 'new LargeTextureStore(host.Renderer, host.CreateTextureLoaderStore(onlineStore));',
+      'new LargeTextureStore(host.Renderer) { BrowserOnlineSource = onlineStore };')
+patch(cache, '            onlineStore.Dispose();\n', '')  # the texture store now owns its source
+patch(cache, '        public Texture? Get(string url)', '''        public void LoadImage(osu.Framework.Graphics.Sprites.Sprite sprite, string url)
+            => largeTextureStore.LoadImage(sprite, url);
+
+        public Texture? Get(string url)''')
+for path, assignment, load in [
+    ('Beatmaps/Drawables/OnlineBeatmapSetCover', 'Texture = textures.Get(resource);', 'textures.LoadImage(this, resource);'),
+    ('Users/Drawables/DrawableTeamFlag', 'sprite.Texture = textures.Get(team.FlagUrl);', 'textures.LoadImage(sprite, team.FlagUrl);'),
+    ('Overlays/MedalSplash/DrawableMedal', 'medalSprite.Texture = largeTextures.Get(medal.ImageUrl);', 'largeTextures.LoadImage(medalSprite, medal.ImageUrl);'),
+    ('Overlays/News/NewsPostBackground', 'Texture = store.Get(createUrl(sourceUrl));', 'store.LoadImage(this, createUrl(sourceUrl));'),
+    ('Overlays/OverlayHeaderBackground', 'Texture = textures.Get(textureName);', 'textures.LoadImage(this, textureName);'),
+    ('Graphics/Backgrounds/Background', 'Sprite.Texture = textures.Get(textureName);', 'textures.LoadImage(Sprite, textureName);'),
+]:
+    patch(client / (path + '.cs'), assignment, load)
+
+patch(client / 'Users/Drawables/DrawableAvatar.cs', '''            if (user != null && user.OnlineID > 1 && (user as APIUser)?.AvatarUrl is string avatarUrl)
+                Texture = onlineTextures.Get(avatarUrl);
+
+            Texture ??= textures.Get(@"Online/avatar-guest");''', '''            Texture = textures.Get(@"Online/avatar-guest");
+            if (user != null && user.OnlineID > 1 && (user as APIUser)?.AvatarUrl is string avatarUrl)
+                onlineTextures.LoadImage(this, avatarUrl);''')
+patch_region(client / 'Users/CoverBackground.cs', '                    InternalChild = new Sprite', '            protected override void LoadComplete()', [
+    ('InternalChild = new Sprite', 'var sprite = new Sprite'),
+    ('                        Texture = textures.Get(cover.CoverUrl),\n', ''),
+    ('                    };', '''                    };
+                    InternalChild = sprite;
+                    textures.LoadImage(sprite, cover.CoverUrl);'''),
+])
+online_play = client / 'Screens/OnlinePlay/Components/OnlinePlayBackgroundScreen.cs'
+patch(online_play, '            private void load(BeatmapLookupCache lookupCache, LargeTextureStore textures, CancellationToken cancellationToken)',
+      '''            private void load(BeatmapLookupCache lookupCache, LargeTextureStore textures, CancellationToken cancellationToken)
+                => _ = loadCover(lookupCache, textures, cancellationToken);
+
+            private async System.Threading.Tasks.Task loadCover(BeatmapLookupCache lookupCache, LargeTextureStore textures, CancellationToken cancellationToken)''')
+patch(online_play, 'lookupCache.GetBeatmapAsync(beatmapId, cancellationToken).GetResultSafely()', 'await lookupCache.GetBeatmapAsync(beatmapId, cancellationToken)')
+patch(online_play, 'Sprite.Texture = textures.Get(coverImage);', 'textures.LoadImage(Sprite, coverImage);')
+
+banner = client / 'Screens/Menu/OnlineMenuBanner.cs'
+patch(banner, region(banner.read_text(), '                Texture? texture = textureStore.Get(Image.Image);', '                Action = () =>'), '''                var image = new Sprite();
+                Children = new Drawable[] { image, flash = new Sprite { Blending = BlendingParameters.Additive } };
+                float scale = Image.Image.Contains(@"@2x") ? 2 : 1;
+                textureStore.LoadImage(image, Image.Image, scale);
+                textureStore.LoadImage(flash, Image.Image, scale);
+
+''')
+
+# NMeCab 0.10.1 normally memory-maps IPAdic. In WebAssembly, pin the decompressed
+# arrays received from the page and share them with the lyric importer's two indexes.
+mecab_rev = '19ff2f755af978fbb572a8261b112a2ca26c8e66'
+mecab_archive = build / 'mecab.tar.gz'
+if not mecab_archive.exists():
+    subprocess.run(['curl', '-fLsS', f'https://codeload.github.com/komutan/NMeCab/tar.gz/{mecab_rev}', '-o', mecab_archive], check=True)
+if hashlib.sha256(mecab_archive.read_bytes()).hexdigest() != '05cf9ebc91a66b8146643d5de6dfa8378087b6b68fbeff38af189802272ac8d0':
+    raise SystemExit('Unexpected NMeCab archive digest')
+mecab_root = build / f'NMeCab-{mecab_rev}'
+mecab = mecab_root / 'src/LibNMeCab'
+with tarfile.open(mecab_archive) as tar:
+    for entry in tar:
+        if entry.isfile() and (entry.name.startswith(f'{mecab_root.name}/src/LibNMeCab/') or Path(entry.name).name in ('COPYING', 'LGPL')):
+            tar.extract(entry, build, filter='data')
+(mecab / 'LibNMeCab.csproj').write_text('''<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Version>0.10.1</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>
+''')
+shutil.copyfile(src / 'MemoryMappedFileLoader.cs', mecab / 'Core/MemoryMappedFileLoader.cs')
+patch(mecab / 'Core/CharProperty.cs', 'new FileStream(fileName, FileMode.Open, FileAccess.Read, FileShare.Read)',
+      'new MemoryStream(MemoryMappedFileLoader.Read(fileName), writable: false)')
+
+rules = game / 'typebeat.Game.Rulesets.TypeBeat'
+project = rules / 'typebeat.Game.Rulesets.TypeBeat.csproj'
+patch(project, '<PackageReference Include="Kawazu" Version="1.1.4" />',
+      '<Reference Include="Kawazu"><HintPath>../../assets/Kawazu.dll</HintPath></Reference>')
+patch(project, '<PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />',
+      f'<ProjectReference Include="../../{mecab_root.name}/src/LibNMeCab/LibNMeCab.csproj" />')
+for suffix, count in [('', 2), ('.SurfaceReadings', 1)]:
+    patch(rules / f'Import/JapaneseLyricGenerator{suffix}.cs', 'File.ReadAllBytes(', 'NMeCab.Core.MemoryMappedFileLoader.Read(', count)
+
+# Same parse, text classifier and Division constructor as Kawazu 1.1.4 GetDivisions,
+# without its Task.Run or the ruleset's outer synchronous wait.
+reading = rules / 'Beatmaps/JapaneseReading.cs'
+patch(reading, 'using System.Threading.Tasks;', 'using NMeCab.Specialized;')
+patch(reading, 'Lazy<KawazuConverter> converter = new Lazy<KawazuConverter>(() => new KawazuConverter());',
+      'Lazy<MeCabIpaDicTagger> tagger = new Lazy<MeCabIpaDicTagger>(() => MeCabIpaDicTagger.Create());')
+patch(reading, region(reading.read_text(), '            // Kawazu awaits', '\n        }'),
+      '''            lock (gate)
+                return tagger.Value.Parse(source).Select(node => new Division(node, Utilities.GetTextType(node.Surface), RomajiSystem.Hepburn)).ToList();''')
+
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'
 outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
-inputs = [root / 'tools/PlayAssets/Program.cs', root / 'tools/PlayShaders/Program.cs']
+outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt')]
+inputs = [f for name in ('PlayAssets', 'PlayShaders') for f in (root / 'tools' / name).iterdir() if f.suffix in ('.cs', '.csproj')]
+package = root / 'external/packages/typebeat.Game.Resources.2026.1025.0.nupkg'
+if package.exists():
+    inputs.append(package)
 if not all(o.exists() for o in outputs) or min(o.stat().st_mtime for o in outputs) < max(i.stat().st_mtime for i in inputs):
-    subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayAssets', '-c', 'Release', '--', assets], check=True)
+    subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayAssets', '-c', 'Release', '--', assets, *([package] if package.exists() else [])], check=True)
     subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayShaders', '-c', 'Release', '--', assets / 'core.pack', assets / 'shaders.pack'], check=True)
 patch(csproj, '<PackageReference Include="typebeat.Game.Resources" Version="2026.1025.0"/>',
       '<Reference Include="typebeat.Game.Resources"><HintPath>../../assets/typebeat.Game.Resources.dll</HintPath></Reference>')
+
+with (assets / 'notices.txt').open('wb') as notices:
+    notices.write(b'Kawazu 1.1.4 by Cutano (GetTextType exposed for single-threaded use)\n')
+    notices.write(f'NMeCab source https://github.com/komutan/NMeCab/tree/{mecab_rev}\nBrowser changes to the dictionary loader and CharProperty are included below.\n'.encode())
+    for path in [assets / 'ipadic.txt', mecab_root / 'COPYING', mecab_root / 'LGPL', mecab / 'Core/CharProperty.cs', src / 'MemoryMappedFileLoader.cs']:
+        notices.write(b'\n' + path.read_bytes() + b'\n')

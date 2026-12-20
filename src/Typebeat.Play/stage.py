@@ -9,14 +9,21 @@ output = root / '.local/play/publish'
 target = src.parent / 'Typebeat.Web/wwwroot/client'
 if output.exists():
     shutil.rmtree(output)
-subprocess.run(['dotnet','publish',src/'Typebeat.Play.csproj','-c','Release','-p:CompressionEnabled=false','-o',output],check=True)
-assets = output/'wwwroot'
-for required in ['_framework/dotnet.js','main.js','host.js','gl.js','audio.js','storage.js','play.css','packs/core.pack','packs/extra.pack','packs/shaders.pack']:
-    if not (assets/required).is_file():
-        raise SystemExit('Missing browser asset ' + required)
+subprocess.run(['dotnet', 'publish', src / 'Typebeat.Play.csproj', '-c', 'Release',
+                '-p:CompressionEnabled=false', '-o', output], check=True)
+assets = output / 'wwwroot'
+required = [
+    '_framework/dotnet.js', '_framework/Typebeat.Play.*wasm', '_framework/typebeat.Game.Rulesets.TypeBeat.*wasm',
+    'main.js', 'host.js', 'gl.js', 'audio.js', 'storage.js', 'play.css',
+    'packs/core.pack', 'packs/extra.pack', 'packs/shaders.pack', 'packs/notices.txt',
+    'packs/char.bin.pack', 'packs/matrix.bin.pack', 'packs/sys.dic.pack', 'packs/unk.dic.pack',
+]
+for pattern in required:
+    if not any(f.is_file() and f.stat().st_size for f in assets.glob(pattern)):
+        raise SystemExit('Missing browser asset ' + pattern)
 if target.exists():
-    if not (target/'main.js').exists():
+    if not (target / 'main.js').exists():
         raise SystemExit('Refusing to replace an unrelated client folder')
     shutil.rmtree(target)
-shutil.copytree(assets,target,ignore=shutil.ignore_patterns('*.pdb','*.map','*.br','*.gz','*.html'))
-print('Staged',target)
+shutil.copytree(assets, target, ignore=shutil.ignore_patterns('*.pdb', '*.map', '*.br', '*.gz', '*.html'))
+print('Staged', target)

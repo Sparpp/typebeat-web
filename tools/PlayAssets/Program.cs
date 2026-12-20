@@ -1,4 +1,5 @@
 using Mono.Cecil;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -12,14 +13,40 @@ using System.Text;
 const string file = "typebeat.Game.Resources.dll";
 const string prefix = "typebeat.Game.Resources.";
 
-var input = Path.Combine(AppContext.BaseDirectory, file);
-using (var stream = File.OpenRead(input))
-    if (Convert.ToHexString(SHA256.HashData(stream)) != "8898A70D9CE8AFF7D605EA28E2E2CA90D08803AD56FF324E295BE583E7C62B3F")
-        throw new InvalidDataException("Resource version differs from the verified client. Check the submodule and package pins.");
-
+// When CI packs a gitlink, always use that exact package even if a previous
+// restore put another assembly with the same version in the global NuGet cache.
+var output = Directory.CreateDirectory(args[0]);
+using var input = openResources(args);
 using var assembly = AssemblyDefinition.ReadAssembly(input);
-var output = Directory.CreateDirectory(args.Single());
 var resources = assembly.MainModule.Resources;
+
+// Rebuilding the private package changes the PE metadata. Check the actual release
+// payload, including localisation tables, in a stable order on every platform.
+using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+foreach (var item in resources.OfType<EmbeddedResource>().OrderBy(r => r.Name, StringComparer.Ordinal))
+{
+    hash.AppendData(Encoding.UTF8.GetBytes(item.Name));
+    hash.AppendData(SHA256.HashData(item.GetResourceData()));
+}
+if (Convert.ToHexString(hash.GetHashAndReset()) != "CBE6CE002C61EFD79724D803FA69B5FDC201A566CA36E65ACB2F3157EBAB58DD")
+    throw new InvalidDataException("Resource payload differs from the verified release. Check the assets pin.");
+
+// Make Kawazu's classifier available to the synchronous browser parse path.
+using (var kawazu = AssemblyDefinition.ReadAssembly(Path.Combine(AppContext.BaseDirectory, "Kawazu.dll")))
+{
+    kawazu.MainModule.GetType("Kawazu.Utilities").Methods.Single(m => m.Name == "GetTextType").IsPublic = true;
+    kawazu.Write(Path.Combine(output.FullName, "Kawazu.dll"));
+}
+
+File.WriteAllText(Path.Combine(output.FullName, "ipadic.txt"),
+    string.Join("\n", new[] { "AUTHORS", "COPYING" }.Select(name => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "IpaDic", name)))));
+foreach (string name in new[] { "char.bin", "matrix.bin", "sys.dic", "unk.dic" })
+{
+    using var source = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "IpaDic", name));
+    using var dest = File.Create(Path.Combine(output.FullName, name + ".pack"));
+    using var gzip = new GZipStream(dest, CompressionLevel.Optimal);
+    source.CopyTo(gzip);
+}
 
 string[] extraPrefixes =
 {
@@ -48,6 +75,20 @@ writePack(Path.Combine(output.FullName, "extra.pack"), extra);
 assembly.Write(Path.Combine(output.FullName, file));
 
 Console.WriteLine($"Packed {core.Count} core and {extra.Count} extra resources ({core.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB + {extra.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB); {resources.Count} stay in the assembly.");
+
+static Stream openResources(string[] args)
+{
+    if (args.Length == 1)
+        return File.OpenRead(Path.Combine(AppContext.BaseDirectory, file));
+
+    using var package = ZipFile.OpenRead(args[1]);
+    using var source = package.GetEntry("lib/net8.0/" + file)?.Open()
+        ?? throw new InvalidDataException("Game resources missing from package");
+    var data = new MemoryStream();
+    source.CopyTo(data);
+    data.Position = 0;
+    return data;
+}
 
 static void writePack(string path, List<(string Name, byte[] Data)> items)
 {

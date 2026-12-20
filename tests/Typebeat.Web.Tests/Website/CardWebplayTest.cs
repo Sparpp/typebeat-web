@@ -91,7 +91,7 @@ public class CardWebplayTest
     {
         // On /play the rail itself already launches the player, so the deep-link column would be
         // both redundant and a link nested in the picker's click region.
-        string html = await GetHtml("/play");
+        string html = await GetHtml("/play?classic=1");
 
         Assert.Multiple(() =>
         {
@@ -108,7 +108,7 @@ public class CardWebplayTest
     [Test]
     public async Task PlayPicker_ListsPendingAndUnrankedSetsToo()
     {
-        string html = await GetHtml("/play");
+        string html = await GetHtml("/play?classic=1");
 
         Assert.Multiple(() =>
         {
@@ -135,7 +135,7 @@ public class CardWebplayTest
     [Test]
     public async Task PlayStage_CarriesTheDiscordInvite_ForThePlayerToRead()
     {
-        string html = await GetHtml("/play");
+        string html = await GetHtml("/play?classic=1");
 
         Assert.That(html, Does.Contain($"data-discord-url=\"{SiteLinks.DISCORD_INVITE}\""));
     }
@@ -143,7 +143,7 @@ public class CardWebplayTest
     [Test]
     public async Task DeepLink_HandsThePlayableSetToTheScriptAsAutoPlay()
     {
-        string html = await GetHtml($"/play?set={PlayableId}");
+        string html = await GetHtml($"/play?classic=1&set={PlayableId}");
 
         Assert.Multiple(() =>
         {
@@ -165,10 +165,10 @@ public class CardWebplayTest
     [Test]
     public async Task DeepLink_WithDiff_PreselectsOnlyALiveDifficultyOfThatSet()
     {
-        string chosen = await GetHtml($"/play?set={PublicSiteSeed.MultiDiffSetId}&diff={PublicSiteSeed.MultiDiffHardId}");
-        string foreign = await GetHtml($"/play?set={PublicSiteSeed.MultiDiffSetId}&diff={PublicSiteSeed.LeaderboardBeatmapId}");
-        string dropped = await GetHtml($"/play?set={PublicSiteSeed.MultiDiffSetId}&diff={PublicSiteSeed.MultiDiffDroppedId}");
-        string junk = await GetHtml($"/play?set={PublicSiteSeed.MultiDiffSetId}&diff=987654321");
+        string chosen = await GetHtml($"/play?classic=1&set={PublicSiteSeed.MultiDiffSetId}&diff={PublicSiteSeed.MultiDiffHardId}");
+        string foreign = await GetHtml($"/play?classic=1&set={PublicSiteSeed.MultiDiffSetId}&diff={PublicSiteSeed.LeaderboardBeatmapId}");
+        string dropped = await GetHtml($"/play?classic=1&set={PublicSiteSeed.MultiDiffSetId}&diff={PublicSiteSeed.MultiDiffDroppedId}");
+        string junk = await GetHtml($"/play?classic=1&set={PublicSiteSeed.MultiDiffSetId}&diff=987654321");
 
         Assert.Multiple(() =>
         {
@@ -189,11 +189,11 @@ public class CardWebplayTest
         // Unpublished (hidden / removed), unplayable (no package), unknown, unparseable. Pending and
         // unranked are deliberately NOT here any more: since backlog 230 they auto-play like any
         // other published set, which is what PendingAndUnrankedCards_AlsoOfferTheWebplayRail links.
-        string hidden = await GetHtml($"/play?set={PublicSiteSeed.HiddenId}");
-        string removed = await GetHtml($"/play?set={PublicSiteSeed.RemovedId}");
-        string packageless = await GetHtml($"/play?set={PublicSiteSeed.PackagelessId}");
-        string missing = await GetHtml("/play?set=987654321");
-        string junk = await GetHtml("/play?set=not-a-number");
+        string hidden = await GetHtml($"/play?classic=1&set={PublicSiteSeed.HiddenId}");
+        string removed = await GetHtml($"/play?classic=1&set={PublicSiteSeed.RemovedId}");
+        string packageless = await GetHtml($"/play?classic=1&set={PublicSiteSeed.PackagelessId}");
+        string missing = await GetHtml("/play?classic=1&set=987654321");
+        string junk = await GetHtml("/play?classic=1&set=not-a-number");
 
         Assert.Multiple(() =>
         {
@@ -217,7 +217,7 @@ public class CardWebplayTest
     {
         string landing = await GetHtml("/");
         string listing = await GetHtml("/beatmapsets");
-        string picker = await GetHtml("/play");
+        string picker = await GetHtml("/play?classic=1");
         string profile = await GetHtml($"/users/{PublicSiteSeed.MapperId}");
 
         Assert.Multiple(() =>

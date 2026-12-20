@@ -223,6 +223,27 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             setTimeout(() => URL.revokeObjectURL(link.href), 10000);
         },
         writeClipboard: text => { navigator.clipboard?.writeText(text).catch(() => {}); },
+        // Decode with the browser codec. Bound the readback before allocating the
+        // canvas and return dimensions and tightly packed RGBA in a single transfer.
+        decodeImage: async (encoded, maxSize) => {
+            const bitmap = await createImageBitmap(new Blob([encoded]));
+            try {
+                const { width, height } = bitmap;
+                if (!width || !height || width > maxSize || height > maxSize || width * height > 8388608)
+                    throw new Error('Invalid online image dimensions');
+                const surface = document.createElement('canvas');
+                surface.width = width;
+                surface.height = height;
+                const ctx = surface.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(bitmap, 0, 0);
+                const result = new Uint8Array(8 + width * height * 4);
+                new Uint32Array(result.buffer, 0, 2).set([width, height]);
+                result.set(ctx.getImageData(0, 0, width, height).data, 8);
+                return { pixels: result };
+            } finally {
+                bitmap.close();
+            }
+        },
         // A request the game makes synchronously (see BrowserNet.Send). The page waits for it.
         requestSync: (method, url, headers, body) => {
             const xhr = new XMLHttpRequest();

@@ -5,7 +5,8 @@ using Typebeat.Web.Data;
 namespace Typebeat.Web.Pages.Play;
 
 /// <summary>
-/// /play: the in-browser web player's map picker. Lists PUBLISHED maps that have a playable .osu
+/// /play boots the WebAssembly client when staged. The classic fallback (?classic=1)
+/// lists PUBLISHED maps that have a playable .osu
 /// difficulty and an assembled package, rendered with the shared beatmapset card (in "play mode",
 /// the download rail becomes a play button), and mints an antiforgery request token for the
 /// cookie-authed /play/token + /play/submit fetches (see play.js). The gameplay itself is a JS
@@ -23,7 +24,7 @@ namespace Typebeat.Web.Pages.Play;
 /// an error page. <c>&amp;diff={beatmapId}</c> additionally preselects one difficulty of that set,
 /// on the set page's own terms: honoured when it belongs to the set and is live, ignored otherwise.</para>
 /// </summary>
-public sealed class IndexModel(Db db, IAntiforgery antiforgery) : TypebeatPageModel
+public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironment hosting) : TypebeatPageModel
 {
     /// <summary>
     /// Only sets satisfying this are playable: exactly what the /play/map endpoints need. The
@@ -52,8 +53,16 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery) : TypebeatPageMo
     /// <see cref="AutoPlay"/>, else 0 (the player then shows its difficulty step as usual).</summary>
     public long AutoPlayDiffId { get; private set; }
 
+    public bool UseBrowserClient { get; private set; }
+
     public async Task OnGetAsync(long set = 0, long diff = 0)
     {
+        // The game loads its library through the API. Only the classic picker
+        // needs SQL card data and an antiforgery token for /play/submit.
+        UseBrowserClient = Request.Query["classic"] != "1" && hosting.WebRootFileProvider.GetFileInfo("client/main.js").Exists;
+        if (UseBrowserClient)
+            return;
+
         CsrfToken = antiforgery.GetAndStoreTokens(HttpContext).RequestToken ?? string.Empty;
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);

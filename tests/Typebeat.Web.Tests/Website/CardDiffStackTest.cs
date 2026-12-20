@@ -123,11 +123,11 @@ public class CardDiffStackTest
     [Test]
     public async Task EveryCardConsumer_StillRenders()
     {
-        foreach (string url in new[] { "/", "/beatmapsets", "/play", $"/users/{PublicSiteSeed.MapperId}" })
+        foreach (string url in new[] { "/", "/beatmapsets", "/play?classic=1", $"/users/{PublicSiteSeed.MapperId}" })
             Assert.That(await GetHtml(url), Does.Contain("class=\"bset-card\""), url);
 
         // /play lists by play count, capped: the stack sets are playable, so they are on it.
-        Assert.That(await GetHtml("/play"), Does.Contain("chip chip--diffs"));
+        Assert.That(await GetHtml("/play?classic=1"), Does.Contain("chip chip--diffs"));
     }
 
     private static BeatmapsetCardModel Model(string diffsJson) => new(

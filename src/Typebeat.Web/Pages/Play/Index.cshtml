@@ -10,8 +10,7 @@
     bool preferOriginal = user?.PreferOriginalMetadata ?? false;
 }
 
-@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Hosting
-@if (Hosting.WebRootFileProvider.GetFileInfo("client/main.js").Exists && Request.Query["classic"] != "1")
+@if (Model.UseBrowserClient)
 {
     // The game client itself, on .NET WebAssembly (src/Typebeat.Play, staged by its stage.py). It talks to
     // this site's API like the desktop client does; ?set= and ?diff= open that beatmap once it has started.
@@ -23,6 +22,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <title>Play online · type!beat</title>
         <meta name="description" content="Play type!beat free in your browser" />
+        <link rel="canonical" href="@Seo.CanonicalUrl(Request.Path, Request.Query)" />
         <link rel="icon" href="/favicon.png" />
         <link rel="stylesheet" href="/client/play.css" asp-append-version="true" />
     </head>

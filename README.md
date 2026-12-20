@@ -28,6 +28,10 @@ build of the game client talks to. Point the app at a different database with
 
 Or open `typebeat-web.slnx` in your IDE.
 
+To serve the C# game at `/play`, follow the [browser build instructions](docs/browser-port.md).
+Run `python3 src/Typebeat.Play/build.py` after checking out the game and private assets
+submodules and before building a Docker image. A server-only checkout serves the classic picker.
+
 The tests need more than the SDK:
 
 - A local PostgreSQL superuser `postgres` / `postgres` on `localhost:5432`, as in
@@ -39,9 +43,8 @@ The tests need more than the SDK:
   `external/typebeat-osu` submodule).
 - The game in turn needs the `typebeat.Game.Resources` package. It is too large
   for git, so CI packs it from the private `external/type-beat-assets` submodule
-  into the local feed in `nuget.config` (the "Pack typebeat.Game.Resources" step
-  of the workflow); without that package, or access to that submodule, the game
-  and so the wire-compat project will not restore.
+  into the local feed in `nuget.config`. Run `python3 src/Typebeat.Play/build.py --pack-only`
+  to populate that feed for compatibility tests.
 - Node, for the JS harnesses (the tests that use one are skipped without it).
 - ffmpeg is optional: the preview tests degrade without it.
 
@@ -55,6 +58,7 @@ dotnet test
 | Path | What |
 |---|---|
 | `src/Typebeat.Web` | The app: the API the game client speaks, the website (Razor Pages), the browser player, scoring and difficulty rating |
+| `src/Typebeat.Play` | C# game host, browser adapters and build scripts |
 | `tests/Typebeat.Web.Tests` | The test suite |
 | `tests/Typebeat.WireCompat` | Compiles the game client against the server and pins that the two agree on the wire and on the mirrored formulas its tests name (not every mirrored formula has a pin there yet) |
 | `tools/` | Operator tools: seeding maps, admin actions, score recalculation and reprice reports |

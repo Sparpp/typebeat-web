@@ -23,3 +23,4 @@ deploy/aligner/lyriclab/
 # Browser-only source overlay and generated WebAssembly deployment.
 .local/
 src/Typebeat.Web/wwwroot/client/
+external/packages/*.nupkg

@@ -74,12 +74,18 @@ try {
     const { dotnet } = await import(new URL('_framework/dotnet.js', base).href);
     const storage = openStorage();
     const corePack = fetchBytes('packs/core.pack', 'core');
+    const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => {
+        const compressed = await fetchBytes('packs/' + name + '.pack', name);
+        const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+        return [name, new Uint8Array(await new Response(stream).arrayBuffer())];
+    }));
     const shaderPack = fetchBytes('packs/shaders.pack', 'shaders');
 
-    const runtime = await dotnet
+    const runtimeTask = dotnet
         .withConfig({ onDownloadResourceProgress: (done, total) => report('runtime', done, total) })
         .create();
 
+    const [runtime, core, shaders, files] = await Promise.all([runtimeTask, corePack, shaderPack, dictionary]);
     const heap = () => runtime.localHeapViewU8();
     const { api: gl } = createGL(canvas, heap);
 
@@ -104,8 +110,13 @@ try {
     addEventListener('pagehide', sync);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && sync());
 
-    browser.BrowserResources.AddGamePack(await corePack);
-    browser.BrowserShaders.AddPack(await shaderPack);
+    browser.BrowserResources.AddGamePack(core);
+    browser.BrowserShaders.AddPack(shaders);
+
+    const { Typebeat } = await runtime.getAssemblyExports('Typebeat.Play.dll');
+    for (const [name, data] of files)
+        Typebeat.Play.Program.InstallDictionary(name, data);
+    files.length = 0; // the shared managed arrays now own the dictionary
 
     // Browsers only let a page make sound after the player interacts with it.
     await waitForClick();
@@ -115,7 +126,6 @@ try {
 
     // Main does nothing, but running it makes Typebeat.Play the entry assembly, as on desktop.
     await runtime.runMain();
-    const { Typebeat } = await runtime.getAssemblyExports('Typebeat.Play.dll');
 
     const size = () => {
         const scale = host.scale();

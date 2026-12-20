@@ -28,6 +28,12 @@ public static partial class Program
     private static BrowserGame? game;
 
     [JSExport]
+    public static void InstallDictionary(string name, byte[] data) => NMeCab.Core.MemoryMappedFileLoader.Install(name, data);
+
+    [JSExport]
+    public static string Romanise(string text) => typebeat.Game.Rulesets.TypeBeat.Beatmaps.LyricOriginals.RomaniseWord(text, "ja").Text;
+
+    [JSExport]
     public static void Boot(string apiUrl)
     {
         // The game talks to the server that served the page.
