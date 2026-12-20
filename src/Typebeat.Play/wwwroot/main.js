@@ -140,10 +140,10 @@ try {
     runtime.setModuleImports('audio', audio);
     runtime.setModuleImports('host', host.imports);
 
-    // The player's files from earlier visits go back into the runtime's file system first.
+    // Restore preferences and library metadata before boot. Cached songs stay in IndexedDB.
     const saved = await storage;
     runtime.setModuleImports('storage', saved.imports);
-    const restored = await saved.restore((path, data) => browser.BrowserStorage.Restore(path, data));
+    const restored = await saved.restore(browser.BrowserStorage);
     if (restored.count) console.log(`Restored ${restored.count} files (${(restored.bytes / 1048576).toFixed(1)} MB).`);
     browser.BrowserResources.AddGamePack(core);
     browser.BrowserShaders.AddPack(shaders);

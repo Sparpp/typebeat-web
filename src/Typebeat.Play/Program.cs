@@ -94,7 +94,6 @@ public partial class BrowserGame : OsuGame
     // As on desktop, the ruleset's lyric-map importer backs the game's import screen. Its server
     // aligner runs over the API; the local aligner needs a desktop.
     [Cached(typeof(ILyricMapImporter))]
-    [Cached(typeof(ILocalAlignerManager))]
     private readonly LyricMapImportService lyricMapImporter = new LyricMapImportService();
 
     protected override void LoadComplete()
@@ -103,6 +102,8 @@ public partial class BrowserGame : OsuGame
         Add(lyricMapImporter);
         BrowserCatalog.Download = (set, diff) => OpenBeatmap(set, diff, present: false);
         BrowserCatalog.Status = Program.SongStatus;
+        BrowserCatalog.Cover = id => catalog.GetValueOrDefault(id)?.Beatmaps.FirstOrDefault()?.Metadata.BackgroundFile;
+        Beatmap.BindValueChanged(e => BrowserStorage.SelectSong(e.NewValue.BeatmapSetInfo.ID.ToString()), true);
     }
 
     internal void SaveSettings() => LocalConfig?.Save();
@@ -187,6 +188,18 @@ public partial class BrowserGame : OsuGame
                     Schedule(() => complete(false));
             }
 
+            bool restoring = false;
+            async Task restore(Guid id)
+            {
+                bool loaded = await BrowserStorage.EnsureSong(id);
+                Schedule(() =>
+                {
+                    if (result.Task.IsCompleted) return;
+                    restoring = false;
+                    if (!loaded || !presentIfAvailable()) complete(false);
+                });
+            }
+
             bool presentIfAvailable()
             {
                 var local = BeatmapManager.QueryBeatmapSet(s => s.OnlineID == setId && !s.DeletePending);
@@ -195,16 +208,26 @@ public partial class BrowserGame : OsuGame
                 if (local == null || (beatmapId > 0 && !local.Value.Beatmaps.Any(b => b.OnlineID == beatmapId)))
                     return false;
 
+                if (BrowserStorage.IsDeferred(local.Value.ID))
+                {
+                    if (!restoring)
+                    {
+                        restoring = true;
+                        _ = restore(local.Value.ID);
+                    }
+                    return true;
+                }
+
                 if (present)
                     PresentBeatmap(local.Value, b => beatmapId <= 0 || b.OnlineID == beatmapId);
                 complete(true);
                 return true;
             }
 
+            cancelSelection = () => complete(false);
             if (presentIfAvailable())
                 return;
 
-            cancelSelection = () => complete(false);
             BeatmapDownloader.DownloadFailed += failed;
             double started = Clock.CurrentTime;
             check = Scheduler.AddDelayed(() =>

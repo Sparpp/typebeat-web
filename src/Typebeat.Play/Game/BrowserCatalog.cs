@@ -7,6 +7,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.Textures;
 using osu.Framework.Screens;
+using osu.Framework.Platform.Browser;
 using typebeat.Game.Beatmaps;
 
 namespace typebeat.Game.Screens.Select;
@@ -18,6 +19,30 @@ public static class BrowserCatalog
     public static readonly Bindable<BeatmapSetInfo[]> Sets = new(Array.Empty<BeatmapSetInfo>());
     public static Func<int, int, Task<bool>> Download = null!;
     public static Action<string, bool> Status = null!;
+    public static bool NeedsFiles(BeatmapInfo? map) => IsRemote(map) || IsDeferred(map?.BeatmapSet);
+    public static bool IsDeferred(BeatmapSetInfo? set) => set != null && BrowserStorage.IsDeferred(set.ID);
+
+    // Native entry points outside Solo (Browse, scores and playlist) can
+    // resume their original action once the cached set is ready.
+    public static bool RestoreBefore(BeatmapSetInfo? set, osu.Framework.Threading.Scheduler scheduler, Action resume)
+    {
+        if (set == null || !IsDeferred(set)) return false;
+        _ = restore();
+
+        async Task restore()
+        {
+            bool loaded = await BrowserStorage.EnsureSong(set.ID);
+            scheduler.Add(() =>
+            {
+                if (loaded) resume();
+                else Status("Could not read this song from browser storage.", true);
+            });
+        }
+
+        return true;
+    }
+
+    public static Func<int, string?> Cover = null!;
     public static bool IsRemote(BeatmapInfo? map) => map?.Hash.StartsWith("catalog:", StringComparison.Ordinal) == true;
 }
 
@@ -122,14 +147,15 @@ public partial class PanelSetBackground
 
     public void ShowCard(BeatmapInfo map, BeatmapManager manager)
     {
-        if (!BrowserCatalog.IsRemote(map))
+        if (!BrowserCatalog.NeedsFiles(map))
         {
             Beatmap = manager.GetWorkingBeatmap(map);
             return;
         }
 
         Beatmap = null;
-        if (string.IsNullOrEmpty(map.Metadata.BackgroundFile)) return;
+        string? cover = BrowserCatalog.IsRemote(map) ? map.Metadata.BackgroundFile : BrowserCatalog.Cover(map.BeatmapSet!.OnlineID);
+        if (string.IsNullOrEmpty(cover)) return;
         AddInternal(thumbnail = new Sprite
         {
             RelativeSizeAxes = Axes.Both,
@@ -137,6 +163,6 @@ public partial class PanelSetBackground
             Origin = Anchor.Centre,
             FillMode = FillMode.Fill,
         });
-        covers.LoadImage(thumbnail, map.Metadata.BackgroundFile);
+        covers.LoadImage(thumbnail, cover);
     }
 }

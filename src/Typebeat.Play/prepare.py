@@ -415,21 +415,21 @@ patch(carousel, '''                    Items.Clear();
             }
             refreshCatalog();''')
 # Filtering down to one song is not an explicit selection.
-patch(carousel, '            // do not request recommended selection', '''            if (beatmapSetInfo != null && BrowserCatalog.IsRemote(beatmapSetInfo.Beatmaps.FirstOrDefault()))
+patch(carousel, '            // do not request recommended selection', '''            if (beatmapSetInfo != null && BrowserCatalog.NeedsFiles(beatmapSetInfo.Beatmaps.FirstOrDefault()))
                 return;
 
             // do not request recommended selection''')
 song = select / 'SongSelect.cs'
 patch(song, '                RequestSelection = queueBeatmapSelection,', '''                IncludeCatalog = this is SoloSongSelect,
                 RequestSelection = queueBeatmapSelection,''')
-patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                if (BrowserCatalog.IsRemote(debounceQueuedSelection))
+patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                if (BrowserCatalog.NeedsFiles(debounceQueuedSelection))
                 {
                     requestOnline(debounceQueuedSelection);
                     return;
                 }
 
                 if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))''')
-patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (BrowserCatalog.IsRemote(beatmap))
+patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (BrowserCatalog.NeedsFiles(beatmap))
             {
                 cancelDebounceSelection();
                 requestOnline(beatmap, startAction);
@@ -459,12 +459,48 @@ patch(select / 'HandCardMapset.cs', 'setBackground.Beatmap = beatmaps.GetWorking
 for card, panel in [('Standalone', 'beatmapBackground'), ('Difficulty', 'background')]:
     patch(select / f'HandCard{card}.cs', f'{panel}.Beatmap = beatmaps.GetWorkingBeatmap(b)', f'{panel}.ShowCard(b, beatmaps)')
 patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            lock (bindableUpdateLock)\n            {\n                var linkedSource',
-      '''            if (beatmapInfo is BeatmapInfo map && Screens.Select.BrowserCatalog.IsRemote(map))
+      '''            if (beatmapInfo is BeatmapInfo map && Screens.Select.BrowserCatalog.NeedsFiles(map))
                 return bindable;
 
             lock (bindableUpdateLock)
             {
                 var linkedSource''')
+
+# Keep cold sets out of automatic rotation, background calculations and
+# synchronous file readers. An explicit play action first awaits IndexedDB.
+patch(client / 'Screens/Menu/IntroScreen.cs', 'var ordered = usableBeatmapSets.AsEnumerable()',
+      '''var ordered = usableBeatmapSets.AsEnumerable()
+                                                   .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))''')
+patch(client / 'Overlays/MusicController.cs', '                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))',
+      '''                 .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))
+                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))''')
+patch(client / 'Overlays/Music/PlaylistOverlay.cs', '            beatmapSet.PerformRead(set =>',
+      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(beatmapSet.Value, Scheduler, () => ItemSelected(beatmapSet)))
+                return;
+
+            beatmapSet.PerformRead(set =>''')
+patch(client / 'OsuGame.cs', '            var detachedSet = databasedSet.PerformRead(s => s.Detach());',
+      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(databasedSet.Value, Scheduler, () => PresentBeatmap(beatmap, difficultyCriteria)))
+                return;
+
+            var detachedSet = databasedSet.PerformRead(s => s.Detach());''')
+patch(client / 'OsuGame.cs', '            var request = new GetMapReviewsRequest(setId);',
+      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(set, Scheduler, () => PresentMapReview(setId, reviewId, withAnswered)))
+                return;
+
+            var request = new GetMapReviewsRequest(setId);''')
+patch(client / 'OsuGame.cs', '            Debug.Assert(databasedBeatmap != null);',
+      '''            Debug.Assert(databasedBeatmap != null);
+            if (Screens.Select.BrowserCatalog.RestoreBefore(databasedBeatmap.BeatmapSet, Scheduler, () => PresentScore(score, presentType)))
+                return;''')
+patch(client / 'Database/RealmFileStore.cs', '                        Storage.Delete(file.GetStoragePath());',
+      '''                        Storage.Delete(file.GetStoragePath());
+                        osu.Framework.Platform.Browser.BrowserStorage.Forget(Storage.GetFullPath(file.GetStoragePath()));''')
+patch(client / 'Beatmaps/Drawables/UpdateableBeatmapBackgroundSprite.cs', '            if (model is BeatmapInfo localModel)',
+      '''            if (model is BeatmapInfo cached && Screens.Select.BrowserCatalog.NeedsFiles(cached))
+                return Empty();
+
+            if (model is BeatmapInfo localModel)''')
 
 # Decode network images asynchronously. Keep local textures synchronous and leave
 # both online sources behind the game's own domain and loopback policy.
@@ -560,6 +596,75 @@ patch(project, '<PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0"
       f'<ProjectReference Include="../../{mecab_root.name}/src/LibNMeCab/LibNMeCab.csproj" />')
 for suffix, count in [('', 2), ('.SurfaceReadings', 1)]:
     patch(rules / f'Import/JapaneseLyricGenerator{suffix}.cs', 'File.ReadAllBytes(', 'NMeCab.Core.MemoryMappedFileLoader.Read(', count)
+
+# The browser has no Python environment or installer. Keep the native server
+# client, language handling and timestamped-lyrics fallback in the import service.
+patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenLocalAligner>();\n', '')
+(client / 'Overlays/FirstRunSetup/ScreenLocalAligner.cs').unlink()
+service = rules / 'Import/LyricMapImportService.cs'
+patch(service, 'Component, ILyricMapImporter, ILocalAlignerManager', 'Component, ILyricMapImporter')
+patch(service, region(service.read_text(), '        /// <summary>The managed install folder', '        [Resolved'), '')
+patch(service, '        [Resolved(CanBeNull = true)]\n        private Storage? storage { get; set; }\n\n', '')
+patch(service, region(service.read_text(), '        /// <summary>\n        /// Whether an import runs the aligner', '        private TypeBeatRulesetConfigManager? config()'), '')
+patch(service, region(service.read_text(), '                : LyricMapImporter.BuildOszAsync(', '        public Task<(LyricImportResult'), '''                : LyricMapImporter.BuildOszAsync(audioPath, lyricsPath, artist, title, null, Array.Empty<string>(), progress, token,
+                    useAutomaticAlignment && useServerAligner, languages: languages, vocalMode: vocalMode,
+                    remoteAlign: useServerAligner ? ServerAligner(api) : null);
+
+''')
+patch(service, region(service.read_text(), '            => LyricMapImporter.ProduceTimingJsonAsync(', '        public Bindable<bool>? ServerAlignerPreference'), '''            => LyricMapImporter.ProduceTimingJsonAsync(audioPath, lyricsContent, artist, title, null, Array.Empty<string>(), progress, token,
+                false, language, vocalMode: vocalMode, allowLineFallback: allowLineFallback);
+
+''')
+# The remaining desktop methods discover, bootstrap and run the local tools.
+text = service.read_text()
+service.write_text(text[:text.index('        /// <summary>\n        /// The configured lyric')] + '    }\n}\n')
+
+lyrics = client / 'Screens/ImportLyrics/ImportLyricsScreen.cs'
+patch(lyrics, '            => IO.SystemFileDialog.Open(host, filterName, extensions, closed, failed);',
+      '''        {
+            osu.Framework.Platform.Browser.BrowserFiles.Pick(extensions, false, paths =>
+                closed(paths.Length == 0 ? null : paths[0]));
+            return true;
+        }''')
+patch(lyrics, 'The local auto-aligner is not available in this build',
+      'Install the type!beat desktop app to use the local auto-aligner.')
+patch(lyrics, 'Isolating the vocals is unavailable in this build',
+      'Install the type!beat desktop app to isolate vocals.')
+patch(lyrics, "use server aligner (only use if you can't run the local one!)", 'Use server auto-aligner')
+patch(lyrics, 'LabelText = "automatic alignment",', '''LabelText = "Use local auto-aligner",
+                                        TooltipText = ALIGNER_UNAVAILABLE_TOOLTIP,''')
+patch(lyrics, region(lyrics.read_text(), '            // Estimated vocals only change', '            serverAlignerPreference = importer'), '''            automaticAlignmentCheckbox.Current.Disabled = true;
+            estimatedVocalsCheckbox.Current.Disabled = true;
+
+''')
+patch(lyrics, region(lyrics.read_text(), '                string? reason = AlignerUnavailableReason(alignerManager);', '            }\n            finally'), '''                var estimated = estimatedVocalsCheckbox.Current;
+                if (!server.Value && !estimated.Disabled)
+                    estimated.Value = false;
+                estimated.Disabled = !server.Value;
+''')
+patch(lyrics, '''            bool useAutomaticAlignment = automaticAlignmentCheckbox.Current.Value;
+            bool useServerAligner = useAutomaticAlignment && serverAlignerCheckbox.Current.Value;''',
+      '''            bool useServerAligner = serverAlignerCheckbox.Current.Value && api?.IsLoggedIn == true;
+            bool useAutomaticAlignment = useServerAligner;''')
+
+settings = rules / 'UI/TypeBeatExperimentalSettingsSubsection.cs'
+patch(settings, 'new SettingsItemV2(new FormCheckBox', 'new SettingsItemV2(new DesktopOnlyCheckbox')
+patch(settings, '                    Current = config.GetBindable<bool>(TypeBeatRulesetSetting.LocalAlignerHighQuality),',
+      '''                    HintText = ImportLyricsScreen.ALIGNER_UNAVAILABLE_TOOLTIP,
+                    Current = new osu.Framework.Bindables.BindableBool(false) { Disabled = true },''')
+for button, tooltip, action in [('Install', 'ALIGNER', 'startInstall'), ('Demucs', 'ISOLATE_VOCALS', 'startDemucsInstall')]:
+    patch(settings, f'''                        TooltipText = {button}ButtonTooltip(alignerManager),
+                        Action = {action},''',
+          f'''                        TooltipText = ImportLyricsScreen.{tooltip}_UNAVAILABLE_TOOLTIP,
+                        Enabled = {{ Value = false }},''')
+text = settings.read_text()
+settings.write_text(text[:text.index('        private void startDemucsInstall()')] + '''        private partial class DesktopOnlyCheckbox : FormCheckBox, osu.Framework.Graphics.Cursor.IHasTooltip
+        {
+            public LocalisableString TooltipText => HintText;
+        }
+    }
+}
+''')
 
 # Same parse, text classifier and Division constructor as Kawazu 1.1.4 GetDivisions,
 # without its Task.Run or the ruleset's outer synchronous wait.
