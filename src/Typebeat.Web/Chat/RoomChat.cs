@@ -480,8 +480,8 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
     // Rules.
     // ---------------------------------------------------------------------------------------------
 
-    /// <summary>osu-web's name for a room's channel.</summary>
-    public static string NameOf(long roomId) => $"#lazermp_{roomId}";
+    /// <summary>A room's channel name, as the game names it too (MatchChatDisplay). Was osu-web's "#lazermp_{room}" until migration 080.</summary>
+    public static string NameOf(long roomId) => $"#mp_{roomId}";
 
     /// <summary>The text as stored: line breaks and other control characters folded to spaces, then trimmed.</summary>
     public static string Normalise(string? content)

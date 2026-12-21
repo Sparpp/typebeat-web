@@ -206,6 +206,7 @@ public class Migration004BackfillTest
             "077_map_review_answers_on_upload.sql",
             "078_sign_in_device.sql",
             "079_freestyle_percentage.sql",
+            "080_room_chat_channel_names.sql",
         }));
     }
 
