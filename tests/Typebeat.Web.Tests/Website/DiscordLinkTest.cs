@@ -117,6 +117,138 @@ public class DiscordLinkTest
     }
 
     [Test]
+    public async Task ADiscordAccount_StaysWithItsFirstAccount_UntilStaffFreeIt()
+    {
+        long first = await seedUserAsync();
+        long second = await seedUserAsync();
+        var account = newAccount();
+        await using var conn = await db.OpenAsync();
+
+        await ExternalLogins.LinkDiscordAsync(db, first, account);
+        await ExternalLogins.UnlinkDiscordAsync(db, first);
+        var elsewhere = await ExternalLogins.LinkDiscordAsync(db, second, account);
+        var back = await ExternalLogins.LinkDiscordAsync(db, first, account);
+        int freed = await DiscordLinks.FreeAsync(conn, ["free-discord", account.Id], TextWriter.Null, TextWriter.Null);
+        string? afterFreeing = await linkedAsync(first);
+        var moved = await ExternalLogins.LinkDiscordAsync(db, second, account);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(elsewhere, Is.EqualTo(ExternalLogins.LinkResult.SubjectTaken));
+            Assert.That(back, Is.EqualTo(ExternalLogins.LinkResult.Linked));
+            Assert.That(freed, Is.Zero);
+            Assert.That(afterFreeing, Is.Null);
+            Assert.That(moved, Is.EqualTo(ExternalLogins.LinkResult.Linked));
+        });
+    }
+
+    [Test]
+    public async Task ARestrictedAccount_HasNoHoldOnItsDiscordAccount()
+    {
+        long restricted = await seedUserAsync();
+        long other = await seedUserAsync();
+        var account = newAccount();
+        await using var conn = await db.OpenAsync();
+
+        await ExternalLogins.LinkDiscordAsync(db, restricted, account);
+        await conn.ExecuteAsync("UPDATE users SET restricted = true WHERE id = @restricted", new { restricted });
+        var result = await ExternalLogins.LinkDiscordAsync(db, other, account);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(result, Is.EqualTo(ExternalLogins.LinkResult.Linked));
+            Assert.That(await linkedAsync(restricted), Is.Null);
+            Assert.That(await conn.QueryAsync<long>("SELECT user_id FROM discord_links WHERE discord_id = @Id ORDER BY id", account), Is.EqualTo(new[] { restricted, other }));
+        });
+    }
+
+    [Test]
+    public async Task ADiscordAccountUnderTheMinimumAge_IsRefusedAndKept_UnlessItWasLinkedBefore()
+    {
+        var minimum = TimeSpan.FromDays(3);
+        long id = await seedUserAsync();
+        var tooNew = madeAgo(minimum - TimeSpan.FromHours(1));
+        var oldEnough = madeAgo(minimum + TimeSpan.FromHours(1));
+        await using var conn = await db.OpenAsync();
+
+        var flow = new Flow(db, tooNew, minimum);
+        string redirect = await flow.CallbackAsync(id, stateOf(flow.Begin(id)));
+        await ExternalLogins.LinkDiscordAsync(db, id, tooNew, minimum);
+        string? afterRefusal = await linkedAsync(id);
+        var refusals = (await conn.QueryAsync<(string, string)>("SELECT discord_id, username FROM discord_link_refusals WHERE user_id = @id", new { id })).ToList();
+
+        var accepted = await ExternalLogins.LinkDiscordAsync(db, id, oldEnough, minimum);
+        await ExternalLogins.UnlinkDiscordAsync(db, id);
+        await ExternalLogins.LinkDiscordAsync(db, id, tooNew);
+        await ExternalLogins.UnlinkDiscordAsync(db, id);
+        var linkedBefore = await ExternalLogins.LinkDiscordAsync(db, id, tooNew, minimum);
+
+        Assert.Multiple(() =>
+        {
+            // The worked example of Discord's own reference on ids.
+            Assert.That(ExternalLogins.DiscordCreatedAt("175928847299117063").ToUnixTimeMilliseconds(), Is.EqualTo(1462015105796));
+            Assert.That(redirect, Is.EqualTo("/settings?discord=refused"));
+            Assert.That(afterRefusal, Is.Null);
+            Assert.That(refusals, Is.EqualTo(new[] { (tooNew.Id, tooNew.Username) }), "one row however often it is tried");
+            Assert.That(accepted, Is.EqualTo(ExternalLogins.LinkResult.Linked));
+            Assert.That(linkedBefore, Is.EqualTo(ExternalLogins.LinkResult.Linked));
+        });
+    }
+
+    [Test]
+    public async Task HidingIt_TakesItOffTheProfile_ExceptForAdmins()
+    {
+        long id = await seedUserAsync();
+        long admin = await seedUserAsync();
+        var account = newAccount();
+        await ExternalLogins.LinkDiscordAsync(db, id, account);
+        await using (var conn = await db.OpenAsync())
+            await conn.ExecuteAsync("UPDATE users SET is_admin = true WHERE id = @admin", new { admin });
+
+        using var own = await signedInAsync(id);
+        using var staff = await signedInAsync(admin);
+
+        using (await own.PostAsync("/settings?handler=DiscordVisibility", new FormUrlEncodedContent(new Dictionary<string, string>
+               {
+                   ["__RequestVerificationToken"] = await WebsiteFixture.GetAntiforgeryTokenAsync(own, "/settings"),
+                   ["HideDiscord"] = "true",
+               }))) { }
+
+        string seenByAll = await WebsiteFixture.Client.GetStringAsync($"/users/{id}");
+        string seenByStaff = await staff.GetStringAsync($"/users/{id}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(seenByAll, Does.Not.Contain(account.Id).And.Not.Contain(account.Username));
+            Assert.That(seenByStaff, Does.Contain(account.Username));
+        });
+    }
+
+    [Test]
+    public async Task DeletingTheAccount_FreesItsDiscordAccounts()
+    {
+        long id = await seedUserAsync();
+        long other = await seedUserAsync();
+        var account = newAccount();
+        await ExternalLogins.LinkDiscordAsync(db, id, account);
+        await ExternalLogins.LinkDiscordAsync(db, id, madeAgo(TimeSpan.Zero), TimeSpan.FromDays(1));
+
+        await using var conn = await db.OpenAsync();
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            await Typebeat.Web.Pages.Settings.SettingsQueries.AnonymizeAsync(conn, id, tx);
+            await tx.CommitAsync();
+        }
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(await conn.ExecuteScalarAsync<int>(
+                "SELECT (SELECT count(*) FROM discord_links WHERE user_id = @id) + (SELECT count(*) FROM discord_link_refusals WHERE user_id = @id)", new { id }), Is.Zero);
+            Assert.That(await ExternalLogins.LinkDiscordAsync(db, other, account), Is.EqualTo(ExternalLogins.LinkResult.Linked));
+        });
+    }
+
+    [Test]
     public async Task Unconfigured_HidesLinking_ButAnExistingLinkCanStillBeRemoved()
     {
         long id = await seedUserAsync();
@@ -155,6 +287,20 @@ public class DiscordLinkTest
     private static DiscordIdentity newAccount(string username = "player")
         => new(Interlocked.Increment(ref nextId).ToString(), username + "_" + Guid.NewGuid().ToString("N")[..6]);
 
+    private static DiscordIdentity madeAgo(TimeSpan age)
+    {
+        long ms = DateTimeOffset.UtcNow.Subtract(age).ToUnixTimeMilliseconds() - 1420070400000;
+        return new DiscordIdentity((((ulong)ms << 22) | (uint)Random.Shared.Next(1 << 22)).ToString(), "new_" + Guid.NewGuid().ToString("N")[..6]);
+    }
+
+    private static async Task<HttpClient> signedInAsync(long id)
+    {
+        var (client, cookies) = WebsiteFixture.CreateBrowser();
+        var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(id);
+        cookies.Add(WebsiteFixture.BaseAddress, new Cookie(SessionCookieAuth.CookieName, pair.AccessToken) { Secure = true, HttpOnly = true });
+        return client;
+    }
+
     private static Task<long> seedUserAsync()
         => WebsiteFixture.SeedUserAsync("d" + Guid.NewGuid().ToString("N")[..10], $"discord.{Guid.NewGuid():N}@example.com", "hunter2hunter2", verified: true);
 
@@ -167,14 +313,14 @@ public class DiscordLinkTest
     private static string stateOf(string authorizeUrl) => QueryHelpers.ParseQuery(new Uri(authorizeUrl).Query)["state"]!;
 
     /// <summary>One browser's trip: the cookie Begin set is carried to the callback page.</summary>
-    private sealed class Flow(Db db, DiscordIdentity? account)
+    private sealed class Flow(Db db, DiscordIdentity? account, TimeSpan minimumAge = default)
     {
         public readonly StubDiscord Http = new(account);
 
         private readonly DiscordCookies cookies = new(new EphemeralDataProtectionProvider());
         private string cookie = "";
 
-        private DiscordOAuth discord => new(new DiscordOAuthOptions("client", "secret"), Http, NullLogger<DiscordOAuth>.Instance);
+        private DiscordOAuth discord => new(new DiscordOAuthOptions("client", "secret", minimumAge), Http, NullLogger<DiscordOAuth>.Instance);
 
         private static DefaultHttpContext request()
         {

@@ -32,7 +32,8 @@ namespace Typebeat.Web.Auth;
 /// password, which would be left with no way to sign in at all.
 ///
 /// DISCORD (076_discord_link.sql) is linked and unlinked by the same rules minus the password one: it is
-/// shown on the profile and is never a way to sign in, so nothing above ever looks at it.
+/// shown on the profile and is never a way to sign in, so nothing above ever looks at it. A Discord
+/// account stays with the first account it was linked to, unlinked or not (081_discord_links.sql).
 /// </summary>
 public static class ExternalLogins
 {
@@ -118,7 +119,7 @@ public static class ExternalLogins
         };
     }
 
-    public enum LinkResult { Linked, SubjectTaken, UserAlreadyLinked }
+    public enum LinkResult { Linked, SubjectTaken, UserAlreadyLinked, TooNew }
 
     /// <summary>
     /// Settings' "Link Google account": attaches <paramref name="identity"/> to <paramref name="userId"/>.
@@ -127,9 +128,75 @@ public static class ExternalLogins
     public static Task<LinkResult> LinkAsync(Db db, long userId, GoogleIdentity identity, CancellationToken ct = default)
         => linkAsync(db, userId, Google, identity.Subject, identity.Email, null, ct);
 
-    /// <summary>Settings' "Link Discord account", by the same rules.</summary>
-    public static Task<LinkResult> LinkDiscordAsync(Db db, long userId, DiscordIdentity identity, CancellationToken ct = default)
-        => linkAsync(db, userId, Discord, identity.Id, null, identity.Username, ct);
+    /// <summary>When a Discord account was made, which its id carries: milliseconds since 2015 above the low 22 bits.</summary>
+    public static DateTimeOffset DiscordCreatedAt(string id)
+        => DateTimeOffset.FromUnixTimeMilliseconds((long)(ulong.Parse(id, System.Globalization.CultureInfo.InvariantCulture) >> 22) + 1420070400000);
+
+    /// <summary>
+    /// Settings' "Link Discord account". A Discord account that any other account has linked before is
+    /// refused, even if it was unlinked since; a restricted account has no hold on one. A Discord
+    /// account younger than <paramref name="minimumAge"/> is refused and the refusal kept, unless this
+    /// account linked it before.
+    /// </summary>
+    public static async Task<LinkResult> LinkDiscordAsync(Db db, long userId, DiscordIdentity identity, TimeSpan minimumAge = default, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var args = new { userId, provider = Discord, subject = identity.Id, username = identity.Username };
+
+        // Two accounts linking one Discord account at once take turns.
+        await conn.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended('discord:' || @subject, 0))", args, tx);
+
+        var (current, before, taken) = await conn.QuerySingleAsync<(bool Current, bool Before, bool Taken)>(
+            """
+            SELECT EXISTS (SELECT 1 FROM user_external_logins WHERE provider = @provider AND subject = @subject AND user_id = @userId),
+                   EXISTS (SELECT 1 FROM discord_links WHERE discord_id = @subject AND user_id = @userId),
+                   EXISTS (SELECT 1 FROM discord_links l JOIN users u ON u.id = l.user_id
+                           WHERE l.discord_id = @subject AND l.user_id <> @userId AND NOT u.restricted)
+            """,
+            args, tx);
+
+        if (current)
+            return LinkResult.Linked;
+
+        if (!before)
+        {
+            if (taken)
+                return LinkResult.SubjectTaken;
+
+            if (DateTimeOffset.UtcNow - DiscordCreatedAt(identity.Id) < minimumAge)
+            {
+                await conn.ExecuteAsync(
+                    """
+                    INSERT INTO discord_link_refusals (discord_id, user_id, username) VALUES (@subject, @userId, @username)
+                    ON CONFLICT (user_id, discord_id) DO NOTHING
+                    """,
+                    args, tx);
+                await tx.CommitAsync(ct);
+                return LinkResult.TooNew;
+            }
+        }
+
+        await conn.ExecuteAsync(
+            """
+            DELETE FROM user_external_logins l USING users u
+            WHERE l.provider = @provider AND l.subject = @subject AND u.id = l.user_id AND u.restricted
+            """,
+            args, tx);
+
+        var result = await insertLinkAsync(conn, userId, Discord, identity.Id, null, identity.Username, ct);
+        if (result != LinkResult.Linked)
+            return result; // The failed INSERT ended the transaction; disposing it rolls back.
+
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO discord_links (discord_id, user_id, username) VALUES (@subject, @userId, @username)
+            ON CONFLICT (discord_id, user_id) DO UPDATE SET username = EXCLUDED.username
+            """,
+            args, tx);
+        await tx.CommitAsync(ct);
+        return LinkResult.Linked;
+    }
 
     private static async Task<LinkResult> linkAsync(Db db, long userId, string provider, string subject, string? email, string? displayName, CancellationToken ct)
     {
@@ -187,7 +254,10 @@ public static class ExternalLogins
         return row is { } r ? (true, r.Email) : (false, null);
     }
 
-    /// <summary>Settings' "Unlink" for Discord: no password rule, since nobody signs in with it.</summary>
+    /// <summary>
+    /// Settings' "Unlink" for Discord: no password rule, since nobody signs in with it. Its discord_links
+    /// row stays, so the Discord account can come back to this account but not move to another.
+    /// </summary>
     public static async Task UnlinkDiscordAsync(Db db, long userId, CancellationToken ct = default)
     {
         await using var conn = await db.OpenAsync(ct);

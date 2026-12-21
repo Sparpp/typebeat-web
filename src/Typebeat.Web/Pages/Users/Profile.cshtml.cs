@@ -628,7 +628,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     public sealed record UserHeader(
         long Id, string Username, string? AvatarKey, string? CoverKey, string Description,
         DateTime CreatedAt, DateTime? LastVisit, bool Restricted, string CountryCode,
-        string? DiscordId, string? DiscordUsername)
+        string? DiscordId, string? DiscordUsername, bool HideDiscord)
     {
         /// <summary>Uploaded avatar (settings page), or null → initial-letter fallback.</summary>
         public string? AvatarUrl => AvatarKey is null ? null : $"/{AvatarKey}";

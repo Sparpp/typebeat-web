@@ -77,6 +77,9 @@ public sealed class IndexModel(
     /// <summary>The linked Discord username, or null when unlinked.</summary>
     public string? DiscordUsername { get; private set; }
 
+    /// <summary>Discord account &gt; leave it off the profile (admins still see it there).</summary>
+    [BindProperty] public bool HideDiscord { get; set; }
+
     /// <summary>False for an account created through Google that has not set a password yet.</summary>
     public bool HasPassword { get; private set; } = true;
 
@@ -122,8 +125,9 @@ public sealed class IndexModel(
 
         Error ??= discord switch
         {
-            "taken" => "That Discord account is already linked to a different type!beat account",
+            "taken" => "That Discord account has already been linked to a different type!beat account",
             "already" => "Your account is already linked to a Discord account. Unlink it first",
+            "refused" => "That Discord account can't be linked",
             "failed" => "Couldn't link Discord, try again",
             _ => null,
         };
@@ -244,6 +248,17 @@ public sealed class IndexModel(
 
         await ExternalLogins.UnlinkDiscordAsync(db, CurrentUser.Id, HttpContext.RequestAborted);
         return RedirectToPage(new { saved = "discord-unlinked" });
+    }
+
+    public async Task<IActionResult> OnPostDiscordVisibilityAsync()
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
+            await SettingsQueries.UpdateHideDiscordAsync(conn, CurrentUser.Id, HideDiscord);
+
+        return RedirectToPage(new { saved = "preferences" });
     }
 
     public async Task<IActionResult> OnPostSendPasswordCodeAsync()
@@ -444,5 +459,6 @@ public sealed class IndexModel(
         Country ??= Countries.IsCountry(row.CountryCode) ? row.CountryCode : Countries.Unknown;
         (GoogleLinked, GoogleEmail) = await ExternalLogins.GetGoogleLinkAsync(conn, id);
         DiscordUsername = await ExternalLogins.GetDiscordUsernameAsync(conn, id);
+        HideDiscord = await SettingsQueries.HideDiscordAsync(conn, id);
     }
 }

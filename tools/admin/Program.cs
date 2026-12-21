@@ -49,6 +49,8 @@ try
         "recommend-set"    => await RecommendedSets.RecommendAsync(conn, args, Console.Out, Console.Error),
         "unrecommend-set"  => await RecommendedSets.UnrecommendAsync(conn, args, Console.Out, Console.Error),
         "list-recommended" => await RecommendedSets.ListAsync(conn, Console.Out),
+        "discord-links"   => await DiscordLinks.ListAsync(conn, args, Console.Out, Console.Error),
+        "free-discord"    => await DiscordLinks.FreeAsync(conn, args, Console.Out, Console.Error),
         "stats"           => await Stats(conn),
         _                 => Unknown(command),
     };
@@ -488,6 +490,8 @@ static void Usage()
           rerank-score <score_id>         mark a score ranked
           restrict-user <username>        restrict a user (unranks scores, revokes tokens)
           unrestrict-user <username>      lift a user's restriction
+          discord-links <username>        the Discord accounts a user has linked, and which is current
+          free-discord <discord_id>       let a Discord account be linked to another user
           issue-token <username> [mins]   mint a short-lived bearer token acting as a user
           revoke-token <token_id>         revoke one issued token (the cleanup half)
           recommend-set <set_id> [pos]    add a set to the recommended maps, or move it (default: the end)

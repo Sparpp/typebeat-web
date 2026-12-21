@@ -1113,7 +1113,9 @@ until both `TYPEBEAT_DISCORD_CLIENT_ID` and `TYPEBEAT_DISCORD_CLIENT_SECRET` are
    ```
 
 Only the Discord account id and username are kept (scope `identify`, no email); the access token is
-used once and dropped. It is never a way to sign in. Clearing the two keys stops new links; accounts
+used once and dropped. It is never a way to sign in. A Discord account stays with the first account it
+was linked to, even after unlinking: the admin tool's `discord-links <username>` lists an account's, and
+`free-discord <discord_id>` lets one move. Clearing the two keys stops new links; accounts
 already linked stay shown and can still be unlinked.
 
 ## Notes
