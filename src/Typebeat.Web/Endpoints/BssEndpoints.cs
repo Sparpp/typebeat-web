@@ -162,6 +162,9 @@ public static class BssEndpoints
         if (!await isVerifiedAsync(conn, user.Id))
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, verification_required_message);
 
+        if (discordRefusal(ctx, user) is { } discordError)
+            return discordError;
+
         long setId;
 
         if (request.BeatmapsetId is long existingId)
@@ -565,6 +568,9 @@ public static class BssEndpoints
             if (!await isVerifiedAsync(conn, user.Id))
                 return WireJson.Error(StatusCodes.Status422UnprocessableEntity, verification_required_message);
 
+            if (discordRefusal(ctx, user) is { } discordError)
+                return discordError;
+
             if (await loadOwnedSetForSubmissionAsync(conn, setId, user) is { } error)
                 return error;
         }
@@ -852,8 +858,14 @@ public static class BssEndpoints
         if (!await isVerifiedAsync(conn, user.Id))
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, verification_required_message);
 
-        return await loadOwnedSetForSubmissionAsync(conn, setId, user);
+        return discordRefusal(ctx, user) ?? await loadOwnedSetForSubmissionAsync(conn, setId, user);
     }
+
+    /// <summary>422 for an account that has to link a Discord account before it uploads, null otherwise.</summary>
+    private static IResult? discordRefusal(HttpContext ctx, AuthedUser user)
+        => ctx.RequestServices.GetRequiredService<DiscordRequirement>().Blocks(user)
+            ? WireJson.Error(StatusCodes.Status422UnprocessableEntity, DiscordRequirement.MESSAGE)
+            : null;
 
     /// <summary>404 unknown set, 403 not the owner, 422 taken down or deleted; null when submittable.</summary>
     private static async Task<IResult?> loadOwnedSetForSubmissionAsync(NpgsqlConnection conn, long setId, AuthedUser user)

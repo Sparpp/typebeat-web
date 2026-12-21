@@ -1118,6 +1118,11 @@ was linked to, even after unlinking: the admin tool's `discord-links <username>`
 `free-discord <discord_id>` lets one move. Clearing the two keys stops new links; accounts
 already linked stay shown and can still be unlinked.
 
+`TYPEBEAT_REQUIRE_DISCORD=on` makes a linked Discord account a requirement: without one an account can
+still sign in, browse and download, but cannot upload maps, comment, chat or play multiplayer, and its
+plays are held unranked. Linking ranks the held plays of the last 7 days. The admin tool's
+`discord-exempt <username> on` lets one account off, and `off` ends that. Unset is off.
+
 ## Notes
 
 - The app auto-migrates (`Data/Migrations/*.sql`) and auto-creates the `citext` extension on

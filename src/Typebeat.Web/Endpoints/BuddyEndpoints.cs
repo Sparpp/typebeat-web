@@ -441,8 +441,9 @@ public static class BuddyEndpoints
                    s.total_score                                    AS TotalScore,
                    -- Performance points for this play (task 61). 0 means either a genuinely
                    -- worthless play or one not yet recomputed at the current formula version, so
-                   -- the bot treats 0 as "nothing to show" rather than "zero pp earned".
-                   s.pp                                             AS Pp,
+                   -- the bot treats 0 as "nothing to show" rather than "zero pp earned". A held
+                   -- play (Scoring/HeldScores.cs) is priced but has earned nothing yet.
+                   CASE WHEN s.discord_held THEN 0 ELSE s.pp END    AS Pp,
                    s.rank                                           AS Rank,
                    s.accuracy                                       AS Accuracy,
                    s.max_combo                                      AS MaxCombo,

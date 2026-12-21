@@ -320,6 +320,10 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (CurrentUser is null)
             return Redirect("/login");
 
+        // The page offers Settings instead of the comment box; this is for one opened before that.
+        if (HttpContext.RequestServices.GetRequiredService<DiscordRequirement>().Blocks(CurrentUser))
+            return Redirect("/settings");
+
         string normalized = BeatmapsetComments.Normalize(body);
 
         if (normalized.Length == 0)

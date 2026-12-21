@@ -81,8 +81,11 @@ public static class ChatEndpoints
         })).RequireBearer();
 
         // POST chat/channels/{id}/messages (form: message, is_action, uuid) -> the stored Message.
-        app.MapPost("/api/v2/chat/channels/{channelId:long}/messages", (HttpContext ctx, RoomChat chat, long channelId) => refusable(async () =>
+        app.MapPost("/api/v2/chat/channels/{channelId:long}/messages", (HttpContext ctx, RoomChat chat, DiscordRequirement discord, long channelId) => refusable(async () =>
         {
+            if (discord.Blocks(ctx.AuthedUser()))
+                throw new ChatRefusedException(StatusCodes.Status403Forbidden, DiscordRequirement.MESSAGE);
+
             var fields = ctx.Request.HasFormContentType ? (await ctx.Request.ReadFormAsync(ctx.RequestAborted)).ToDictionary() : null;
 
             string? param(string name) => fields != null && fields.TryGetValue(name, out var form) ? form.ToString() : ctx.Request.Query[name].ToString();

@@ -2,6 +2,7 @@
 @using System.Globalization
 @using Typebeat.Web.Social
 @model Typebeat.Web.Pages.Beatmapsets.SetModel
+@inject DiscordRequirement Discord
 
 @{
     string? coverStyle = Model.Set.CoverUrl is null ? null : $"background-image:url('{Model.Set.CoverUrl}')";
@@ -636,7 +637,11 @@
             </div>
         }
     }
-    @if (Model.CurrentUser is not null)
+    @if (Model.CurrentUser is not null && Discord.Blocks(Model.CurrentUser))
+    {
+        <a class="btn btn-ghost" href="/settings">@DiscordRequirement.MESSAGE</a>
+    }
+    else if (Model.CurrentUser is not null)
     {
         <form class="comment-compose" method="post" asp-page-handler="Comment" asp-route-id="@Model.Set.Id">
             <div class="field">
