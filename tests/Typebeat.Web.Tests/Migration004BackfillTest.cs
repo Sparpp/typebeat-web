@@ -211,6 +211,7 @@ public class Migration004BackfillTest
             "082_web_session_tokens.sql",
             "083_email_code_hash_not_unique.sql",
             "084_discord_required.sql",
+            "086_inactive_accounts.sql",
         }));
     }
 
