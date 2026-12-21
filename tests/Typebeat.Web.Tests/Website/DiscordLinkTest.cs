@@ -13,6 +13,7 @@ using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 using Typebeat.Web.Pages.DiscordLink;
+using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -57,6 +58,26 @@ public class DiscordLinkTest
             Assert.That(redirect, Is.EqualTo("/settings?saved=discord-linked"));
             Assert.That(profile, Does.Contain($"https://discord.com/users/{account.Id}").And.Contain(account.Username));
         });
+    }
+
+    [Test]
+    public async Task Linking_LetsGoOfTheAccountsHeldPlays()
+    {
+        await PublicSiteSeed.EnsureSeededAsync();
+        long id = await seedUserAsync();
+        await using var conn = await db.OpenAsync();
+        long scoreId = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, completion, max_combo, rank, passed, ranked, discord_held)
+            SELECT @id, min(b.id), 0, 1, 1, 0, 'X', true, false, true FROM beatmaps b
+            RETURNING id
+            """,
+            new { id });
+
+        var flow = new Flow(db, newAccount());
+        await flow.CallbackAsync(id, stateOf(flow.Begin(id)));
+
+        Assert.That(await conn.ExecuteScalarAsync<bool>("SELECT discord_held FROM scores WHERE id = @scoreId", new { scoreId }), Is.False);
     }
 
     [Test]
@@ -356,7 +377,7 @@ public class DiscordLinkTest
                 await app.Build()(ctx);
             }
 
-            var page = new CallbackModel(db, discord, cookies, NullLogger<CallbackModel>.Instance) { PageContext = new PageContext { HttpContext = ctx } };
+            var page = new CallbackModel(db, discord, cookies, WebsiteFixture.Services.GetRequiredService<HeldScores>(), NullLogger<CallbackModel>.Instance) { PageContext = new PageContext { HttpContext = ctx } };
             return ((RedirectResult)await page.OnGetAsync("code", state, null)).Url;
         }
     }

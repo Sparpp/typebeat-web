@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging.Abstractions;
+using Typebeat.Web.Auth;
 using Typebeat.Web.Realtime;
 using Typebeat.Web.Realtime.Multiplayer;
 using MatchType = Typebeat.Web.Realtime.Multiplayer.MatchType;
@@ -172,6 +173,23 @@ public partial class MultiplayerRoomsTest
             Assert.That(rooms.UsersOf(created.RoomID), Is.EqualTo(new[] { host }));
             Assert.That(fanout.Methods(host_conn), Is.Empty, "nobody hears of a refused join");
             Assert.That(store.Rooms.Keys, Is.EqualTo(new[] { created.RoomID }), "a refused create writes no row");
+            Assert.That(rooms.LiveRoomIds(), Is.EqualTo(new[] { created.RoomID }));
+        });
+    }
+
+    [Test]
+    public async Task APlayerWhoHasToLinkDiscord_CannotCreateOrJoin()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request());
+        restrictions.WithoutDiscord.Add(guest);
+
+        var join = Assert.ThrowsAsync<InvalidStateException>(() => rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null));
+        var create = Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(guest, guest_conn, request()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(join!.Message, Is.EqualTo(DiscordRequirement.MESSAGE));
+            Assert.That(create!.Message, Is.EqualTo(DiscordRequirement.MESSAGE));
             Assert.That(rooms.LiveRoomIds(), Is.EqualTo(new[] { created.RoomID }));
         });
     }

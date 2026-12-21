@@ -71,14 +71,15 @@ public static class PpBackfill
     /// same request (backlog 352), so the board the reviewer lands on shows real pp. Nothing else
     /// differs, which is the point: there is one pricing path, not a second copy of it.
     /// </summary>
-    public static async Task RunAsync(Db db, ILogger logger, CancellationToken ct = default, long? setId = null)
+    public static async Task RunAsync(Db db, ILogger logger, CancellationToken ct = default, long? setId = null, long? userId = null)
     {
         await using var conn = await db.OpenAsync(ct);
 
         var stale = (await conn.QueryAsync<StaleScore>(
                 """
                 SELECT s.id                 AS ScoreId,
-                       s.ranked             AS Ranked,
+                       -- A held play is priced as if it ranked (Scoring/HeldScores.cs).
+                       s.ranked OR s.discord_held AS Ranked,
                        s.accuracy           AS Accuracy,
                        s.max_combo          AS MaxCombo,
                        s.mods::text         AS ModsJson,
@@ -98,8 +99,9 @@ public static class PpBackfill
                 JOIN beatmapsets bs ON bs.id = b.set_id
                 WHERE s.pp_version < @version
                   AND (@setId::bigint IS NULL OR b.set_id = @setId)
+                  AND (@userId::bigint IS NULL OR s.user_id = @userId)
                 """,
-                new { version = PerformancePoints.VERSION, setId }))
+                new { version = PerformancePoints.VERSION, setId, userId }))
             .ToList();
 
         if (stale.Count == 0)

@@ -13,6 +13,16 @@
         }
     </div>
 
+    @if (Model.DiscordEnabled && Model.CurrentUser is { DiscordSatisfied: false })
+    {
+        <form method="post" asp-page-handler="LinkDiscord" class="discord-banner">
+            @Html.AntiForgeryToken()
+            <partial name="_DiscordMark" model="@(("discord-banner__mark", 32))" />
+            <p class="discord-banner__text">@DiscordRequirement.MESSAGE</p>
+            <button type="submit" class="btn btn-discord btn-small">Link Discord account</button>
+        </form>
+    }
+
     @if (Model.Notice is not null)
     {
         <div class="alert-info">@Model.Notice</div>

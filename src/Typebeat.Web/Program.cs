@@ -61,6 +61,8 @@ builder.Services.AddSingleton<GoogleCookies>();
 // Off unless both TYPEBEAT_DISCORD_CLIENT_ID and TYPEBEAT_DISCORD_CLIENT_SECRET are set.
 builder.Services.AddSingleton(_ => DiscordOAuthOptions.FromConfiguration(builder.Configuration));
 builder.Services.AddSingleton<DiscordOAuth>();
+builder.Services.AddSingleton(sp => DiscordRequirement.FromConfiguration(builder.Configuration, sp.GetRequiredService<DiscordOAuthOptions>()));
+builder.Services.AddSingleton<HeldScores>();
 builder.Services.AddSingleton<DiscordCookies>();
 
 // Where a sign-in goes back to (/login?return=...).

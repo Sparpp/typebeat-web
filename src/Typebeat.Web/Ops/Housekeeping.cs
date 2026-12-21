@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Scoring;
@@ -163,7 +164,7 @@ public sealed class HousekeepingStatus
 /// (a deploy overlap) never run one at the same time.</para>
 /// </summary>
 public sealed class Housekeeping(
-    Db db, IFileStore store, UploadSessionStore sessions, HousekeepingStatus status, IConfiguration config, ILogger<Housekeeping> logger) : BackgroundService
+    Db db, IFileStore store, UploadSessionStore sessions, HousekeepingStatus status, HeldScores held, DiscordRequirement discord, IConfiguration config, ILogger<Housekeeping> logger) : BackgroundService
 {
     /// <summary>How often a pass runs.</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromHours(1);
@@ -189,6 +190,24 @@ public sealed class Housekeeping(
 
             do
             {
+                try
+                {
+                    await held.ReleaseAsync(ct: stoppingToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogWarning(e, "Housekeeping: releasing held scores failed.");
+                }
+
+                try
+                {
+                    await InactiveAccounts.SweepAsync(db, store, discord, DateTimeOffset.UtcNow, logger, stoppingToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogWarning(e, "Housekeeping: deleting inactive accounts failed.");
+                }
+
                 try
                 {
                     await using var conn = await db.OpenAsync(stoppingToken);

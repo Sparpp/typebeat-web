@@ -1,4 +1,5 @@
 using Dapper;
+using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 
 namespace Typebeat.Web.Realtime;
@@ -14,6 +15,9 @@ public interface IUserRestrictions
 {
     /// <summary>True for a restricted account. An id with no account is not restricted, as upstream.</summary>
     Task<bool> IsRestrictedAsync(int userId);
+
+    /// <summary>True for an account that has to link a Discord account first (<see cref="DiscordRequirement"/>).</summary>
+    Task<bool> NeedsDiscordAsync(int userId) => Task.FromResult(false);
 
     /// <summary>
     /// The restricted ones among <paramref name="userIds"/>, for a hub that must leave several players
@@ -34,8 +38,20 @@ public interface IUserRestrictions
 }
 
 /// <summary>The production <see cref="IUserRestrictions"/>: <c>users.restricted</c>.</summary>
-public sealed class PgUserRestrictions(Db db) : IUserRestrictions
+public sealed class PgUserRestrictions(Db db, DiscordRequirement discord) : IUserRestrictions
 {
+    public async Task<bool> NeedsDiscordAsync(int userId)
+    {
+        if (!discord.Required)
+            return false;
+
+        await using var conn = await db.OpenAsync();
+
+        return await conn.ExecuteScalarAsync<bool>(
+            $"SELECT NOT {DiscordRequirement.SATISFIED_SQL} FROM users u WHERE u.id = @userId",
+            new { userId = (long)userId });
+    }
+
     public async Task<bool> IsRestrictedAsync(int userId)
     {
         await using var conn = await db.OpenAsync();

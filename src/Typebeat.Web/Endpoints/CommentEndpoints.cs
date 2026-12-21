@@ -37,9 +37,13 @@ public static class CommentEndpoints
         app.MapDelete("/api/v2/comments/{commentId:long}", DeleteCommentAsync).RequireBearer();
     }
 
-    private static async Task<IResult> PostCommentAsync(HttpContext ctx, Db db)
+    private static async Task<IResult> PostCommentAsync(HttpContext ctx, Db db, DiscordRequirement discord)
     {
         var user = ctx.AuthedUser();
+
+        if (discord.Blocks(user))
+            return WireJson.Error(StatusCodes.Status403Forbidden, DiscordRequirement.MESSAGE);
+
         var form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
 
         if (!form["comment[commentable_type]"].ToString().Equals("beatmapset", StringComparison.OrdinalIgnoreCase)

@@ -444,7 +444,13 @@ public static class ScoreEndpoints
         // judged, every hard invariant held, the total is within its ceiling, the play took long
         // enough, no unranked mod was used, and the build is not blocked. Anything else is stored unranked so it never
         // reaches a leaderboard, but the submission still "succeeds" from the client's view.
-        bool ranked = setHasRankedBoard && passed && fullyJudged && recomputed.StatisticsValid && withinBounds && playTimeOk && modsRanked && !buildBlocked;
+        bool clean = passed && fullyJudged && recomputed.StatisticsValid && withinBounds && playTimeOk && modsRanked && !buildBlocked;
+
+        // An account that still has to link a Discord account has its clean plays held: unranked until
+        // it links one (Scoring/HeldScores.cs). On a set with no ranked board too, so that ranking the
+        // set later does not rank them past the rule.
+        bool held = clean && ctx.RequestServices.GetRequiredService<DiscordRequirement>().Blocks(user);
+        bool ranked = clean && setHasRankedBoard && !held;
 
         if (!modsRanked)
         {
@@ -493,7 +499,7 @@ public static class ScoreEndpoints
         // is deliberate: it is byte-for-byte the input PpBackfill will later see for this row, so
         // the two paths cannot disagree about what a play was played with.
         var (pp, ppSettled) = PerformancePoints.ForScore(
-            ranked && setAwardsPp,
+            (ranked || held) && setAwardsPp,
             ScoreMods.Parse(modsJson),
             PerformancePoints.CountNotes(statistics),
             storedAccuracy,
@@ -518,11 +524,11 @@ public static class ScoreEndpoints
             INSERT INTO scores
                 (user_id, beatmap_id, ruleset_id, total_score, accuracy, completion, max_combo, rank, passed,
                  ranked, preserve, mods, statistics, maximum_statistics, build_id, started_at, ended_at,
-                 pp, pp_version, web)
+                 pp, pp_version, discord_held, web)
             VALUES
                 (@userId, @beatmapId, 0, @totalScore, @accuracy, @completion, @maxCombo, @rank, @passed,
                  @ranked, @preserve, CAST(@mods AS jsonb), CAST(@statistics AS jsonb), CAST(@maximumStatistics AS jsonb),
-                 @buildId, @startedAt, @endedAt, @pp, @ppVersion, @web)
+                 @buildId, @startedAt, @endedAt, @pp, @ppVersion, @held, @web)
             RETURNING id
             """,
             new
@@ -541,6 +547,7 @@ public static class ScoreEndpoints
                 rank,
                 passed,
                 ranked,
+                held,
                 // osu: non-passed rows are prunable (001_init.sql:154-155); multiplayer scores are
                 // always preserved (ScoreLink::complete).
                 preserve = passed || room is not null,
@@ -678,7 +685,9 @@ public static class ScoreEndpoints
             //     reading three stored columns.
             // A genuinely priced play worth 0 (a give-up run on a ranked map) still sends 0, and
             // the game prints it, because that IS its price.
-            Pp = pp,
+            // A held play has a price but has not earned it, so it is sent as refused, with the flag.
+            Pp = held ? null : pp,
+            DiscordRequired = held && setHasRankedBoard ? true : null,
             // Always false here by construction: the score id is minted by this very insert, so
             // the client cannot have uploaded its replay yet. It uploads right after reading this
             // response (PUT /api/v2/scores/{id}/replay), and the leaderboard reports it from then on.

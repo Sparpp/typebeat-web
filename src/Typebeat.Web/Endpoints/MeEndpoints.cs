@@ -18,7 +18,8 @@ namespace Typebeat.Web.Endpoints;
 ///
 /// <para>An account whose email is not verified yet is served too (osu-web leaves /me open to an
 /// unverified session), with <c>session_verification_method</c> set, which puts the client on its
-/// code form; see <see cref="SessionVerificationEndpoints"/>.</para>
+/// code form; see <see cref="SessionVerificationEndpoints"/>. An account that has to link a Discord
+/// account first carries <c>discord_required</c> (<see cref="DiscordRequirement"/>).</para>
 /// </summary>
 public static class MeEndpoints
 {
@@ -30,7 +31,7 @@ public static class MeEndpoints
         app.MapGet("/api/v2/me/{ruleset}", Handle).RequireBearer(allowUnverified: true);
     }
 
-    private static async Task<IResult> Handle(HttpContext ctx, Db db, EmailCodeService codes, IEmailSender email, ILoggerFactory loggers)
+    private static async Task<IResult> Handle(HttpContext ctx, Db db, EmailCodeService codes, IEmailSender email, DiscordRequirement discord, ILoggerFactory loggers)
     {
         var user = ctx.AuthedUser();
 
@@ -45,6 +46,6 @@ public static class MeEndpoints
         var ranking = await UserStatisticsWire.ForUserAsync(conn, user.Id, DateTimeOffset.UtcNow, ctx.RequestAborted);
 
         return WireJson.Ok(UserWire.Me(user, ctx.Request.Scheme, ctx.Request.Host.Value ?? string.Empty, ranking,
-            user.Verified ? null : SessionVerificationEndpoints.Method));
+            user.Verified ? null : SessionVerificationEndpoints.Method, discord.Blocks(user)));
     }
 }
