@@ -73,7 +73,7 @@ public class RoomChatTest
         Assert.Multiple(() =>
         {
             Assert.That(row.RoomId, Is.EqualTo(room.RoomID));
-            Assert.That(row.Name, Is.EqualTo($"#lazermp_{room.RoomID}"));
+            Assert.That(row.Name, Is.EqualTo($"#mp_{room.RoomID}"));
             Assert.That(row.Description, Is.EqualTo("chat lounge"));
             Assert.That(row.ClosedAt, Is.Null);
         });
@@ -155,7 +155,7 @@ public class RoomChatTest
         {
             Assert.That((long)channel["channel"]!["channel_id"]!, Is.EqualTo(room.ChannelID));
             Assert.That((string?)channel["channel"]!["type"], Is.EqualTo("MULTIPLAYER"));
-            Assert.That((string?)channel["channel"]!["name"], Is.EqualTo($"#lazermp_{room.RoomID}"));
+            Assert.That((string?)channel["channel"]!["name"], Is.EqualTo($"#mp_{room.RoomID}"));
             Assert.That((string?)channel["channel"]!["description"], Is.EqualTo("presence room"));
             Assert.That((int)channel["channel"]!["message_length_limit"]!, Is.EqualTo(RoomChat.MESSAGE_LENGTH_LIMIT));
             Assert.That(channel["users"]!.Select(u => (long)u["id"]!), Is.EquivalentTo(new[] { host.Id, guest.Id }));
