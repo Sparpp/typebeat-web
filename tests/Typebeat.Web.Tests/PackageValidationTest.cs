@@ -86,6 +86,106 @@ public class PackageValidationTest
         Assert.That(ex!.Message, Does.Contain("129"));
     }
 
+    /// <summary>Lyrics of <paramref name="lines"/> lines, each the same text sung for a tenth of a second a word.</summary>
+    private static string lyrics(int lines, string text, double startMs = 0, string original = "", string wordOriginal = "")
+    {
+        string[] words = text.Split(' ');
+        string quoted(string key, string value) => value.Length == 0 ? string.Empty : $",\"{key}\":\"{value}\"";
+
+        return $"{{\"version\":2,\"song_end_ms\":{startMs + lines * words.Length * 100 + 1000},\"granularity\":\"Word\"}}\n"
+               + string.Join('\n', Enumerable.Range(0, lines).Select(l =>
+               {
+                   double at = startMs + l * words.Length * 100;
+                   var timed = words.Select((w, i) => $"{{\"text\":\"{w}\",\"start_ms\":{at + i * 100},\"end_ms\":{at + (i + 1) * 100}{quoted("original", wordOriginal)}}}");
+                   return $"{{\"text\":\"{text}\",\"start_ms\":{at},\"end_ms\":{at + words.Length * 100}{quoted("original", original)},\"words\":[{string.Join(',', timed)}]}}";
+               }));
+    }
+
+    private static string? refusal(params string[] difficulties)
+    {
+        var entries = difficulties.Select((l, i) => ($"map{i}.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: l, beatmapId: 1001 + i, version: $"v{i}"))));
+
+        try
+        {
+            PackageValidator.Validate(parse([.. entries, ("audio.mp3", SyntheticPackage.Audio("audio"))]), set_id, allocated, "uploader");
+            return null;
+        }
+        catch (PackageValidationException e)
+        {
+            return e.Message;
+        }
+    }
+
+    [Test]
+    public void TooManyLetters_AreCountedAcrossTheWholeUpload()
+    {
+        // 250 letters a line.
+        string line = string.Join(' ', Enumerable.Repeat("abcd", 50)) + "a";
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(refusal(lyrics(100, line), lyrics(100, line)), Is.Null, "50,000 letters are fine");
+            Assert.That(refusal(lyrics(100, line), lyrics(101, line)), Does.Contain("50,000"));
+        });
+    }
+
+    [Test]
+    public void ALineTooLong_IsNamed()
+    {
+        string letters(int n) => string.Concat(Enumerable.Repeat("abcde", n / 5));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(refusal(lyrics(1, letters(500))), Is.Null);
+            Assert.That(refusal(lyrics(1, letters(505))), Does.Contain("map0.osu").And.Contain("line 1").And.Contain("500"));
+            Assert.That(refusal(lyrics(1, letters(250), original: letters(255))), Does.Contain("500"), "the original counts too");
+            Assert.That(refusal(lyrics(1, letters(250), wordOriginal: letters(255))), Does.Contain("500"), "and a word's");
+            Assert.That(refusal(lyrics(1, "...", original: letters(505))), Does.Contain("500"), "and one on a line only a Polyglot play types");
+        });
+    }
+
+    /// <summary>Lyrics of two lines, one at each end of a map this long.</summary>
+    private static string spanning(double minutes, string text = "neon lights are calling") =>
+        FormattableString.Invariant($$"""
+          {"version":2,"song_end_ms":{{minutes * 60000}},"granularity":"Word"}
+          {"text":"{{text}}","start_ms":0,"end_ms":2000}
+          {"text":"{{text}}","start_ms":{{minutes * 60000 - 2000}},"end_ms":{{minutes * 60000}}}
+          """);
+
+    /// <summary>The rating reads at most 30 minutes, Half Time included, so the longest map accepted here must rate.</summary>
+    [Test]
+    public void LyricsTooLongInMinutes_AreRefused_AndTheLongestAcceptedRate()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(refusal(spanning(22)), Is.Null);
+            Assert.That(stored(spanning(22)).Ratings.Count, Is.EqualTo(18));
+            Assert.That(refusal(spanning(24.3)), Does.Contain("map0.osu").And.Contain("24.3").And.Contain("22"));
+        });
+    }
+
+    /// <summary>
+    /// An upload is measured before it is rated: anything that rates a map past 30 minutes throws, its
+    /// pace included. A stored map is only read, so one longer than the limits still opens.
+    /// </summary>
+    [Test]
+    public void AnUploadPastTheLimits_IsRefusedBeforeItIsRated()
+    {
+        string longLine = string.Concat(Enumerable.Repeat("abcde", 101));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(stored(spanning(31, longLine)).Lines, Has.Count.EqualTo(2));
+            Assert.Throws<InvalidOperationException>(() => _ = stored(spanning(31)).Pace);
+
+            Assert.That(refusal(spanning(31)), Does.Contain("31.0"));
+            Assert.That(refusal(spanning(31, longLine)), Does.Contain("500"));
+        });
+    }
+
+    private static ParsedDifficulty stored(string lyrics)
+        => BeatmapPackageParser.ParseDifficulty("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: lyrics)));
+
     [Test]
     public void CrossDiffMetadataMismatch_Throws()
     {

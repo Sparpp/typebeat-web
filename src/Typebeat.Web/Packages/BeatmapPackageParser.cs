@@ -90,10 +90,14 @@ public static class BeatmapPackageParser
     private static readonly string total_refusal = $"The package decompresses to more than {max_total_uncompressed >> 20} MiB";
 
     /// <summary>
-    /// Cap on one decompressed .osu: it is held several times over while parsed (bytes, string, one
-    /// string per line) and loaded whole by every later reader. Real difficulties are under a megabyte.
+    /// Cap on the decompressed .osu files of a package, each and together: they are held several times
+    /// over while parsed (bytes, string, one string per line) and loaded whole by every later reader.
+    /// Real packages stay under a megabyte.
     /// </summary>
     public const long MaxDifficultyBytes = 8L << 20;
+
+    /// <summary>Characters in one line of a [Lyrics] section, its timing included. Real maps reach 7,732.</summary>
+    public const int MaxLyricLineLength = 64 << 10;
 
     /// <param name="zipStream">The package bytes; must be seekable (buffer uploads to a temp file first).</param>
     public static ParsedPackage Parse(Stream zipStream)
@@ -118,6 +122,7 @@ public static class BeatmapPackageParser
             var difficulties = new List<ParsedDifficulty>();
             long totalUncompressed = 0;
             long totalRead = 0;
+            long difficultyBytes = 0;
 
             // Refused before any entry is read or hashed.
             if (archive.Entries.Count > PackageValidator.MaxFiles)
@@ -158,8 +163,13 @@ public static class BeatmapPackageParser
 
                 files.Add(new PackageFileEntry(SHA256.HashData(content), content.LongLength, filename));
 
-                if (isDifficulty)
-                    difficulties.Add(parseOsu(filename, content));
+                if (!isDifficulty)
+                    continue;
+
+                if ((difficultyBytes += content.LongLength) > MaxDifficultyBytes)
+                    throw new PackageValidationException(PackageValidator.TooManyLyrics);
+
+                difficulties.Add(parseOsu(filename, content));
             }
 
             return new ParsedPackage
@@ -402,6 +412,9 @@ public static class BeatmapPackageParser
                 }
 
                 case "Lyrics":
+                    if (line.Length > MaxLyricLineLength)
+                        throw new PackageValidationException(PackageValidator.LineTooLong(filename, Math.Max(1, lyricLines.Count)));
+
                     lyricLines.Add(line);
                     break;
             }
@@ -448,7 +461,6 @@ public static class BeatmapPackageParser
             StripBackingVocals = formatVersion < LiteralBracketsFromVersion,
             Lines = parsedLines,
             UnromanisedWords = lyricHeader.Unromanised,
-            Pace = LyricPace.Compute(parsedLines),
         };
     }
 

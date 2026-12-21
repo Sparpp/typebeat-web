@@ -106,7 +106,14 @@ public sealed class ParsedDifficulty
     /// <summary>Whether any word carries objects (holds), recorded on the beatmap row (055_uses_word_objects.sql).</summary>
     public bool UsesWordObjects => Lines.Any(l => l.Units.Any(u => !u.Objects.IsEmpty));
 
-    public required LyricPace.PaceStatistics Pace { get; init; }
+    private LyricPace.PaceStatistics? pace;
+
+    /// <summary>
+    /// The map's counts, average pace and star rating. Computed when first read and cached, like
+    /// <see cref="Ratings"/>: both are full passes over the words, so <see cref="PackageValidator"/>
+    /// has refused a package that is too much work before either runs.
+    /// </summary>
+    public LyricPace.PaceStatistics Pace => pace ??= LyricPace.Compute(Lines);
 
     /// <summary>
     /// THE ORIGINAL TEXT (backlog 330): the originals of the words the game's romaniser could not
