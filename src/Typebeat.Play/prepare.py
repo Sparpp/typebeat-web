@@ -139,6 +139,21 @@ def remove(path):
     path.unlink()
 
 
+def still_there(path):
+    """For a file the game may delete as unused osu! code: whether it is still there to patch. When it is
+    gone and no other file declares its type, the code the patch was for went with it and the patch is
+    skipped; a type that moved to another file fails like any other upstream change."""
+    if path.exists():
+        return True
+    declared = re.compile(rf'\b(class|record|struct|interface)\s+{re.escape(path.stem)}\b')
+    moved = [f for f in game.rglob('*.cs') if declared.search(f.read_text(errors='ignore'))]
+    if moved:
+        fail(path, f'the file no longer exists, and {path.stem} is now declared in ' + ', '.join(str(f.relative_to(build)) for f in moved[:3]))
+    else:
+        print(f'Skipped the patch for {path.relative_to(build)}: the game removed it.')
+    return False
+
+
 def patch(path, old, new, count=1):
     if old == MISSING:
         return
@@ -696,7 +711,8 @@ for path, assignment, load in [
     ('Overlays/OverlayHeaderBackground', 'Texture = textures.Get(textureName);', 'textures.LoadImage(this, textureName);'),
     ('Graphics/Backgrounds/Background', 'Sprite.Texture = textures.Get(textureName);', 'textures.LoadImage(Sprite, textureName);'),
 ]:
-    patch(client / (path + '.cs'), assignment, load)
+    if still_there(client / (path + '.cs')):
+        patch(client / (path + '.cs'), assignment, load)
 
 patch(client / 'Users/Drawables/DrawableAvatar.cs', '''            if (user != null && user.OnlineID > 1 && (user as APIUser)?.AvatarUrl is string avatarUrl)
                 Texture = onlineTextures.Get(avatarUrl);
@@ -721,7 +737,8 @@ patch(online_play, 'lookupCache.GetBeatmapAsync(beatmapId, cancellationToken).Ge
 patch(online_play, 'Sprite.Texture = textures.Get(coverImage);', 'textures.LoadImage(Sprite, coverImage);')
 
 banner = client / 'Screens/Menu/OnlineMenuBanner.cs'
-patch(banner, region(text_of(banner), '                Texture? texture = textureStore.Get(Image.Image);', '                Action = () =>', banner), '''                var image = new Sprite();
+if still_there(banner):
+    patch(banner, region(text_of(banner), '                Texture? texture = textureStore.Get(Image.Image);', '                Action = () =>', banner), '''                var image = new Sprite();
                 Children = new Drawable[] { image, flash = new Sprite { Blending = BlendingParameters.Additive } };
                 float scale = Image.Image.Contains(@"@2x") ? 2 : 1;
                 textureStore.LoadImage(image, Image.Image, scale);
@@ -773,13 +790,14 @@ patch(service, 'Component, ILyricMapImporter, ILocalAlignerManager', 'Component,
 patch(service, region(text_of(service), '        /// <summary>The managed install folder', '        [Resolved', service), '')
 patch(service, '        [Resolved(CanBeNull = true)]\n        private Storage? storage { get; set; }\n\n', '')
 patch(service, region(text_of(service), '        /// <summary>\n        /// Whether an import runs the aligner', '        private TypeBeatRulesetConfigManager? config()', service), '')
-patch(service, region(text_of(service), '                : LyricMapImporter.BuildOszAsync(', '        public Task<(LyricImportResult', service), '''                : LyricMapImporter.BuildOszAsync(audioPath, lyricsPath, artist, title, null, Array.Empty<string>(), progress, token,
-                    useAutomaticAlignment && useServerAligner, languages: languages, vocalMode: vocalMode,
-                    remoteAlign: useServerAligner ? ServerAligner(api) : null);
+patch(service, region(text_of(service), '            string? demucsDir = isolateVocals ?', '        public Task<(LyricImportResult', service), '''            return await LyricMapImporter.BuildOszAsync(audioPath, lyricsPath, artist, title, null, Array.Empty<string>(), progress, token,
+                useAutomaticAlignment && useServerAligner, languages: languages, vocalMode: vocalMode,
+                remoteAlign: useServerAligner ? ServerAligner(api) : null).ConfigureAwait(false);
+        }
 
 ''')
 patch(service, region(text_of(service), '            => LyricMapImporter.ProduceTimingJsonAsync(', '        public Bindable<bool>? ServerAlignerPreference', service), '''            => LyricMapImporter.ProduceTimingJsonAsync(audioPath, lyricsContent, artist, title, null, Array.Empty<string>(), progress, token,
-                false, language, vocalMode: vocalMode, allowLineFallback: allowLineFallback);
+                false, language, vocalMode: vocalMode, allowLineFallback: allowLineFallback, requireAligner: requireAligner);
 
 ''')
 # The remaining desktop methods discover, bootstrap and run the local tools.
