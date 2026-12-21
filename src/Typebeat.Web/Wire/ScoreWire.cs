@@ -160,11 +160,6 @@ public sealed class MultiplayerScoreWire
     [JsonProperty("beatmap_id")]
     public long BeatmapId { get; init; }
 
-    // True on the submission of a play that would have ranked, held until the player links a Discord
-    // account (Scoring/HeldScores.cs). The game says so after the play; not written otherwise.
-    [JsonProperty("discord_required", NullValueHandling = NullValueHandling.Ignore)]
-    public bool? DiscordRequired { get; init; }
-
     // A room score's neighbours on its playlist item (osu-web's scores_around), for the room's
     // results screen. Never set on a solo response, and then not written at all.
     [JsonProperty("scores_around", NullValueHandling = NullValueHandling.Ignore)]

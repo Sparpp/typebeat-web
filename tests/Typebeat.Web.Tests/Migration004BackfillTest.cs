@@ -213,6 +213,7 @@ public class Migration004BackfillTest
             "084_discord_required.sql",
             "085_play_page_sessions.sql",
             "086_inactive_accounts.sql",
+            "087_game_sign_out.sql",
         }));
     }
 

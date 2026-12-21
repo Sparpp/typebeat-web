@@ -775,9 +775,9 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(map, 0.75), Is.EqualTo(6.8512192811076789), "sr_ht");
-            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(8.6903668295584655), "difficulty_rating");
-            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(12.738265542265243), "sr_dt");
+            Assert.That(LyricDifficulty.Compute(map, 0.75), Is.EqualTo(5.4777437176780737), "sr_ht");
+            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(6.9481942340101881), "difficulty_rating");
+            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(10.184603817990372), "sr_dt");
         });
     }
 
@@ -798,8 +798,8 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(9.7738950146424912).Within(1e-9), "clear of 10 at 1.00x");
-            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(14.110578133445392).Within(1e-9), "under the old ceiling this read exactly 10.00");
+            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(7.3304212609818684).Within(1e-9), "clear of 10 at 1.00x");
+            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(10.582933600084044).Within(1e-9), "under the old ceiling this read exactly 10.00");
         });
     }
 
@@ -823,6 +823,9 @@ public class LyricPaceTest
     /// <para>WHAT SURVIVES, and what the ordering below is now about, is quantity: chopping the same
     /// pace into eight 1.5 second bursts and then into one costs a great deal, because a
     /// decay-weighted mean over a handful of hard chunks cannot reach what forty of them reach.</para>
+    ///
+    /// <para>Every map here is one word on repeat, so since v30 all four carry the whole repetition cut,
+    /// a quarter, which moves no ordering.</para>
     /// </summary>
     [Test]
     public void DifficultyRating_ChoppingADifficultyIntoBurstsLowersIt_ButTheFirstCutNoLongerDoes()
@@ -847,10 +850,10 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sustainSr, Is.EqualTo(9.1177770599330294));
-            Assert.That(fourSr, Is.EqualTo(9.2732283200415395));
-            Assert.That(eightSr, Is.EqualTo(8.5110182710289966));
-            Assert.That(oneSr, Is.EqualTo(4.0847007214061071));
+            Assert.That(sustainSr, Is.EqualTo(6.8383327949497721));
+            Assert.That(fourSr, Is.EqualTo(6.9549212400311546));
+            Assert.That(eightSr, Is.EqualTo(6.3832637032717479));
+            Assert.That(oneSr, Is.EqualTo(3.0635255410545801));
 
             Assert.That(fourSr, Is.GreaterThan(sustainSr), "four 15 s sections now edge past the sustain, which the envelope had the other way round");
             Assert.That(sustainSr, Is.GreaterThan(eightSr), "and both beat the same pace split into eight bursts");
@@ -872,6 +875,9 @@ public class LyricPaceTest
     /// a flat 0.02 of a star on top,
     /// and POSITIVE is the claim rather than non-negative: easy padding is worth a little rather than
     /// exactly nothing.
+    ///
+    /// <para>Both maps are one word on repeat, so since v30 both carry the whole repetition cut, a
+    /// quarter, and the share the padding adds is what it was.</para>
     /// </summary>
     [Test]
     public void DifficultyRating_PaddingAHardMapWithEasySingingAddsALittleAndNotNothing()
@@ -884,8 +890,8 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(bare, Is.EqualTo(9.0960401994831059));
-            Assert.That(withPadding, Is.EqualTo(9.1017823146088102));
+            Assert.That(bare, Is.EqualTo(6.8220301496123295));
+            Assert.That(withPadding, Is.EqualTo(6.8263367359566072));
 
             Assert.That(withPadding, Is.GreaterThan(bare), "easy padding is worth a little, never nothing");
             Assert.That(withPadding / bare - 1, Is.EqualTo(0.000631).Within(5e-6),
@@ -904,6 +910,10 @@ public class LyricPaceTest
     /// any other, and a decay-weighted mean over more chunks of which many are easy sits below the
     /// mean over the dense half alone. (The envelope arm, deleted at v27, had the opposite ordering,
     /// by a hair.)</para>
+    ///
+    /// <para>Since v30 the repetition cut sits on top, and it is not the same on the two maps, because
+    /// the tail sings the same twelve words again. Before it the axis read 7.3866 for the map with the
+    /// tail, 10.0339 at 1.50x, and 7.7599 for the dense half alone, so the tail costs without it too.</para>
     /// </summary>
     [Test]
     public void DifficultyRating_ALongInstrumentalGapIsNotFreeOnTheChunkedAxis()
@@ -913,9 +923,9 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(gapped), Is.EqualTo(7.3865843519889429));
-            Assert.That(LyricDifficulty.Compute(gapped, 1.50), Is.EqualTo(10.033919723388845), "sr_dt");
-            Assert.That(LyricDifficulty.Compute(denseHalf), Is.EqualTo(7.7598977803590934), "the dense half alone");
+            Assert.That(LyricDifficulty.Compute(gapped), Is.EqualTo(5.5868868933475699));
+            Assert.That(LyricDifficulty.Compute(gapped, 1.50), Is.EqualTo(7.5892147060377502), "sr_dt");
+            Assert.That(LyricDifficulty.Compute(denseHalf), Is.EqualTo(6.8780912144091966), "the dense half alone");
 
             Assert.That(LyricDifficulty.Compute(gapped), Is.LessThan(LyricDifficulty.Compute(denseHalf)),
                 "the chunked axis charges for the easy tail behind the gap");
@@ -1522,6 +1532,10 @@ public class LyricPaceTest
     /// again at v24 (backlog 363: a word the map does not subdivide is one segment, and none of
     /// these fixtures subdivides anything), from 21.0821 / 30.9491 / 5.1650 / 6.8820 / 8.7300 /
     /// 12.7955. The claim did not move, only the baseline.</para>
+    ///
+    /// <para>And again at v30: every fixture repeats a pool of twelve words, so each reading now
+    /// carries the repetition cut (the whole quarter on the two long ones, about a fifth on the short
+    /// one), from 20.9894 / 30.8135 / 5.1418 / 6.8512 / 8.6904 / 12.7383.</para>
     /// </summary>
     [Test]
     public void DifficultyRating_AMapWithNoFreestyleSlotsRatesBitIdenticallyToBeforeTheyWerePriced()
@@ -1532,14 +1546,14 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(big), Is.EqualTo(20.989384416358078));
-            Assert.That(LyricDifficulty.Compute(big, 1.50), Is.EqualTo(30.813485280756332));
-            Assert.That(LyricDifficulty.Compute(realistic), Is.EqualTo(5.1418377347840236));
-            Assert.That(LyricDifficulty.Compute(mid, 0.75), Is.EqualTo(6.8512192811076789));
-            Assert.That(LyricDifficulty.Compute(mid), Is.EqualTo(8.6903668295584655));
-            Assert.That(LyricDifficulty.Compute(mid, 1.50), Is.EqualTo(12.738265542265243));
+            Assert.That(LyricDifficulty.Compute(big), Is.EqualTo(15.742038312268559));
+            Assert.That(LyricDifficulty.Compute(big, 1.50), Is.EqualTo(23.110113960567247));
+            Assert.That(LyricDifficulty.Compute(realistic), Is.EqualTo(3.8563783010880179));
+            Assert.That(LyricDifficulty.Compute(mid, 0.75), Is.EqualTo(5.4777437176780737));
+            Assert.That(LyricDifficulty.Compute(mid), Is.EqualTo(6.9481942340101881));
+            Assert.That(LyricDifficulty.Compute(mid, 1.50), Is.EqualTo(10.184603817990372));
             // No mark and no capital in the pool, so the Literate stream is the same stream.
-            Assert.That(LyricDifficulty.Compute(mid, 1, literate: true), Is.EqualTo(8.6903668295584655));
+            Assert.That(LyricDifficulty.Compute(mid, 1, literate: true), Is.EqualTo(6.9481942340101881));
         });
     }
 

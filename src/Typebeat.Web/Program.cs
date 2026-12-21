@@ -187,6 +187,7 @@ var app = builder.Build();
 // so a deploy is down for the migrations alone; BSS package ingest and the rank button answer 503
 // with Retry-After until StartupSweepGate opens, and /health stays liveness.
 await app.Services.GetRequiredService<Db>().MigrateAsync(app.Logger);
+await GameSignOut.RunOnceAsync(app.Services.GetRequiredService<Db>(), app.Services.GetRequiredService<DiscordRequirement>(), app.Logger);
 
 // Which email path is live (helps confirm prod is actually sending, not just logging codes).
 // The log fallback means verification/login codes are NOT delivered; the site still says

@@ -37,7 +37,7 @@ public static class OAuthEndpoints
         app.MapPost("/oauth/token", HandleAsync);
     }
 
-    private static async Task<IResult> HandleAsync(HttpContext ctx, Db db, TokenService tokens, PasswordService passwords)
+    private static async Task<IResult> HandleAsync(HttpContext ctx, Db db, TokenService tokens, PasswordService passwords, DiscordRequirement discord)
     {
         if (!ctx.Request.HasFormContentType)
             return OAuthError("unsupported_grant_type", "The authorization grant type is not supported");
@@ -52,13 +52,14 @@ public static class OAuthEndpoints
 
         return grantType switch
         {
-            "password"      => await handlePasswordGrantAsync(ctx, db, tokens, passwords, form),
-            "refresh_token" => await handleRefreshGrantAsync(tokens, form),
+            "password"      => await handlePasswordGrantAsync(ctx, db, tokens, passwords, discord, form),
+            "refresh_token" => await handleRefreshGrantAsync(tokens, discord, form),
             _               => OAuthError("unsupported_grant_type", "The authorization grant type is not supported"),
         };
     }
 
-    private static async Task<IResult> handlePasswordGrantAsync(HttpContext ctx, Db db, TokenService tokens, PasswordService passwords, IFormCollection form)
+    private static async Task<IResult> handlePasswordGrantAsync(HttpContext ctx, Db db, TokenService tokens, PasswordService passwords, DiscordRequirement discord,
+        IFormCollection form)
     {
         if (!password_attempts.Allow(ctx.GetRateLimitIp()))
             return OAuthError("invalid_request", "Too many login attempts. Please wait a few minutes and try again", StatusCodes.Status429TooManyRequests);
@@ -79,10 +80,10 @@ public static class OAuthEndpoints
         await using (var conn = await db.OpenAsync(ctx.RequestAborted))
         {
             user = await conn.QuerySingleOrDefaultAsync<UserRow>(
-                """
-                SELECT id, password_hash AS passwordHash, restricted
-                FROM users
-                WHERE username = @login OR email = @login
+                $"""
+                SELECT u.id, u.password_hash AS passwordHash, u.restricted, {DiscordRequirement.SATISFIED_SQL} AS discordSatisfied
+                FROM users u
+                WHERE u.username = @login OR u.email = @login
                 """,
                 new { login });
         }
@@ -95,20 +96,24 @@ public static class OAuthEndpoints
         if (user.Restricted)
             return OAuthError("invalid_grant", bad_credentials);
 
+        // Said only once the password was right, so it tells nobody else about the account.
+        if (discord.Required && !user.DiscordSatisfied)
+            return OAuthError("invalid_grant", DiscordRequirement.SIGN_IN_MESSAGE);
+
         var pair = await tokens.IssueAsync(user.Id);
         return tokenResponse(pair);
     }
 
-    private static async Task<IResult> handleRefreshGrantAsync(TokenService tokens, IFormCollection form)
+    private static async Task<IResult> handleRefreshGrantAsync(TokenService tokens, DiscordRequirement discord, IFormCollection form)
     {
         string refreshToken = form["refresh_token"].ToString();
 
         if (refreshToken.Length == 0)
             return OAuthError("invalid_request", "The refresh token is missing");
 
-        var pair = await tokens.RefreshAsync(refreshToken);
+        var pair = await tokens.RefreshAsync(refreshToken, discord.Required);
 
-        // Unknown / expired / revoked refresh token. The client (OAuth.AuthenticateWithRefresh)
+        // Unknown / expired / revoked refresh token, or an account that has to link a Discord account. The client (OAuth.AuthenticateWithRefresh)
         // treats a non-network error here as "clear token, fall back to a full password re-auth".
         if (pair is null)
             return OAuthError("invalid_grant", "The refresh token is invalid or has expired");
@@ -134,7 +139,7 @@ public static class OAuthEndpoints
     // password_hash is text, and NULL for an account created through Google (035), which has no
     // password and so can never take this grant until it sets one on the website (Verify refuses a
     // null hash). restricted gates token issue. Aliased to camelCase per the SELECT idiom.
-    private sealed record UserRow(long Id, string? PasswordHash, bool Restricted);
+    private sealed record UserRow(long Id, string? PasswordHash, bool Restricted, bool DiscordSatisfied);
 
     /// <summary>
     /// Success shape. Field order mirrors the task contract; <c>OAuthToken</c> reads by name

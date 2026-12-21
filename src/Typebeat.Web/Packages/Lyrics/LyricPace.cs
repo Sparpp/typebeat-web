@@ -495,6 +495,14 @@ public static class LyricPace
     /// <para>v29 = WORD OBJECTS: each hold's release is credited. A map without holds rates as at
     /// v28. pp is unchanged.</para>
     ///
+    /// <para>v30 = THE REPETITION CUT (<c>LyricDifficulty.RepetitionMultiplier</c>, mirrored from the
+    /// game, whose difficulty calculator moves to version 18): a short map that types the same few
+    /// lyrics over and over loses up to a quarter of its rating, by the same share in every cell of
+    /// the matrix. Every other map rates as at v29, and <c>target_wpm</c> and the difficult characters
+    /// do not move. The pp formula is unchanged: <see cref="PaceBackfill"/> stamps
+    /// <c>pp_version = 0</c> on the scores of every row it rewrites, so they reprice on the new
+    /// ratings. No column is added, so no migration comes with it.</para>
+    ///
     /// <para>The paragraph below is now SPENT HISTORY, kept because it explains what v9 dragged
     /// along with it. It was NOT bumped for the punctuation change (backlog 59) at the time. The
     /// arithmetic now
@@ -507,7 +515,7 @@ public static class LyricPace
     /// what kept the backfill away from them: existing rows were not touched, and only a re-upload
     /// re-derived. v9 is that moment, so no deferral remains.</para>
     /// </summary>
-    public const int VERSION = 29;
+    public const int VERSION = 30;
 
     /// <summary>
     /// Typeable cells per word, the typing-test convention. Same 5 as the game's
