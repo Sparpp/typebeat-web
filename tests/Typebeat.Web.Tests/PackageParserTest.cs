@@ -520,6 +520,33 @@ public class PackageParserTest
         Assert.That(ex!.Message, Does.Contain("map.osu"));
     }
 
+    /// <summary>The words of a line are rated in time that grows with their number, not with its square.</summary>
+    [Test]
+    public void OneLongLine_RatesAsFastAsTheSameWordsOverManyLines()
+    {
+        const int words = 1_200;
+
+        static double seconds(int perLine)
+        {
+            static string word(int i) => $"{{\"text\":\"la\",\"start_ms\":{i * 100},\"end_ms\":{i * 100 + 100}}}";
+
+            string lyrics = $"{{\"version\":2,\"song_end_ms\":{words * 100},\"granularity\":\"Word\"}}\n"
+                            + string.Join('\n', Enumerable.Range(0, words / perLine).Select(l => l * perLine).Select(from =>
+                                $"{{\"text\":\"{string.Join(' ', Enumerable.Repeat("la", perLine))}\",\"start_ms\":{from * 100},\"end_ms\":{(from + perLine) * 100},\"words\":[{string.Join(',', Enumerable.Range(from, perLine).Select(word))}]}}"));
+            byte[] osu = SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: lyrics));
+
+            // The fastest of three, so another program's work does not count.
+            return Enumerable.Range(0, 3).Min(_ =>
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.That(BeatmapPackageParser.ParseDifficulty("map.osu", osu).Pace.WordCount, Is.EqualTo(words));
+                return watch.Elapsed.TotalSeconds;
+            });
+        }
+
+        Assert.That(seconds(words), Is.LessThan(5 * seconds(10)));
+    }
+
     /// <summary>The package's decompressed budget is a small multiple of the upload limit.</summary>
     [Test]
     public void Parse_DeclaredLengthPastTheBudget_Throws422able()
