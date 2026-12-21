@@ -490,6 +490,41 @@ public class LyricPaceParityTest
     }
 
     /// <summary>
+    /// THE REPETITION CUT is the same on both sides, on every stream, clock and judgement arm: a short
+    /// map typing one line over and over, written three ways that play as the same text, with its lines
+    /// handed to the server out of order (the game sorts them when it loads a map, the server does not).
+    /// </summary>
+    [Test]
+    public void AShortRepetitiveMapIsCutTheSameOnBothSides()
+    {
+        static (string, double, double, (string, double, double)[])[] onRepeat(int times) => Enumerable.Range(0, times).Select(i =>
+        {
+            string text = (i % 3) switch { 0 => "We type it once again", 1 => "we type it, once again!", _ => "We TYPE it once again" };
+            string[] words = text.Split(' ');
+            double start = i * 2000, step = 2000.0 / words.Length;
+            return (text, start, start + 2000, words.Select((w, j) => (w, start + j * step, start + (j + 1) * step)).ToArray());
+        }).ToArray();
+
+        var (client, inOrder) = Twin(onRepeat(12));
+        var server = inOrder.OrderBy(l => l.RawText, StringComparer.Ordinal).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            foreach (double rate in new[] { 0.75, 1.0, 1.5 })
+            foreach (bool literate in new[] { false, true })
+            foreach (var arm in Enum.GetValues<ServerDifficulty.JudgementArm>())
+            {
+                Assert.That(ServerDifficulty.Compute(server, rate, literate, ServerDifficulty.Live, arm),
+                    Is.EqualTo(ClientDifficulty.Compute(client, rate, literate, ClientDifficulty.Live, Enum.Parse<ClientDifficulty.JudgementArm>(arm.ToString()))),
+                    $"{arm} literate {literate} at {rate}");
+            }
+
+            // Non-vacuity: more of the same line never rates lower on the axis itself, only through the cut.
+            Assert.That(ServerDifficulty.Compute(server), Is.LessThan(ServerDifficulty.Compute(Twin(onRepeat(3)).Server)));
+        });
+    }
+
+    /// <summary>
     /// AN IMPORTED MAP, through both production readers (backlog 363). The client no longer
     /// syllabifies at gameplay: it syllabifies ONCE, at import (<c>ImportSyllables</c>), and writes
     /// the result into the map as ordinary authored subdivisions, each word's <c>syllables</c>
@@ -631,7 +666,9 @@ public class LyricPaceParityTest
             // minimum-romaji full combo (pp 27).
             // Pace alone moved to 29 for word objects: a hold credits its release. No plain map
             // moves, so pp stays at 27.
-            Assert.That(ServerPace.VERSION, Is.EqualTo(29));
+            // Pace alone moved to 30 for the repetition cut: short, repetitive maps rate lower. The pp
+            // formula does not move, and the sweep itself sends the plays on them to be repriced.
+            Assert.That(ServerPace.VERSION, Is.EqualTo(30));
             Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(27)); // pp:version
         });
     }
