@@ -23,6 +23,10 @@ import subprocess
 import sys
 import tarfile
 
+# Windows opens text files in its own code page unless told otherwise; the game's sources are UTF-8.
+if sys.platform == 'win32' and not sys.flags.utf8_mode:
+    raise SystemExit(subprocess.run([sys.executable, '-X', 'utf8', *sys.argv]).returncode)
+
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--check', action='store_true', help='apply every patch, report the failures, and stop before building the packs')
 parser.add_argument('--failures', type=Path, help='also write the failed patches to this file as JSON')

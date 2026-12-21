@@ -33,6 +33,10 @@ import subprocess
 import sys
 import tempfile
 
+# Windows opens text files in its own code page unless told otherwise; the game's sources are UTF-8.
+if sys.platform == 'win32' and not sys.flags.utf8_mode:
+    raise SystemExit(subprocess.run([sys.executable, '-X', 'utf8', *sys.argv]).returncode)
+
 src = Path(__file__).resolve().parent
 root = src.parents[1]
 game = root / 'external/typebeat-osu'

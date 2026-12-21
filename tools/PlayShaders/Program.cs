@@ -33,7 +33,9 @@ string raw(string name, ShaderType type)
 {
     var part = Activator.CreateInstance(partType, BindingFlags.Public | BindingFlags.Instance, null, new object?[] { renderer, name, store.Get(name), type, shaderStore }, null)!;
     GC.SuppressFinalize(part);
-    return (string)getRawText.Invoke(part, null)!;
+    // The framework ends lines as the system it runs on does. The browser ends them with \n, and the
+    // text is the key the browser looks the shader up by.
+    return ((string)getRawText.Invoke(part, null)!).ReplaceLineEndings("\n");
 }
 
 static string md5(string text)
