@@ -45,7 +45,7 @@ public sealed class RegisterModel(
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!RegisterAttempts.Allow(HttpContext.GetClientIp()))
+        if (!RegisterAttempts.Allow(HttpContext.GetRateLimitIp()))
         {
             Error = "Too many registration attempts. Please try again later";
             return Page();

@@ -76,6 +76,50 @@ public class SignInHistoryTest
         Assert.That(rows, Is.EquivalentTo(new[] { (before, ""), (before, device), (after, device) }));
     }
 
+    /// <summary>
+    /// Past <see cref="SignInHistory.MaxRowsPerUser"/> a new place is one row for its network, however
+    /// many instances and devices are named there and however an IPv6 caller moves within its /64. A
+    /// place already on record is still refreshed as itself, and no address goes unrecorded.
+    /// </summary>
+    [Test]
+    public async Task AnAccountAtItsCeiling_KeepsANewPlaceByItsNetwork_AndStillRefreshesAKnownOne()
+    {
+        long userId = await WebsiteFixture.SeedUserAsync("signin ceiling", "signin-ceiling@example.com", password, verified: true);
+        string bearer = await bearerAsync(userId);
+        string home = WebsiteFixture.NextClientIp(), elsewhere = WebsiteFixture.NextClientIp();
+        string known = id();
+
+        await using var conn = await openAsync();
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO sign_ins (user_id, ip, instance)
+            SELECT @userId, @home, 'full' || lpad(g::text, 16, '0') FROM generate_series(2, @ceiling) g
+            UNION ALL SELECT @userId, @home, @known
+            """,
+            new { userId, home, known, ceiling = SignInHistory.MaxRowsPerUser });
+
+        using (await meAsync(bearer, home, known, "type!beat")) { }
+
+        foreach (string address in new[] { home, home, home, elsewhere, "2001:db8:5:5::1", "2001:db8:5:5:a:b:c:2", "2001:db8:5:6::1" })
+        {
+            using var response = await meAsync(bearer, address, id(), "type!beat", id());
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        }
+
+        var added = await conn.QueryAsync<(string, string, string)>(
+            "SELECT ip, instance, device FROM sign_ins WHERE user_id = @userId AND instance <> @known AND instance NOT LIKE 'full%'", new { userId, known });
+        int knownHits = await conn.ExecuteScalarAsync<int>(
+            "SELECT hits FROM sign_ins WHERE user_id = @userId AND instance = @known", new { userId, known });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(added, Is.EquivalentTo(new[] { (home, "", ""), (elsewhere, "", ""), ("2001:db8:5:5::/64", "", ""), ("2001:db8:5:6::/64", "", "") }));
+            Assert.That(knownHits, Is.EqualTo(2), "a place already on record is refreshed as itself");
+        });
+
+        static string id() => Guid.NewGuid().ToString("N");
+    }
+
     [Test]
     public async Task AnAccountSeenWhereARestrictedAccountWas_IsOnlyRecorded()
     {

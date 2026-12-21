@@ -489,10 +489,10 @@ public class PackageParserTest
     [Test]
     public void Parse_EntryHeaderOverstatesLength_AllocatesOnlyWhatItReads()
     {
-        // A 3-byte entry whose local and central headers both claim 900 MiB: under the 1 GiB
-        // declared-length guard, so only the bounded read stands between it and a 900 MiB buffer.
+        // A 3-byte entry whose local and central headers both claim 200 MiB: under the
+        // declared-length guard, so only the bounded read stands between it and a 200 MiB buffer.
         using var honest = SyntheticPackage.Zip(("audio.mp3", new byte[] { 1, 2, 3 }));
-        using var zip = new MemoryStream(withDeclaredLength(honest.ToArray(), 900u << 20));
+        using var zip = new MemoryStream(withDeclaredLength(honest.ToArray(), 200u << 20));
 
         long before = GC.GetAllocatedBytesForCurrentThread();
         var package = BeatmapPackageParser.Parse(zip);
@@ -503,6 +503,31 @@ public class PackageParserTest
             Assert.That(package.Files.Single().Size, Is.EqualTo(3));
             Assert.That(allocated, Is.LessThan(64L << 20), "nothing may be preallocated from the declared length");
         });
+    }
+
+    /// <summary>
+    /// A .osu of nothing but newlines would turn a megabyte of upload into gigabytes of heap (the
+    /// parser holds a difficulty several times over). No real difficulty comes near the cap.
+    /// </summary>
+    [Test]
+    public void Parse_OversizedDifficulty_Throws422able()
+    {
+        string osu = SyntheticPackage.OsuText() + new string('\n', (int)BeatmapPackageParser.MaxDifficultyBytes);
+
+        using var zip = SyntheticPackage.Zip(("map.osu", SyntheticPackage.Utf8(osu)));
+
+        var ex = Assert.Throws<PackageValidationException>(() => BeatmapPackageParser.Parse(zip));
+        Assert.That(ex!.Message, Does.Contain("map.osu"));
+    }
+
+    /// <summary>The package's decompressed budget is a small multiple of the upload limit.</summary>
+    [Test]
+    public void Parse_DeclaredLengthPastTheBudget_Throws422able()
+    {
+        using var honest = SyntheticPackage.Zip(("audio.mp3", new byte[] { 1, 2, 3 }));
+        using var zip = new MemoryStream(withDeclaredLength(honest.ToArray(), 400u << 20));
+
+        Assert.Throws<PackageValidationException>(() => BeatmapPackageParser.Parse(zip));
     }
 
     [Test]

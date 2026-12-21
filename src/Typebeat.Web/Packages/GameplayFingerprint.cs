@@ -118,19 +118,87 @@ public static class GameplayFingerprint
     private static readonly Regex original_field =
         new Regex(@",""original"":""(?:[^""\\]|\\.)*""", RegexOptions.Compiled);
 
-    // Mirror of LyricOsuFormat.StripBacking (backlog 445): the encoder writes "backing" as the LAST
-    // key of a line object, so the leading comma is what is stripped. Its value is an array of flat
-    // word objects (no array inside it), and a JSON string is consumed whole, so a bracket in a
-    // backing word's text cannot end the match early.
-    private static readonly Regex backing_field =
-        new Regex(@",""backing"":\[(?:[^\[\]""]|""(?:[^""\\]|\\.)*"")*\]", RegexOptions.Compiled);
+    // What opens a line's "backing" array. The encoder writes it as the LAST key of a line object, so
+    // the leading comma is what is stripped with it.
+    private const string backing_opening = ",\"backing\":[";
 
     /// <summary>
     /// One [Lyrics] line as the fingerprint hashes it: the beatdrop, every original and the backing
     /// vocals removed. A line that carries none of them comes back as the very same string.
     /// </summary>
     public static string CanonicalLyricLine(string line)
-        => backing_field.Replace(original_field.Replace(beatdrop_field.Replace(line, string.Empty), string.Empty), string.Empty);
+        => stripBacking(original_field.Replace(beatdrop_field.Replace(line, string.Empty), string.Empty));
+
+    /// <summary>
+    /// Mirror of LyricOsuFormat.StripBacking (backlog 445): exactly what replacing
+    /// <c>,"backing":\[(?:[^\[\]"]|"(?:[^"\\]|\\.)*")*\]</c> with nothing gives. The array holds flat
+    /// word objects (no array inside it), and a JSON string is consumed whole, so a bracket in a
+    /// backing word's text cannot end it early.
+    ///
+    /// <para>
+    /// Read by hand because the line is whatever the uploader wrote, and the pattern can go over the
+    /// rest of the line again for every opening in it. (The two patterns above cannot: an opening's own
+    /// quotes end the one before it.) Here no character is read twice in the same state, so the work
+    /// follows the line's length whatever it holds.
+    /// </para>
+    /// </summary>
+    private static string stripBacking(string line)
+    {
+        int open = line.IndexOf(backing_opening, StringComparison.Ordinal);
+
+        if (open < 0)
+            return line;
+
+        var kept = new StringBuilder(line.Length);
+        int copied = 0;
+
+        // The states each character has been read in, one bit each. A closed array is stepped over
+        // whole, so a mark ahead of an opening was left by one that never closed, and reading on from
+        // the same character in the same state would end the same way.
+        byte[] seen = new byte[line.Length];
+
+        while (open >= 0)
+        {
+            int end = backingEnd(line, open + backing_opening.Length, seen);
+
+            if (end >= 0)
+            {
+                kept.Append(line, copied, open - copied);
+                copied = end;
+            }
+
+            open = line.IndexOf(backing_opening, Math.Max(open + 1, end), StringComparison.Ordinal);
+        }
+
+        return copied == 0 ? line : kept.Append(line, copied, line.Length - copied).ToString();
+    }
+
+    /// <summary>
+    /// The position just past the bracket closing the array whose content starts at
+    /// <paramref name="i"/>, or -1 when it does not close: another array opens in it, or the line ends.
+    /// </summary>
+    private static int backingEnd(string line, int i, byte[] seen)
+    {
+        const byte array = 1, text = 2, escape = 4;
+        byte state = array;
+
+        for (; i < line.Length && (seen[i] & state) == 0; i++)
+        {
+            seen[i] |= state;
+
+            switch (state, line[i])
+            {
+                case (array, ']'): return i + 1;
+                case (array, '['): return -1;
+                case (array, '"'): state = text; break;
+                case (text, '"'): state = array; break;
+                case (text, '\\'): state = escape; break;
+                case (escape, _): state = text; break;
+            }
+        }
+
+        return -1;
+    }
 
     /// <summary>
     /// The stored fingerprint for one difficulty: <c>"v3:"</c> + lowercase SHA256 hex over the

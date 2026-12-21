@@ -169,6 +169,7 @@ services:
       # = the button is hidden.
       TYPEBEAT_DISCORD_CLIENT_ID: "${TYPEBEAT_DISCORD_CLIENT_ID:-}"
       TYPEBEAT_DISCORD_CLIENT_SECRET: "${TYPEBEAT_DISCORD_CLIENT_SECRET:-}"
+      TYPEBEAT_DISCORD_MIN_AGE_DAYS: "${TYPEBEAT_DISCORD_MIN_AGE_DAYS:-}"
     # align_jobs is mounted over /data/align-jobs, where AlignJobStore looks for it, so the
     # aligner can share the job exchange without seeing the rest of appdata (S1-018).
     volumes:

@@ -47,8 +47,10 @@ public sealed class TokenService(Db db)
     /// standard 24h; the website passes a longer value for a "remember me" session (the cookie life
     /// tracks <see cref="TokenPair.ExpiresInSeconds"/>, so a 30-day token yields a 30-day cookie).
     /// The token itself is unchanged, still 32 random bytes hashed at rest, only its expiry moves.
+    /// <paramref name="webSession"/> is true only where a website sign-in has just been proven (the
+    /// emailed code, a password reset's code, Google): the session cookie resolves no other token.
     /// </summary>
-    public async Task<TokenPair> IssueAsync(long userId, long accessLifetimeSeconds = ACCESS_LIFETIME_SECONDS)
+    public async Task<TokenPair> IssueAsync(long userId, long accessLifetimeSeconds = ACCESS_LIFETIME_SECONDS, bool webSession = false)
     {
         (string access, byte[] accessHash) = newToken();
         (string refresh, byte[] refreshHash) = newToken();
@@ -57,12 +59,12 @@ public sealed class TokenService(Db db)
 
         await conn.ExecuteAsync(
             """
-            INSERT INTO oauth_tokens (user_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at)
+            INSERT INTO oauth_tokens (user_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at, web_session)
             VALUES (@userId, @accessHash, @refreshHash,
                     now() + make_interval(secs => @accessLifetime),
-                    now() + make_interval(days => @refreshDays))
+                    now() + make_interval(days => @refreshDays), @webSession)
             """,
-            new { userId, accessHash, refreshHash, accessLifetime = (double)accessLifetimeSeconds, refreshDays = REFRESH_LIFETIME_DAYS });
+            new { userId, accessHash, refreshHash, accessLifetime = (double)accessLifetimeSeconds, refreshDays = REFRESH_LIFETIME_DAYS, webSession });
 
         return new TokenPair(access, refresh, accessLifetimeSeconds);
     }
@@ -145,7 +147,7 @@ public sealed class TokenService(Db db)
             SELECT s.user_id, @accessHash, @refreshHash, now() + make_interval(secs => @lifetime), now(), s.id
             FROM oauth_tokens s
             WHERE s.access_hash = @sessionHash
-              AND s.session_id IS NULL
+              AND s.web_session
               AND s.revoked_at IS NULL
               AND s.access_expires_at > now()
             """,
@@ -154,8 +156,11 @@ public sealed class TokenService(Db db)
         return issued == 1 ? new SessionToken(access, ACCESS_LIFETIME_SECONDS) : null;
     }
 
-    /// <summary>Resolves a bearer access token to its (non-restricted) user, or null.</summary>
-    public async Task<AuthedUser?> ResolveAsync(string accessToken)
+    /// <summary>
+    /// Resolves a bearer access token to its (non-restricted) user, or null. With
+    /// <paramref name="webSessionOnly"/>, only a token a website sign-in minted (the session cookie).
+    /// </summary>
+    public async Task<AuthedUser?> ResolveAsync(string accessToken, bool webSessionOnly = false)
     {
         byte[] hash = Hash(accessToken);
 
@@ -173,8 +178,9 @@ public sealed class TokenService(Db db)
             WHERE t.access_hash = @hash
               AND t.revoked_at IS NULL
               AND t.access_expires_at > now()
+              AND (t.web_session OR NOT @webSessionOnly)
             """,
-            new { hash });
+            new { hash, webSessionOnly });
     }
 
     /// <summary>

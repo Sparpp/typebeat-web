@@ -240,14 +240,15 @@ public class SpikeSurvivalTest
 
     /// <summary>
     /// Backlog 400: the game's listing search carries a budget like the other listing routes, keyed by the
-    /// bearer, answered with the game's error shape, and separate from the board's, which the same caller
+    /// bearer's account, answered with the game's error shape, and separate from the board's, which the same caller
     /// still reads once the search is spent.
     /// </summary>
     [Test]
     public async Task BeatmapsetSearch_IsLimited_OnABudgetOfItsOwn()
     {
-        // A token of its own: bearer budgets are keyed by token.
-        string authorization = "Bearer " + await issueBearerAsync(PublicSiteSeed.MapperId);
+        // An account of its own: bearer budgets are keyed by account.
+        string authorization = "Bearer " + await issueBearerAsync(
+            await WebsiteFixture.SeedUserAsync("search budget one", "search.budget.one@example.com", "searchbudget-123456", verified: true));
         string search = "/api/v2/beatmapsets/search?q=" + Guid.NewGuid().ToString("N");
 
         for (int i = 0; i < RateLimits.BeatmapsetSearchPerMinute; i++)
@@ -263,7 +264,8 @@ public class SpikeSurvivalTest
             $"/api/v2/beatmaps/{PublicSiteSeed.LeaderboardBeatmapId}/scores", authorization);
 
         // Another caller's search is untouched.
-        string otherAuthorization = "Bearer " + await issueBearerAsync(PublicSiteSeed.MapperId);
+        string otherAuthorization = "Bearer " + await issueBearerAsync(
+            await WebsiteFixture.SeedUserAsync("search budget two", "search.budget.two@example.com", "searchbudget-123456", verified: true));
         using var other = await getWithAuthorizationAsync(WebsiteFixture.Client, search, otherAuthorization);
 
         Assert.Multiple(() =>

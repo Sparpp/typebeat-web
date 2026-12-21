@@ -13,6 +13,13 @@ public static class PackageValidator
 {
     public const int MaxDifficulties = 128;
 
+    /// <summary>
+    /// Entries in one package; <see cref="BeatmapPackageParser.Parse"/> refuses more before reading
+    /// any. An empty entry costs its uploader about 90 bytes and the ingest a manifest row and
+    /// several statements, so the size limit alone allows a million. A real set has a few dozen.
+    /// </summary>
+    public const int MaxFiles = 2000;
+
     /// <summary>~95 MB: Cloudflare-proxied request bodies cap at 100 MB; leave multipart headroom.</summary>
     public const long MaxPackageBytes = 95L * 1024 * 1024;
 

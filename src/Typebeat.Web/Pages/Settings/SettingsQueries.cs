@@ -39,6 +39,12 @@ public static class SettingsQueries
             "UPDATE users SET prefer_original_metadata = @pref WHERE id = @id",
             new { pref, id });
 
+    public static Task<bool> HideDiscordAsync(NpgsqlConnection conn, long id)
+        => conn.ExecuteScalarAsync<bool>("SELECT hide_discord FROM users WHERE id = @id", new { id });
+
+    public static Task UpdateHideDiscordAsync(NpgsqlConnection conn, long id, bool hide)
+        => conn.ExecuteAsync("UPDATE users SET hide_discord = @hide WHERE id = @id", new { hide, id });
+
     /// <summary>The stored password hash (empty or null: none) and the address a set-password code goes to.</summary>
     public static Task<(string? Hash, string Address)> PasswordAccountAsync(NpgsqlConnection conn, long id)
         => conn.QuerySingleAsync<(string? Hash, string Address)>(
@@ -105,6 +111,9 @@ public static class SettingsQueries
         -- and dropping the link also frees that Google account to sign up afresh. The Discord account
         -- shown on the profile (076_discord_link.sql) is a row here too.
         DELETE FROM user_external_logins  WHERE user_id = @id;
+        -- The Discord accounts it ever linked, or tried to (081_discord_links.sql), free again too.
+        DELETE FROM discord_links         WHERE user_id = @id;
+        DELETE FROM discord_link_refusals WHERE user_id = @id;
         -- Where the account signed in from (060_sign_ins.sql) is personal data too, and so is any
         -- review queued about it (moved to the anticheat schema by 061_anticheat_schema.sql).
         DELETE FROM anticheat.sign_in_reviews WHERE user_id = @id OR other_user_id = @id;

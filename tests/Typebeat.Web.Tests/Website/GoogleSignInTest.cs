@@ -448,7 +448,7 @@ public class GoogleSignInTest
     /// </summary>
     private static async Task signInDirectlyAsync(CookieContainer cookies, long userId)
     {
-        var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(userId);
+        var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(userId, webSession: true);
         cookies.Add(WebsiteFixture.BaseAddress, new Cookie(SessionCookieAuth.CookieName, pair.AccessToken) { Secure = true, HttpOnly = true });
     }
 

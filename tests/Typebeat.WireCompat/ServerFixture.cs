@@ -272,8 +272,8 @@ public class ServerFixture
 
     /// <summary>
     /// Inserts a fresh 24 h bearer token (and its refresh token) for <paramref name="userId"/> and
-    /// returns both raw values. A test that spends a rate-limit budget uses its own token, because
-    /// bearer budgets are keyed by token and <see cref="BearerToken"/> is shared by the whole suite.
+    /// returns both raw values. A test that spends a rate-limit budget uses an ACCOUNT of its own,
+    /// because bearer budgets are keyed by account and the fixture player is shared by the whole suite.
     /// </summary>
     public static async Task<(string Access, string Refresh)> IssueTokenAsync(long userId)
     {

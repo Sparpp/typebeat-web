@@ -148,6 +148,38 @@ public class PasswordResetTest
         }
     }
 
+    /// <summary>
+    /// /forgot-password answers a known and an unknown address alike, down to the challenge cookie.
+    /// /verify must not undo that by reading a reset challenge: the code form for a real account
+    /// and /login for the decoy would tell anyone which addresses have accounts.
+    /// </summary>
+    [Test]
+    public async Task TheVerifyPage_DoesNotTellAKnownAddressFromAnUnknownOne()
+    {
+        const string email = "reset.oracle@example.com";
+        await WebsiteFixture.SeedUserAsync("reset oracle", email, "oldpassword1", verified: true);
+
+        var known = await verifyAfterForgotAsync(email);
+        var unknown = await verifyAfterForgotAsync("reset.nobody.here@example.com");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(known.Path, Is.EqualTo(unknown.Path));
+            Assert.That(known.Html, Does.Not.Contain("@example.com"), "no masked address either");
+        });
+    }
+
+    private static async Task<(string Path, string Html)> verifyAfterForgotAsync(string email)
+    {
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+
+        using (await postForgotAsync(client, email)) { }
+
+        using var verify = await client.GetAsync("/verify");
+        return (verify.RequestMessage!.RequestUri!.AbsolutePath, await verify.Content.ReadAsStringAsync());
+    }
+
     [Test]
     public async Task Reset_TooShortPassword_DoesNotBurnTheCode()
     {

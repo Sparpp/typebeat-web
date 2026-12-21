@@ -598,7 +598,7 @@ processing this job") and the player retries.
 **Limits** (all in `AlignJobStore.cs`; the job timeout, the pending age and the retention are also
 in `worker.py` and must stay equal): one active job per player (409), 10 jobs per player per UTC
 day (429), 20 pending jobs in all (503), a 64 MB audio and 64 KB lyrics cap (422), a 20 minute
-run timeout, a 3 hour pending limit, and a 6 a minute submission speed bump per token. A
+run timeout, a 3 hour pending limit, and a 6 a minute submission speed bump per account. A
 submission is also refused with 503 when the worker's heartbeat (`/data/align-jobs/worker.json`,
 every 15 s) is older than 2 minutes, and with 507 while the disk guard refuses uploads.
 
@@ -1113,7 +1113,9 @@ until both `TYPEBEAT_DISCORD_CLIENT_ID` and `TYPEBEAT_DISCORD_CLIENT_SECRET` are
    ```
 
 Only the Discord account id and username are kept (scope `identify`, no email); the access token is
-used once and dropped. It is never a way to sign in. Clearing the two keys stops new links; accounts
+used once and dropped. It is never a way to sign in. A Discord account stays with the first account it
+was linked to, even after unlinking: the admin tool's `discord-links <username>` lists an account's, and
+`free-discord <discord_id>` lets one move. Clearing the two keys stops new links; accounts
 already linked stay shown and can still be unlinked.
 
 ## Notes

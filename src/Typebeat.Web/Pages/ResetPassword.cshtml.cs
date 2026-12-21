@@ -108,7 +108,7 @@ public sealed class ResetPasswordModel(
 
         await tokens.RevokeAllForUserAsync(user.Id);
         challenge.Clear(HttpContext);
-        SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(user.Id));
+        SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(user.Id, webSession: true));
 
         logger.LogInformation("Password reset completed for user {UserId}", user.Id);
         return Redirect(returning.Take(HttpContext));

@@ -44,10 +44,11 @@ public sealed class CallbackModel(Db db, DiscordOAuth discord, DiscordCookies co
         if (identity is null)
             return Redirect("/settings?discord=failed");
 
-        return Redirect(await ExternalLogins.LinkDiscordAsync(db, flow.UserId, identity, HttpContext.RequestAborted) switch
+        return Redirect(await ExternalLogins.LinkDiscordAsync(db, flow.UserId, identity, discord.MinimumAge, HttpContext.RequestAborted) switch
         {
             ExternalLogins.LinkResult.Linked => "/settings?saved=discord-linked",
             ExternalLogins.LinkResult.SubjectTaken => "/settings?discord=taken",
+            ExternalLogins.LinkResult.TooNew => "/settings?discord=refused",
             _ => "/settings?discord=already",
         });
     }

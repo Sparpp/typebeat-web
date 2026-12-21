@@ -71,7 +71,7 @@ public sealed class CallbackModel(
                 challenge.Clear(HttpContext);
                 cookies.ClearPending(HttpContext);
                 SessionCookieAuth.SignIn(HttpContext,
-                    await tokens.IssueAsync(outcome.UserId!.Value, SessionCookieAuth.LifetimeSeconds(flow.RememberMe)));
+                    await tokens.IssueAsync(outcome.UserId!.Value, SessionCookieAuth.LifetimeSeconds(flow.RememberMe), webSession: true));
                 return Redirect(returning.Take(HttpContext));
 
             case ExternalLogins.SignInKind.NeedsAccount:

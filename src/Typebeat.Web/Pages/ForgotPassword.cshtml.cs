@@ -41,7 +41,7 @@ public sealed class ForgotPasswordModel(
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!reset_requests.Allow(HttpContext.GetClientIp()))
+        if (!reset_requests.Allow(HttpContext.GetRateLimitIp()))
         {
             Error = "Too many password-reset requests. Please wait a few minutes and try again";
             return Page();

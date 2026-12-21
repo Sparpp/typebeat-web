@@ -72,7 +72,7 @@ public class RoomChatWireTest
         {
             Assert.That(hostJoin.Id, Is.EqualTo(channelId));
             Assert.That(hostJoin.Type, Is.EqualTo(ChannelType.Multiplayer), "the game's own ChannelType reads osu-web's MULTIPLAYER");
-            Assert.That(hostJoin.Name, Is.EqualTo($"#lazermp_{created.RoomID}"), "the name MatchChatDisplay gives it");
+            Assert.That(hostJoin.Name, Is.EqualTo($"#mp_{created.RoomID}"), "the name MatchChatDisplay gives it");
             Assert.That(hostJoin.Topic, Is.EqualTo("chat wire room"));
             Assert.That(hostJoin.MessageLengthLimit, Is.EqualTo(ServerChat.MESSAGE_LENGTH_LIMIT));
         });
@@ -87,7 +87,7 @@ public class RoomChatWireTest
         Assert.That(shown.ChannelId, Is.EqualTo(channelId), "the REST room carries it too");
 
         // MatchChatDisplay joins the channel by the room's id, as the game's own Channel.
-        var channel = new Channel { Id = channelId, Type = ChannelType.Multiplayer, Name = $"#lazermp_{created.RoomID}" };
+        var channel = new Channel { Id = channelId, Type = ChannelType.Multiplayer, Name = $"#mp_{created.RoomID}" };
 
         // ---- the guest posts, as ChannelManager.PostMessage sends a local echo ----
 

@@ -1,4 +1,4 @@
--- typebeat-web migration 081: the game on /play signs in with the website's own sign-in.
+-- typebeat-web migration 085: the game on /play signs in with the website's own sign-in.
 --
 -- oauth_tokens.session_id: the website session (a row of this table) a game token was issued from
 -- (TokenService.ForSessionAsync), so signing out of the site ends the game's sign-in with it. NULL

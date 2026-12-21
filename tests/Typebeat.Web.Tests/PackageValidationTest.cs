@@ -48,6 +48,28 @@ public class PackageValidationTest
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));
     }
 
+    /// <summary>
+    /// Every file costs the ingest a manifest row and several statements inside its transaction, so
+    /// an archive of a million empty entries (about 90 bytes each, well under the size limit) is refused.
+    /// </summary>
+    [Test]
+    public void TooManyFiles_Throws()
+    {
+        var entries = new List<(string, byte[])>
+        {
+            ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
+            ("audio.mp3", SyntheticPackage.Audio("audio")),
+        };
+
+        for (int i = 0; i < PackageValidator.MaxFiles; i++)
+            entries.Add(($"filler/{i}", []));
+
+        var ex = Assert.Throws<PackageValidationException>(
+            () => PackageValidator.Validate(parse(entries.ToArray()), set_id, allocated, "uploader"));
+
+        Assert.That(ex!.Message, Does.Contain("files"));
+    }
+
     [Test]
     public void TooManyDifficulties_Throws()
     {

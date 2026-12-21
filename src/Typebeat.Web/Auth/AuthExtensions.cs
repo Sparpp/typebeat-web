@@ -85,9 +85,26 @@ public static class AuthExtensions
     public const string UnknownClientIp = "unknown";
 
     /// <summary>
+    /// The address a per-address LIMIT counts against: <see cref="GetClientIp"/>, except that an
+    /// IPv6 caller is its /64: one customer holds a whole /64, so counted address by address the
+    /// next password guess would simply come from the next address. What is RECORDED about a
+    /// request (SignInHistory) stays the full address, up to that account's ceiling.
+    /// </summary>
+    public static string GetRateLimitIp(this HttpContext ctx)
+    {
+        if (ctx.Connection.RemoteIpAddress is not { AddressFamily: System.Net.Sockets.AddressFamily.InterNetworkV6, IsIPv4MappedToIPv6: false } remote)
+            return ctx.GetClientIp();
+
+        byte[] network = remote.GetAddressBytes();
+        Array.Clear(network, 8, 8);
+
+        return new System.Net.IPAddress(network) + "/64";
+    }
+
+    /// <summary>
     /// Resolves the bearer once, BEFORE the rate limiter and the output cache (backlog 366), so
     /// both can tell a real bearer from any other Authorization header: only a resolved user is
-    /// exempt from the anonymous read cap, keyed by token and refused by the cache. A request with
+    /// exempt from the anonymous read cap, keyed by account and refused by the cache. A request with
     /// a session user skips it (the session already decides all three), and a request with no
     /// Authorization header pays nothing. The answer is kept in <see cref="ResolvedBearerKey"/>,
     /// so the handler's own <see cref="ResolveBearerAsync"/> or <see cref="RequireBearer{TBuilder}"/>

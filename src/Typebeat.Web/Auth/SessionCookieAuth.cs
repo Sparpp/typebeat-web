@@ -8,6 +8,8 @@ namespace Typebeat.Web.Auth;
 /// <see cref="TokenService.IssueAsync"/> and stores the RAW access token in the cookie; the
 /// middleware resolves it per-request via <see cref="TokenService.ResolveAsync"/>, so the
 /// website and the API share one identity and one token store, no parallel session scheme.
+/// Only a token a website sign-in minted is a session (082_web_session_tokens.sql): the game's
+/// password grant asks for no emailed code, so its token in this cookie is nobody.
 ///
 /// Deliberately NOT ASP.NET authentication middleware: the repo's bearer path is a hand-rolled
 /// endpoint filter (AuthExtensions), and this mirrors it for cookies. CSRF is covered by Razor
@@ -46,7 +48,7 @@ public static class SessionCookieAuth
         {
             if (ctx.Request.Cookies.TryGetValue(CookieName, out string? token) && !string.IsNullOrEmpty(token))
             {
-                var user = await ctx.RequestServices.GetRequiredService<TokenService>().ResolveAsync(token);
+                var user = await ctx.RequestServices.GetRequiredService<TokenService>().ResolveAsync(token, webSessionOnly: true);
 
                 // Mirror the bearer path (AuthExtensions.ResolveBearerAsync): restricted users
                 // are treated as signed out.

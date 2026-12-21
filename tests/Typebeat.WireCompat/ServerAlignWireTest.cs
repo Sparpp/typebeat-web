@@ -25,7 +25,7 @@ public class ServerAlignWireTest
     {
         writeHeartbeat();
 
-        // A fresh token, so the per-token submit budget is this test's alone.
+        // A fresh token. The submit budget is the fixture player's (keyed by account), which only this fixture spends.
         var (bearer, _) = await ServerFixture.IssueTokenAsync(ServerFixture.PlayerUserId);
 
         // Create: pending, a queue position and the worker's aligner version.

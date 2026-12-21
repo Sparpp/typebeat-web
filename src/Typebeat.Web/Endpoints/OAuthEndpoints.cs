@@ -60,7 +60,7 @@ public static class OAuthEndpoints
 
     private static async Task<IResult> handlePasswordGrantAsync(HttpContext ctx, Db db, TokenService tokens, PasswordService passwords, IFormCollection form)
     {
-        if (!password_attempts.Allow(ctx.GetClientIp()))
+        if (!password_attempts.Allow(ctx.GetRateLimitIp()))
             return OAuthError("invalid_request", "Too many login attempts. Please wait a few minutes and try again", StatusCodes.Status429TooManyRequests);
 
         // The client's login field is a single free-text box (APIAccess.ProvidedUsername); osu

@@ -51,7 +51,7 @@ public static class RegistrationEndpoints
                 return WireJson.Error(StatusCodes.Status403Forbidden, "forbidden");
 
             // Per-IP rate limit: every POST counts, so this also throttles enumeration probes.
-            string ip = ctx.GetClientIp();
+            string ip = ctx.GetRateLimitIp();
             if (!RegistrationRateLimiter.TryRegister(ip))
                 return WireJson.Error(StatusCodes.Status429TooManyRequests, "too many registration attempts, please try again later");
 

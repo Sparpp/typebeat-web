@@ -443,7 +443,7 @@ public class CountryTest
     private static async Task<HttpClient> sessionClientAsync(long userId, string? cfCountry)
     {
         await using var ds = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
-        var pair = await new TestTokens(new Db(ds)).IssueAsync(userId);
+        var pair = await new TestTokens(new Db(ds)).IssueAsync(userId, webSession: true);
 
         var (client, cookies) = WebsiteFixture.CreateBrowser();
         cookies.Add(WebsiteFixture.BaseAddress, new Cookie(SessionCookieAuth.CookieName, pair.AccessToken));

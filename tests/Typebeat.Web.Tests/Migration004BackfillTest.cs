@@ -207,7 +207,10 @@ public class Migration004BackfillTest
             "078_sign_in_device.sql",
             "079_freestyle_percentage.sql",
             "080_room_chat_channel_names.sql",
-            "081_play_page_sessions.sql",
+            "081_discord_links.sql",
+            "082_web_session_tokens.sql",
+            "083_email_code_hash_not_unique.sql",
+            "085_play_page_sessions.sql",
         }));
     }
 
