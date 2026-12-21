@@ -2,9 +2,10 @@
 
 Starts the site (Typebeat.Web, already built) on a throwaway PostgreSQL database, registers a player,
 seeds a short generated map as a downloadable set, then drives headless Chrome (smoke.cjs) through
-what a player does: open the site's link to the map (download, import, song select), a whole play on
-autoplay to the results screen, sign in with the email code, the realtime connections, and a typed
-play whose score the site stores. It fails on any page error, on a page that stops painting (a
+what a player does: open the site's link to the map (download without its video, import, song
+select), a whole play on autoplay to the results screen, sign in with the email code, the realtime
+connections, and a typed play whose score the site stores. Last, it imports the map's full package,
+video included, and plays it on autoplay without the video loading. It fails on any page error, on a page that stops painting (a
 blocking wait the browser cannot finish), and on a score that does not reach the database.
 
     python3 src/Typebeat.Play/build.py           build and stage the client first
@@ -74,12 +75,16 @@ def make_map(path):
         '[Metadata]', 'Title:Browser Smoke Test', 'TitleUnicode:Browser Smoke Test', 'Artist:type!beat CI', 'ArtistUnicode:type!beat CI',
         'Creator:smoke', 'Version:Smoke', 'Tags:smoke test', '',
         '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5', 'SliderMultiplier:1.4', 'SliderTickRate:1', '',
+        # A video, which the browser neither downloads nor plays.
+        '[Events]', 'Video,0,"video.mp4"', '',
         '[TimingPoints]', '0,500,4,2,0,100,1,0', '',
         '[Lyrics]', text, '',
     ])
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('type!beat CI - Browser Smoke Test (smoke) [Smoke].osu', osu)
         z.writestr('audio.mp3', silent_mp3(SONG_MS / 1000 + 1))
+        # Not a real video: the browser never decodes one, and the site only needs its name.
+        z.writestr('video.mp4', b'\x00\x00\x00\x18ftypmp42' + secrets.token_bytes(1 << 20))
     return timed
 
 
@@ -93,8 +98,10 @@ pg_env = {**os.environ, 'PGHOST': admin.get('host', 'localhost'), 'PGPORT': admi
 
 
 def psql(sql, database='postgres'):
-    return subprocess.run(['psql', '-v', 'ON_ERROR_STOP=1', '-tAq', '-d', database, '-c', sql], env=pg_env,
-                          check=True, capture_output=True, text=True).stdout.strip()
+    result = subprocess.run(['psql', '-v', 'ON_ERROR_STOP=1', '-tAq', '-d', database, '-c', sql], env=pg_env, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f'psql failed on {sql!r}: {result.stderr.strip()}')
+    return result.stdout.strip()
 
 
 def free_port():
@@ -170,7 +177,8 @@ def main():
         browser = subprocess.run(['node', here / 'smoke.cjs'], env={
             **os.environ, 'NODE_PATH': playwright_path(), 'SMOKE_BASE_URL': base, 'SMOKE_SET_ID': str(set_id),
             'SMOKE_WORDS': json.dumps(timed), 'SMOKE_LENGTH_MS': str(SONG_MS), 'SMOKE_USERNAME': username,
-            'SMOKE_PASSWORD': password, 'SMOKE_SITE_LOG': str(site_log), 'SMOKE_OUT': str(out)})
+            'SMOKE_PASSWORD': password, 'SMOKE_SITE_LOG': str(site_log), 'SMOKE_OUT': str(out),
+            'SMOKE_FULL_PACKAGE': str(out / 'smoke.online.osz')})
 
         scores = int(psql(f'SELECT count(*) FROM scores WHERE user_id = {int(user_id)}', database))
         print(f'Scores stored for the player: {scores}')

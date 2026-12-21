@@ -736,6 +736,34 @@ patch(online_play, '            private void load(BeatmapLookupCache lookupCache
 patch(online_play, 'lookupCache.GetBeatmapAsync(beatmapId, cancellationToken).GetResultSafely()', 'await lookupCache.GetBeatmapAsync(beatmapId, cancellationToken)')
 patch(online_play, 'Sprite.Texture = textures.Get(coverImage);', 'textures.LoadImage(Sprite, coverImage);')
 
+# Beatmap videos are neither downloaded nor played: a set's video can be many times the size of the
+# rest of it, and the browser has no video decoder. Every download asks the site for the set without
+# its video (the site keeps a video that is also the set's audio), the set overlay offers that one
+# download, and the "prefer downloads without video" setting, which no longer chooses anything, is
+# hidden. A set that still holds a video (a local import) plays with its background image. The
+# storyboard keeps its video element, so a map saved in the editor keeps its video line.
+browser_anywhere = 'System.' + browser  # some of these files do not import System
+patch(client / 'Online/API/Requests/DownloadBeatmapSetRequest.cs', 'this.noVideo = noVideo;', f'this.noVideo = noVideo || {browser_anywhere};')
+patch(client / 'Overlays/BeatmapSet/BeatmapSetHeaderContent.cs', '''                    downloadButtonsContainer.Child = new HeaderDownloadButton(BeatmapSet.Value);
+                    if (BeatmapSet.Value.HasVideo)
+                        downloadButtonsContainer.Add(new HeaderDownloadButton(BeatmapSet.Value, true));''', f'''                    downloadButtonsContainer.Child = new HeaderDownloadButton(BeatmapSet.Value, {browser_anywhere} && BeatmapSet.Value.HasVideo);
+                    if (BeatmapSet.Value.HasVideo && !{browser_anywhere})
+                        downloadButtonsContainer.Add(new HeaderDownloadButton(BeatmapSet.Value, true));''')
+patch(client / 'Overlays/Settings/Sections/Online/ContentDownloadSettings.cs', '                    Keywords = new[] { "no-video" },\n',
+      f'                    Keywords = new[] {{ "no-video" }},\n                    CanBeShown = {{ Value = !{browser_anywhere} }},\n')
+patch(client / 'Storyboards/Drawables/DrawableStoryboardVideo.cs', '''        private void load(TextureStore textureStore, StoryboardTriggerController triggerController)
+        {
+''', f'''        private void load(TextureStore textureStore, StoryboardTriggerController triggerController)
+        {{
+            if ({browser_anywhere})
+                return;
+
+''')
+# Nor is there a video decoder to accelerate.
+patch(client / 'Overlays/Settings/Sections/GraphicsSection.cs', '                new VideoSettings(),\n', '')
+patch(client / 'Screens/Edit/Setup/SetupScreenVideoPreview.cs', 'var video = working.Value.Storyboard.PrimaryVideo;',
+      f'var video = {browser_anywhere} ? null : working.Value.Storyboard.PrimaryVideo;')
+
 banner = client / 'Screens/Menu/OnlineMenuBanner.cs'
 if still_there(banner):
     patch(banner, region(text_of(banner), '                Texture? texture = textureStore.Get(Image.Image);', '                Action = () =>', banner), '''                var image = new Sprite();
@@ -830,6 +858,10 @@ patch(lyrics, '''            bool useAutomaticAlignment = automaticAlignmentChec
             bool useServerAligner = useAutomaticAlignment && serverAlignerCheckbox.Current.Value;''',
       '''            bool useServerAligner = serverAlignerCheckbox.Current.Value && api?.IsLoggedIn == true;
             bool useAutomaticAlignment = useServerAligner;''')
+
+# With no video played (see "Beatmap videos" above), a video in the set is no backdrop for the stage.
+patch(rules / 'UI/StageBackdrop.cs', 'StoryboardVideo video => storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,',
+      f'StoryboardVideo video => !{browser_anywhere} && storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,')
 
 settings = rules / 'UI/TypeBeatExperimentalSettingsSubsection.cs'
 patch(settings, 'new SettingsItemV2(new FormCheckBox', 'new SettingsItemV2(new DesktopOnlyCheckbox')

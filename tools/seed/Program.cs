@@ -20,7 +20,8 @@
 //   --owner  owning user id (default 1)
 //   --db     Npgsql connection string (default env TYPEBEAT_DB, else the standard localhost string)
 //   --files  the server's file root (its TYPEBEAT_FILE_ROOT): also stores the finalized .osz there as the
-//            set's first package version, so the site serves it for download (/beatmapsets/<id>/download)
+//            set's first package version, with its files and manifest as an upload stores them, so the
+//            site serves it for download (/beatmapsets/<id>/download, also ?noVideo=1)
 
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -178,13 +179,41 @@ static class Seed
         if (opts.FileRoot is { } fileRoot)
         {
             string packageKey = $"packages/{setId}/1.typb";
-            await conn.ExecuteAsync(
-                "INSERT INTO set_versions (set_id, version_no, package_key, uploader_id) VALUES (@setId, 1, @packageKey, @ownerId)",
+            long versionId = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO set_versions (set_id, version_no, package_key, uploader_id) VALUES (@setId, 1, @packageKey, @ownerId) RETURNING id",
                 new { setId, packageKey, ownerId }, tx);
             string packagePath = Path.Combine(Path.GetFullPath(fileRoot), packageKey);
             Directory.CreateDirectory(Path.GetDirectoryName(packagePath)!);
             File.Copy(outPath, packagePath, overwrite: true);
-            Console.WriteLine($"Stored the package at {packagePath}");
+
+            // Its files, as an upload stores them (PackageIngest): content-addressed blobs and the
+            // version's manifest, which the site builds its variants from (a download without video).
+            using (var package = ZipFile.OpenRead(outPath))
+            {
+                foreach (var entry in package.Entries.Where(e => !string.IsNullOrEmpty(e.Name)))
+                {
+                    byte[] content;
+                    using (var stream = entry.Open())
+                    using (var buffer = new MemoryStream())
+                    {
+                        stream.CopyTo(buffer);
+                        content = buffer.ToArray();
+                    }
+
+                    byte[] sha256 = SHA256.HashData(content);
+                    await conn.ExecuteAsync("INSERT INTO files (sha256, size) VALUES (@sha256, @size) ON CONFLICT (sha256) DO NOTHING",
+                        new { sha256, size = (long)content.Length }, tx);
+                    await conn.ExecuteAsync("INSERT INTO version_files (version_id, sha256, filename) VALUES (@versionId, @sha256, @filename)",
+                        new { versionId, sha256, filename = entry.FullName }, tx);
+
+                    string blobPath = Path.Combine(Path.GetFullPath(fileRoot), "files", Convert.ToHexStringLower(sha256));
+                    Directory.CreateDirectory(Path.GetDirectoryName(blobPath)!);
+                    if (!File.Exists(blobPath))
+                        await File.WriteAllBytesAsync(blobPath, content);
+                }
+            }
+
+            Console.WriteLine($"Stored the package and its files under {Path.GetFullPath(fileRoot)}");
         }
 
         await tx.CommitAsync();

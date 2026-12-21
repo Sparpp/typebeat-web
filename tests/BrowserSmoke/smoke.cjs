@@ -3,7 +3,8 @@
 // in src/Typebeat.Play/Automation.cs), never on timings or screen positions.
 //
 // Environment: SMOKE_BASE_URL, SMOKE_SET_ID, SMOKE_WORDS (JSON [{text, start, end, lineEnd}]), SMOKE_LENGTH_MS,
-// SMOKE_USERNAME, SMOKE_PASSWORD, SMOKE_SITE_LOG, SMOKE_OUT, and optionally CHROME_PATH.
+// SMOKE_USERNAME, SMOKE_PASSWORD, SMOKE_SITE_LOG, SMOKE_OUT, SMOKE_FULL_PACKAGE (the set with its video),
+// and optionally CHROME_PATH.
 const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
@@ -37,25 +38,36 @@ async function main() {
     });
 
     try {
-        const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-        page.on('console', message => {
-            const line = `[${seconds()}] ${message.type()}: ${message.text()}`;
-            consoleLines.push(line);
-            browserLog.write(line + '\n');
-        });
-        page.on('pageerror', error => problems.push(`Uncaught error in the page: ${error.message.slice(0, 1000)}`));
+        const downloads = [];
+        // A page in a browser profile of its own (its own storage), watched as the test reads it.
+        async function openPage() {
+            const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+            const opened = await context.newPage();
+            opened.on('console', message => {
+                const line = `[${seconds()}] ${message.type()}: ${message.text()}`;
+                consoleLines.push(line);
+                browserLog.write(line + '\n');
+            });
+            opened.on('pageerror', error => problems.push(`Uncaught error in the page: ${error.message.slice(0, 1000)}`));
+            opened.on('request', request => {
+                if (/\/beatmapsets\/\d+\/download/.test(request.url()))
+                    downloads.push(request.url());
+            });
 
-        // Measures the longest stretch the page went without painting, from when it is armed.
-        await page.addInitScript(() => {
-            const frames = window.__smokeFrames = { armed: false, last: 0, longest: 0 };
-            const tick = time => {
-                if (frames.armed && frames.last)
-                    frames.longest = Math.max(frames.longest, time - frames.last);
-                frames.last = time;
+            // Measures the longest stretch the page went without painting, from when it is armed.
+            await opened.addInitScript(() => {
+                const frames = window.__smokeFrames = { armed: false, last: 0, longest: 0 };
+                const tick = time => {
+                    if (frames.armed && frames.last)
+                        frames.longest = Math.max(frames.longest, time - frames.last);
+                    frames.last = time;
+                    requestAnimationFrame(tick);
+                };
                 requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
-        });
+            });
+            return opened;
+        }
+        let page = await openPage();
 
         const shot = name => page.screenshot({ path: path.join(out, `${name}.png`) }).catch(() => { });
         // Calls one of the client's exports (main.js keeps the runtime on globalThis.typebeat).
@@ -115,8 +127,15 @@ async function main() {
         // 1. The site's link to a map: the client boots, downloads the set from the site and opens it.
         await page.goto(`${base}/play?set=${setId}`);
         await until('boot', s => s.screen, 180000);
-        await until('download and open the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId, 180000);
+        const opened = await until('download and open the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId, 180000);
         await shot('1-song-select');
+        // ... without the map's video, which the client never asks for.
+        if (!downloads.length || downloads.some(url => !/[?&]noVideo=1\b/.test(url)))
+            throw new Error(`download without video: the set was downloaded as ${JSON.stringify(downloads)}`);
+        if (!opened.setFiles?.length || opened.setFiles.some(name => /\.mp4$/i.test(name)))
+            throw new Error(`download without video: the imported set holds ${JSON.stringify(opened.setFiles)}`);
+        steps.push({ step: 'download without video', seconds: Number(seconds()) });
+        note('download without video: ok');
         await page.evaluate(() => window.__smokeFrames.armed = true);
 
         // 2. A whole play on autoplay, to the results screen.
@@ -189,6 +208,40 @@ async function main() {
         steps.push({ step: `longest time without a frame: ${(frames.longest / 1000).toFixed(1)} s`, seconds: Number(seconds()) });
         if (frames.longest > longestFreezeMs)
             problems.push(`The page froze for ${(frames.longest / 1000).toFixed(1)} s: a blocking wait the browser cannot finish (see docs/browser-port.md)`);
+
+        // 6. A set that does hold a video, imported from a file in a fresh profile, plays with its
+        // background and no video.
+        await page.close();
+        page = await openPage();
+        await page.goto(`${base}/play`);
+        await until('boot a fresh profile', s => ['MainMenu', 'SoloSongSelect'].includes(s.screen) && !s.firstRun, 180000);
+        await call('AutomationImport', fs.readFileSync(env.SMOKE_FULL_PACKAGE).toString('base64'), 'smoke.osz');
+        await until('import the set with its video', s => s.screen === 'SoloSongSelect' && s.setFiles?.includes('video.mp4'), 120000);
+        // Song select can still be settling on the set it was just handed and miss a key press; it is
+        // pressed again until the play starts. Autoplay plays in a replay player.
+        for (let i = 0, pressed = 0; i < 160; i++) {
+            const screen = (await state())?.screen;
+            if (screen !== 'SoloSongSelect')
+                break;
+            if (Date.now() - pressed > 3000) {
+                await page.keyboard.press('Control+Enter');
+                pressed = Date.now();
+            }
+            await sleep(250);
+        }
+        await until('play the set with a video on autoplay', s => s.screen === 'ReplayPlayer', 90000);
+        // Through the start of the play, while the storyboard (and its video, on the desktop) loads.
+        let videos = 0;
+        for (let i = 0; i < 16 && (await state())?.screen === 'ReplayPlayer'; i++) {
+            videos = Math.max(videos, await call('AutomationVideos'));
+            await sleep(250);
+        }
+        await shot('4-video-set');
+        if (videos !== 0)
+            throw new Error(`video not loaded: ${videos} videos were drawn during the play`);
+        steps.push({ step: 'video not loaded', seconds: Number(seconds()) });
+        note('video not loaded: ok');
+        await until('the set with a video to the results screen', s => s.screen === 'SoloResultsScreen', lengthMs + 90000);
     }
     catch (error) {
         problems.push(error.message);
