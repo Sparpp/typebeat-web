@@ -35,7 +35,21 @@ For subsequent edits, run only the steps you need.
 | Resource or game dependency pins | `python3 src/Typebeat.Play/build.py` |
 | Only the private package for the server's compatibility tests | `python3 src/Typebeat.Play/build.py --pack-only` |
 
+`build.py` and `stage.py` take `--automation` for a client that the [browser smoke test](#production-and-checks) can drive.
+
 If the exact resources package is already in the NuGet cache, the prepare and stage commands can use it with just the game submodule. A locally packed nupkg takes precedence when present. Refresh the page after staging. Restart ASP.NET if it started before the client was first staged.
+
+## Signing in
+
+The game is signed in as whoever is signed in on the website, and signing out in either place signs out of both. [session.js](../src/Typebeat.Play/wwwroot/session.js) asks the site with `POST /play/session` before the game starts, whenever the player comes back to the tab, and when the game needs another token. The answer carries an access token of the game's own, tied to the website session it was issued from. The game holds it in memory only ([BrowserSession.cs](../src/Typebeat.Play/Game/BrowserSession.cs)).
+
+The game has no login form in the browser. **Sign in** and **Register** open the site's own pages with `?return=` set to the game's address, so the password and the emailed code are entered on the site, and the player then comes back to the game. When another site shows the game in a frame, where the site's session cookie does not reach it, they open a new tab instead.
+
+An account has one realtime connection, and the game in the browser never takes it from an installed game. While both are open the browser has no multiplayer, spectating or online presence, though it plays and submits as usual, and it connects once the installed game has closed.
+
+## What is left to the installed game
+
+Maps are made in the installed game. In the browser the map editor, **Import** (which makes a map from a song and its lyrics), submitting a map and reviewing one are unavailable, as are the settings that change nothing in a browser tab. They stay where the game has them and say "Unavailable in browser" when they are used, through [BrowserUnavailable.cs](../src/Typebeat.Play/Game/BrowserUnavailable.cs). `prepare.py` replaces the ways in that it knows of, and `BrowserGame` in [Program.cs](../src/Typebeat.Play/Program.cs) stops the editor and the import screen if anything else opens them. The skin layout editor works, and finished maps can still be opened from a file.
 
 ## Source and assets
 
@@ -49,8 +63,6 @@ The game connects to the serving origin. Its browser Realm adapter, settings and
 
 On startup the page reads the IndexedDB keys and the managed Realm snapshot. It uses the snapshot’s file references to skip content owned by downloaded beatmap sets. Local-only imports, protected content, skins and replays keep their usual startup behavior, including files shared with downloaded songs. A cached song card uses the small server thumbnail. Choosing a song restores its files from IndexedDB before the game opens it. A subsequent storage sync releases the previous song’s unchanged files from the in-memory file system once their writes have committed. It retains files shared with the active song. This frees space for reuse inside the runtime. The browser may retain allocated WebAssembly memory and decoded assets in the engine’s own caches.
 
-**Import** supports the server auto-aligner for signed-in players. It runs only when the player selects it. The local installer and its first-run step are excluded from the web build. The disabled local controls in Settings and Import explain that local alignment and vocal isolation require the desktop app.
-
 Online covers, avatars, backgrounds and flags use the game's trusted-domain checks, share pending requests, decode with the browser and fill sprites on update. Local textures stay synchronous.
 
 ## Japanese lyrics
@@ -60,7 +72,7 @@ The build compresses the four IPAdic 0.10.0 files separately. Together they down
 To check the actual ruleset in a running page, use the browser console after loading `/play`.
 
 ```js
-const { Typebeat } = await typebeat.runtime.getAssemblyExports('Typebeat.Play.dll');
+const { Typebeat } = await getDotnetRuntime(0).getAssemblyExports('Typebeat.Play.dll');
 ['日本語', '東京', '音楽', 'こんにちは', '日本語'].map(s => Typebeat.Play.Program.Romanise(s));
 // ['nihongo', 'toukyou', 'ongaku', 'konnichiha', 'nihongo']
 ```
@@ -84,7 +96,7 @@ It changes only the working tree. It reports what still needs a person:
 ```sh
 python3 src/Typebeat.Play/update.py                  # the game's main
 python3 src/Typebeat.Play/update.py --ref <commit>   # or a given commit, branch or tag
-python3 src/Typebeat.Play/build.py && dotnet build typebeat-web.slnx -c Release
+python3 src/Typebeat.Play/build.py --automation && dotnet build typebeat-web.slnx -c Release
 python3 tests/BrowserSmoke/smoke.py
 ```
 
@@ -118,12 +130,12 @@ dotnet test tests/Typebeat.Web.Tests -c Release --filter 'FullyQualifiedName~Web
 
 The browser client tests cover catalog paging, map visibility and difficulty selection. With the client staged they also verify the shared navigation and delivery of the runtime and dictionary. The classic picker tests request that route explicitly.
 
-The automated [browser smoke test](../tests/BrowserSmoke/smoke.py) runs on pull requests and in the game update. It needs a full build, `dotnet build typebeat-web.slnx -c Release`, Google Chrome and Node. It starts the site on a throwaway database, registers a player and seeds a generated map. It then drives the staged client in headless Chrome through a map link (the download must leave out the map's video), an autoplay to the results screen, sign-in with the emailed code, the realtime connections and a typed play whose score must reach the database. Last, in a fresh profile, it imports the map's full package with its video and plays it, and no video may load. It fails on a page error or on a page that stops drawing for 10 seconds, which is how an unfinished blocking wait shows. Screenshots and logs go to `.local/smoke`. `TYPEBEAT_TEST_PG_ADMIN` overrides the PostgreSQL login, as for the wire-compat tests.
+The automated [browser smoke test](../tests/BrowserSmoke/smoke.py) runs on pull requests and in the game update. It needs a full build with `--automation`, `dotnet build typebeat-web.slnx -c Release`, Google Chrome and Node. It starts the site on a throwaway database, registers a player and seeds a generated map. It then drives the staged client in headless Chrome through a map link (the download must leave out the map's video), an autoplay to the results screen, the editor and Import (which must say that they are unavailable), signing in and out on the site and in the game (each must follow the other), the realtime connections and a typed play whose score must reach the database. Last, in a fresh profile, it imports the map's full package with its video and plays it, and no video may load. It fails on a page error or on a page that stops drawing for 10 seconds, which is how an unfinished blocking wait shows. Screenshots and logs go to `.local/smoke`. `TYPEBEAT_TEST_PG_ADMIN` overrides the PostgreSQL login, as for the wire-compat tests.
 
 For a manual check of caching, open Play in a fresh browser profile, dismiss setup, enter Solo and search for a single song. Check the Network panel for zero package downloads until selection, then one `/api/v2/beatmapsets/{id}/download` request. Start gameplay and refresh. Setup should stay closed, the selected set should remain playable and there should be no duplicate cards. Cache two sets and reload again. Check that opening Solo reads no song bodies, switching sets restores only the selected files and playing the first set again needs no further package download. Clear only IndexedDB to check that the cookie still suppresses setup. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
 
 ## Remaining differences
 
-The port still runs on one browser thread. The desktop importer's synchronous metadata lookups can briefly pause a map import. First load is substantial, with a roughly 78 MiB core pack in addition to the runtime and dictionary. Desktop-only features such as local lyric alignment, Discord integration and native windows are unavailable. Use the server aligner where configured. Exact visual and timing parity across every map, skin and browser has not been verified.
+The port still runs on one browser thread. The desktop importer's synchronous metadata lookups can briefly pause a map import. First load is substantial, with a roughly 78 MiB core pack in addition to the runtime and dictionary. Desktop-only features such as Discord integration and native windows are unavailable. Exact visual and timing parity across every map, skin and browser has not been verified.
 
-Beatmap videos are never downloaded or played: they can be many times the size of the rest of a set, and the browser has no video decoder. Every download asks the site for the set without its video (`?noVideo=1`; the site keeps a video only when it is also the set's audio). The set overlay offers that single download, and the settings that only concern video are hidden. A set that still holds a video, such as a local import, plays with its background image. The storyboard keeps its video element, so a map saved in the editor keeps its video line.
+Beatmap videos are never downloaded or played: they can be many times the size of the rest of a set, and the browser has no video decoder. Every download asks the site for the set without its video (`?noVideo=1`; the site keeps a video only when it is also the set's audio). The set overlay offers that single download, and the settings that only concern video are hidden. A set that still holds a video, such as a local import, plays with its background image.

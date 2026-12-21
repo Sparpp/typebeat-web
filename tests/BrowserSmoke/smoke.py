@@ -3,13 +3,15 @@
 Starts the site (Typebeat.Web, already built) on a throwaway PostgreSQL database, registers a player,
 seeds a short generated map as a downloadable set, then drives headless Chrome (smoke.cjs) through
 what a player does: open the site's link to the map (download without its video, import, song
-select), a whole play on autoplay to the results screen, sign in with the email code, the realtime
-connections, and a typed play whose score the site stores. Last, it imports the map's full package,
-video included, and plays it on autoplay without the video loading. It fails on any page error, on a page that stops painting (a
-blocking wait the browser cannot finish), and on a score that does not reach the database.
+select), a whole play on autoplay to the results screen, sign in on the website, which signs the game
+in, the realtime connections, a typed play whose score the site stores, and signing out and in from
+either side. The editor and Import must say that they are unavailable. Last, it imports the map's full
+package, video included, and plays it on autoplay without the video loading. It fails on any page
+error, on a page that stops painting (a blocking wait the browser cannot finish), and on a score that
+does not reach the database.
 
-    python3 src/Typebeat.Play/build.py           build and stage the client first
-    dotnet build typebeat-web.slnx -c Release    and the site and the seed tool
+    python3 src/Typebeat.Play/build.py --automation   build and stage a client the test can drive
+    dotnet build typebeat-web.slnx -c Release         and the site and the seed tool
     python3 tests/BrowserSmoke/smoke.py
 
 PostgreSQL is reached as TYPEBEAT_TEST_PG_ADMIN (an Npgsql connection string, as the wire-compat tests
@@ -124,7 +126,7 @@ def playwright_path():
 def main():
     client = root / 'src/Typebeat.Web/wwwroot/client/main.js'
     if not client.exists():
-        raise SystemExit('Build and stage the client first: python3 src/Typebeat.Play/build.py')
+        raise SystemExit('Build and stage the client first: python3 src/Typebeat.Play/build.py --automation')
     site = next(iter(sorted((root / f'src/Typebeat.Web/bin/{args.configuration}').glob('*/Typebeat.Web.dll'))), None)
     if site is None:
         raise SystemExit(f'Build the site first: dotnet build typebeat-web.slnx -c {args.configuration}')
@@ -180,7 +182,7 @@ def main():
             'SMOKE_PASSWORD': password, 'SMOKE_SITE_LOG': str(site_log), 'SMOKE_OUT': str(out),
             'SMOKE_FULL_PACKAGE': str(out / 'smoke.online.osz')})
 
-        scores = int(psql(f'SELECT count(*) FROM scores WHERE user_id = {int(user_id)}', database))
+        scores = int(psql(f'SELECT count(*) FROM scores WHERE user_id = {int(user_id)} AND web', database))
         print(f'Scores stored for the player: {scores}')
         if browser.returncode != 0 or scores < 1:
             raise SystemExit(f'Browser smoke test FAILED; screenshots and logs are in {out}')

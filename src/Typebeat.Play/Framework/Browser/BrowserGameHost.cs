@@ -60,6 +60,8 @@ namespace osu.Framework.Platform.Browser
 
         public override Storage GetStorage(string path) => new NativeStorage(path, this);
 
+        public override ISystemFileSelector CreateSystemFileSelector(string[] allowedExtensions) => new BrowserFileSelector(allowedExtensions);
+
         public override void OpenUrlExternally(string url) => openUrl(url);
 
         /// <summary>Offers a stored file to the player as a download.</summary>

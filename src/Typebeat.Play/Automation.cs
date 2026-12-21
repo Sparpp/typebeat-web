@@ -2,8 +2,12 @@ using System.Reflection;
 using System.Runtime.InteropServices.JavaScript;
 using Newtonsoft.Json;
 using osu.Framework.Graphics.Video;
+using osu.Framework.Screens;
 using osu.Framework.Testing;
 using typebeat.Game.Database;
+using typebeat.Game.Online.API;
+using typebeat.Game.Overlays.Notifications;
+using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.Play;
 
 namespace Typebeat.Play;
@@ -11,7 +15,7 @@ namespace Typebeat.Play;
 /// <summary>
 /// What the browser smoke test (tests/BrowserSmoke) reads and does through the page, so it can wait on
 /// the game's own state rather than on timings and screen positions that change with the game's layout.
-/// Each call does what the game's own UI does; none of them reaches anything the player could not.
+/// Each call does what the game's own UI does. Only a build made for the test has them (stage.py --automation).
 /// </summary>
 public static partial class Program
 {
@@ -19,13 +23,17 @@ public static partial class Program
     [JSExport]
     public static string AutomationState() => game?.AutomationState() ?? "null";
 
-    /// <summary>Signs in as the login overlay does.</summary>
+    /// <summary>Goes to the site's sign-in page as the account panel's button does.</summary>
     [JSExport]
-    public static void AutomationLogin(string username, string password) => game?.AutomationLogin(username, password);
+    public static void AutomationSignIn() => game?.AutomationSignIn();
 
-    /// <summary>Enters an email verification code as the verification form does.</summary>
+    /// <summary>Signs out as the account panel's button does.</summary>
     [JSExport]
-    public static void AutomationVerify(string code) => game?.AutomationVerify(code);
+    public static void AutomationSignOut() => game?.AutomationSignOut();
+
+    /// <summary>Opens the editor on the current map, as a way into it that the browser build missed would.</summary>
+    [JSExport]
+    public static void AutomationEdit() => game?.AutomationEdit();
 
     /// <summary>Imports a beatmap package, as choosing the file in the import screen does, and opens it.</summary>
     [JSExport]
@@ -48,6 +56,7 @@ public partial class BrowserGame
         time = ScreenStack?.CurrentScreen is Player player ? gameplayTime(player) : null,
         firstRun = FirstRunOverlay?.State.Value == osu.Framework.Graphics.Containers.Visibility.Visible,
         setFiles = Beatmap.Value?.BeatmapSetInfo?.Files.Select(f => f.Filename).ToArray(),
+        notices = Notifications.ChildrenOfType<SimpleNotification>().Select(n => n.Text.ToString()).ToArray(),
     });
 
     // The player's clock is not public; read by name, the test falls back to typing without it.
@@ -65,9 +74,11 @@ public partial class BrowserGame
         }
     }
 
-    internal void AutomationLogin(string username, string password) => Schedule(() => API.Login(username, password));
+    internal void AutomationSignIn() => Schedule(() => BrowserSession.SignIn());
 
-    internal void AutomationVerify(string code) => Schedule(() => API.AuthenticateSecondFactor(code));
+    internal void AutomationSignOut() => Schedule(() => BrowserSession.SignOut());
+
+    internal void AutomationEdit() => Schedule(() => ScreenStack.CurrentScreen.Push(new EditorLoader()));
 
     internal void AutomationImport(byte[] package, string filename) => Schedule(async () =>
     {

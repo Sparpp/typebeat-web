@@ -64,7 +64,7 @@ jobs:
 
       - name: Build and stage the WebAssembly client
         if: github.event_name == 'pull_request'
-        run: python3 src/Typebeat.Play/build.py
+        run: python3 src/Typebeat.Play/build.py --automation
 
       # The game submodule ships its own nuget.config: a dev-local feed with a Windows-style
       # relative path (..\type-beat-assets\artifacts) that doesn't resolve on the Linux CI layout
@@ -97,8 +97,8 @@ jobs:
         run: dotnet test tests/Typebeat.WireCompat -c Release --no-build
 
       # The staged client in headless Chrome against this build of the site, on its own database in the
-      # service above: a map link, an autoplay, sign-in with the emailed code, the realtime hubs and a
-      # typed play whose score is submitted (tests/BrowserSmoke/smoke.py).
+      # service above: a map link, an autoplay, signing in and out on the site and in the game, the
+      # realtime hubs and a typed play whose score is submitted (tests/BrowserSmoke/smoke.py).
       - name: Browser smoke test
         if: github.event_name == 'pull_request'
         run: python3 tests/BrowserSmoke/smoke.py --out "$RUNNER_TEMP/browser-smoke"

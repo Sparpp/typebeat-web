@@ -13,7 +13,8 @@ using typebeat.Game.Beatmaps;
 using typebeat.Game.Configuration;
 using typebeat.Game.Online.API;
 using typebeat.Game.Online.API.Requests;
-using typebeat.Game.Rulesets.TypeBeat.Import;
+using typebeat.Game.Overlays;
+using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.ImportLyrics;
 using typebeat.Game.Screens.Select;
 using Newtonsoft.Json;
@@ -52,8 +53,28 @@ public static partial class Program
     [JSExport]
     public static void AddSongs(string json, bool lastPage) => game?.AddSongs(json, lastPage);
 
+    [JSImport("renew", "session")]
+    private static partial Task renewSession();
+
+    [JSImport("signIn", "session")]
+    private static partial void signIn();
+
+    [JSImport("register", "session")]
+    private static partial void register();
+
+    [JSImport("signOut", "session")]
+    private static partial void signOut();
+
+    /// <summary>The token the game is signed in with now, or about to be, if any.</summary>
     [JSExport]
-    public static void Boot(string apiUrl)
+    public static string? SessionToken() => BrowserSession.PendingToken ?? game?.SessionToken;
+
+    /// <summary>Signs the game in or out as the website is: its answer, as JSON (see session.js).</summary>
+    [JSExport]
+    public static void SetSession(string answer) => BrowserSession.Set(answer);
+
+    [JSExport]
+    public static void Boot(string apiUrl, string? session)
     {
         // The game talks to the server that served the page.
         if (!string.IsNullOrEmpty(apiUrl))
@@ -74,6 +95,18 @@ public static partial class Program
         BrowserStorage.Flushing += Realms.BrowserStore.FlushAll;
         BrowserStorage.Start();
 
+        BrowserSession.Renew = renewSession;
+        BrowserSession.SignIn = signIn;
+        BrowserSession.Register = register;
+        BrowserSession.SignOut = () =>
+        {
+            BrowserSession.Take(); // an answer from before this would sign the player in again
+            game?.Logout();
+            signOut();
+        };
+        if (session != null)
+            BrowserSession.Set(session);
+
         // The host returns once the game is set up; the page then drives frames.
         host.Run(game = new BrowserGame());
     }
@@ -93,15 +126,20 @@ public static partial class Program
 /// </summary>
 public partial class BrowserGame : OsuGame
 {
-    // As on desktop, the ruleset's lyric-map importer backs the game's import screen. Its server
-    // aligner runs over the API; the local aligner needs a desktop.
-    [Cached(typeof(ILyricMapImporter))]
-    private readonly LyricMapImportService lyricMapImporter = new LyricMapImportService();
-
     protected override void LoadComplete()
     {
         base.LoadComplete();
-        Add(lyricMapImporter);
+        BrowserUnavailable.Post = notification => Schedule(() => Notifications.Post(notification));
+        // Maps are made in the installed game. prepare.py stops the ways into the editor and the import
+        // screen where they are; this stops one it does not know of, back to the screen it came from.
+        ScreenStack.ScreenPushed += (_, screen) =>
+        {
+            if (screen is EditorLoader or ImportLyricsScreen)
+            {
+                screen.ValidForPush = false;
+                BrowserUnavailable.Notify();
+            }
+        };
         BrowserCatalog.Download = (set, diff) => OpenBeatmap(set, diff, present: false);
         BrowserCatalog.Status = Program.SongStatus;
         BrowserCatalog.Transfer = set => BeatmapDownloader.GetExistingDownload(set);
@@ -110,6 +148,10 @@ public partial class BrowserGame : OsuGame
     }
 
     internal void SaveSettings() => LocalConfig?.Save();
+
+    internal string? SessionToken => API?.AccessToken;
+
+    internal void Logout() => API.Logout();
 
     private sealed record Song(int Id, string Title, string Artist, int CreatorId, string Creator,
                                string? Cover, DateTimeOffset Submitted, string Status, Difficulty[] Difficulties);

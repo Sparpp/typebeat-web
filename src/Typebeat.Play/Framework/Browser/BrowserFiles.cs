@@ -7,6 +7,26 @@ using System.Threading;
 
 namespace osu.Framework.Platform.Browser
 {
+    /// <summary>The browser's file picker, for what the game would open a system one for.</summary>
+    internal sealed class BrowserFileSelector : ISystemFileSelector
+    {
+        private readonly string[] extensions;
+
+        public event Action<FileInfo>? Selected;
+
+        public BrowserFileSelector(string[] extensions) => this.extensions = extensions;
+
+        public void Present() => BrowserFiles.Pick(extensions, true, paths =>
+        {
+            foreach (string path in paths)
+                Selected?.Invoke(new FileInfo(path));
+        });
+
+        public void Dispose()
+        {
+        }
+    }
+
     /// <summary>
     /// Files from the player's computer: chosen in the browser's file picker or dropped on the page, then
     /// written into the runtime's in-memory file system, where the game reads them as it reads any path.

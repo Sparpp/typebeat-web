@@ -129,20 +129,6 @@ def text_of(path):
     return ''
 
 
-def cut_from(path, marker, tail):
-    """Replaces everything from marker (found once) to the end of the file with tail."""
-    text = text_of(path)
-    if text.count(marker) != 1:
-        return fail(path, found(text, marker))
-    path.write_text(text[:text.index(marker)] + tail)
-
-
-def remove(path):
-    if not path.exists():
-        return fail(path, 'the file no longer exists')
-    path.unlink()
-
-
 def still_there(path):
     """For a file the game may delete as unused osu! code: whether it is still there to patch. When it is
     gone and no other file declares its type, the code the patch was for went with it and the patch is
@@ -405,42 +391,78 @@ copy_region(apireq, '        public void Perform()\n        {\n            if (A
              ('WebRequest.Perform();', 'await WebRequest.PerformAsync().ConfigureAwait(false);')],
             '        /// <summary>\n        /// Perform any post-processing actions after a successful request.')
 
-oauth = client / 'Online/API/OAuth.cs'
-lock_marker = '        private static readonly Lock access_token_retrieval_lock'
-copy_region(oauth, '        internal bool AuthenticateWithRefresh(string refresh)', lock_marker,
-            [('internal bool AuthenticateWithRefresh(', 'internal async System.Threading.Tasks.Task<bool> AuthenticateWithRefreshAsync('),
-             ('refreshRequest.Perform();', 'await refreshRequest.PerformAsync().ConfigureAwait(false);')], lock_marker)
-copy_region(oauth, '        internal void AuthenticateWithLogin(string username, string password)', '        internal bool AuthenticateWithRefresh(string refresh)',
-            [('internal void AuthenticateWithLogin(', 'internal async System.Threading.Tasks.Task AuthenticateWithLoginAsync('),
-             ('accessTokenRequest.Perform();', 'await accessTokenRequest.PerformAsync().ConfigureAwait(false);')], lock_marker)
-patch(oauth, '        internal void Clear()', '''        /// <summary>
-        /// The access token, refreshed first if it is about to expire. Only the API loop refreshes in the browser,
-        /// so a refresh token is never spent twice by two requests racing.
+# Whoever is signed in on the website is signed in in the game, with a token the page hands over
+# (Game/BrowserSession.cs). The loop below takes the page's answers between requests, so that no answer
+# reaches another player than the one who asked, and has the page fetch a new token as the old one runs
+# out. The token is not stored with the settings, and the site's own pages take the login form's place.
+shutil.copy2(src / 'Game/BrowserSession.cs', client / 'Online/API')
+patch(api, '''            authentication.TokenString = config.Get<string>(OsuSetting.Token);
+            authentication.Token.ValueChanged += onTokenChanged;''', '            applySession();')
+patch(api, '        private void onTokenChanged(ValueChangedEvent<OAuthToken> e) => config.SetValue(OsuSetting.Token, config.Get<bool>(OsuSetting.SavePassword) ? authentication.TokenString : string.Empty);',
+      '''        /// <summary>
+        /// Signs in or out as the website's latest answer says, if there is a new one. Another token for the
+        /// player who is signed in already only takes the old one's place.
         /// </summary>
-        internal async System.Threading.Tasks.Task<string> RequestAccessTokenAsync()
+        private void applySession()
         {
-            if (!accessTokenValid && !string.IsNullOrEmpty(Token.Value?.RefreshToken))
-                await AuthenticateWithRefreshAsync(Token.Value.RefreshToken).ConfigureAwait(false);
+            if (BrowserSession.Take() is not BrowserSession session)
+                return;
 
-            return accessTokenValid ? Token.Value.AccessToken : null;
+            var current = authentication.Token.Value as BrowserSession;
+
+            if (current != null && current.UserId == session.UserId)
+            {
+                authentication.Token.Value = session;
+                return;
+            }
+
+            if (current != null)
+                Logout();
+
+            if (!session.SignedIn)
+                return;
+
+            ProvidedUsername = session.Username;
+            authentication.Token.Value = session;
+            state.Value = APIState.Connecting;
         }
 
-        internal void Clear()''')
-# Elsewhere the current token is used until it actually expires; the loop refreshes it 30 seconds ahead.
-patch(oauth, '            // if we already have a valid access token, let\'s use it.\n            if (accessTokenValid) return true;',
+        /// <summary>
+        /// The access token, a new one first when the current one is about to expire.
+        /// </summary>
+        private async Task<string> requestAccessToken()
+        {
+            if (authentication.Token.Value?.IsValid == false)
+            {
+                await BrowserSession.Renew();
+                applySession();
+            }
+
+            return authentication.Token.Value?.IsValid == true ? authentication.Token.Value.AccessToken : null;
+        }''')
+# Elsewhere the current token is used until it actually expires; the loop replaces it 30 seconds ahead.
+patch(client / 'Online/API/OAuth.cs', '            // if we already have a valid access token, let\'s use it.\n            if (accessTokenValid) return true;',
       f'            // if we already have a valid access token, let\'s use it.\n            if (accessTokenValid) return true;\n\n            if ({browser})\n                return !string.IsNullOrEmpty(Token.Value?.AccessToken) && Token.Value.ExpiresIn > 0;')
+login = client / 'Overlays/Login'
+shutil.copy2(src / 'Game/BrowserLoginForm.cs', login)
+patch(login / 'LoginPanel.cs', '''                    Child = form = new LoginForm
+                    {
+                        RequestHide = RequestHide
+                    };''', '                    Child = new BrowserLoginForm();')
+patch(login / 'LoginPanel.cs', 'api.Logout', 'BrowserSession.SignOut', 2)
 
 patch(api, '            var thread = new Thread(run)', '            var thread = new Thread(() => run().GetAwaiter().GetResult())')
 patch(api, '            thread.Start();\n        }',
       f'            if ({browser})\n                Task.Run(run).ContinueWith(t => Logger.Error(t.Exception, "The API loop stopped."), TaskContinuationOptions.OnlyOnFaulted);\n            else\n                thread.Start();\n        }}')
 patch_region(api, '        private void run()', '        /// <summary>\n        /// Query the liveness probe', [
     ('private void run()', 'private async Task run()'),
+    ('            while (!cancellationToken.IsCancellationRequested)\n            {\n', '            while (!cancellationToken.IsCancellationRequested)\n            {\n                applySession();\n\n'),
     ('Thread.Sleep(5000);', 'await Task.Delay(5000);'),
     ('if (!probeLiveness(out _))', 'if (!(await probeLiveness()).Alive)'),
     ('processQueuedRequests(anonymousOnly: true);\n\n                    Thread.Sleep(50);', 'await processQueuedRequests(anonymousOnly: true);\n\n                    await Task.Delay(50);'),
     ('                    attemptConnect();\n\n                    if (state.Value != APIState.Online)\n                    {\n                        Thread.Sleep(50);',
      '                    await attemptConnect();\n\n                    if (state.Value != APIState.Online)\n                    {\n                        await Task.Delay(50);'),
-    ('if (authentication.RequestAccessToken() == null)', 'if (await authentication.RequestAccessTokenAsync() == null)'),
+    ('if (authentication.RequestAccessToken() == null)', 'if (await requestAccessToken() == null)'),
     ('bool alive = probeLiveness(out string reason);', 'var (alive, reason) = await probeLiveness();'),
     ('                processQueuedRequests();\n                Thread.Sleep(50);', '                await processQueuedRequests();\n                await Task.Delay(50);'),
 ])
@@ -457,11 +479,16 @@ patch_region(api, '        private void processQueuedRequests(bool anonymousOnly
     ('private void processQueuedRequests(', 'private async Task processQueuedRequests('),
     ('                handleRequest(req, sentAnonymously: anonymousOnly);', '                await handleRequest(req, sentAnonymously: anonymousOnly);'),
 ])
+patch(api, region(text_of(api), '            if (!authentication.HasValidAccessToken)', '            switch (state.Value)', api), '''            if (await requestAccessToken() == null)
+            {
+                Logout();
+                return;
+            }
+
+''')
 patch_region(api, '        private void attemptConnect()', '        public void Perform(APIRequest request)', [
     ('private void attemptConnect()', 'private async Task attemptConnect()'),
     ('!probeLiveness(out string reason))', 'await probeLiveness() is (false, var reason))'),
-    ('if (!authentication.HasValidAccessToken)', 'if (await authentication.RequestAccessTokenAsync() == null)'),
-    ('authentication.AuthenticateWithLogin(ProvidedUsername, password);', 'await authentication.AuthenticateWithLoginAsync(ProvidedUsername, password);'),
     ('if (!handleRequest(verificationRequest))', 'if (!await handleRequest(verificationRequest))'),
     ('if (!handleRequest(userReq))', 'if (!await handleRequest(userReq))'),
     ('Thread.Sleep(500);', 'await Task.Delay(500);'),
@@ -484,25 +511,6 @@ patch_region(api, '        private bool handleRequest(APIRequest req, bool sentA
     ('private bool handleRequest(', 'private async Task<bool> handleRequest('),
     ('req.Perform();', 'await req.PerformAsync();'),
 ])
-
-# File choosers open the browser's file picker instead of browsing the (empty) in-memory disk.
-patch(client / 'Graphics/UserInterfaceV2/FormFileSelector.cs', '''        protected override bool OnClick(ClickEvent e)
-        {
-            this.ShowPopover();''', f'''        protected override bool OnClick(ClickEvent e)
-        {{
-            if ({browser})
-            {{
-                if (!Current.Disabled)
-                    osu.Framework.Platform.Browser.BrowserFiles.Pick(handledExtensions, false, paths => host.UpdateThread.Scheduler.Add(() =>
-                    {{
-                        if (!IsDisposed && paths.Length > 0)
-                            Current.Value = new FileInfo(paths[0]);
-                    }}));
-                return true;
-            }}
-
-            this.ShowPopover();''')
-
 
 # A dismissed wizard counts as seen on the web. It remains available from Settings.
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '                base.Show();', '''                base.Show();
@@ -670,11 +678,6 @@ patch(client / 'OsuGame.cs', '            var detachedSet = databasedSet.Perform
                 return;
 
             var detachedSet = databasedSet.PerformRead(s => s.Detach());''')
-patch(client / 'OsuGame.cs', '            var request = new GetMapReviewsRequest(setId);',
-      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(set, Scheduler, () => PresentMapReview(setId, reviewId, withAnswered)))
-                return;
-
-            var request = new GetMapReviewsRequest(setId);''')
 patch(client / 'OsuGame.cs', '            Debug.Assert(databasedBeatmap != null);',
       '''            Debug.Assert(databasedBeatmap != null);
             if (Screens.Select.BrowserCatalog.RestoreBefore(databasedBeatmap.BeatmapSet, Scheduler, () => PresentScore(score, presentType)))
@@ -710,13 +713,16 @@ patch(cache, '        public Texture? Get(string url)', '''        public void L
 for path, assignment, load in [
     ('Beatmaps/Drawables/OnlineBeatmapSetCover', 'Texture = textures.Get(resource);', 'textures.LoadImage(this, resource);'),
     ('Users/Drawables/DrawableTeamFlag', 'sprite.Texture = textures.Get(team.FlagUrl);', 'textures.LoadImage(sprite, team.FlagUrl);'),
-    ('Overlays/MedalSplash/DrawableMedal', 'medalSprite.Texture = largeTextures.Get(medal.ImageUrl);', 'largeTextures.LoadImage(medalSprite, medal.ImageUrl);'),
     ('Overlays/News/NewsPostBackground', 'Texture = store.Get(createUrl(sourceUrl));', 'store.LoadImage(this, createUrl(sourceUrl));'),
     ('Overlays/OverlayHeaderBackground', 'Texture = textures.Get(textureName);', 'textures.LoadImage(this, textureName);'),
     ('Graphics/Backgrounds/Background', 'Sprite.Texture = textures.Get(textureName);', 'textures.LoadImage(Sprite, textureName);'),
 ]:
     if still_there(client / (path + '.cs')):
         patch(client / (path + '.cs'), assignment, load)
+# Medals had images of their own online until the game stopped showing them.
+medal = client / 'Overlays/MedalSplash/DrawableMedal.cs'
+if medal.exists() and 'largeTextures' in text_of(medal):
+    patch(medal, 'medalSprite.Texture = largeTextures.Get(medal.ImageUrl);', 'largeTextures.LoadImage(medalSprite, medal.ImageUrl);')
 
 patch(client / 'Users/Drawables/DrawableAvatar.cs', '''            if (user != null && user.OnlineID > 1 && (user as APIUser)?.AvatarUrl is string avatarUrl)
                 Texture = onlineTextures.Get(avatarUrl);
@@ -744,8 +750,7 @@ patch(online_play, 'Sprite.Texture = textures.Get(coverImage);', 'textures.LoadI
 # rest of it, and the browser has no video decoder. Every download asks the site for the set without
 # its video (the site keeps a video that is also the set's audio), the set overlay offers that one
 # download, and the "prefer downloads without video" setting, which no longer chooses anything, is
-# hidden. A set that still holds a video (a local import) plays with its background image. The
-# storyboard keeps its video element, so a map saved in the editor keeps its video line.
+# hidden. A set that still holds a video (a local import) plays with its background image.
 browser_anywhere = 'System.' + browser  # some of these files do not import System
 patch(client / 'Online/API/Requests/DownloadBeatmapSetRequest.cs', 'this.noVideo = noVideo;', f'this.noVideo = noVideo || {browser_anywhere};')
 patch(client / 'Overlays/BeatmapSet/BeatmapSetHeaderContent.cs', '''                    downloadButtonsContainer.Child = new HeaderDownloadButton(BeatmapSet.Value);
@@ -765,8 +770,6 @@ patch(client / 'Storyboards/Drawables/DrawableStoryboardVideo.cs', '''        pr
 ''')
 # Nor is there a video decoder to accelerate.
 patch(client / 'Overlays/Settings/Sections/GraphicsSection.cs', '                new VideoSettings(),\n', '')
-patch(client / 'Screens/Edit/Setup/SetupScreenVideoPreview.cs', 'var video = working.Value.Storyboard.PrimaryVideo;',
-      f'var video = {browser_anywhere} ? null : working.Value.Storyboard.PrimaryVideo;')
 
 banner = client / 'Screens/Menu/OnlineMenuBanner.cs'
 if still_there(banner):
@@ -813,77 +816,57 @@ patch(project, '<PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0"
 for suffix, count in [('', 2), ('.SurfaceReadings', 1)]:
     patch(rules / f'Import/JapaneseLyricGenerator{suffix}.cs', 'File.ReadAllBytes(', 'NMeCab.Core.MemoryMappedFileLoader.Read(', count)
 
-# The browser has no Python environment or installer. Keep the native server
-# client, language handling and timestamped-lyrics fallback in the import service.
+# Maps are made in the installed game: the map editor, Import (a song and its lyrics), submitting a map
+# and reviewing one. Whatever would open them says that they are unavailable instead, as does a way in
+# that is missing here (see BrowserGame). Playing a finished map from a file still works.
+shutil.copy2(src / 'Game/BrowserUnavailable.cs', client / 'Overlays')
+for selector in (solo, select / 'Legacy/SoloSongSelect.cs'):
+    if still_there(selector):
+        patch(selector, '() => SelectAndRun(beatmap, openEditor))', 'BrowserUnavailable.Notify)')
+patch(client / 'Screens/Menu/MainMenu.cs', 'Buttons.OnImportLyrics = () => this.Push(new ImportLyricsScreen());', 'Buttons.OnImportLyrics = BrowserUnavailable.Notify;')
+for path, method in [
+    ('Screens/ImportLyrics/LyricImportManager', 'private void routeToScreen(string[] paths)'),
+    ('OsuGame', 'public void PresentMapReview(int setId, long reviewId, bool withAnswered = false)'),
+    ('OsuGame', 'public void HandleTimestamp(string timestamp)'),
+]:
+    patch(client / (path + '.cs'), f'        {method}\n        {{\n', f'''        {method}
+        {{
+            if ({browser_anywhere})
+            {{
+                Overlays.BrowserUnavailable.Notify();
+                return;
+            }}
+
+''')
+
+
+def unavailable(path, start, end):
+    """Wraps the control written from start through end, which then says that it is unavailable when used."""
+    control = region(text_of(path), start, end, path)
+    if control != MISSING:
+        patch(path, control + end, f'new Overlays.BrowserUnavailable({control}{end})')
+
+
+# So do the settings that change nothing in a browser tab: the renderer, frame rate, threads and garbage
+# collection, which are the browser's, the editor's font, and the local aligner, whose step of the
+# first-run setup is left out. (The game itself shows its folder and Discord settings on desktops only.)
+renderer = client / 'Overlays/Settings/Sections/Graphics/RendererSettings.cs'
+unavailable(renderer, 'new SettingsItemV2(new RendererDropdown', '@"directx" },\n                }')
+unavailable(renderer, 'new SettingsItemV2(new FormEnumDropdown<FrameSync>', '@"framerate" },\n                }')
+unavailable(renderer, 'new SettingsItemV2(new FormEnumDropdown<ExecutionMode>', '\n                })')
+unavailable(client / 'Overlays/Settings/Sections/DebugSettings/MemorySettings.cs',
+            'new SettingsItemV2(latencyModeDropdown = new FormEnumDropdown<GCLatencyMode>', '\n            })')
+unavailable(rules / 'UI/TypeBeatSettingsSubsection.cs',
+            'new SettingsItemV2(new FormCheckBox\n                {\n                    Caption = "Use typing font in Editor",', '\n                })')
+aligner = rules / 'UI/TypeBeatExperimentalSettingsSubsection.cs'
+unavailable(aligner, 'new SettingsItemV2(new FormCheckBox', '\n                })')
+for button in ('installButton', 'demucsButton'):
+    unavailable(aligner, f'{button} = new InstallAlignerButton', '\n                    }')
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenLocalAligner>();\n', '')
-remove(client / 'Overlays/FirstRunSetup/ScreenLocalAligner.cs')
-service = rules / 'Import/LyricMapImportService.cs'
-patch(service, 'Component, ILyricMapImporter, ILocalAlignerManager', 'Component, ILyricMapImporter')
-patch(service, region(text_of(service), '        /// <summary>The managed install folder', '        [Resolved', service), '')
-patch(service, '        [Resolved(CanBeNull = true)]\n        private Storage? storage { get; set; }\n\n', '')
-patch(service, region(text_of(service), '        /// <summary>\n        /// Whether an import runs the aligner', '        private TypeBeatRulesetConfigManager? config()', service), '')
-patch(service, region(text_of(service), '            string? demucsDir = isolateVocals ?', '        public Task<(LyricImportResult', service), '''            return await LyricMapImporter.BuildOszAsync(audioPath, lyricsPath, artist, title, null, Array.Empty<string>(), progress, token,
-                useAutomaticAlignment && useServerAligner, languages: languages, vocalMode: vocalMode,
-                remoteAlign: useServerAligner ? ServerAligner(api) : null).ConfigureAwait(false);
-        }
-
-''')
-patch(service, region(text_of(service), '            => LyricMapImporter.ProduceTimingJsonAsync(', '        public Bindable<bool>? ServerAlignerPreference', service), '''            => LyricMapImporter.ProduceTimingJsonAsync(audioPath, lyricsContent, artist, title, null, Array.Empty<string>(), progress, token,
-                false, language, vocalMode: vocalMode, allowLineFallback: allowLineFallback, requireAligner: requireAligner);
-
-''')
-# The remaining desktop methods discover, bootstrap and run the local tools.
-cut_from(service, '        /// <summary>\n        /// The configured lyric', '    }\n}\n')
-
-lyrics = client / 'Screens/ImportLyrics/ImportLyricsScreen.cs'
-patch(lyrics, '            => IO.SystemFileDialog.Open(host, filterName, extensions, closed, failed);',
-      '''        {
-            osu.Framework.Platform.Browser.BrowserFiles.Pick(extensions, false, paths =>
-                closed(paths.Length == 0 ? null : paths[0]));
-            return true;
-        }''')
-patch(lyrics, 'The local auto-aligner is not available in this build',
-      'Install the type!beat desktop app to use the local auto-aligner.')
-patch(lyrics, 'Isolating the vocals is unavailable in this build',
-      'Install the type!beat desktop app to isolate vocals.')
-patch(lyrics, "use server aligner (only use if you can't run the local one!)", 'Use server auto-aligner')
-patch(lyrics, 'LabelText = "automatic alignment",', '''LabelText = "Use local auto-aligner",
-                                        TooltipText = ALIGNER_UNAVAILABLE_TOOLTIP,''')
-patch(lyrics, region(text_of(lyrics), '            // Estimated vocals only change', '            serverAlignerPreference = importer', lyrics), '''            automaticAlignmentCheckbox.Current.Disabled = true;
-            estimatedVocalsCheckbox.Current.Disabled = true;
-
-''')
-patch(lyrics, region(text_of(lyrics), '                string? reason = AlignerUnavailableReason(alignerManager);', '            }\n            finally', lyrics), '''                var estimated = estimatedVocalsCheckbox.Current;
-                if (!server.Value && !estimated.Disabled)
-                    estimated.Value = false;
-                estimated.Disabled = !server.Value;
-''')
-patch(lyrics, '''            bool useAutomaticAlignment = automaticAlignmentCheckbox.Current.Value;
-            bool useServerAligner = useAutomaticAlignment && serverAlignerCheckbox.Current.Value;''',
-      '''            bool useServerAligner = serverAlignerCheckbox.Current.Value && api?.IsLoggedIn == true;
-            bool useAutomaticAlignment = useServerAligner;''')
 
 # With no video played (see "Beatmap videos" above), a video in the set is no backdrop for the stage.
 patch(rules / 'UI/StageBackdrop.cs', 'StoryboardVideo video => storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,',
       f'StoryboardVideo video => !{browser_anywhere} && storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,')
-
-settings = rules / 'UI/TypeBeatExperimentalSettingsSubsection.cs'
-patch(settings, 'new SettingsItemV2(new FormCheckBox', 'new SettingsItemV2(new DesktopOnlyCheckbox')
-patch(settings, '                    Current = config.GetBindable<bool>(TypeBeatRulesetSetting.LocalAlignerHighQuality),',
-      '''                    HintText = ImportLyricsScreen.ALIGNER_UNAVAILABLE_TOOLTIP,
-                    Current = new osu.Framework.Bindables.BindableBool(false) { Disabled = true },''')
-for button, tooltip, action in [('Install', 'ALIGNER', 'startInstall'), ('Demucs', 'ISOLATE_VOCALS', 'startDemucsInstall')]:
-    patch(settings, f'''                        TooltipText = {button}ButtonTooltip(alignerManager),
-                        Action = {action},''',
-          f'''                        TooltipText = ImportLyricsScreen.{tooltip}_UNAVAILABLE_TOOLTIP,
-                        Enabled = {{ Value = false }},''')
-cut_from(settings, '        private void startDemucsInstall()', '''        private partial class DesktopOnlyCheckbox : FormCheckBox, osu.Framework.Graphics.Cursor.IHasTooltip
-        {
-            public LocalisableString TooltipText => HintText;
-        }
-    }
-}
-''')
 
 # Same parse, text classifier and Division constructor as Kawazu 1.1.4 GetDivisions,
 # without its Task.Run or the ruleset's outer synchronous wait.

@@ -148,7 +148,7 @@ jobs:
         continue-on-error: true
         run: |
           python3 src/Typebeat.Play/prepare.py
-          python3 src/Typebeat.Play/stage.py
+          python3 src/Typebeat.Play/stage.py --automation
 
       # As in CI (see ci.yml): the game's own nuget.config names a feed that does not exist here.
       - name: Drop game submodule's dev-local nuget.config

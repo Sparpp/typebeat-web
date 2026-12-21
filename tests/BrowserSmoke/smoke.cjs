@@ -1,6 +1,7 @@
 // Plays the browser client end to end against a running site, as a player would; see smoke.py, which
 // prepares the site and the map and runs this. Every wait is on the game's own state (Program.Automation*
-// in src/Typebeat.Play/Automation.cs), never on timings or screen positions.
+// in src/Typebeat.Play/Automation.cs, in a client staged with --automation), never on timings or screen
+// positions.
 //
 // Environment: SMOKE_BASE_URL, SMOKE_SET_ID, SMOKE_WORDS (JSON [{text, start, end, lineEnd}]), SMOKE_LENGTH_MS,
 // SMOKE_USERNAME, SMOKE_PASSWORD, SMOKE_SITE_LOG, SMOKE_OUT, SMOKE_FULL_PACKAGE (the set with its video),
@@ -68,6 +69,30 @@ async function main() {
             return opened;
         }
         let page = await openPage();
+
+        // Signs in on the site's sign-in page, with the emailed code the site logs in development.
+        async function signIn(tab) {
+            const codes = () => fs.readFileSync(env.SMOKE_SITE_LOG, 'utf8').match(/code: \d+/g) || [];
+            const before = codes().length;
+            await tab.fill('#Login', env.SMOKE_USERNAME);
+            await tab.fill('#Password', env.SMOKE_PASSWORD);
+            await tab.click('form:has(#Password) button[type=submit]');
+            await tab.waitForURL('**/verify');
+            for (let i = 0; i < 40 && codes().length === before; i++)
+                await sleep(250);
+            if (codes().length === before)
+                throw new Error('sign in: the site sent no verification code');
+            await tab.fill('#Code', codes().pop().slice('code: '.length));
+            await tab.click('form:has(#Code) button[type=submit]');
+        }
+
+        // The player is back in the game's tab, whose header is to say what the site's now does.
+        async function backToTheGame(header) {
+            await page.bringToFront();
+            await page.evaluate(() => dispatchEvent(new Event('focus')));
+            await untilHeader(header);
+        }
+        const untilHeader = shown => page.waitForFunction(text => document.querySelector('.nav-auth').textContent.includes(text), shown, { timeout: 30000 });
 
         const shot = name => page.screenshot({ path: path.join(out, `${name}.png`) }).catch(() => { });
         // Calls one of the client's exports (main.js keeps the runtime on globalThis.typebeat).
@@ -145,28 +170,21 @@ async function main() {
         await page.keyboard.press('Escape');
         await until('back to song select', s => s.screen === 'SoloSongSelect', 30000);
 
-        // 3. Sign in, with the email code the site logs in development.
-        const before = (fs.readFileSync(env.SMOKE_SITE_LOG, 'utf8').match(/code: \d+/g) || []).length;
-        const fromLine = consoleLines.length;
-        await call('AutomationLogin', env.SMOKE_USERNAME, env.SMOKE_PASSWORD);
-        const signedIn = await until('sign in', s => s.api === 'RequiresSecondFactorAuth' || s.api === 'Online', 60000);
-        if (signedIn.api === 'RequiresSecondFactorAuth') {
-            // A code sent for this sign-in, else the one sent at registration, which is still valid.
-            let codes = [];
-            for (let i = 0; i < 40; i++) {
-                codes = fs.readFileSync(env.SMOKE_SITE_LOG, 'utf8').match(/code: \d+/g) || [];
-                if (codes.length > before)
-                    break;
-                await sleep(250);
-            }
-            const code = codes.length ? codes[codes.length - 1].slice('code: '.length) : null;
-            if (!code)
-                throw new Error('sign in: the site sent no verification code');
-            await call('AutomationVerify', code);
-            await until('verify the email code', s => s.api === 'Online', 60000);
-        }
+        // 3. Map making is for the installed game: an editor that is opened anyway says so, and closes.
+        const unavailable = s => s.notices.includes('Unavailable in browser');
+        await call('AutomationEdit');
+        await until('the editor is unavailable', s => s.screen === 'SoloSongSelect' && unavailable(s), 30000);
 
-        // 4. Every realtime connection the client opens comes up.
+        // 4. Signing in on the website, in another tab, signs the game in.
+        const fromLine = consoleLines.length;
+        const site = await page.context().newPage();
+        await site.goto(`${base}/login`);
+        await signIn(site);
+        await site.waitForURL(`${base}/`);
+        await backToTheGame(env.SMOKE_USERNAME);
+        await until('signed in with the website', s => s.api === 'Online' && s.user === env.SMOKE_USERNAME, 60000);
+
+        // 5. Every realtime connection the client opens comes up.
         const connecting = () => new Set([...linesSince(fromLine).matchAll(/(\w+) connecting\.\.\./g)].map(m => m[1]));
         const connected = () => new Set([...linesSince(fromLine).matchAll(/(\w+) connected!/g)].map(m => m[1]));
         for (let i = 0; i < 240; i++) {
@@ -181,7 +199,7 @@ async function main() {
         steps.push({ step: `realtime connections (${[...connected()].join(', ')})`, seconds: Number(seconds()) });
         note(`realtime connections: ${[...connected()].join(', ')}`);
 
-        // 5. A typed play, submitted to the site.
+        // 6. A typed play, submitted to the site.
         const playFrom = consoleLines.length;
         await page.keyboard.press('Enter');
         await until('start a play', s => s.screen === 'SoloPlayer', 90000);
@@ -209,12 +227,40 @@ async function main() {
         if (frames.longest > longestFreezeMs)
             problems.push(`The page froze for ${(frames.longest / 1000).toFixed(1)} s: a blocking wait the browser cannot finish (see docs/browser-port.md)`);
 
-        // 6. A set that does hold a video, imported from a file in a fresh profile, plays with its
-        // background and no video.
-        await page.close();
+        // 7. Signing out of the website signs the game out, and the game's own sign-in is the website's.
+        await site.reload();
+        await site.evaluate(() => document.querySelector('form[action="/logout"]').submit());
+        await site.waitForFunction(() => !document.querySelector('form[action="/logout"]'));
+        await backToTheGame('sign in');
+        await until('signed out with the website', s => s.api === 'Offline', 30000);
+        await call('AutomationSignIn');
+        await page.waitForURL('**/login?*');
+        const asked = new URL(page.url()).searchParams.get('return');
+        if (asked !== `/play?set=${setId}`)
+            throw new Error(`sign in from the game: it would come back to ${asked}`);
+
+        // 8. A sign-in that comes back to the game, in a fresh profile, starts it signed in. Signing out
+        // there signs out of the website.
+        await page.context().close();
         page = await openPage();
-        await page.goto(`${base}/play`);
-        await until('boot a fresh profile', s => ['MainMenu', 'SoloSongSelect'].includes(s.screen) && !s.firstRun, 180000);
+        await page.goto(`${base}/login?return=/play`);
+        await signIn(page);
+        await page.waitForURL(`${base}/play`);
+        await until('boot a fresh profile, signed in', s => s.screen === 'MainMenu' && !s.firstRun && s.api === 'Online' && s.user === env.SMOKE_USERNAME, 180000);
+        await call('AutomationSignOut');
+        await until('sign out', s => s.api === 'Offline', 30000);
+        await untilHeader('sign in');
+        if ((await (await page.request.get(`${base}/`)).text()).includes('action="/logout"'))
+            throw new Error('sign out: the website is still signed in');
+
+        // 9. The main menu's Import says that it is unavailable. The first key only opens the menu.
+        for (let i = 0; i < 20 && !unavailable(await state()); i++) {
+            await page.keyboard.press('i');
+            await sleep(500);
+        }
+        await until('import is unavailable', s => s.screen === 'MainMenu' && unavailable(s), 1000);
+
+        // 10. A set that does hold a video, imported from a file, plays with its background and no video.
         await call('AutomationImport', fs.readFileSync(env.SMOKE_FULL_PACKAGE).toString('base64'), 'smoke.osz');
         await until('import the set with its video', s => s.screen === 'SoloSongSelect' && s.setFiles?.includes('video.mp4'), 120000);
         // Song select can still be settling on the set it was just handed and miss a key press; it is

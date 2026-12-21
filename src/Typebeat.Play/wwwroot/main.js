@@ -4,6 +4,7 @@ import { createGL } from './gl.js';
 import { createAudio } from './audio.js';
 import { createHost } from './host.js';
 import { openStorage } from './storage.js';
+import { createSession } from './session.js';
 
 const canvas = document.querySelector('canvas');
 const loading = document.querySelector('#loading');
@@ -111,6 +112,8 @@ try {
     status.textContent = 'Loading type!beat';
     const { dotnet } = await import(new URL('_framework/dotnet.js', base).href);
     const storage = openStorage();
+    const session = createSession(canvas);
+    const signedIn = session.start();
     const corePack = fetchBytes('packs/core.pack', 'core');
     const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => {
         const compressed = await fetchBytes('packs/' + name + '.pack', name);
@@ -132,10 +135,8 @@ try {
     const audio = createAudio(browser.WebAudio);
     const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard, files: browser.BrowserFiles });
 
-    // For diagnostics in the browser console.
-    globalThis.typebeat = { runtime, audio };
-
     runtime.setModuleImports('catalog', { songStatus });
+    runtime.setModuleImports('session', session.imports);
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);
     runtime.setModuleImports('host', host.imports);
@@ -149,6 +150,7 @@ try {
     browser.BrowserShaders.AddPack(shaders);
 
     const { Typebeat } = await runtime.getAssemblyExports('Typebeat.Play.dll');
+    if (Typebeat.Play.Program.AutomationState) globalThis.typebeat = { runtime }; // for tests/BrowserSmoke
     for (const [name, data] of files)
         Typebeat.Play.Program.InstallDictionary(name, data);
     files.length = 0; // the shared managed arrays now own the dictionary
@@ -170,7 +172,8 @@ try {
     };
     size();
 
-    Typebeat.Play.Program.Boot(location.origin);
+    Typebeat.Play.Program.Boot(location.origin, await signedIn);
+    session.attach(Typebeat.Play.Program);
     const sync = () => {
         try {
             Typebeat.Play.Program.SaveSettings();
