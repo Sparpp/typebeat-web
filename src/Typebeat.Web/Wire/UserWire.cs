@@ -30,23 +30,16 @@ public static class UserWire
     /// <c>session_verification_method</c> (the client's APIMe enum value, "mail"), which holds the client
     /// on its code form; null leaves the payload exactly as it was.
     /// </summary>
-    public static object Me(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking, string? sessionVerificationMethod = null,
-        bool discordRequired = false)
+    public static object Me(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking, string? sessionVerificationMethod = null)
     {
         object me = meFields(user, scheme, host, ranking);
 
-        if (sessionVerificationMethod is null && !discordRequired)
+        if (sessionVerificationMethod is null)
             return me;
 
-        var withMore = JObject.FromObject(me, JsonSerializer.Create(WireJson.Settings));
-
-        if (sessionVerificationMethod is not null)
-            withMore["session_verification_method"] = sessionVerificationMethod;
-
-        if (discordRequired)
-            withMore["discord_required"] = true;
-
-        return withMore;
+        var withMethod = JObject.FromObject(me, JsonSerializer.Create(WireJson.Settings));
+        withMethod["session_verification_method"] = sessionVerificationMethod;
+        return withMethod;
     }
 
     private static object meFields(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking) => new

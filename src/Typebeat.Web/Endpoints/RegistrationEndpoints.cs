@@ -39,7 +39,8 @@ public static class RegistrationEndpoints
 
     public static void Map(IEndpointRouteBuilder app)
     {
-        app.MapPost("/users", async (HttpContext ctx, Db db, PasswordService passwords, EmailCodeService codes, IEmailSender emailSender, ILoggerFactory loggerFactory) =>
+        app.MapPost("/users", async (HttpContext ctx, Db db, PasswordService passwords, EmailCodeService codes, IEmailSender emailSender, DiscordRequirement discord,
+            ILoggerFactory loggerFactory) =>
         {
             // UA gate (speed bump only, see client_user_agent).
             if (ctx.Request.Headers.UserAgent.ToString() != client_user_agent)
@@ -76,6 +77,11 @@ public static class RegistrationEndpoints
             {
                 loggerFactory.CreateLogger("Registration").LogError(ex, "Failed to send verify code to new user {UserId}", result.UserId);
             }
+
+            // The game signs in with the new account at once, and its sign-up form waits forever when that is
+            // refused. So the form is told here why the account it just made cannot sign in yet.
+            if (discord.Required)
+                return WireJson.Error(StatusCodes.Status422UnprocessableEntity, DiscordRequirement.SIGN_IN_MESSAGE);
 
             // The client ignores the success body (CreateAccount returns null on any 2xx), but
             // we return a minimal, sane user object rather than an empty 200.

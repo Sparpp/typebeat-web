@@ -37,14 +37,20 @@ public class DiscordRequirementTest
         dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
         db = new Db(dataSource);
 
-        required = WebsiteFixture.CreateSecondaryHost(b =>
-        {
-            b.UseSetting("TYPEBEAT_DISCORD_CLIENT_ID", "client");
-            b.UseSetting("TYPEBEAT_DISCORD_CLIENT_SECRET", "secret");
-            b.UseSetting("TYPEBEAT_REQUIRE_DISCORD", "on");
-        });
+        // Starting this host must not end the other fixtures' sessions, see TheFirstStart_SignsEveryGameOutOnce.
+        await using (var conn = await db.OpenAsync())
+            await conn.ExecuteAsync("INSERT INTO game_sign_out DEFAULT VALUES ON CONFLICT DO NOTHING");
+
+        required = requiredHost();
         client = required.CreateDefaultClient(WebsiteFixture.BaseAddress);
     }
+
+    private static WebApplicationFactory<Program> requiredHost() => WebsiteFixture.CreateSecondaryHost(b =>
+    {
+        b.UseSetting("TYPEBEAT_DISCORD_CLIENT_ID", "client");
+        b.UseSetting("TYPEBEAT_DISCORD_CLIENT_SECRET", "secret");
+        b.UseSetting("TYPEBEAT_REQUIRE_DISCORD", "on");
+    });
 
     [OneTimeTearDown]
     public async Task OneTimeTearDown()
@@ -66,7 +72,7 @@ public class DiscordRequirementTest
     }
 
     [Test]
-    public async Task OnlyAnAccountWithNeitherALinkNorAnExemption_IsToldAndRefused()
+    public async Task OnlyAnAccountWithNeitherALinkNorAnExemption_IsRefused()
     {
         long unlinked = await seedUserAsync();
         long linked = await seedUserAsync(link: true);
@@ -78,7 +84,6 @@ public class DiscordRequirementTest
         foreach (var (user, refused) in new[] { (unlinked, true), (linked, false), (exempt, false) })
         {
             string bearer = await bearerAsync(user);
-            var me = JObject.Parse(await (await sendAsync(HttpMethod.Get, "/api/v2/me/", bearer)).Content.ReadAsStringAsync());
             var upload = await sendAsync(HttpMethod.Put, "/bss/beatmapsets", bearer, json(new { beatmaps_to_create = 1, beatmaps_to_keep = Array.Empty<int>() }));
             var session = await sendAsync(HttpMethod.Post, $"/bss/beatmapsets/{setId}/upload-sessions", bearer, json(new { }));
             var comment = await sendAsync(HttpMethod.Post, "/api/v2/comments", bearer, form(("comment[commentable_type]", "beatmapset"),
@@ -88,7 +93,6 @@ public class DiscordRequirementTest
 
             Assert.Multiple(async () =>
             {
-                Assert.That((bool?)me["discord_required"], Is.EqualTo(refused ? true : null));
                 Assert.That(await errorAsync(upload), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
                 Assert.That(await errorAsync(session), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Not.EqualTo(DiscordRequirement.MESSAGE));
                 Assert.That(await errorAsync(comment), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
@@ -96,12 +100,91 @@ public class DiscordRequirementTest
                 Assert.That(multiplayer, Is.EqualTo(refused));
             });
         }
+    }
 
+    [Test]
+    public async Task TheGame_SignsInOnlyWithALinkOrAnExemption_AndSaysWhy()
+    {
+        long user = await seedUserAsync();
+        long exempt = await seedUserAsync();
+        await exemptAsync(exempt, "on");
+        string held = (await new TokenService(db).IssueAsync(user)).RefreshToken;
+
+        var wrong = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(user)), ("password", "not the password"));
+        var refused = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(user)), ("password", "hunter2hunter2"));
+        var refresh = await grantAsync(client, ("grant_type", "refresh_token"), ("refresh_token", held));
+        var exempted = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(exempt)), ("password", "hunter2hunter2"));
         // The shared host has the requirement off.
-        using var off = new HttpRequestMessage(HttpMethod.Get, "/api/v2/me/");
-        off.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await bearerAsync(unlinked));
-        using var offResponse = await WebsiteFixture.Client.SendAsync(off);
-        Assert.That(JObject.Parse(await offResponse.Content.ReadAsStringAsync())["discord_required"], Is.Null);
+        var off = await grantAsync(WebsiteFixture.Client, ("grant_type", "password"), ("username", await nameAsync(user)), ("password", "hunter2hunter2"));
+        await linkAsync(user);
+        var linked = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(user)), ("password", "hunter2hunter2"));
+        var refreshed = await grantAsync(client, ("grant_type", "refresh_token"), ("refresh_token", held));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((string?)wrong["hint"], Is.EqualTo("The username or password is incorrect"));
+            // The game shows the hint, on every version of it.
+            Assert.That((string?)refused["hint"], Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
+            Assert.That(refused.ContainsKey("access_token") || refresh.ContainsKey("access_token"), Is.False);
+            Assert.That(new[] { exempted, off, linked, refreshed }.Select(r => r.ContainsKey("access_token")), Is.All.True);
+        });
+    }
+
+    [Test]
+    public async Task SigningUpInTheGame_MakesTheAccount_AndAsksForALink()
+    {
+        string name = "s" + Guid.NewGuid().ToString("N")[..10];
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/users")
+        {
+            Content = form(("user[username]", name), ("user[user_email]", $"{name}@example.com"), ("user[password]", "hunter2hunter2")),
+        };
+        request.Headers.TryAddWithoutValidation("User-Agent", "type!beat");
+        request.Headers.TryAddWithoutValidation("CF-Connecting-IP", "203.0.113.87");
+
+        using var response = await client.SendAsync(request);
+        await using var conn = await db.OpenAsync();
+
+        Assert.That(await errorAsync(response), Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
+        Assert.That(await conn.ExecuteScalarAsync<long>("SELECT count(*) FROM users WHERE username = @name", new { name }), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task TheFirstStart_SignsEveryGameOutOnce()
+    {
+        long user = await seedUserAsync(link: true);
+        var tokens = new TokenService(db);
+        var game = await tokens.IssueAsync(user);
+        var remembered = await tokens.IssueAsync(user, SessionCookieAuth.LifetimeSeconds(rememberMe: true));
+
+        await using var conn = await db.OpenAsync();
+        long[] others = (await conn.QueryAsync<long>("SELECT id FROM oauth_tokens WHERE user_id <> @user AND revoked_at IS NULL", new { user })).ToArray();
+        await conn.ExecuteAsync("DELETE FROM game_sign_out");
+
+        try
+        {
+            await startAsync();
+            var ended = (await tokens.ResolveAsync(game.AccessToken), await tokens.RefreshAsync(game.RefreshToken));
+            var kept = await tokens.ResolveAsync(remembered.AccessToken);
+
+            // Signed in again, then another start.
+            var again = await tokens.IssueAsync(user);
+            await startAsync();
+
+            Assert.That(ended, Is.EqualTo(((AuthedUser?)null, (TokenPair?)null)));
+            Assert.That(kept, Is.Not.Null, "a remembered website session");
+            Assert.That(await tokens.ResolveAsync(again.AccessToken), Is.Not.Null);
+        }
+        finally
+        {
+            await conn.ExecuteAsync("UPDATE oauth_tokens SET revoked_at = NULL WHERE id = ANY(@others)", new { others });
+        }
+
+        static async Task startAsync()
+        {
+            await using var host = requiredHost();
+            using var started = host.CreateDefaultClient(WebsiteFixture.BaseAddress);
+            Assert.That((await started.GetAsync("/health")).IsSuccessStatusCode, Is.True);
+        }
     }
 
     [Test]
@@ -129,7 +212,6 @@ public class DiscordRequirementTest
         Assert.Multiple(() =>
         {
             Assert.That((bool)submitted["ranked"]!, Is.False);
-            Assert.That((bool?)submitted["discord_required"], Is.True);
             Assert.That((double?)submitted["pp"], Is.Null);
             Assert.That((held.Ranked, held.Held), Is.EqualTo((false, true)));
             Assert.That(held.Pp, Is.GreaterThan(0), "priced as if it ranked");
@@ -141,7 +223,6 @@ public class DiscordRequirementTest
             Assert.That(boardAfter.Select(s => (long)s["id"]!), Is.EqualTo(new[] { scoreId }));
 
             Assert.That((bool)next["ranked"]!, Is.True);
-            Assert.That(next.ContainsKey("discord_required"), Is.False);
         });
     }
 
@@ -156,8 +237,7 @@ public class DiscordRequirementTest
         long old = (long)(await playAsync(user, map, checksum))["id"]!;
         long recent = (long)(await playAsync(user, map, checksum))["id"]!;
         long failed = (long)(await playAsync(user, map, checksum, passed: false))["id"]!;
-        var pending = await playAsync(user, pendingMap, pendingChecksum);
-        long pendingId = (long)pending["id"]!;
+        long pendingId = (long)(await playAsync(user, pendingMap, pendingChecksum))["id"]!;
         long changed = (long)(await playAsync(user, changedMap, changedChecksum))["id"]!;
 
         await using (var conn = await db.OpenAsync())
@@ -177,7 +257,6 @@ public class DiscordRequirementTest
 
         Assert.Multiple(async () =>
         {
-            Assert.That(pending.ContainsKey("discord_required"), Is.False, "a pending map ranks nobody's play");
             Assert.That((pendingWhileHeld.Ranked, pendingWhileHeld.Held), Is.EqualTo((false, true)));
             Assert.That(await scoreAsync(recent), Has.Property("Ranked").True);
             Assert.That(await scoreAsync(pendingId), Has.Property("Ranked").True.And.Property("Pp").GreaterThan(0));
@@ -240,6 +319,25 @@ public class DiscordRequirementTest
         await using var conn = await db.OpenAsync();
         string name = (await conn.ExecuteScalarAsync<string>("SELECT username::text FROM users WHERE id = @userId", new { userId }))!;
         Assert.That(await DiscordLinks.ExemptAsync(conn, ["discord-exempt", name, state], TextWriter.Null, TextWriter.Null), Is.Zero);
+    }
+
+    private async Task<string> nameAsync(long userId)
+    {
+        await using var conn = await db.OpenAsync();
+        return (await conn.ExecuteScalarAsync<string>("SELECT username::text FROM users WHERE id = @userId", new { userId }))!;
+    }
+
+    /// <summary>What the game's token request is answered with.</summary>
+    private static async Task<JObject> grantAsync(HttpClient on, params (string Key, string Value)[] fields)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/oauth/token")
+        {
+            Content = form([.. fields, ("client_id", "1"), ("client_secret", "typebeat-official-client"), ("scope", "*")]),
+        };
+        // The grant's limiter is per address.
+        request.Headers.TryAddWithoutValidation("CF-Connecting-IP", "203.0.113.86");
+        using var response = await on.SendAsync(request);
+        return JObject.Parse(await response.Content.ReadAsStringAsync());
     }
 
     private async Task<string> bearerAsync(long userId) => (await new TokenService(db).IssueAsync(userId)).AccessToken;

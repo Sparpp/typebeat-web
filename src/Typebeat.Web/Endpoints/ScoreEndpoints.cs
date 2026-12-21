@@ -677,9 +677,8 @@ public static class ScoreEndpoints
             //     reading three stored columns.
             // A genuinely priced play worth 0 (a give-up run on a ranked map) still sends 0, and
             // the game prints it, because that IS its price.
-            // A held play has a price but has not earned it, so it is sent as refused, with the flag.
+            // A held play has a price but has not earned it, so it is sent as refused.
             Pp = held ? null : pp,
-            DiscordRequired = held && setHasRankedBoard ? true : null,
             // Always false here by construction: the score id is minted by this very insert, so
             // the client cannot have uploaded its replay yet. It uploads right after reading this
             // response (PUT /api/v2/scores/{id}/replay), and the leaderboard reports it from then on.
