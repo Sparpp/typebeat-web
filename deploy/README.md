@@ -1123,6 +1123,12 @@ still sign in, browse and download, but cannot upload maps, comment, chat or pla
 plays are held unranked. Linking ranks the held plays of the last 7 days. The admin tool's
 `discord-exempt <username> on` lets one account off, and `off` ends that. Unset is off.
 
+While it is on, housekeeping also deletes, once a day, accounts with no linked Discord account, under 20 pp
+and with no score in the last 30 days (`Ops/InactiveAccounts.cs`). Deletions start 30 days after the
+requirement was turned on; until then the log says each day how many accounts match. Staff, restricted
+and exempted accounts and the owners of published maps are never deleted. Turning the requirement off
+stops the deletions, and turning it on again starts the 30 days over.
+
 ## Notes
 
 - The app auto-migrates (`Data/Migrations/*.sql`) and auto-creates the `citext` extension on

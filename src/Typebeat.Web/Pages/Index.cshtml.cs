@@ -42,7 +42,8 @@ public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
         // One cheap round trip for the whole stats line. Restricted mappers' sets are invisible
-        // site-wide (mirroring their 404ing profiles), so they don't count either.
+        // site-wide (mirroring their 404ing profiles), so they don't count either. Players are everyone who
+        // ever registered: a deleted account keeps its row, so it still counts (Ops/InactiveAccounts.cs).
         (Players, ScoresTotal, Maps) = await conn.QuerySingleAsync<(long, long, long)>(
             $"""
             SELECT (SELECT count(*) FROM users)                                          AS players,

@@ -208,6 +208,7 @@ public class Migration004BackfillTest
             "079_freestyle_percentage.sql",
             "081_discord_links.sql",
             "084_discord_required.sql",
+            "086_inactive_accounts.sql",
         }));
     }
 
