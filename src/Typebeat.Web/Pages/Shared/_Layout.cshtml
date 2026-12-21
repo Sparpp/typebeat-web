@@ -1,6 +1,8 @@
 @{
     var sessionUser = Context.SessionUser();
     bool browserClient = ViewData["BrowserClient"] is true;
+    // Signing in from the game comes back to it.
+    string signInQuery = browserClient ? ReturnAddress.QueryFor(Context.Request.Path + Context.Request.QueryString) : string.Empty;
     // A page may set the whole title (FullTitle, the landing's) instead of the usual Title, which
     // gets the " · type!beat" suffix.
     string fullTitle = ViewData["FullTitle"] as string
@@ -137,8 +139,8 @@
             }
             else
             {
-                <a class="btn btn-ghost btn-small" href="/login">sign in</a>
-                <a class="btn btn-primary btn-small" href="/register">sign up</a>
+                <a class="btn btn-ghost btn-small" href="/login@(signInQuery)">sign in</a>
+                <a class="btn btn-primary btn-small" href="/register@(signInQuery)">sign up</a>
             }
         </div>
     </nav>

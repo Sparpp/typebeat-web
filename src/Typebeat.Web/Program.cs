@@ -63,6 +63,9 @@ builder.Services.AddSingleton(_ => DiscordOAuthOptions.FromConfiguration(builder
 builder.Services.AddSingleton<DiscordOAuth>();
 builder.Services.AddSingleton<DiscordCookies>();
 
+// Where a sign-in goes back to (/login?return=...).
+builder.Services.AddSingleton<ReturnAddress>();
+
 // Real delivery via Resend when TYPEBEAT_RESEND_API_KEY is set; otherwise the LogEmailSender
 // writes the code to the log so dev/tests and a not-yet-configured prod box still work. The
 // chosen sender is logged at startup.
@@ -465,6 +468,9 @@ OpsStemEndpoints.Map(app);
 // The in-browser web player's backend (score tokens/submission + map/audio serving). Additive;
 // cookie-session authed, mirrors the bearer score flow in ScoreEndpoints.
 PlayEndpoints.Map(app);
+
+// The website's sign-in, handed to the game on /play.
+PlaySessionEndpoints.Map(app);
 
 // The website pages ("/", /login, /register, /legal/dmca, ...). Mapped after the wire modules;
 // none of their routes overlap the API surface.

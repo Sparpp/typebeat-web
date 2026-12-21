@@ -13,7 +13,8 @@
 @if (Model.UseBrowserClient)
 {
     ViewData["BrowserClient"] = true;
-    <canvas aria-label="type!beat" tabindex="-1"></canvas>
+    @* What session.js signs the game in with, and who the header above names; see Endpoints/PlaySessionEndpoints.cs. *@
+    <canvas aria-label="type!beat" tabindex="-1" data-csrf="@Model.CsrfToken" data-user="@user?.Id"></canvas>
     <div id="loading">
         <img class="launch-logo" src="~/client/logo.png" asp-append-version="true" alt="type!beat" />
         <div class="launch-controls">

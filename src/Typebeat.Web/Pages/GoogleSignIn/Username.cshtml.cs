@@ -16,7 +16,8 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 /// (<see cref="RegisterModel.RegisterAttempts"/>), so Google is not a way around it. Success signs
 /// in with the same session every other sign-in path mints.
 /// </summary>
-public sealed class UsernameModel(Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge)
+public sealed class UsernameModel(
+    Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge, ReturnAddress returning)
     : TypebeatPageModel
 {
     [BindProperty]
@@ -72,6 +73,6 @@ public sealed class UsernameModel(Db db, GoogleOidc google, GoogleCookies cookie
         challenge.Clear(HttpContext);
         SessionCookieAuth.SignIn(HttpContext,
             await tokens.IssueAsync(result.UserId!.Value, SessionCookieAuth.LifetimeSeconds(pending.RememberMe)));
-        return Redirect("/");
+        return Redirect(returning.Take(HttpContext));
     }
 }

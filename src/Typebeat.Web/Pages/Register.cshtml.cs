@@ -12,7 +12,8 @@ namespace Typebeat.Web.Pages;
 /// /verify. The session is minted there once the new user confirms their email.
 /// </summary>
 public sealed class RegisterModel(
-    Db db, PasswordService passwords, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ILogger<RegisterModel> logger) : TypebeatPageModel
+    Db db, PasswordService passwords, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ReturnAddress returning,
+    ILogger<RegisterModel> logger) : TypebeatPageModel
 {
     // Same budget as the in-client registration endpoint: 3 per IP per hour. Shared with the Google
     // sign-up's username step (GoogleSignIn/Username), so a new account costs the same either way.
@@ -34,7 +35,13 @@ public sealed class RegisterModel(
     public IReadOnlyList<string> PasswordErrors { get; private set; } = [];
 
     public IActionResult OnGet()
-        => CurrentUser is not null ? Redirect("/") : Page();
+    {
+        if (CurrentUser is not null)
+            return Redirect(ReturnAddress.Of(HttpContext) ?? "/");
+
+        returning.Keep(HttpContext);
+        return Page();
+    }
 
     public async Task<IActionResult> OnPostAsync()
     {

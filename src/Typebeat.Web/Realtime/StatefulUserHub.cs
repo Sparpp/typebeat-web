@@ -20,12 +20,20 @@ public abstract class StatefulUserHub<TClient>(UserConnections connections) : Hu
         await base.OnConnectedAsync();
 
         int userId = UserId;
-        string? replaced = connections.Register(GetType(), userId, Context.ConnectionId);
+        bool webClient = Context.IsWebClient();
+        string? replaced = connections.Register(GetType(), userId, Context.ConnectionId, webClient);
 
         if (replaced != null)
         {
             await Clients.Client(replaced).DisconnectRequested();
             await CleanUpConnectionAsync(userId, replaced);
+        }
+
+        // An installed game connected in the moment since RealtimeAuth let the game on /play through.
+        if (webClient && !connections.IsCurrent(GetType(), userId, Context.ConnectionId))
+        {
+            Context.Abort();
+            return;
         }
 
         await OnUserConnectedAsync(userId, Context.ConnectionId);

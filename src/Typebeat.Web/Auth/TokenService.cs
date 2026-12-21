@@ -7,9 +7,14 @@ namespace Typebeat.Web.Auth;
 
 public sealed record TokenPair(string AccessToken, string RefreshToken, long ExpiresInSeconds);
 
+/// <summary>What the game on /play is signed in with (<see cref="TokenService.ForSessionAsync"/>).</summary>
+public sealed record SessionToken(string AccessToken, long ExpiresInSeconds);
+
 /// <param name="Verified">Whether the account's email is verified (<c>users.verified_at</c> set).</param>
+/// <param name="WebClient">Whether this is the game on /play: its token was issued from a website session.</param>
 public sealed record AuthedUser(long Id, string Username, string CountryCode, bool IsAdmin, bool Restricted, bool MapReviewer = false,
-    string? AvatarKey = null, bool PreferOriginalMetadata = false, bool CountryChosen = false, bool Verified = true)
+    string? AvatarKey = null, bool PreferOriginalMetadata = false, bool CountryChosen = false, bool Verified = true,
+    bool WebClient = false)
 {
     /// <summary>Whether this user can promote pending sets to ranked (and back) on the website.</summary>
     public bool CanReviewMaps => IsAdmin || MapReviewer;
@@ -30,6 +35,12 @@ public sealed class TokenService(Db db)
     public const long ACCESS_LIFETIME_SECONDS = 86_400;
     public const int REFRESH_LIFETIME_DAYS = 30;
     public const int ROTATION_GRACE_SECONDS = 60;
+
+    /// <summary>
+    /// How much life a /play token must have left for <see cref="ForSessionAsync"/> to keep it. Well
+    /// above the 30 seconds under which the game counts a token as spent and asks for another.
+    /// </summary>
+    public const long SESSION_TOKEN_MARGIN_SECONDS = 3_600;
 
     /// <summary>
     /// Mints a fresh access/refresh pair. <paramref name="accessLifetimeSeconds"/> defaults to the
@@ -90,6 +101,59 @@ public sealed class TokenService(Db db)
         return await IssueAsync(id);
     }
 
+    /// <summary>
+    /// The access token the game on /play signs in with, for whoever <paramref name="sessionToken"/>
+    /// (the website's cookie) signs in: <paramref name="current"/>, the one the game already has, when
+    /// it came from this same session and has a while left, else a new one. Null when the session is
+    /// over. The token ends when the session is signed out (<see cref="RevokeByAccessTokenAsync"/>),
+    /// not when it merely expires, so a play in progress is never cut off. There is no refresh token
+    /// to hand out: the page asks here again instead.
+    /// </summary>
+    public async Task<SessionToken?> ForSessionAsync(string sessionToken, string? current)
+    {
+        byte[] sessionHash = Hash(sessionToken);
+
+        await using var conn = await db.OpenAsync();
+
+        if (!string.IsNullOrEmpty(current))
+        {
+            long? remaining = await conn.ExecuteScalarAsync<long?>(
+                """
+                SELECT floor(extract(epoch FROM t.access_expires_at - now()))::bigint
+                FROM oauth_tokens t
+                JOIN oauth_tokens s ON s.id = t.session_id
+                WHERE t.access_hash = @currentHash
+                  AND t.revoked_at IS NULL
+                  AND t.access_expires_at > now() + make_interval(secs => @margin)
+                  AND s.access_hash = @sessionHash
+                  AND s.revoked_at IS NULL
+                  AND s.access_expires_at > now()
+                """,
+                new { currentHash = Hash(current), sessionHash, margin = (double)SESSION_TOKEN_MARGIN_SECONDS });
+
+            if (remaining is long seconds)
+                return new SessionToken(current, seconds);
+        }
+
+        (string access, byte[] accessHash) = newToken();
+        // The column is NOT NULL and unique, so the unused half is a random hash that expires at once.
+        (_, byte[] refreshHash) = newToken();
+
+        int issued = await conn.ExecuteAsync(
+            """
+            INSERT INTO oauth_tokens (user_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at, session_id)
+            SELECT s.user_id, @accessHash, @refreshHash, now() + make_interval(secs => @lifetime), now(), s.id
+            FROM oauth_tokens s
+            WHERE s.access_hash = @sessionHash
+              AND s.session_id IS NULL
+              AND s.revoked_at IS NULL
+              AND s.access_expires_at > now()
+            """,
+            new { accessHash, refreshHash, lifetime = (double)ACCESS_LIFETIME_SECONDS, sessionHash });
+
+        return issued == 1 ? new SessionToken(access, ACCESS_LIFETIME_SECONDS) : null;
+    }
+
     /// <summary>Resolves a bearer access token to its (non-restricted) user, or null.</summary>
     public async Task<AuthedUser?> ResolveAsync(string accessToken)
     {
@@ -102,7 +166,8 @@ public sealed class TokenService(Db db)
             SELECT u.id, u.username, u.country_code AS countryCode, u.is_admin AS isAdmin, u.restricted,
                    u.map_reviewer AS mapReviewer, u.avatar_key AS avatarKey,
                    u.prefer_original_metadata AS preferOriginalMetadata,
-                   u.country_chosen AS countryChosen, u.verified_at IS NOT NULL AS verified
+                   u.country_chosen AS countryChosen, u.verified_at IS NOT NULL AS verified,
+                   t.session_id IS NOT NULL AS webClient
             FROM oauth_tokens t
             JOIN users u ON u.id = t.user_id
             WHERE t.access_hash = @hash
@@ -113,15 +178,21 @@ public sealed class TokenService(Db db)
     }
 
     /// <summary>
-    /// Revokes the single token row holding this access token (website logout). A no-op for
-    /// unknown tokens; never touches the user's other sessions.
+    /// Revokes the token row holding this access token (website logout) and the /play tokens issued
+    /// from it. A no-op for unknown tokens; never touches the user's other sessions.
     /// </summary>
     public async Task RevokeByAccessTokenAsync(string accessToken)
     {
         byte[] hash = Hash(accessToken);
 
         await using var conn = await db.OpenAsync();
-        await conn.ExecuteAsync("UPDATE oauth_tokens SET revoked_at = now() WHERE access_hash = @hash AND revoked_at IS NULL", new { hash });
+        await conn.ExecuteAsync(
+            """
+            UPDATE oauth_tokens SET revoked_at = now()
+            WHERE revoked_at IS NULL
+              AND (access_hash = @hash OR session_id = (SELECT id FROM oauth_tokens WHERE access_hash = @hash))
+            """,
+            new { hash });
     }
 
     public async Task RevokeAllForUserAsync(long userId)

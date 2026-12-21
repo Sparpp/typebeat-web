@@ -19,7 +19,8 @@ namespace Typebeat.Web.Pages;
 /// restarts at /login.
 /// </summary>
 public sealed class VerifyModel(
-    Db db, TokenService tokens, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ILogger<VerifyModel> logger)
+    Db db, TokenService tokens, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ReturnAddress returning,
+    ILogger<VerifyModel> logger)
     : TypebeatPageModel
 {
     [BindProperty]
@@ -95,7 +96,7 @@ public sealed class VerifyModel(
 
         challenge.Clear(HttpContext);
         SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(pending.UserId, lifetime));
-        return Redirect("/");
+        return Redirect(returning.Take(HttpContext));
     }
 
     public async Task<IActionResult> OnPostResendAsync()

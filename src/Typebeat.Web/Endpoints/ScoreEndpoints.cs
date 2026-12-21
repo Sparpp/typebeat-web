@@ -183,8 +183,8 @@ public static class ScoreEndpoints
 
         long tokenId = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id, playlist_item_id, room_mods)
-            VALUES (@userId, @beatmapId, @rulesetId, @beatmapHash, @buildId, @playlistItemId, CAST(@roomMods AS jsonb))
+            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id, playlist_item_id, room_mods, web)
+            VALUES (@userId, @beatmapId, @rulesetId, @beatmapHash, @buildId, @playlistItemId, CAST(@roomMods AS jsonb), @web)
             RETURNING id
             """,
             new
@@ -196,6 +196,7 @@ public static class ScoreEndpoints
                 buildId = build.Id,
                 playlistItemId,
                 roomMods = roomMods is null ? null : JsonConvert.SerializeObject(roomMods),
+                web = user.WebClient,
             });
 
         // APIScoreToken { "id": <long> } (APIScoreToken.cs:10-11).
@@ -262,7 +263,7 @@ public static class ScoreEndpoints
         var token = await conn.QuerySingleOrDefaultAsync<TokenRow>(
             """
             SELECT id, user_id AS userId, beatmap_id AS beatmapId, build_id AS buildId,
-                   score_id AS scoreId, created_at AS createdAt, playlist_item_id AS playlistItemId, room_mods::text AS roomMods
+                   score_id AS scoreId, created_at AS createdAt, playlist_item_id AS playlistItemId, room_mods::text AS roomMods, web
             FROM score_tokens
             WHERE id = @tokenId
             FOR UPDATE
@@ -511,11 +512,11 @@ public static class ScoreEndpoints
             INSERT INTO scores
                 (user_id, beatmap_id, ruleset_id, total_score, accuracy, completion, max_combo, rank, passed,
                  ranked, preserve, mods, statistics, maximum_statistics, build_id, started_at, ended_at,
-                 pp, pp_version)
+                 pp, pp_version, web)
             VALUES
                 (@userId, @beatmapId, 0, @totalScore, @accuracy, @completion, @maxCombo, @rank, @passed,
                  @ranked, @preserve, CAST(@mods AS jsonb), CAST(@statistics AS jsonb), CAST(@maximumStatistics AS jsonb),
-                 @buildId, @startedAt, @endedAt, @pp, @ppVersion)
+                 @buildId, @startedAt, @endedAt, @pp, @ppVersion, @web)
             RETURNING id
             """,
             new
@@ -542,7 +543,8 @@ public static class ScoreEndpoints
                 maximumStatistics = JsonConvert.SerializeObject(maximumStatistics),
                 buildId = token.BuildId,
                 startedAt = token.CreatedAt,
-                endedAt
+                endedAt,
+                web = token.Web || user.WebClient,
             }, tx);
 
         // Denormalized play counters. The website reads beatmapsets.play_count (like download_count
@@ -1003,7 +1005,7 @@ public static class ScoreEndpoints
 
     // timestamptz arrives from Npgsql as UTC DateTime; DateTimeOffset ctor params break
     // Dapper's constructor matching at runtime ("no matching signature").
-    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt, long? PlaylistItemId, string? RoomMods);
+    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt, long? PlaylistItemId, string? RoomMods, bool Web);
 
     private sealed record LeaderboardRow(
         long ScoreId,

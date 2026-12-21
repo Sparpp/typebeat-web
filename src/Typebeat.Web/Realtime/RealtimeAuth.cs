@@ -22,12 +22,18 @@ namespace Typebeat.Web.Realtime;
 /// <para>A resolved user becomes the request's <see cref="ClaimsPrincipal"/>: its id is the
 /// <see cref="ClaimTypes.NameIdentifier"/>, which is SignalR's default user identifier (so
 /// <c>Clients.User(id)</c> reaches that player), and its username the <see cref="ClaimTypes.Name"/>.</para>
+///
+/// <para>The game on /play waits for the player's installed game: while that one is connected to a hub,
+/// it is answered 409 there and retries, as it does after any failed connect (see
+/// <see cref="UserConnections"/>).</para>
 /// </summary>
 public static class RealtimeAuth
 {
     public const string PathPrefix = "/signalr";
 
     public const string AccessTokenQuery = "access_token";
+
+    private const string web_client_claim = "typebeat-web-client";
 
     /// <summary>Runs after <see cref="AuthExtensions.UseBearerResolution"/> and before the rate limiter.</summary>
     public static IApplicationBuilder UseRealtimeAuth(this IApplicationBuilder app)
@@ -53,6 +59,13 @@ public static class RealtimeAuth
                 return;
             }
 
+            if (user.WebClient && ctx.GetEndpoint()?.Metadata.GetMetadata<HubMetadata>() is { } hub
+                && ctx.RequestServices.GetRequiredService<UserConnections>().HeldByInstalledGame(hub.HubType, (int)user.Id))
+            {
+                await WireJson.Error(StatusCodes.Status409Conflict, "connected from the installed game").ExecuteAsync(ctx);
+                return;
+            }
+
             ctx.User = PrincipalFor(user);
             await next(ctx);
         });
@@ -73,6 +86,7 @@ public static class RealtimeAuth
         [
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString(CultureInfo.InvariantCulture)),
             new Claim(ClaimTypes.Name, user.Username),
+            .. user.WebClient ? [new Claim(web_client_claim, "1")] : Array.Empty<Claim>(),
         ], authenticationType: "typebeat-bearer"));
 
     /// <summary>
@@ -81,6 +95,10 @@ public static class RealtimeAuth
     /// </summary>
     public static int GetUserId(this HubCallerContext context)
         => int.Parse(context.UserIdentifier ?? throw new InvalidOperationException("Hub connection without a user."), CultureInfo.InvariantCulture);
+
+    /// <summary>Whether the connection is the game on /play rather than an installed one.</summary>
+    public static bool IsWebClient(this HubCallerContext context)
+        => context.User?.HasClaim(c => c.Type == web_client_claim) == true;
 
     public static string GetUsername(this HubCallerContext context)
         => context.User?.FindFirst(ClaimTypes.Name)?.Value ?? string.Empty;
