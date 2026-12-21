@@ -179,6 +179,16 @@
                 <p class="muted">
                     Linked to <strong>@discordUsername</strong>
                 </p>
+                <form method="post" asp-page-handler="DiscordVisibility">
+                    @Html.AntiForgeryToken()
+                    <label class="settings-toggle">
+                        <input type="checkbox" asp-for="HideDiscord" />
+                        <span class="settings-toggle__text">
+                            Hide my Discord account from my profile
+                        </span>
+                    </label>
+                    <button type="submit" class="btn btn-primary btn-small">Save</button>
+                </form>
                 <form method="post" asp-page-handler="UnlinkDiscord">
                     @Html.AntiForgeryToken()
                     <button type="submit" class="btn btn-ghost btn-small">Unlink</button>

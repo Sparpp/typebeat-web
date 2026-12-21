@@ -38,7 +38,7 @@
             <div class="profile-header__nameline">
                 <h1 class="profile-header__name">@Model.ProfileUser.Username</h1>
                 <partial name="_Flag" model="Model.ProfileUser.CountryCode" />
-                @if (Model.ProfileUser.DiscordUsername is string discordUsername)
+                @if (Model.ProfileUser.DiscordUsername is string discordUsername && (!Model.ProfileUser.HideDiscord || Model.CurrentUser is { IsAdmin: true }))
                 {
                     <a class="profile-discord" href="https://discord.com/users/@Model.ProfileUser.DiscordId" target="_blank" rel="noopener nofollow" title="Discord">
                         <partial name="_DiscordMark" model="@(("profile-discord__mark", 18))" />

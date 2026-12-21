@@ -9,14 +9,16 @@ namespace Typebeat.Web.Auth;
 /// <c>TYPEBEAT_DISCORD_CLIENT_SECRET</c>, both from a Discord application's OAuth2 page
 /// (deploy/README.md). With either unset (or empty, which is how compose passes an unset key) no new
 /// link can be made: the button is hidden and /auth/discord/callback 404s. Accounts already linked
-/// stay shown, and can still be unlinked.
+/// stay shown, and can still be unlinked. <c>TYPEBEAT_DISCORD_MIN_AGE_DAYS</c> is how old a Discord
+/// account has to be to be linked; unset is any age.
 /// </summary>
-public sealed record DiscordOAuthOptions(string? ClientId, string? ClientSecret)
+public sealed record DiscordOAuthOptions(string? ClientId, string? ClientSecret, TimeSpan MinimumAge = default)
 {
     public bool Enabled => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);
 
     public static DiscordOAuthOptions FromConfiguration(IConfiguration config)
-        => new(config["TYPEBEAT_DISCORD_CLIENT_ID"]?.Trim(), config["TYPEBEAT_DISCORD_CLIENT_SECRET"]?.Trim());
+        => new(config["TYPEBEAT_DISCORD_CLIENT_ID"]?.Trim(), config["TYPEBEAT_DISCORD_CLIENT_SECRET"]?.Trim(),
+            int.TryParse(config["TYPEBEAT_DISCORD_MIN_AGE_DAYS"], out int days) && days > 0 ? TimeSpan.FromDays(days) : default);
 }
 
 /// <param name="Id">The Discord account id: stable, and what identifies the account.</param>
@@ -42,6 +44,8 @@ public sealed class DiscordOAuth(DiscordOAuthOptions options, IHttpClientFactory
     private const string user_agent = "DiscordBot (https://typebeat.sh, 1.0)";
 
     public bool Enabled => options.Enabled;
+
+    public TimeSpan MinimumAge => options.MinimumAge;
 
     public static string RedirectUri(HttpRequest request) => $"{request.Scheme}://{request.Host}{CallbackPath}";
 

@@ -61,7 +61,8 @@ public static class ProfileQueries
                    u.restricted  AS Restricted,
                    u.country_code::text AS CountryCode,
                    d.subject      AS DiscordId,
-                   d.display_name AS DiscordUsername
+                   d.display_name AS DiscordUsername,
+                   u.hide_discord AS HideDiscord
             FROM users u
             LEFT JOIN user_external_logins d ON d.user_id = u.id AND d.provider = 'discord'
             WHERE u.id = @id
