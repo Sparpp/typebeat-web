@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Packages.Lyrics;
 
@@ -85,6 +87,56 @@ public class BackingVocalFingerprintTest
     {
         foreach (string line in plain_lyrics.Split('\n').Select(l => l.Trim()))
             Assert.That(GameplayFingerprint.CanonicalLyricLine(line), Is.SameAs(line).Or.EqualTo(line));
+    }
+
+    /// <summary>
+    /// The strip gives exactly what the game's pattern gives (LyricOsuFormat.StripBacking), on lines no
+    /// encoder would write too: every stored fingerprint rests on the two agreeing.
+    /// </summary>
+    [Test]
+    public void TheStripIsTheGamesPattern_OnAnyLine()
+    {
+        var pattern = new Regex(@",""backing"":\[(?:[^\[\]""]|""(?:[^""\\]|\\.)*"")*\]");
+        string[] pieces = [",\"backing\":[", ",\"backing\":[", "]", "]", "[", "\"", "\\", "\\\"", "{\"text\":\"ooh\"}", ",", "a", "\u6b4c"];
+        var random = new Random(445);
+        int stripped = 0;
+
+        for (int i = 0; i < 50_000; i++)
+        {
+            string line = string.Concat(Enumerable.Range(0, random.Next(1, 24)).Select(_ => pieces[random.Next(pieces.Length)]));
+            string expected = pattern.Replace(line, string.Empty);
+
+            if (expected.Length < line.Length)
+                stripped++;
+
+            if (GameplayFingerprint.CanonicalLyricLine(line) != expected)
+                Assert.Fail($"line {line}: expected {expected}, got {GameplayFingerprint.CanonicalLyricLine(line)}");
+        }
+
+        Assert.That(stripped, Is.GreaterThan(10_000), "the lines hold arrays to strip");
+    }
+
+    /// <summary>
+    /// The cost follows the line's length, however many arrays, originals or beatdrops it opens and
+    /// however they end. Every line here is a quarter of a million characters of the same few.
+    /// </summary>
+    [TestCase(",\"backing\":[")]
+    [TestCase(",\"backing\":[\\\"")]
+    [TestCase(",\"backing\":[\\\",\"backing\":[]")]
+    [TestCase(",\"backing\":[\\\",\"backing\":[\"]\"]")]
+    [TestCase(",\"original\":\"")]
+    [TestCase(",\"original\":\"\\\\")]
+    [TestCase(",\"beatdrop_ms\":")]
+    [TestCase("\"beatdrop_ms\":1")]
+    public void AnyLineIsCanonicalisedInLinearTime(string repeated)
+    {
+        string line = string.Concat(Enumerable.Repeat(repeated, 250_000 / repeated.Length));
+        GameplayFingerprint.CanonicalLyricLine(repeated); // the patterns are compiled on first use
+
+        var watch = Stopwatch.StartNew();
+        GameplayFingerprint.CanonicalLyricLine(line);
+
+        Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromMilliseconds(500)));
     }
 
     /// <summary>
