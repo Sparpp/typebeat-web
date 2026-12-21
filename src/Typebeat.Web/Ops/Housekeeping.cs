@@ -163,7 +163,7 @@ public sealed class HousekeepingStatus
 /// (a deploy overlap) never run one at the same time.</para>
 /// </summary>
 public sealed class Housekeeping(
-    Db db, IFileStore store, UploadSessionStore sessions, HousekeepingStatus status, IConfiguration config, ILogger<Housekeeping> logger) : BackgroundService
+    Db db, IFileStore store, UploadSessionStore sessions, HousekeepingStatus status, HeldScores held, IConfiguration config, ILogger<Housekeeping> logger) : BackgroundService
 {
     /// <summary>How often a pass runs.</summary>
     public static readonly TimeSpan Interval = TimeSpan.FromHours(1);
@@ -189,6 +189,15 @@ public sealed class Housekeeping(
 
             do
             {
+                try
+                {
+                    await held.ReleaseAsync(ct: stoppingToken);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    logger.LogWarning(e, "Housekeeping: releasing held scores failed.");
+                }
+
                 try
                 {
                     await using var conn = await db.OpenAsync(stoppingToken);

@@ -51,6 +51,7 @@ try
         "list-recommended" => await RecommendedSets.ListAsync(conn, Console.Out),
         "discord-links"   => await DiscordLinks.ListAsync(conn, args, Console.Out, Console.Error),
         "free-discord"    => await DiscordLinks.FreeAsync(conn, args, Console.Out, Console.Error),
+        "discord-exempt"  => await DiscordLinks.ExemptAsync(conn, args, Console.Out, Console.Error),
         "stats"           => await Stats(conn),
         _                 => Unknown(command),
     };
@@ -156,7 +157,7 @@ static async Task<int> UnrankBuild(NpgsqlConnection conn, string[] args)
     }
 
     int affected = await conn.ExecuteAsync(
-        "UPDATE scores SET ranked = false WHERE build_id = @id AND ranked",
+        "UPDATE scores SET ranked = false, discord_held = false WHERE build_id = @id AND (ranked OR discord_held)",
         new { id = (long)build.id });
 
     Console.WriteLine($"unranked {affected} score(s) from build '{versionHash}' (id {(long)build.id}).");
@@ -178,7 +179,7 @@ static async Task<int> SetScoreRanked(NpgsqlConnection conn, string[] args, bool
     }
 
     var score = await conn.QuerySingleOrDefaultAsync(
-        "SELECT ranked AS ranked FROM scores WHERE id = @scoreId",
+        "SELECT ranked AS ranked, discord_held AS held FROM scores WHERE id = @scoreId",
         new { scoreId });
 
     if (score is null)
@@ -189,14 +190,15 @@ static async Task<int> SetScoreRanked(NpgsqlConnection conn, string[] args, bool
 
     bool before = (bool)score.ranked;
 
-    if (before == ranked)
+    // A held play (waiting for its player to link a Discord account) is unranked for now; unranking it ends the wait.
+    if (before == ranked && !(bool)score.held)
     {
         Console.WriteLine($"score {scoreId} already ranked={ranked.ToString().ToLowerInvariant()}; no change.");
         return 0;
     }
 
     await conn.ExecuteAsync(
-        "UPDATE scores SET ranked = @ranked WHERE id = @scoreId",
+        "UPDATE scores SET ranked = @ranked, discord_held = false WHERE id = @scoreId",
         new { ranked, scoreId });
 
     Console.WriteLine($"score {scoreId}: ranked {before.ToString().ToLowerInvariant()} -> {ranked.ToString().ToLowerInvariant()}.");
@@ -492,6 +494,7 @@ static void Usage()
           unrestrict-user <username>      lift a user's restriction
           discord-links <username>        the Discord accounts a user has linked, and which is current
           free-discord <discord_id>       let a Discord account be linked to another user
+          discord-exempt <username> <on|off>  let a user off needing a linked Discord account
           issue-token <username> [mins]   mint a short-lived bearer token acting as a user
           revoke-token <token_id>         revoke one issued token (the cleanup half)
           recommend-set <set_id> [pos]    add a set to the recommended maps, or move it (default: the end)

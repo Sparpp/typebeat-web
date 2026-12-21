@@ -231,6 +231,7 @@ public static class GateRefund
                        WHERE score_id IS NOT NULL
                        ORDER BY score_id, id) t ON t.score_id = s.id
             WHERE NOT s.ranked
+              AND NOT s.discord_held
               AND s.passed
               AND s.started_at IS NOT NULL
               AND (bs.status = 'ranked' OR (@lovedToo AND bs.status = 'loved'))

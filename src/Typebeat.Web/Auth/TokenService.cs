@@ -8,8 +8,10 @@ namespace Typebeat.Web.Auth;
 public sealed record TokenPair(string AccessToken, string RefreshToken, long ExpiresInSeconds);
 
 /// <param name="Verified">Whether the account's email is verified (<c>users.verified_at</c> set).</param>
+/// <param name="DiscordSatisfied">Whether it has a linked Discord account or is exempt (<see cref="DiscordRequirement"/>).</param>
 public sealed record AuthedUser(long Id, string Username, string CountryCode, bool IsAdmin, bool Restricted, bool MapReviewer = false,
-    string? AvatarKey = null, bool PreferOriginalMetadata = false, bool CountryChosen = false, bool Verified = true)
+    string? AvatarKey = null, bool PreferOriginalMetadata = false, bool CountryChosen = false, bool Verified = true,
+    bool DiscordSatisfied = true)
 {
     /// <summary>Whether this user can promote pending sets to ranked (and back) on the website.</summary>
     public bool CanReviewMaps => IsAdmin || MapReviewer;
@@ -98,11 +100,12 @@ public sealed class TokenService(Db db)
         await using var conn = await db.OpenAsync();
 
         return await conn.QuerySingleOrDefaultAsync<AuthedUser>(
-            """
+            $"""
             SELECT u.id, u.username, u.country_code AS countryCode, u.is_admin AS isAdmin, u.restricted,
                    u.map_reviewer AS mapReviewer, u.avatar_key AS avatarKey,
                    u.prefer_original_metadata AS preferOriginalMetadata,
-                   u.country_chosen AS countryChosen, u.verified_at IS NOT NULL AS verified
+                   u.country_chosen AS countryChosen, u.verified_at IS NOT NULL AS verified,
+                   {DiscordRequirement.SATISFIED_SQL} AS discordSatisfied
             FROM oauth_tokens t
             JOIN users u ON u.id = t.user_id
             WHERE t.access_hash = @hash

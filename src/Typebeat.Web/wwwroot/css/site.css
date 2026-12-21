@@ -2741,6 +2741,18 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 .settings__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .settings__head h1 { margin: 0; }
 
+/* Shown above the settings while no Discord account is linked. */
+.discord-banner {
+    display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap;
+    padding: var(--space-4) var(--space-5);
+    background: rgba(88, 101, 242, 0.14);
+    border: 1px solid rgba(88, 101, 242, 0.5);
+    border-radius: var(--radius-md);
+}
+
+.discord-banner__mark { flex-shrink: 0; color: #5865F2; }
+.discord-banner__text { flex: 1 1 260px; margin: 0; font-size: 0.95rem; }
+
 .settings-card { display: flex; flex-direction: column; gap: var(--space-4); }
 
 .settings-media { display: flex; align-items: flex-start; gap: var(--space-5); flex-wrap: wrap; }

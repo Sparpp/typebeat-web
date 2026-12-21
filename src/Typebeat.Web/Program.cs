@@ -61,6 +61,8 @@ builder.Services.AddSingleton<GoogleCookies>();
 // Off unless both TYPEBEAT_DISCORD_CLIENT_ID and TYPEBEAT_DISCORD_CLIENT_SECRET are set.
 builder.Services.AddSingleton(_ => DiscordOAuthOptions.FromConfiguration(builder.Configuration));
 builder.Services.AddSingleton<DiscordOAuth>();
+builder.Services.AddSingleton(sp => DiscordRequirement.FromConfiguration(builder.Configuration, sp.GetRequiredService<DiscordOAuthOptions>()));
+builder.Services.AddSingleton<HeldScores>();
 builder.Services.AddSingleton<DiscordCookies>();
 
 // Real delivery via Resend when TYPEBEAT_RESEND_API_KEY is set; otherwise the LogEmailSender

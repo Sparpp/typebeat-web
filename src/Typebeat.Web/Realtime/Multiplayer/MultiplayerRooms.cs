@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Typebeat.Web.Auth;
 using Typebeat.Web.Chat;
 
 namespace Typebeat.Web.Realtime.Multiplayer;
@@ -77,6 +78,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         ArgumentNullException.ThrowIfNull(requested);
 
         await ensureNotRestrictedAsync(userId);
+        await ensureDiscordAsync(userId);
 
         var settings = (requested.Settings ?? new MultiplayerRoomSettings()).Clone();
         MultiplayerRules.ValidateSettings(settings);
@@ -175,6 +177,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     public async Task<MultiplayerRoom> JoinRoomAsync(int userId, string connectionId, long roomId, string? password)
     {
         await ensureNotRestrictedAsync(userId);
+        await ensureDiscordAsync(userId);
 
         if (!rooms.TryGetValue(roomId, out var room))
             throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
@@ -874,6 +877,12 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     {
         if (await restrictions.IsRestrictedAsync(userId))
             throw new InvalidStateException(RESTRICTED_MESSAGE);
+    }
+
+    private async Task ensureDiscordAsync(int userId)
+    {
+        if (await restrictions.NeedsDiscordAsync(userId))
+            throw new InvalidStateException(DiscordRequirement.MESSAGE);
     }
 
     /// <summary>
