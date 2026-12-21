@@ -51,7 +51,9 @@ public class WebsitePagesTest
 
     // Backlog 417: a versioned asset is kept for a year, fonts and flags for a day, and every
     // other wwwroot file keeps today's header (none), so replacing one in place needs no purge.
-    [TestCase("/css/site.css?v=x", StaticAssetCaching.VERSIONED)]
+    // A v that is not the file's own version is not "versioned": kept for a year, a request for the
+    // NEXT release's version made before the deploy would pin the old file at that URL on the edge.
+    [TestCase("/css/site.css?v=x", null)]
     [TestCase("/fonts/jetbrainsmono-latin-wght.woff2", StaticAssetCaching.STABLE)]
     [TestCase("/flags/US.png", StaticAssetCaching.STABLE)]
     [TestCase("/media/og-default.png", null)]

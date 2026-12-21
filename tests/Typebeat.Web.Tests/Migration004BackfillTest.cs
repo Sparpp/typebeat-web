@@ -208,6 +208,8 @@ public class Migration004BackfillTest
             "079_freestyle_percentage.sql",
             "080_room_chat_channel_names.sql",
             "081_discord_links.sql",
+            "082_web_session_tokens.sql",
+            "083_email_code_hash_not_unique.sql",
         }));
     }
 

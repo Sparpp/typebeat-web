@@ -80,8 +80,20 @@ public static class BeatmapPackageParser
     /// <summary>osu-server-beatmap-submission caps archive path names at 500 (beatmapset_version_file).</summary>
     public const int MaxFilenameLength = 500;
 
-    /// <summary>Decompression-bomb guard: total decompressed bytes across all entries.</summary>
-    private const long max_total_uncompressed = 1L << 30; // 1 GiB
+    /// <summary>
+    /// Decompression-bomb guard: total decompressed bytes across all entries, all held in memory
+    /// while the package is parsed. Three times the upload limit: a set is mostly audio, images and
+    /// video, which a zip barely shrinks, so no real package comes near it.
+    /// </summary>
+    private const long max_total_uncompressed = 3 * PackageValidator.MaxPackageBytes;
+
+    private static readonly string total_refusal = $"The package decompresses to more than {max_total_uncompressed >> 20} MiB";
+
+    /// <summary>
+    /// Cap on one decompressed .osu: it is held several times over while parsed (bytes, string, one
+    /// string per line) and loaded whole by every later reader. Real difficulties are under a megabyte.
+    /// </summary>
+    public const long MaxDifficultyBytes = 8L << 20;
 
     /// <param name="zipStream">The package bytes; must be seekable (buffer uploads to a temp file first).</param>
     public static ParsedPackage Parse(Stream zipStream)
@@ -107,6 +119,10 @@ public static class BeatmapPackageParser
             long totalUncompressed = 0;
             long totalRead = 0;
 
+            // Refused before any entry is read or hashed.
+            if (archive.Entries.Count > PackageValidator.MaxFiles)
+                throw new PackageValidationException($"The package contains {archive.Entries.Count} files; the maximum is {PackageValidator.MaxFiles}");
+
             foreach (var entry in archive.Entries)
             {
                 // Directory entries carry no content.
@@ -120,14 +136,18 @@ public static class BeatmapPackageParser
                 // read are what bound memory, since a header can lie in either direction.
                 totalUncompressed += entry.Length;
                 if (totalUncompressed > max_total_uncompressed)
-                    throw new PackageValidationException("The package decompresses to more than 1 GiB");
+                    throw new PackageValidationException(total_refusal);
 
+                bool isDifficulty = filename.EndsWith(".osu", StringComparison.OrdinalIgnoreCase);
+                long budgetLeft = max_total_uncompressed - totalRead;
                 byte[] content;
 
                 try
                 {
                     using var entryStream = entry.Open();
-                    content = ReadBounded(entryStream, max_total_uncompressed - totalRead);
+                    content = isDifficulty && MaxDifficultyBytes < budgetLeft
+                        ? ReadBounded(entryStream, MaxDifficultyBytes, $"\"{filename}\" is larger than {MaxDifficultyBytes >> 20} MiB, which no difficulty is")
+                        : ReadBounded(entryStream, budgetLeft);
                 }
                 catch (InvalidDataException)
                 {
@@ -138,7 +158,7 @@ public static class BeatmapPackageParser
 
                 files.Add(new PackageFileEntry(SHA256.HashData(content), content.LongLength, filename));
 
-                if (filename.EndsWith(".osu", StringComparison.OrdinalIgnoreCase))
+                if (isDifficulty)
                     difficulties.Add(parseOsu(filename, content));
             }
 
@@ -187,10 +207,11 @@ public static class BeatmapPackageParser
     /// Reads one decompressed entry through a fixed-size buffer, growing only with the bytes that
     /// actually arrive (never preallocating from the entry's declared length), and refuses it
     /// once more than <paramref name="limit"/> bytes come out. The parser passes what is left of
-    /// the 1 GiB package budget, so that is also the cap on any single entry.
+    /// the package budget, so that is also the cap on any single entry, and the smaller
+    /// <see cref="MaxDifficultyBytes"/> with its own <paramref name="refusal"/> for a .osu.
     /// </summary>
     /// <exception cref="PackageValidationException">More than <paramref name="limit"/> bytes were read.</exception>
-    public static byte[] ReadBounded(Stream source, long limit)
+    public static byte[] ReadBounded(Stream source, long limit, string? refusal = null)
     {
         using var buffer = new MemoryStream();
         byte[] chunk = new byte[81920];
@@ -199,7 +220,7 @@ public static class BeatmapPackageParser
         while ((read = source.Read(chunk, 0, chunk.Length)) > 0)
         {
             if (buffer.Length + read > limit)
-                throw new PackageValidationException("The package decompresses to more than 1 GiB");
+                throw new PackageValidationException(refusal ?? total_refusal);
 
             buffer.Write(chunk, 0, read);
         }

@@ -37,7 +37,7 @@ public sealed class VerifyModel(
 
     public async Task<IActionResult> OnGetAsync()
     {
-        var pending = challenge.Read(HttpContext);
+        var pending = readPending();
         if (pending is null)
             // Already signed in with no challenge → home; otherwise nothing to verify → login.
             return CurrentUser is not null ? Redirect("/") : Redirect("/login");
@@ -57,7 +57,7 @@ public sealed class VerifyModel(
 
     public async Task<IActionResult> OnPostAsync()
     {
-        var pending = challenge.Read(HttpContext);
+        var pending = readPending();
         if (pending is null)
             return Redirect("/login");
 
@@ -94,13 +94,13 @@ public sealed class VerifyModel(
         long lifetime = SessionCookieAuth.LifetimeSeconds(pending.RememberMe);
 
         challenge.Clear(HttpContext);
-        SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(pending.UserId, lifetime));
+        SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(pending.UserId, lifetime, webSession: true));
         return Redirect("/");
     }
 
     public async Task<IActionResult> OnPostResendAsync()
     {
-        var pending = challenge.Read(HttpContext);
+        var pending = readPending();
         if (pending is null)
             return Redirect("/login");
 
@@ -124,6 +124,14 @@ public sealed class VerifyModel(
         // explicit action) so did pressing Sign in. The status line survives the hop in TempData.
         return Redirect("/verify");
     }
+
+    /// <summary>
+    /// The pending challenge, if it is one this page completes. A 'reset' challenge is
+    /// /reset-password's alone: read here, it would tell a real account (the code form) from
+    /// /forgot-password's decoy (/login), and its code would sign in with no new password set.
+    /// </summary>
+    private ChallengeCookie.Payload? readPending()
+        => challenge.Read(HttpContext) is { Purpose: "verify" or "login" } pending ? pending : null;
 
     private const string status_key = "verify.status";
     private const string error_key = "verify.error";

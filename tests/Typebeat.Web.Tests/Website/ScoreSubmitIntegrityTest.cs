@@ -87,6 +87,49 @@ public class ScoreSubmitIntegrityTest
     }
 
     /// <summary>
+    /// The rate mods exclude one another in the client, so no honest build sends two. Each ranks
+    /// alone and their prices multiply: Double Time at 2.00x earns 1.46x, but claimed with Nightcore
+    /// too it would board at the 2.0x stack cap.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_TwoRateMods_AreStoredUnranked()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Two Rates Song");
+
+        var stacked = await submitScoreAsync(beatmapId, checksum, totalScore: 2_000_000, mods:
+        [
+            new { acronym = "DT", settings = new { speed_change = 2.0 } },
+            new { acronym = "NC", settings = new { speed_change = 2.0 } },
+        ]);
+
+        var board = (JArray)(await getLeaderboardAsync(beatmapId))["scores"]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((bool)stacked["ranked"]!, Is.False, "two rate mods are not a stack the game offers");
+            Assert.That(board, Is.Empty);
+        });
+    }
+
+    /// <summary>
+    /// A mod list is a handful of two-letter acronyms. One that is not (thousands of entries, or an
+    /// "acronym" of any length, which was stored verbatim and sent back to every reader of the board)
+    /// is refused before anything is written.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_AModListNoClientCouldSend_IsRefused()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Bloat Song");
+
+        await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000,
+            mods: [new { acronym = new string('Z', 5000) }], expected: HttpStatusCode.UnprocessableEntity);
+        await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000,
+            mods: Enumerable.Range(0, 500).Select(i => (object)new { acronym = "Z" + i }).ToArray(), expected: HttpStatusCode.UnprocessableEntity);
+
+        Assert.That(await scoreRowsAsync(beatmapId), Is.Zero);
+    }
+
+    /// <summary>
     /// An unknown statistics key is dropped on the game route before anything reads it: the play
     /// still ranks on its honest counts, and neither the stored row, the submit response, the board
     /// nor the player's lifetime hit counts carry the key.

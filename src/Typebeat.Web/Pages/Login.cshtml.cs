@@ -42,7 +42,7 @@ public sealed class LoginModel(
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!login_attempts.Allow(HttpContext.GetClientIp()))
+        if (!login_attempts.Allow(HttpContext.GetRateLimitIp()))
         {
             Error = "Too many login attempts. Please wait a few minutes and try again";
             return Page();

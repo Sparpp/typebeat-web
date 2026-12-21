@@ -50,8 +50,17 @@ public static class ScoreSubmission
         return ModMultiplier.IsKnown(acronym) && !UnrankedMods.IsAlwaysUnranked(acronym);
     }
 
-    /// <summary>Whether every member of this stack lets its play rank (<see cref="ModRanked"/>).</summary>
-    public static bool StackRanked(IEnumerable<string?> acronyms) => acronyms.All(ModRanked);
+    /// <summary>
+    /// Whether every member of this stack lets its play rank (<see cref="ModRanked"/>) and it holds
+    /// at most one rate mod: DT, NC, HT and DC exclude one another in the client, and each ranks alone
+    /// with prices that multiply, so two would reach <see cref="ModMultiplier.STACK_CAP"/>.
+    /// </summary>
+    public static bool StackRanked(IEnumerable<string?> acronyms)
+    {
+        var stack = acronyms.ToList();
+
+        return stack.All(ModRanked) && stack.Count(RateMods.IsRateMod) <= 1;
+    }
 
     /// <summary>
     /// The client's two dictionaries as both routes read, store and echo them: only

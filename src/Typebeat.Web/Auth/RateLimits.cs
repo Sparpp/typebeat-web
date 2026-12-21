@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.RateLimiting;
@@ -9,28 +7,21 @@ using Typebeat.Web.Wire;
 namespace Typebeat.Web.Auth;
 
 /// <summary>
-/// Who a rate-limit budget belongs to. A signed-in website visitor is their user id; a bearer
-/// caller whose token resolved to a user (<see cref="AuthExtensions.UseBearerResolution"/>, which
-/// runs before the limiter) is a hash of the token, since a token is one game install; anyone
-/// else, including a bearer that resolves to nobody, is their client IP
-/// (<see cref="AuthExtensions.GetClientIp"/>, which the proxy makes unforgeable), so made-up
-/// tokens cannot buy a fresh bucket each.
+/// Who a rate-limit budget belongs to. A signed-in website visitor, and a bearer caller whose
+/// token resolved to a user (<see cref="AuthExtensions.UseBearerResolution"/>, which runs before
+/// the limiter), is their user id; anyone else, including a bearer that resolves to nobody, is
+/// their client IP (<see cref="AuthExtensions.GetRateLimitIp"/>, which the proxy makes unforgeable),
+/// so made-up tokens cannot buy a fresh bucket each. The account, not the token: the password and
+/// refresh grants mint a new token on every call, which must not be a fresh budget.
 /// </summary>
 public static class RateLimitKeys
 {
     public static string For(HttpContext ctx)
     {
-        if (ctx.SessionUser() is { } user)
+        if ((ctx.SessionUser() ?? ctx.ResolvedBearer()) is { } user)
             return "u:" + user.Id.ToString(CultureInfo.InvariantCulture);
 
-        string? header = ctx.Request.Headers.Authorization.FirstOrDefault();
-        if (ctx.ResolvedBearer() is not null && header is not null && header.StartsWith("Bearer ", StringComparison.Ordinal))
-        {
-            byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(header["Bearer ".Length..].Trim()));
-            return "t:" + Convert.ToHexString(digest)[..16].ToLowerInvariant();
-        }
-
-        return "ip:" + ctx.GetClientIp();
+        return "ip:" + ctx.GetRateLimitIp();
     }
 }
 
@@ -82,7 +73,7 @@ public static class RateLimits
     public const int AnonymousReadsPerMinute = 300;
 
     /// <summary>
-    /// Server aligner submissions (backlog 413), a speed bump per token in front of a 64 MB upload:
+    /// Server aligner submissions (backlog 413), a speed bump per account in front of a 64 MB upload:
     /// an honest player submits one job and maybe retries after a refusal. The real budget is
     /// <see cref="Align.AlignJobStore.JobsPerDay"/>, counted from the job store (cancelled jobs
     /// included), which answers its own 429 naming the reset time. Polling the job (GET, every
@@ -163,7 +154,7 @@ public static class RateLimits
                 return RateLimitPartition.GetNoLimiter(string.Empty);
         }
 
-        string ip = ctx.GetClientIp();
+        string ip = ctx.GetRateLimitIp();
         if (ip == AuthExtensions.UnknownClientIp)
             return RateLimitPartition.GetNoLimiter(string.Empty);
 

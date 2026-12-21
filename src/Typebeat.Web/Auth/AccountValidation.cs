@@ -15,6 +15,12 @@ public static class AccountValidation
     // leading/trailing space); kept permissive for M1, tighten later if abuse shows up.
     private static readonly Regex username_charset = new(@"^[A-Za-z0-9 _\-\[\]]+$", RegexOptions.Compiled);
 
+    // What SettingsQueries.AnonymizeAsync renames an erased account to (deleted_<id>, at
+    // @deleted.invalid). Ids are sequential and public, so neither may be registered, or anyone
+    // could make a living account's erasure fail on the unique index.
+    private const string erased_username_prefix = "deleted_";
+    private const string erased_email_domain = "@deleted.invalid";
+
     /// <summary>Username: 3–15 chars, restricted charset.</summary>
     public static IReadOnlyList<string> ValidateUsername(string username)
     {
@@ -32,6 +38,9 @@ public static class AccountValidation
         if (!username_charset.IsMatch(username))
             errors.Add("Username may only contain letters, digits, spaces, and the characters _ - [ ]");
 
+        if (username.StartsWith(erased_username_prefix, StringComparison.OrdinalIgnoreCase))
+            errors.Add("This username is not available");
+
         return errors;
     }
 
@@ -46,7 +55,7 @@ public static class AccountValidation
             return errors;
         }
 
-        if (!LooksLikeEmail(email))
+        if (!LooksLikeEmail(email) || email.EndsWith(erased_email_domain, StringComparison.OrdinalIgnoreCase))
             errors.Add("Please enter a valid email address");
 
         return errors;

@@ -254,7 +254,7 @@ public class DiscordLinkTest
         long id = await seedUserAsync();
         var (client, cookies) = WebsiteFixture.CreateBrowser();
         using var _ = client;
-        var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(id);
+        var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(id, webSession: true);
         cookies.Add(WebsiteFixture.BaseAddress, new Cookie(SessionCookieAuth.CookieName, pair.AccessToken) { Secure = true, HttpOnly = true });
 
         string before = await client.GetStringAsync("/settings");
@@ -296,7 +296,7 @@ public class DiscordLinkTest
     private static async Task<HttpClient> signedInAsync(long id)
     {
         var (client, cookies) = WebsiteFixture.CreateBrowser();
-        var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(id);
+        var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(id, webSession: true);
         cookies.Add(WebsiteFixture.BaseAddress, new Cookie(SessionCookieAuth.CookieName, pair.AccessToken) { Secure = true, HttpOnly = true });
         return client;
     }
@@ -345,7 +345,7 @@ public class DiscordLinkTest
 
             if (signedInAs is long id)
             {
-                var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(id);
+                var pair = await WebsiteFixture.Services.GetRequiredService<TokenService>().IssueAsync(id, webSession: true);
                 ctx.Request.Headers.Cookie = new StringValues($"{cookie}; {SessionCookieAuth.CookieName}={pair.AccessToken}");
 
                 // The site's own middleware resolves the session, as it does in front of the real page.

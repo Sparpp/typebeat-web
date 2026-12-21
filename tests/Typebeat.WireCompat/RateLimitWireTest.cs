@@ -27,8 +27,8 @@ public class RateLimitWireTest
     [Test]
     public async Task ScoreToken_OverBudget_Is429_WithAnErrorTheGameShowsThePlayer()
     {
-        // A token of its own: bearer budgets are keyed by token, and the shared one is the suite's.
-        var (access, _) = await ServerFixture.IssueTokenAsync(ServerFixture.PlayerUserId);
+        // An account of its own: bearer budgets are keyed by account, and the fixture player's is the suite's.
+        var (access, _) = await ServerFixture.IssueTokenAsync(await insertUserAsync("wc_rl_budget"));
 
         // ruleset_id=1 is refused with a cheap 422 after the limiter has counted the request.
         for (int i = 0; i < 30; i++)

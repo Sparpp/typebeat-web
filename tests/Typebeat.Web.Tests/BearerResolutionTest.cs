@@ -8,7 +8,7 @@ namespace Typebeat.Web.Tests;
 /// <summary>
 /// What the rate limiter and the output cache make of a request once its bearer has been resolved
 /// (<see cref="AuthExtensions.UseBearerResolution"/>): only a bearer that resolved to a user is
-/// keyed by its token and refused by the cache; any other Authorization header is the client IP's
+/// keyed by its account and refused by the cache; any other Authorization header is the client IP's
 /// guest. Driven on a bare <see cref="DefaultHttpContext"/> with the resolution's Items entry set
 /// by hand, as the middleware leaves it. The host-driven half (the anonymous read cap and the
 /// cached page) is Website/SpikeSurvivalTest.
@@ -33,17 +33,15 @@ public class BearerResolutionTest
     }
 
     [Test]
-    public void AResolvedBearer_IsKeyedByItsToken()
+    public void AResolvedBearer_IsKeyedByItsAccount()
     {
         string one = RateLimitKeys.For(request("Bearer token-one", player));
         string two = RateLimitKeys.For(request("Bearer token-two", player));
 
         Assert.Multiple(() =>
         {
-            Assert.That(one, Does.StartWith("t:"));
-            Assert.That(two, Does.StartWith("t:"));
-            Assert.That(one, Is.Not.EqualTo(two), "a token is one game install");
-            Assert.That(RateLimitKeys.For(request("Bearer token-one", player)), Is.EqualTo(one));
+            Assert.That(one, Is.EqualTo("u:42"));
+            Assert.That(two, Is.EqualTo(one), "a second token of the same account is not a second budget");
         });
     }
 

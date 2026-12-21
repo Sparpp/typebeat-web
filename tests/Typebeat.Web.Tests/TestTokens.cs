@@ -13,11 +13,11 @@ internal sealed class TestTokens(Db db)
 {
     private readonly TokenService tokens = new TokenService(db);
 
-    public async Task<TokenPair> IssueAsync(long userId, long accessLifetimeSeconds = TokenService.ACCESS_LIFETIME_SECONDS)
+    public async Task<TokenPair> IssueAsync(long userId, long accessLifetimeSeconds = TokenService.ACCESS_LIFETIME_SECONDS, bool webSession = false)
     {
         await using (var conn = await db.OpenAsync())
             await conn.ExecuteAsync("UPDATE users SET verified_at = coalesce(verified_at, now()) WHERE id = @userId", new { userId });
 
-        return await tokens.IssueAsync(userId, accessLifetimeSeconds);
+        return await tokens.IssueAsync(userId, accessLifetimeSeconds, webSession);
     }
 }

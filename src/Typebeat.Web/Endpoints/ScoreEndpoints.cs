@@ -49,8 +49,9 @@ public static class ScoreEndpoints
     /// <summary>
     /// The mods as they will be STORED: uppercased acronym plus, for a rate mod, the submitted
     /// <c>speed_change</c> snapped to 0.01 and clamped into that mod's slider range. Every other
-    /// setting is dropped, so a tampered payload cannot bloat the row, and an unparseable or absent
-    /// rate simply yields no setting (read back as the client default).
+    /// setting is dropped, and the caller refuses an over-long list or acronym, so a tampered payload
+    /// cannot bloat the row; an unparseable or absent rate simply yields no setting (read back as the
+    /// client default).
     /// </summary>
     private static List<NormalizedMod> NormalizeMods(List<SubmittedMod>? mods)
     {
@@ -328,6 +329,11 @@ public static class ScoreEndpoints
 
         // The mods as they will be stored and priced: acronym + clamped rate, everything else dropped.
         var mods = NormalizeMods(submission.Mods);
+
+        // The acronyms are stored and sent back to every reader of the board, so a list no client
+        // could have built is refused, at the limits a spectated play is held to.
+        if (mods.Count > SpectatorRegistry.MAX_MODS || mods.Any(m => m.Acronym.Length > SpectatorRegistry.MAX_ACRONYM_LENGTH))
+            return WireJson.Error(status_unprocessable, "mods is not a mod list");
 
         // A room play carries exactly the mods the room recorded for the player (ScoreLink::complete):
         // refused, before anything is written, as osu-web refuses it.

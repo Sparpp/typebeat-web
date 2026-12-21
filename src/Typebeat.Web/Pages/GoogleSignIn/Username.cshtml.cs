@@ -53,7 +53,7 @@ public sealed class UsernameModel(Db db, GoogleOidc google, GoogleCookies cookie
 
         Email = pending.Email;
 
-        if (!RegisterModel.RegisterAttempts.Allow(HttpContext.GetClientIp()))
+        if (!RegisterModel.RegisterAttempts.Allow(HttpContext.GetRateLimitIp()))
         {
             Error = "Too many registration attempts. Please try again later";
             return Page();
@@ -71,7 +71,7 @@ public sealed class UsernameModel(Db db, GoogleOidc google, GoogleCookies cookie
         cookies.ClearPending(HttpContext);
         challenge.Clear(HttpContext);
         SessionCookieAuth.SignIn(HttpContext,
-            await tokens.IssueAsync(result.UserId!.Value, SessionCookieAuth.LifetimeSeconds(pending.RememberMe)));
+            await tokens.IssueAsync(result.UserId!.Value, SessionCookieAuth.LifetimeSeconds(pending.RememberMe), webSession: true));
         return Redirect("/");
     }
 }
