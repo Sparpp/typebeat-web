@@ -88,7 +88,7 @@ public static class AuthExtensions
     /// The address a per-address LIMIT counts against: <see cref="GetClientIp"/>, except that an
     /// IPv6 caller is its /64: one customer holds a whole /64, so counted address by address the
     /// next password guess would simply come from the next address. What is RECORDED about a
-    /// request (SignInHistory) stays the full address.
+    /// request (SignInHistory) stays the full address, up to that account's ceiling.
     /// </summary>
     public static string GetRateLimitIp(this HttpContext ctx)
     {

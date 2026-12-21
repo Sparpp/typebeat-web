@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Dapper;
+using Npgsql;
 using Typebeat.Web.Data;
 
 namespace Typebeat.Web.Auth;
@@ -9,8 +10,9 @@ namespace Typebeat.Web.Auth;
 /// Records where signed-in accounts are used from (migrations 060 and 078): the client address, the
 /// client instance (a game install's x-client-instance header, or a website cookie), the computer's
 /// id (the game's x-client-device header) and the user agent, one row per (account, address,
-/// instance, device). Only resolved users are recorded, never anonymous traffic, and a key already
-/// written in the last <see cref="RefreshInterval"/> costs nothing.
+/// instance, device) up to <see cref="MaxRowsPerUser"/> of them. Only resolved users are recorded,
+/// never anonymous traffic, and a key already written in the last <see cref="RefreshInterval"/>
+/// costs nothing.
 ///
 /// <para>
 /// This only records. Nothing here compares accounts or acts on what it writes.
@@ -44,6 +46,15 @@ public static partial class SignInHistory
     private static readonly TimeSpan prune_interval = TimeSpan.FromHours(6);
 
     private const int max_user_agent = 256;
+
+    /// <summary>
+    /// How many places an account has on record in full. The instance and the device are headers the
+    /// caller writes, so without a ceiling any request could add a row. Past it a new place is kept
+    /// by its network alone (<see cref="AuthExtensions.GetRateLimitIp"/>), one row each. A phone or a
+    /// home line that keeps changing address adds a few places a day, so an ordinary account stays
+    /// under it for the whole <see cref="Retention"/>.
+    /// </summary>
+    public const int MaxRowsPerUser = 2000;
 
     private static readonly ConcurrentDictionary<(long UserId, string Ip, string Instance, string Device), DateTime> recently_written = new();
 
@@ -88,15 +99,11 @@ public static partial class SignInHistory
         if (ip == AuthExtensions.UnknownClientIp)
             return;
 
-        string instance = instanceOf(ctx);
-        string device = deviceOf(ctx);
-        var key = (userId, ip, instance, device);
+        var place = (userId, ip, instanceOf(ctx), deviceOf(ctx));
         var now = DateTime.UtcNow;
 
-        if (recently_written.TryGetValue(key, out var last) && now - last < RefreshInterval)
+        if (!due(place, now))
             return;
-
-        recently_written[key] = now;
 
         string userAgent = ctx.Request.Headers.UserAgent.ToString();
         if (userAgent.Length > max_user_agent)
@@ -105,14 +112,16 @@ public static partial class SignInHistory
         var db = ctx.RequestServices.GetRequiredService<Db>();
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
-        await conn.ExecuteAsync(
-            """
-            INSERT INTO sign_ins (user_id, ip, instance, device, user_agent)
-            VALUES (@userId, @ip, @instance, @device, @userAgent)
-            ON CONFLICT (user_id, ip, instance, device) DO UPDATE
-                SET last_seen = now(), hits = sign_ins.hits + 1, user_agent = EXCLUDED.user_agent
-            """,
-            new { userId, ip, instance, device, userAgent });
+        if (!await writeAsync(conn, place, userAgent, MaxRowsPerUser))
+        {
+            // At the ceiling: not on record, so not remembered as written either.
+            recently_written.TryRemove(place, out _);
+
+            var network = (userId, ctx.GetRateLimitIp(), string.Empty, string.Empty);
+
+            if (due(network, now))
+                await writeAsync(conn, network, userAgent, int.MaxValue);
+        }
 
         if (now - lastPrune > prune_interval)
         {
@@ -126,6 +135,32 @@ public static partial class SignInHistory
             pruneMemo(now);
         }
     }
+
+    /// <summary>Whether <paramref name="place"/> has not been written lately; if so it counts as written from here.</summary>
+    private static bool due((long UserId, string Ip, string Instance, string Device) place, DateTime now)
+    {
+        if (recently_written.TryGetValue(place, out var last) && now - last < RefreshInterval)
+            return false;
+
+        recently_written[place] = now;
+        return true;
+    }
+
+    /// <summary>
+    /// Adds or refreshes one row; false when it would be a new one and the account already has
+    /// <paramref name="ceiling"/> of them.
+    /// </summary>
+    private static async Task<bool> writeAsync(NpgsqlConnection conn, (long UserId, string Ip, string Instance, string Device) place, string userAgent, int ceiling)
+        => await conn.ExecuteAsync(
+            """
+            INSERT INTO sign_ins (user_id, ip, instance, device, user_agent)
+            SELECT @userId, @ip, @instance, @device, @userAgent
+            WHERE (SELECT count(*) FROM sign_ins WHERE user_id = @userId) < @ceiling
+               OR EXISTS (SELECT 1 FROM sign_ins WHERE user_id = @userId AND ip = @ip AND instance = @instance AND device = @device)
+            ON CONFLICT (user_id, ip, instance, device) DO UPDATE
+                SET last_seen = now(), hits = sign_ins.hits + 1, user_agent = EXCLUDED.user_agent
+            """,
+            new { userId = place.UserId, ip = place.Ip, instance = place.Instance, device = place.Device, userAgent, ceiling }) > 0;
 
     /// <summary>
     /// The request's instance: the game's header, else the website cookie. A signed-in website
