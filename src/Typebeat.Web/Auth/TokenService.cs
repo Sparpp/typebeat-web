@@ -66,9 +66,10 @@ public sealed class TokenService(Db db)
     /// live out their natural expiry, so a rotation can never log out a live client. The used
     /// refresh token is marked consumed on first use but remains exchangeable within a short
     /// grace window (each use minting an independent pair), so a client retry racing a
-    /// successful rotation also never gets logged out.
+    /// successful rotation also never gets logged out. With <paramref name="needsDiscord"/>, an account
+    /// without a linked Discord account (<see cref="DiscordRequirement"/>) gets null too.
     /// </summary>
-    public async Task<TokenPair?> RefreshAsync(string refreshToken)
+    public async Task<TokenPair?> RefreshAsync(string refreshToken, bool needsDiscord = false)
     {
         byte[] hash = Hash(refreshToken);
 
@@ -77,16 +78,17 @@ public sealed class TokenService(Db db)
         // Single statement: consume-or-grace-reuse. Sets consumed_at on first use; matches
         // again only while inside the grace window. Returns the owning user when valid.
         long? userId = await conn.ExecuteScalarAsync<long?>(
-            """
+            $"""
             UPDATE oauth_tokens
             SET consumed_at = COALESCE(consumed_at, now())
             WHERE refresh_hash = @hash
               AND revoked_at IS NULL
               AND refresh_expires_at > now()
               AND (consumed_at IS NULL OR consumed_at > now() - make_interval(secs => @grace))
+              AND (NOT @needsDiscord OR EXISTS (SELECT 1 FROM users u WHERE u.id = oauth_tokens.user_id AND {DiscordRequirement.SATISFIED_SQL}))
             RETURNING user_id
             """,
-            new { hash, grace = (double)ROTATION_GRACE_SECONDS });
+            new { hash, grace = (double)ROTATION_GRACE_SECONDS, needsDiscord });
 
         if (userId is not long id)
             return null;

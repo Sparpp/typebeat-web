@@ -2,18 +2,22 @@ namespace Typebeat.Web.Auth;
 
 /// <summary>
 /// The rule that an account needs a linked Discord account to rank scores, upload maps, comment, chat
-/// and play multiplayer. On with <c>TYPEBEAT_REQUIRE_DISCORD=on</c>; off when unset, and while Discord
-/// linking itself is not configured, since nobody could then meet it. Signing in, browsing and
-/// downloading never ask for it, and an account exempted by hand (<c>users.discord_exempt</c>) counts
-/// as linked.
+/// and play multiplayer, and to sign in to the game at all (<see cref="Endpoints.OAuthEndpoints"/>). On
+/// with <c>TYPEBEAT_REQUIRE_DISCORD=on</c>; off when unset, and while Discord linking itself is not
+/// configured, since nobody could then meet it. Signing in to the website, browsing and downloading
+/// never ask for it, and an account exempted by hand (<c>users.discord_exempt</c>) counts as linked.
 ///
 /// <para>A play that would have ranked is not refused: it is stored unranked and held, see
-/// <see cref="Scoring.HeldScores"/>.</para>
+/// <see cref="Scoring.HeldScores"/>. The first start with it on signs every game out once, see
+/// <see cref="GameSignOut"/>.</para>
 /// </summary>
 public sealed record DiscordRequirement(bool Required)
 {
-    /// <summary>What an account without a linked Discord is told everywhere: on the website and as every refusal.</summary>
+    /// <summary>What an account without a linked Discord is told on the website and by every refusal but the game's sign-in.</summary>
     public const string MESSAGE = "Link your Discord account to access all features";
+
+    /// <summary>What the game's sign-in and sign-up forms show for an account without a linked Discord.</summary>
+    public const string SIGN_IN_MESSAGE = "You must link your account to Discord on the website in settings!";
 
     /// <summary>
     /// Whether a <c>users</c> row aliased <c>u</c> has a linked Discord account or is exempt. The one

@@ -1119,8 +1119,9 @@ was linked to, even after unlinking: the admin tool's `discord-links <username>`
 already linked stay shown and can still be unlinked.
 
 `TYPEBEAT_REQUIRE_DISCORD=on` makes a linked Discord account a requirement: without one an account can
-still sign in, browse and download, but cannot upload maps, comment, chat or play multiplayer, and its
-plays are held unranked. Linking ranks the held plays of the last 7 days. The admin tool's
+still sign in to the website, browse and download, but cannot sign in to the game, upload maps, comment,
+chat or play multiplayer, and its plays are held unranked. The first start with it on signs every game
+install out, once (`Auth/GameSignOut.cs`); website sessions without "Remember me" end with them. Linking ranks the held plays of the last 7 days. The admin tool's
 `discord-exempt <username> on` lets one account off, and `off` ends that. Unset is off.
 
 While it is on, housekeeping also deletes, once a day, accounts with no linked Discord account, under 20 pp
