@@ -149,10 +149,14 @@ async function main() {
             throw new Error(`${step}: no log line matching ${pattern} in ${Math.round(timeoutMs / 1000)} s`);
         }
 
-        // 1. The site's link to a map: the client boots, downloads the set from the site and opens it.
+        // 1. The site's link to a map: the client boots, downloads the set from the site and opens it. The
+        // page runs slower meanwhile, as on a slow computer: song select then opens ahead of the game's library.
         await page.goto(`${base}/play?set=${setId}`);
         await until('boot', s => s.screen, 180000);
-        const opened = await until('download and open the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId, 180000);
+        const speed = await page.context().newCDPSession(page);
+        await speed.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+        const opened = await until('download and open the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId, 300000);
+        await speed.send('Emulation.setCPUThrottlingRate', { rate: 1 });
         await shot('1-song-select');
         // ... without the map's video, which the client never asks for.
         if (!downloads.length || downloads.some(url => !/[?&]noVideo=1\b/.test(url)))
@@ -163,8 +167,12 @@ async function main() {
         note('download without video: ok');
         await page.evaluate(() => window.__smokeFrames.armed = true);
 
-        // 2. A whole play on autoplay, to the results screen.
-        await page.keyboard.press('Control+Enter');
+        // 2. A whole play on autoplay, to the results screen. While the library is being read, a press only
+        // picks the song.
+        for (let i = 0; i < 20 && (await state())?.screen === 'SoloSongSelect'; i++) {
+            await page.keyboard.press('Control+Enter');
+            await sleep(1000);
+        }
         await until('autoplay to the results screen', s => s.screen === 'SoloResultsScreen', lengthMs + 90000);
         await shot('2-results');
         await page.keyboard.press('Escape');
@@ -199,7 +207,7 @@ async function main() {
         steps.push({ step: `realtime connections (${[...connected()].join(', ')})`, seconds: Number(seconds()) });
         note(`realtime connections: ${[...connected()].join(', ')}`);
 
-        // 6. A typed play, submitted to the site.
+        // 6. A typed play, submitted to the site. The page stalls once, and the play is to catch up with the song.
         const playFrom = consoleLines.length;
         await page.keyboard.press('Enter');
         await until('start a play', s => s.screen === 'SoloPlayer', 90000);
@@ -214,7 +222,8 @@ async function main() {
             const now = s.time ?? (Date.now() - typingStarted);
             if (now >= words[next].start - 100) {
                 await page.keyboard.type(words[next].text + (words[next].lineEnd ? '' : ' '), { delay: 35 });
-                next++;
+                if (next++ === 0)
+                    await page.evaluate(() => { for (const end = performance.now() + 1000; performance.now() < end;); });
             }
             else
                 await sleep(50);

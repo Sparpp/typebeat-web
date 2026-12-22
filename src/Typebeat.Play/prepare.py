@@ -358,6 +358,19 @@ patch(client / 'Screens/Play/PlayerLoader.cs', '''                // don't push 
                 && ReadyForGameplay
                 // nor before its score token has arrived (see SubmittingPlayer.TokenRetrieval)
                 && (CurrentPlayer as SubmittingPlayer)?.TokenRetrieval.IsCompleted != false;''')
+# A play that is behind the song catches up in steps, for 10 ms at a time. The desktop comes back for more at
+# once; the page does only with its next frame, which on a slow computer let the lyrics fall further and
+# further behind. The game also takes a play that is still half a second behind for a fault of BASS's clock,
+# and would hold it there for good, though after a stall the page can need several frames to catch up.
+stability = client / 'Rulesets/UI/FrameStabilityContainer.cs'
+patch(stability, 'private const double max_catchup_milliseconds = 10;', f'private static readonly double max_catchup_milliseconds = {browser} ? 100 : 10;')
+patch(stability, 'if (!allowReferenceClockSeeks && Math.Abs(', f'if (!{browser} && !allowReferenceClockSeeks && Math.Abs(')
+
+# Song select can open before the library has been read, which one thread cannot wait for: it starts out
+# empty instead, and fills as the library does.
+patch(client / 'Database/RealmDetachedBeatmapStore.cs', '            loaded.Wait(cancellationToken ?? CancellationToken.None);',
+      f'            if (!{browser})\n                loaded.Wait(cancellationToken ?? CancellationToken.None);')
+
 # Images from a loopback dev server: fetched without blocking where the caller can wait asynchronously,
 # and as a synchronous request where it cannot (see BrowserNet.Send).
 loopback = client / 'Online/LoopbackAwareStore.cs'
@@ -665,6 +678,12 @@ patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            lock (bindable
 patch(client / 'Screens/Menu/IntroScreen.cs', 'var ordered = usableBeatmapSets.AsEnumerable()',
       '''var ordered = usableBeatmapSets.AsEnumerable()
                                                    .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))''')
+# The start-up pass over the library would rate them as empty maps (their ratings follow the site's list, see
+# Program.cs). It also waits for a play to end by sleeping, and on the page's one thread it then never would.
+processor = client / 'Database/BackgroundDataStoreProcessor.cs'
+rows = 'foreach (var b in r.All<BeatmapInfo>()'
+patch(processor, rows, f'{rows}.Where(b => !Screens.Select.BrowserCatalog.IsDeferred(b.BeatmapSet))', count=max(1, text_of(processor).count(rows)))
+patch(processor, 'private void sleepIfRequired()\n        {', f'private void sleepIfRequired()\n        {{\n            if ({browser})\n                return;\n')
 patch(client / 'Overlays/MusicController.cs', '                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))',
       '''                 .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))
                  .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))''')
@@ -863,6 +882,14 @@ unavailable(aligner, 'new SettingsItemV2(new FormCheckBox', '\n                }
 for button in ('installButton', 'demucsButton'):
     unavailable(aligner, f'{button} = new InstallAlignerButton', '\n                    }')
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenLocalAligner>();\n', '')
+
+# So does the screenshot key. (On F12 it opens the browser's own tools as well.)
+patch(client / 'Graphics/ScreenshotManager.cs', '                case GlobalAction.TakeScreenshot:\n', f'''                case GlobalAction.TakeScreenshot or GlobalAction.TakeAndUploadScreeshot when {browser}:
+                    Overlays.BrowserUnavailable.Notify();
+                    return true;
+
+                case GlobalAction.TakeScreenshot:
+''')
 
 # With no video played (see "Beatmap videos" above), a video in the set is no backdrop for the stage.
 patch(rules / 'UI/StageBackdrop.cs', 'StoryboardVideo video => storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,',

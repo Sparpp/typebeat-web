@@ -11,6 +11,7 @@ using osu.Framework.Threading;
 using typebeat.Game;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Configuration;
+using typebeat.Game.Database;
 using typebeat.Game.Online.API;
 using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Overlays;
@@ -163,6 +164,8 @@ public partial class BrowserGame : OsuGame
         var page = JsonConvert.DeserializeObject<Song[]>(json) ?? [];
         Schedule(() =>
         {
+            followRatings(page);
+
             var ruleset = RulesetStore.GetRuleset("typebeat")!;
             var origin = new Uri(Environment.GetEnvironmentVariable("TYPEBEAT_API_URL")!);
             foreach (var song in page)
@@ -198,6 +201,26 @@ public partial class BrowserGame : OsuGame
             // Avoid re-filtering the entire carousel on every network page.
             if (lastPage || BrowserCatalog.Sets.Value.Length == 0)
                 BrowserCatalog.Sets.Value = catalog.Values.ToArray();
+        });
+    }
+
+    /// <summary>
+    /// When an update rates maps anew, the desktop goes through the whole library. Here a stored song's files are
+    /// only read once it is picked, so until then its ratings follow the site's list.
+    /// </summary>
+    private void followRatings(Song[] page)
+    {
+        var listed = page.SelectMany(s => s.Difficulties).DistinctBy(d => d.Id).ToDictionary(d => d.Id, d => d.Stars);
+
+        Dependencies.Get<RealmAccess>().Write(r =>
+        {
+            foreach (var map in r.All<BeatmapInfo>())
+            {
+                // The list rounds to two decimals.
+                if (map.OnlineID > 0 && listed.TryGetValue(map.OnlineID, out double stars) && stars > 0
+                    && Math.Abs(map.StarRating - stars) > 0.01 && BrowserCatalog.IsDeferred(map.BeatmapSet))
+                    map.StarRating = stars;
+            }
         });
     }
 
