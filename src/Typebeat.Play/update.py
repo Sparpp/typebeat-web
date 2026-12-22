@@ -13,7 +13,7 @@ What is done here, in the working tree (nothing is committed):
     tag builds (and reported, for a person to check against the official client);
   - every browser patch (prepare.py) is tried against the new code.
 
-What is reported, for a person to look at (--report writes it as Markdown, for the pull request):
+What is reported, for a person to look at, as Markdown (--report also writes it to a file):
   - browser patches that no longer apply, which stop the build until they are redone;
   - package references the game added or changed (the browser has no native libraries);
   - new blocking waits in the game's code (a browser tab has one thread, so a wait on work that
@@ -62,7 +62,6 @@ parser.add_argument('--ref', default='main', help="the game commit, branch or ta
 parser.add_argument('--from', dest='base', default='HEAD', help='the commit of this repository whose game pin the report starts from (default HEAD)')
 parser.add_argument('--sync', action='store_true', help='do not move the game; only bring the framework and resources pins in line with it')
 parser.add_argument('--report', type=Path, help='write the report here as Markdown')
-parser.add_argument('--github-output', type=Path, help='append the results here as GitHub Actions step outputs')
 args = parser.parse_args()
 
 
@@ -158,7 +157,6 @@ def main():
     attention = []
     automatic = []
     changed_game = target != pinned
-    subject = git('log', '-1', '--format=%s', target, cwd=game)
     if changed_game:
         commits = git('log', '--format=%h %s', f'{pinned}..{target}', cwd=game).splitlines()
         report.append(f'Moves the game from [{pinned[:7]}](https://github.com/Sparpp/typebeat/commit/{pinned}) to '
@@ -293,16 +291,6 @@ def main():
     print(text)
     if args.report:
         args.report.write_text(text)
-
-    patches_ok = failures == []
-    if args.github_output:
-        with args.github_output.open('a') as out:
-            out.write(f'changed={str(changed_game or bool(automatic)).lower()}\n')
-            out.write(f'game={target}\n')
-            out.write(f'short={target[:7]}\n')
-            out.write(f'patches={str(patches_ok).lower()}\n')
-            out.write(f'attention={str(bool(attention)).lower()}\n')
-            out.write(f'subject={subject[:120]}\n')
 
 
 main()

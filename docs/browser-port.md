@@ -102,23 +102,11 @@ python3 tests/BrowserSmoke/smoke.py
 
 `update.py --sync` leaves the game where it is and only brings upstream.json and the assets gitlink in line with it, after the game gitlink was moved by hand.
 
-The [Game update workflow](../.github/workflows/game-update.yml) does this on GitHub. Every hour it compares the game's main with the pin on main and with the open update. When either is behind, it moves the pins, builds the client, runs the unit, parity and wire-compat tests and the browser smoke test, and pushes the result to `automation/game-update`. One pull request carries the report and a table of the checks. Its title starts with "Game update needs a person" when a check failed. A person merges it, and the merge deploys as any push to main does. When someone pushes a fix to that branch, later updates are added on top of it instead of replacing it. The workflow can also be started by hand from the Actions tab, optionally for a given game commit.
-
-- `SUBMODULE_TOKEN` is the read token CI already uses.
-- `GAME_UPDATE_TOKEN` is optional: a fine-grained token with Contents and Pull requests write access to this repository. Without it the workflow pushes and opens the pull request with its own token. GitHub then starts no CI on that pull request; close and reopen it to run CI, though the update workflow has already run the same checks.
-- The repository variable `GAME_UPDATE_AUTOMERGE` set to `true` merges an update when every check passed and nothing needs a person. It requires `GAME_UPDATE_TOKEN`, since a merge with the workflow's own token would not start the deploy. It is off unless set.
-
-To update within a minute of a game push rather than within the hour, the game repository can send a dispatch from its own workflow on pushes to main. This needs a token there with Contents write access to this repository:
-
-```yaml
-- run: gh api repos/Sparpp/typebeat-web/dispatches -f event_type=game-updated
-  env:
-    GH_TOKEN: ${{ secrets.WEB_DISPATCH_TOKEN }}
-```
+Any change to the game can stop a patch from applying or the client from compiling, and a client that does not build stops the deployment. Build it before pushing a moved gitlink, as `ship-website.ps1` does.
 
 ## Production and checks
 
-The [workflow](../.github/workflows/ci.yml) uses `SUBMODULE_TOKEN` for checkout with read access to the private resources. Pull requests stage the browser files before the website tests. Deployment builds the client on the runner, including fast ships. Only the staged client and the existing aligner copy travel with the website source. The submodules, NuGet feed, generated sources and build intermediates stay off the server.
+The [workflow](../.github/workflows/ci.yml) uses `SUBMODULE_TOKEN` for checkout with read access to the private resources. Its `browser` job builds and stages the client, then runs the staged client's tests and the browser smoke test. It runs on pull requests and on every push to main, where nothing waits for it. Deployment builds a client of its own on the runner, including fast ships. Only the staged client and the existing aligner copy travel with the website source. The submodules, NuGet feed, generated sources and build intermediates stay off the server.
 
 Before a local `docker build .`, run the full build above. The [Dockerfile](../Dockerfile) publishes the ASP.NET app with its staged static files and checks the runtime and packs before producing the final image. A server-only publish without staging will still use the classic picker outside Docker.
 
@@ -130,7 +118,7 @@ dotnet test tests/Typebeat.Web.Tests -c Release --filter 'FullyQualifiedName~Web
 
 The browser client tests cover catalog paging, map visibility and difficulty selection. With the client staged they also verify the shared navigation and delivery of the runtime and dictionary. The classic picker tests request that route explicitly.
 
-The automated [browser smoke test](../tests/BrowserSmoke/smoke.py) runs on pull requests and in the game update. It needs a full build with `--automation`, `dotnet build typebeat-web.slnx -c Release`, Google Chrome and Node. It starts the site on a throwaway database, registers a player and seeds a generated map. It then drives the staged client in headless Chrome through a map link on a slowed-down page (the download must leave out the map's video), an autoplay to the results screen, the editor and Import (which must say that they are unavailable), signing in and out on the site and in the game (each must follow the other), the realtime connections and a typed play that stalls for a second, whose score must reach the database. Last, in a fresh profile, it imports the map's full package with its video and plays it, and no video may load. It fails on a page error or on a page that stops drawing for 10 seconds, which is how an unfinished blocking wait shows. Screenshots and logs go to `.local/smoke`. `TYPEBEAT_TEST_PG_ADMIN` overrides the PostgreSQL login, as for the wire-compat tests.
+The automated [browser smoke test](../tests/BrowserSmoke/smoke.py) needs a full build with `--automation`, `dotnet build typebeat-web.slnx -c Release`, Google Chrome and Node. It starts the site on a throwaway database, registers a player and seeds a generated map. It then drives the staged client in headless Chrome through a map link on a slowed-down page (the download must leave out the map's video), an autoplay to the results screen, the editor and Import (which must say that they are unavailable), signing in and out on the site and in the game (each must follow the other), the realtime connections and a typed play that stalls for a second, whose score must reach the database. In a fresh profile it imports the map's full package with its video and plays it, and no video may load. Last, a phone opens the map's link and must get the classic player. It fails on a page error or on a page that stops drawing for 10 seconds, which is how an unfinished blocking wait shows. Screenshots and logs go to `.local/smoke`. `TYPEBEAT_TEST_PG_ADMIN` overrides the PostgreSQL login, as for the wire-compat tests.
 
 For a manual check of caching, open Play in a fresh browser profile, dismiss setup, enter Solo and search for a single song. Check the Network panel for zero package downloads until selection, then one `/api/v2/beatmapsets/{id}/download` request. Start gameplay and refresh. Setup should stay closed, the selected set should remain playable and there should be no duplicate cards. Cache two sets and reload again. Check that opening Solo reads no song bodies, switching sets restores only the selected files and playing the first set again needs no further package download. Clear only IndexedDB to check that the cookie still suppresses setup. When throttling an avatar or cover, the page should continue animating and the image should appear when the request completes.
 
