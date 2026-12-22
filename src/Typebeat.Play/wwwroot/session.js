@@ -8,6 +8,7 @@ const retryAfter = 30000;
 export function createSession(canvas) {
     let game = null;
     let named = canvas.dataset.user ?? '';  // who the page's header names
+    let answer = {};                        // the site's latest
     let leaving = false;                    // signed out in the game, which the site has yet to hear
     let running = null;
     let again = false;
@@ -33,30 +34,29 @@ export function createSession(canvas) {
     }
 
     async function run() {
-        let user = '';
         while (again) {
             again = false;
+            answer = {};
             try {
                 if (leaving) {
                     await send('DELETE');
                     leaving = false;
                 }
-                const answer = await send('POST', JSON.stringify({ token: game.SessionToken() }));
+                const latest = await send('POST', JSON.stringify({ token: game.SessionToken() }));
                 // Asked again meanwhile, by a sign-out in the game say: only the newest answer counts.
                 if (again) continue;
-                game.SetSession(answer);
-                user = String(JSON.parse(answer).user_id ?? '');
-                await nameInHeader(user);
+                game.SetSession(latest);
+                answer = JSON.parse(latest);
+                await nameInHeader(String(answer.user_id ?? ''));
             } catch (error) {
                 console.warn(error);
                 later(retryAfter);
             }
         }
         running = null;
-        return user;
     }
 
-    // Resolves to the signed-in user's id once the game has the answer, or to nothing.
+    // Resolves once the game has the site's answer.
     function check() {
         again = true;
         return running ??= run();
@@ -97,7 +97,11 @@ export function createSession(canvas) {
         imports: {
             renew: async () => { await check(); },
             // Signed in on the site already, after another device signed only the game out: no page to visit.
-            signIn: async () => { if (!await check()) await open('/login'); },
+            // With an account that is refused, the settings page is where the player can do something about it.
+            signIn: async () => {
+                await check();
+                if (!answer.access_token) await open(answer.error ? '/settings' : '/login');
+            },
             register: () => open('/register'),
             signOut: () => {
                 leaving = true;

@@ -410,7 +410,7 @@ patch(api, '        private void onTokenChanged(ValueChangedEvent<OAuthToken> e)
 
             var current = authentication.Token.Value as BrowserSession;
 
-            if (current != null && current.UserId == session.UserId)
+            if (current != null && session.SignedIn && current.UserId == session.UserId)
             {
                 authentication.Token.Value = session;
                 return;

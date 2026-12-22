@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
     const settle = () => new Promise(resolve => setTimeout(resolve, 80)); // past the 50 ms a check on focus waits
 
     // The site: who is signed in on it, and the requests it got. Its answers wait while it is held.
-    const site = { user: '7', issued: 0, down: false, requests: [], held: null };
+    const site = { user: '7', issued: 0, refusal: null, down: false, requests: [], held: null };
     // The page: its header, what the game was handed, and where the browser was sent.
     const page = { header: '7', given: [], token: null, wentTo: null };
 
@@ -36,8 +36,8 @@ const assert = require('node:assert/strict');
             return ok('');
         }
         const { token } = JSON.parse(body);
-        const access_token = !asked ? null : token?.startsWith(asked + ':') ? token : `${asked}:${++site.issued}`;
-        return ok(JSON.stringify({ access_token, user_id: asked ? Number(asked) : null }));
+        const access_token = !asked || site.refusal ? null : token?.startsWith(asked + ':') ? token : `${asked}:${++site.issued}`;
+        return ok(JSON.stringify({ access_token, user_id: asked ? Number(asked) : null, error: site.refusal }));
     };
     const program = {
         SessionToken: () => page.token,
@@ -103,6 +103,16 @@ const assert = require('node:assert/strict');
     site.user = '7';
     await session.imports.signIn();
     assert.deepEqual([page.token, page.wentTo], ['7:4', null]);
+
+    // An account that is refused is signed in on the site all the same, whose settings say what to do.
+    site.refusal = 'no';
+    await session.imports.signIn();
+    assert.deepEqual([page.token, page.header, page.wentTo], [null, '7', 'new tab /settings?return=%2Fplay%3Fset%3D2']);
+
+    // A site that cannot be asked: its sign-in page, whatever it said before.
+    site.down = true;
+    await session.imports.signIn();
+    assert.equal(page.wentTo, 'new tab /login?return=%2Fplay%3Fset%3D2');
 
     console.log(JSON.stringify({ ok: true }));
     process.exit(0); // the retry a failed request left behind is 30 s away

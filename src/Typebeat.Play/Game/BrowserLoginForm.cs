@@ -1,3 +1,4 @@
+using osu.Framework.Bindables;
 using osu.Framework.Extensions.LocalisationExtensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
@@ -14,6 +15,9 @@ namespace typebeat.Game.Overlays.Login
     /// <summary>In place of the login form: the website's own pages sign the player in (<see cref="BrowserSession"/>).</summary>
     public partial class BrowserLoginForm : FillFlowContainer
     {
+        private readonly IBindable<string?> refusal = BrowserSession.Refusal.GetBoundCopy();
+        private readonly ErrorTextFlowContainer errorText;
+
         public BrowserLoginForm()
         {
             RelativeSizeAxes = Axes.X;
@@ -28,9 +32,28 @@ namespace typebeat.Game.Overlays.Login
                     Text = LoginPanelStrings.Account.ToUpper(),
                     Font = OsuFont.GetFont(weight: FontWeight.Bold),
                 },
+                errorText = new ErrorTextFlowContainer
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Padding = new MarginPadding { Horizontal = SettingsPanel.CONTENT_MARGINS },
+                    Alpha = 0,
+                },
                 new SettingsButton { Text = UsersStrings.LoginButton, Action = () => BrowserSession.SignIn() },
                 new SettingsButton { Text = LoginPanelStrings.Register, Action = () => BrowserSession.Register() },
             };
+        }
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+            // The page can answer at any time, not only between frames.
+            refusal.BindValueChanged(message => Schedule(() =>
+            {
+                if (message.NewValue != null)
+                    errorText.AddErrors([message.NewValue]);
+                errorText.Alpha = message.NewValue != null ? 1 : 0;
+            }), true);
         }
     }
 }

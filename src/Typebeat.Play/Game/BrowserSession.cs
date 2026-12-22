@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
+using osu.Framework.Bindables;
 
 namespace typebeat.Game.Online.API
 {
@@ -17,8 +18,15 @@ namespace typebeat.Game.Online.API
         [JsonProperty("username")]
         public string Username = string.Empty;
 
-        /// <summary>False for the answer that nobody is signed in on the site.</summary>
+        /// <summary>Why whoever is signed in on the site cannot be signed in here, if they cannot.</summary>
+        [JsonProperty("error")]
+        public string? Error;
+
+        /// <summary>False for the answers that nobody is signed in on the site, or cannot be here.</summary>
         public bool SignedIn => !string.IsNullOrEmpty(AccessToken);
+
+        /// <summary>The latest answer's <see cref="Error"/>, for the account panel to show.</summary>
+        public static readonly Bindable<string?> Refusal = new Bindable<string?>();
 
         /// <summary>Asks the site for a new token, and returns once its answer is here (or could not be had).</summary>
         public static Func<Task> Renew = null!;
@@ -38,7 +46,10 @@ namespace typebeat.Game.Online.API
 
         /// <summary>The site's answer, as JSON. It is acted on by the API's own loop, see <see cref="Take"/>.</summary>
         public static void Set(string answer)
-            => latest = JsonConvert.DeserializeObject<BrowserSession>(answer, new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore });
+        {
+            latest = JsonConvert.DeserializeObject<BrowserSession>(answer, new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore });
+            Refusal.Value = latest?.Error;
+        }
 
         /// <summary>The answer that came since the last call, if one did.</summary>
         public static BrowserSession? Take()

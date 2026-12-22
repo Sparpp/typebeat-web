@@ -30,10 +30,11 @@ public static class PlaySessionEndpoints
 
     // ---------------------------------------------------------------------------------------------
     // POST /play/session: what the game should be signed in with. Body: { "token": <string?> }, the
-    // one it has. Response: { "access_token", "expires_in", "user_id", "username" }, the same token
-    // while it is still good, all null when nobody is signed in on the site.
+    // one it has. Response: { "access_token", "expires_in", "user_id", "username", "error" }, the same
+    // token while it is still good, all null when nobody is signed in on the site. An account the game
+    // may not sign in to (DiscordRequirement) gets the error and no token.
     // ---------------------------------------------------------------------------------------------
-    private static async Task<IResult> SyncAsync(HttpContext ctx, TokenService tokens, IAntiforgery antiforgery)
+    private static async Task<IResult> SyncAsync(HttpContext ctx, TokenService tokens, DiscordRequirement discord, IAntiforgery antiforgery)
     {
         if (!await antiforgery.IsRequestValidAsync(ctx))
             return WireJson.Error(StatusCodes.Status400BadRequest, "invalid antiforgery token");
@@ -41,8 +42,9 @@ public static class PlaySessionEndpoints
         var user = ctx.SessionUser();
         string? session = ctx.Request.Cookies[SessionCookieAuth.CookieName];
         SessionToken? token = null;
+        string? error = user is not null && discord.Blocks(user) ? DiscordRequirement.SIGN_IN_MESSAGE : null;
 
-        if (user is not null && session is not null)
+        if (user is not null && session is not null && error is null)
         {
             SyncRequest? request;
 
@@ -63,8 +65,9 @@ public static class PlaySessionEndpoints
         {
             access_token = token?.AccessToken,
             expires_in = token?.ExpiresInSeconds,
-            user_id = token is null ? null : user?.Id,
-            username = token is null ? null : user?.Username,
+            user_id = token is null && error is null ? null : user?.Id,
+            username = token is null && error is null ? null : user?.Username,
+            error,
         });
     }
 
