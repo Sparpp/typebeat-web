@@ -291,8 +291,8 @@ patch(csproj, f'<PackageReference Include="ppy.osu.Framework" Version="{framewor
 # Realm is native; the client's models are kept by a managed in-memory database with the same API.
 patch(csproj, f'<PackageReference Include="Realm" Version="{package_version(csproj, "Realm")}"/>', '<ProjectReference Include="../../../../src/Typebeat.Realm/Realm.csproj"/>')
 # The resources are read from the assembly the packs below are cut from.
-patch(csproj, f'<PackageReference Include="typebeat.Game.Resources" Version="{resources_version}"/>',
-      '<Reference Include="typebeat.Game.Resources"><HintPath>../../assets/typebeat.Game.Resources.dll</HintPath></Reference>')
+resources_reference = '<Reference Include="typebeat.Game.Resources"><HintPath>../../assets/typebeat.Game.Resources.dll</HintPath></Reference>'
+patch(csproj, f'<PackageReference Include="typebeat.Game.Resources" Version="{resources_version}"/>', resources_reference)
 
 # Without Realm's weaver, lists are plain lists and backlinks are queries over the database.
 for model in sorted(client.rglob('*.cs')):
@@ -828,8 +828,9 @@ patch(mecab / 'Core/CharProperty.cs', 'new FileStream(fileName, FileMode.Open, F
 
 rules = game / 'typebeat.Game.Rulesets.TypeBeat'
 project = rules / 'typebeat.Game.Rulesets.TypeBeat.csproj'
+# The game's project passes a package on to the ruleset's, but not an assembly.
 patch(project, '<PackageReference Include="Kawazu" Version="1.1.4" />',
-      '<Reference Include="Kawazu"><HintPath>../../assets/Kawazu.dll</HintPath></Reference>')
+      '<Reference Include="Kawazu"><HintPath>../../assets/Kawazu.dll</HintPath></Reference>' + resources_reference)
 patch(project, '<PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />',
       f'<ProjectReference Include="../../{mecab_root.name}/src/LibNMeCab/LibNMeCab.csproj" />')
 for suffix, count in [('', 2), ('.SurfaceReadings', 1)]:
