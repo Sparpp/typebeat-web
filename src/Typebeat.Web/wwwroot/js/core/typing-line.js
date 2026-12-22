@@ -1130,9 +1130,6 @@
         return kept.sort((a, b) => a - b);
     }
 
-    // HeldWord.MIN_HOLD_MS: the shortest hold a play honours.
-    const MIN_HOLD_MS = 100;
-
     // TypingLine.HoldFreeCellTarget (HeldWord.LetterDueAt): when character charIndex of the word is
     // due WITHOUT any hold, in the subdivision-aligned target era every live play uses (which
     // tokenCellTargets takes unconditionally here). The word's end for a character past its last cell.
@@ -1194,8 +1191,8 @@
         return cuts;
     }
 
-    // HeldWord.UsableHolds: the holds of `unit` a play honours, in character order. On a cell, at
-    // least MIN_HOLD_MS long, inside the word (a first-letter hold starts with it), not overlapping
+    // HeldWord.UsableHolds: the holds of `unit` a play honours, in character order. On a cell, longer
+    // than zero, inside the word (a first-letter hold starts with it), not overlapping
     // an earlier one, between the word's cuts, clear of its rests, and ending strictly after its
     // letter is due (HeldWord.EndsAfterItsLetter: the on-time press would otherwise miss its tail).
     // The sort is stable, as LINQ's OrderBy is.
@@ -1217,7 +1214,7 @@
 
             if (c <= lastChar || c < 0 || c >= text.length || !isCell(text[c])) continue;
 
-            if (hold.end - hold.start < MIN_HOLD_MS || hold.start < lastEnd) continue;
+            if (hold.end <= hold.start || hold.start < lastEnd) continue;
 
             const startOk = c === 0
                 ? Math.abs(hold.start - unit.start) < 0.5
@@ -1930,7 +1927,7 @@
         CUE_LEAD_MS, isAuthoredValid, derivedSplits, splitsFor, cellCuts, segmentOf, usableRests,
         pausedWordOf, tokenCellTargets, buildSyllables, STRETCH_RUN_LENGTH, buildCharTimedStretch,
         syllableIndexOf, isCharTimedStretch, syllableCharTarget, buildBeatmap,
-        holdSlack, inHoldHandoffWindow, gradeHoldTail, roundHalfEven, usableTicks, MIN_HOLD_MS,
+        holdSlack, inHoldHandoffWindow, gradeHoldTail, roundHalfEven, usableTicks,
         holdFreeCellTarget, usableHolds, dotnetListSort, scoringOrderOf, CELL_MAX_BASE_SCORE,
         TICK_MAX_BASE_SCORE
     });

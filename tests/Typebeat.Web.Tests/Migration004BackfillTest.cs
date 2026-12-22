@@ -214,6 +214,7 @@ public class Migration004BackfillTest
             "085_play_page_sessions.sql",
             "086_inactive_accounts.sql",
             "087_game_sign_out.sql",
+            "088_holds_under_100ms.sql",
         }));
     }
 

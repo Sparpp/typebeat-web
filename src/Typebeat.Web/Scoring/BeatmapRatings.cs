@@ -175,7 +175,8 @@ public sealed class BeatmapRatings
     /// <c>DifficultCharactersFor</c> with Polyglot in the stack: the lines projected per stream
     /// (Literate changes the projection, the arm and the rate do not), then the same detail pass.</para>
     /// </summary>
-    public static BeatmapRatings Compute(IReadOnlyList<LyricLine> lines, IReadOnlyList<LyricLine>? polyglotLines = null, string? declaredLanguage = null)
+    public static BeatmapRatings Compute(IReadOnlyList<LyricLine> lines, IReadOnlyList<LyricLine>? polyglotLines = null, string? declaredLanguage = null,
+                                         Func<double, double>? beatLengthAt = null)
     {
         var cells = new Dictionary<string, MapRating>(Arms.Length * 4 * Rates.Length, StringComparer.Ordinal);
 
@@ -185,7 +186,7 @@ public sealed class BeatmapRatings
             {
                 foreach (double rate in Rates)
                 {
-                    var detail = LyricDifficulty.ComputeDetail(lines, rate, literate, LyricDifficulty.Live, arm);
+                    var detail = LyricDifficulty.ComputeDetail(lines, rate, literate, LyricDifficulty.Live, arm, beatLengthAt);
 
                     cells[Key(armKey, literate ? STREAM_LITERATE : STREAM_PLAIN, rate)] =
                         new MapRating(detail.Stars, detail.DifficultCharacters);
@@ -209,7 +210,7 @@ public sealed class BeatmapRatings
                     {
                         foreach (double rate in Rates)
                         {
-                            var detail = LyricDifficulty.ComputeDetail(projected, rate, literate, LyricDifficulty.Live, arm);
+                            var detail = LyricDifficulty.ComputeDetail(projected, rate, literate, LyricDifficulty.Live, arm, beatLengthAt);
 
                             cells[Key(armKey, StreamKey(literate, polyglot: true), rate)] =
                                 new MapRating(detail.Stars, detail.DifficultCharacters);

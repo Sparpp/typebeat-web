@@ -469,6 +469,47 @@ public class ScoreSubmitIntegrityTest
         });
     }
 
+    /// <summary>
+    /// A map with a hold under 100 ms gives a play token only to a build that plays such holds; the game
+    /// on /play always does, whatever version it names. Every other map asks for no version.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_AMapWithAShortHold_NeedsABuildThatPlaysIt()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Short Hold Song");
+        const string build = "7e570000000000000000000000000010";
+        string before = $"{ScoreSubmission.ANY_LENGTH_HOLDS_API_VERSION - 1}", from = $"{ScoreSubmission.ANY_LENGTH_HOLDS_API_VERSION}";
+
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        var tokens = new TokenService(new Db(dataSource));
+        // A player of its own: the shared one's tokens are close to the per-account limit.
+        long player = await WebsiteFixture.SeedUserAsync("integrity short hold", "integrity.short.hold@example.com", browser_password, verified: true);
+        string installed = (await new TestTokens(new Db(dataSource)).IssueAsync(player)).AccessToken;
+        string session = (await tokens.IssueAsync(player, webSession: true)).AccessToken;
+        string onPlay = (await tokens.ForSessionAsync(session, current: null))!.AccessToken;
+
+        using (var any = await requestTokenAsync(beatmapId, checksum, build, before, installed))
+            Assert.That(any.StatusCode, Is.EqualTo(HttpStatusCode.OK), "no short hold, no version asked");
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+            await conn.ExecuteAsync("UPDATE beatmaps SET holds_under_100ms = true WHERE id = @beatmapId", new { beatmapId });
+
+        using var old = await requestTokenAsync(beatmapId, checksum, build, before, installed);
+        using var unnamed = await requestTokenAsync(beatmapId, checksum, build, bearer: installed);
+        using var current = await requestTokenAsync(beatmapId, checksum, build, from, installed);
+        using var played = await requestTokenAsync(beatmapId, checksum, build, before, onPlay);
+        string refusal = await old.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(old.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That((string?)JObject.Parse(refusal)["error"], Is.EqualTo("outdated client"));
+            Assert.That(unnamed.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(current.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(played.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+    }
+
     /// <summary>A play knows whether it was made on /play; both kinds rank by the same rules.</summary>
     [Test]
     public async Task APlay_KnowsWhetherItWasMadeOnPlay()
@@ -662,10 +703,12 @@ public class ScoreSubmitIntegrityTest
         }
     }
 
-    private static async Task<HttpResponseMessage> requestTokenAsync(long beatmapId, string checksum, string versionHash)
+    private static async Task<HttpResponseMessage> requestTokenAsync(long beatmapId, string checksum, string versionHash, string? apiVersion = null, string? bearer = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v2/beatmaps/{beatmapId}/solo/scores");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", typistBearer);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer ?? typistBearer);
+        if (apiVersion != null)
+            request.Headers.Add("x-api-version", apiVersion);
         request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["version_hash"] = versionHash,

@@ -531,7 +531,7 @@ public class LyricParserParityTest
     /// (<c>BeatDivisor:</c>) and as many <c>[TimingPoints]</c> rows as the editor's BPM tools authored,
     /// kiai effect points folded in, where it used to write the one placeholder row
     /// <c>0,500,4,2,0,100,1,0</c>. None of it is gameplay: every cell target comes from
-    /// <c>[Lyrics]</c>. So the same map written with and without editor timing has to parse, rate,
+    /// <c>[Lyrics]</c>, and only the rating of holds reads the BPM (the test below). So the same map without holds written with and without editor timing has to parse, rate,
     /// pace, validate and FINGERPRINT identically on the server, and decode to the same cells in
     /// the browser; only the bytes (checksum_md5) and the set's BPM (the first uninherited row, as
     /// it always was) may differ.

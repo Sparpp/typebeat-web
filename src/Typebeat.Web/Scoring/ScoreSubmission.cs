@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using Dapper;
 using Newtonsoft.Json;
 
@@ -121,6 +122,13 @@ public static class ScoreSubmission
     /// </summary>
     public static bool IsBrowserBuild(string? versionHash)
         => versionHash != null && versionHash.StartsWith(BROWSER_BUILD_PREFIX, StringComparison.Ordinal);
+
+    /// <summary>The first release, as its x-api-version, that plays a hold under 100 ms; earlier builds ignore one.</summary>
+    public const int ANY_LENGTH_HOLDS_API_VERSION = 20261223;
+
+    /// <summary>Whether a game build sending <paramref name="apiVersion"/> as its x-api-version plays a hold under 100 ms.</summary>
+    public static bool PlaysHoldsUnder100Ms(string? apiVersion)
+        => int.TryParse(apiVersion, NumberStyles.Integer, CultureInfo.InvariantCulture, out int version) && version >= ANY_LENGTH_HOLDS_API_VERSION;
 
     /// <summary>
     /// The error both routes answer a refused <see cref="MaximumMatchesMap"/> with (422, as the other

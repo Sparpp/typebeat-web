@@ -668,7 +668,9 @@ public class LyricPaceParityTest
             // moves, so pp stays at 27.
             // Pace alone moved to 30 for the repetition cut: short, repetitive maps rate lower. The pp
             // formula does not move, and the sweep itself sends the plays on them to be repriced.
-            Assert.That(ServerPace.VERSION, Is.EqualTo(30));
+            // Pace alone moved to 31 when a hold came to rate as its key pressed every half beat. No plain
+            // map moves, so pp stays where it is.
+            Assert.That(ServerPace.VERSION, Is.EqualTo(31));
             Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(27)); // pp:version
         });
     }

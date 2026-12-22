@@ -16,8 +16,7 @@ namespace Typebeat.WireCompat;
 /// of the desktop's hold presentation held against the GAME's own public statics, with no tolerance.
 /// The scoring half is <see cref="HoldLiveParityTest"/>'s; this is the half a player sees.
 ///
-/// <para>What is held: the track's length (<see cref="LyricLineDisplay.HoldTrackWidth(double, float)"/>
-/// and its paced overload), the pace into a hold (<see cref="LyricLineDisplay.HoldPaceLettersPerSecond"/>),
+/// <para>What is held: the track's length (<see cref="LyricLineDisplay.HoldTrackWidth"/>),
 /// the playhead over a held cell (<see cref="LyricLineDisplay.HeldSungOffset"/>, and the row geometry it
 /// sits in, <see cref="LyricLineDisplay.SungLocalX"/>: since backlog 493 a held letter is crossed on the
 /// way to its hold's start and its track ridden at the fill's edge), the tail's result colour
@@ -29,7 +28,7 @@ namespace Typebeat.WireCompat;
 ///
 /// <para>The JS works in the desktop's single precision (Math.fround wherever the C# rounds to float),
 /// so the float statics compare exactly once each probe is passed as the same float. The private
-/// pieces (LyricLineDisplay's holdPaceAt loop and CellLefts, LyricStage's holdFillAt, the cell fade
+/// pieces (LyricLineDisplay's CellLefts, LyricStage's holdFillAt, the cell fade
 /// and the shadow factor, which are internal or private) cannot be reached from here; the display
 /// harness pins them on golden values (WebplayDisplayTest).</para>
 ///
@@ -98,25 +97,11 @@ public class HoldDisplayParityTest
             """,
     };
 
-    // HoldTrackWidth(duration, ref): durations either side of both clamps, and references that are
+    // HoldTrackWidth(duration, ref): durations either side of the clamp, and references that are
     // and are not exact in single precision.
     private static readonly double[][] track_probes =
     [
         [100, 25], [250, 25], [500, 25], [1234.5, 23.7], [2000, 31.25], [3000, 19.203125], [5000, 25], [777, 0.1], [0, 25],
-    ];
-
-    // HoldTrackWidth(duration, ref, pace, held), a NaN pace standing for null.
-    private static readonly double[][] paced_probes =
-    [
-        [500, 25, 3, 20], [2000, 20, 4, 20], [10000, 20, 8, 20], [400, 25, 8, 25], [1234.5, 23.7, 10d / 3, 22.1],
-        [600, 19.5, 1, 19.5], [300, 25, double.NaN, 25], [750, 24.3, 7.77, 18.9], [400, 22.6, 5.123456789, 0],
-    ];
-
-    // HoldPaceLettersPerSecond(start, previous, leadIn, ref), a NaN previous standing for null.
-    private static readonly double[][] pace_probes =
-    [
-        [2600, 2500, 30, 25], [2600, 2000, 60, 30], [1000, double.NaN, 30, 25], [1000, 1000, 30, 25], [3000, 1000, 10, 25],
-        [1000, 900, 30, 0], [1234.5, 1000.25, 47.3, 23.7], [5000, 4999.5, 1, 25], [2000, 1500, 88.88, 22.2], [900, 1000, 30, 25],
     ];
 
     // HeldSungOffset(fraction, advance, track).
@@ -175,8 +160,6 @@ public class HoldDisplayParityTest
     {
         string payload = "{\"maps\":" + JsonSerializer.Serialize(osu.Value)
                                        + ",\"track\":" + json(track_probes)
-                                       + ",\"paced\":" + json(paced_probes)
-                                       + ",\"pace\":" + json(pace_probes)
                                        + ",\"heldSung\":" + json(held_sung_probes)
                                        + ",\"rideFills\":" + JsonSerializer.Serialize(ride_fills)
                                        + ",\"sungX\":" + JsonSerializer.Serialize(sung_x_lines.Select(l => new
@@ -206,14 +189,11 @@ public class HoldDisplayParityTest
         }
     });
 
-    private static double?[] nullableDoubles(JsonElement e)
-        => e.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? (double?)null : x.GetDouble()).ToArray();
-
     #endregion
 
     /// <summary>
     /// Every hold constant the browser carries that the game makes public: the track's letters per
-    /// second and clamps, the pace clamps, and the track's and a tick's sizes (a judged track no longer blurs away, so there is no blur to pin).
+    /// second and clamp, and the track's and a tick's sizes (a judged track no longer blurs away, so there is no blur to pin).
     /// The lift, the ghost, its pick-up and set-down and the tick pop went with backlogs 492 and 493 on
     /// both sides. Float constants compare as floats, which is what the desktop holds them in.
     /// </summary>
@@ -226,11 +206,7 @@ public class HoldDisplayParityTest
         Assert.Multiple(() =>
         {
             Assert.That(single("HOLD_TRACK_LETTERS_PER_SECOND"), Is.EqualTo(LyricLineDisplay.HOLD_TRACK_LETTERS_PER_SECOND));
-            Assert.That(single("HOLD_TRACK_MIN_LETTERS"), Is.EqualTo(LyricLineDisplay.HOLD_TRACK_MIN_LETTERS));
             Assert.That(single("HOLD_TRACK_MAX_LETTERS"), Is.EqualTo(LyricLineDisplay.HOLD_TRACK_MAX_LETTERS));
-            Assert.That(single("HOLD_TRACK_PACED_MIN_LETTERS"), Is.EqualTo(LyricLineDisplay.HOLD_TRACK_PACED_MIN_LETTERS));
-            Assert.That(single("HOLD_PACE_MIN_LETTERS_PER_SECOND"), Is.EqualTo(LyricLineDisplay.HOLD_PACE_MIN_LETTERS_PER_SECOND));
-            Assert.That(single("HOLD_PACE_MAX_LETTERS_PER_SECOND"), Is.EqualTo(LyricLineDisplay.HOLD_PACE_MAX_LETTERS_PER_SECOND));
             Assert.That(single("HOLD_TRACK_HEIGHT"), Is.EqualTo(LyricLineDisplay.HOLD_TRACK_HEIGHT));
             Assert.That(single("HOLD_TICK_WIDTH"), Is.EqualTo(LyricLineDisplay.HOLD_TICK_WIDTH));
             Assert.That(single("HOLD_TICK_HEIGHT"), Is.EqualTo(LyricLineDisplay.HOLD_TICK_HEIGHT));
@@ -238,7 +214,7 @@ public class HoldDisplayParityTest
     }
 
     /// <summary>
-    /// The track's length, both overloads, the pace into a hold, the playhead's offset across a held cell
+    /// The track's length, the playhead's offset across a held cell
     /// and its row-local x on whole lines (<see cref="LyricLineDisplay.SungLocalX"/>), probe for probe
     /// against the game's statics, exactly.
     /// </summary>
@@ -247,8 +223,6 @@ public class HoldDisplayParityTest
     {
         var root = browser.Value;
         var track = root.GetProperty("track");
-        var paced = root.GetProperty("paced");
-        var pace = nullableDoubles(root.GetProperty("pace"));
         var heldSung = root.GetProperty("heldSung");
         var sungX = root.GetProperty("sungX");
         var holdRide = root.GetProperty("holdRide");
@@ -259,22 +233,6 @@ public class HoldDisplayParityTest
             {
                 double[] p = track_probes[i];
                 Assert.That(track[i].GetDouble(), Is.EqualTo((double)LyricLineDisplay.HoldTrackWidth(p[0], (float)p[1])), $"HoldTrackWidth({p[0]}, {p[1]})");
-            }
-
-            for (int i = 0; i < paced_probes.Length; i++)
-            {
-                double[] p = paced_probes[i];
-                double? lettersPerSecond = double.IsNaN(p[2]) ? null : p[2];
-                Assert.That(paced[i].GetDouble(), Is.EqualTo((double)LyricLineDisplay.HoldTrackWidth(p[0], (float)p[1], lettersPerSecond, (float)p[3])),
-                    $"HoldTrackWidth({p[0]}, {p[1]}, {lettersPerSecond}, {p[3]})");
-            }
-
-            for (int i = 0; i < pace_probes.Length; i++)
-            {
-                double[] p = pace_probes[i];
-                double? previous = double.IsNaN(p[1]) ? null : p[1];
-                Assert.That(pace[i], Is.EqualTo(LyricLineDisplay.HoldPaceLettersPerSecond(p[0], previous, (float)p[2], (float)p[3])),
-                    $"HoldPaceLettersPerSecond({p[0]}, {previous}, {p[2]}, {p[3]})");
             }
 
             for (int i = 0; i < held_sung_probes.Length; i++)

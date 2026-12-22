@@ -2097,7 +2097,7 @@ function holdDisplay() {
     const holdPoints = D.buildSungPoints(line);
     // Every cell one 25 px advance, the reference letter too.
     const advances = line.cells.map(() => 25);
-    const gaps = D.holdGapsFor(line.cells, advances, 25);
+    const gaps = D.holdGapsFor(line.cells, 25);
     return {
         targets: line.cells.map(c => c.target),
         durations: line.cells.map(c => D.holdDurationOf(c)),
@@ -2108,12 +2108,8 @@ function holdDisplay() {
         sungAt: [1000, 1250, 1500, 1650, 2550, 2600, 2800, 3000, 3100].map(t => D.sungPositionAt(holdPoints, t)),
         gaps: gaps,
         lefts: D.cellLefts(advances, gaps),
-        // HoldTrackWidth's two rules: duration alone (2 to 12 letters at 4 a second) and paced.
+        // HoldTrackWidth: 6 letters a second, up to 18.
         trackByDuration: [[500, 25], [100, 25], [2000, 25], [5000, 25]].map(p => D.holdTrackWidth(p[0], p[1])),
-        trackPacedNull: D.holdTrackWidth(2000, 25, null, 25),
-        trackPaced: [[500, 25, 3, 20], [2000, 20, 4, 20], [10000, 20, 8, 20]].map(p => D.holdTrackWidth(p[0], p[1], p[2], p[3])),
-        pace: [[2600, 2500, 30, 25], [2600, 2000, 60, 30], [1000, null, 30, 25], [1000, 1000, 30, 25], [3000, 1000, 10, 25], [1000, 900, 30, 0]]
-            .map(p => D.holdPaceLettersPerSecond(p[0], p[1], p[2], p[3])),
         heldSung: [[0.5, 25, 50], [1.5, 25, 50], [-0.2, 25, 50], [0, 25, 50]].map(p => D.heldSungOffset(p[0], p[1], p[2])),
         // SungLocalX on the game's HeldPlayheadTest line: "abc" with the 'b' held, advances 10, 12,
         // 10 and a 40 px track after the 'b'; and the same line without the hold.

@@ -3,11 +3,9 @@ namespace Typebeat.Web.Packages.Lyrics
     /// <summary>Which holds a word honours (game's <c>Gameplay/HeldWord.cs</c>), read by <see cref="JudgedCells"/>.</summary>
     internal static class HeldWord
     {
-        internal const double MIN_HOLD_MS = 100;
-
         /// <summary>
-        /// The usable holds of <paramref name="unit"/>, in character order: on a cell, at least
-        /// <see cref="MIN_HOLD_MS"/> long, inside the word (a first-letter hold starts with it), not
+        /// The usable holds of <paramref name="unit"/>, in character order: on a cell, longer than
+        /// zero, inside the word (a first-letter hold starts with it), not
         /// overlapping, between the word's cuts, clear of its rests (<see cref="ClearOfRest"/>), and ending
         /// after its letter is due.
         /// </summary>
@@ -33,7 +31,7 @@ namespace Typebeat.Web.Packages.Lyrics
                 if (c <= lastChar || c < 0 || c >= text.Length || !isCell(text[c]))
                     continue;
 
-                if (hold.EndTime - hold.StartTime < MIN_HOLD_MS || hold.StartTime < lastEnd)
+                if (hold.EndTime <= hold.StartTime || hold.StartTime < lastEnd)
                     continue;
 
                 bool startOk = c == 0

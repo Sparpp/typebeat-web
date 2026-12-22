@@ -4,7 +4,7 @@
 // WireCompat's HoldDisplayParityTest, with no tolerance.
 //
 // The fixtures and the probes come from the C# side, as in CoreHoldsHarness.cjs: the test writes a
-// JSON file of { maps: { name: osuText }, track, paced, pace, heldSung, sungX } and passes its path
+// JSON file of { maps: { name: osuText }, track, heldSung, sungX } and passes its path
 // as the second argument. Each map is a timing.json written through the game's own
 // LyricOsuFormat.GenerateOsu, and this harness reads that very text through parseLyricOsu and
 // buildBeatmap; the test decodes it through the game's LyricBeatmapDecoder. For each line it reports
@@ -68,8 +68,6 @@ for (const name of Object.keys(input.maps)) {
 const out = {
     constants: D.holdConstants,
     track: input.track.map(p => D.holdTrackWidth(p[0], p[1])),
-    paced: input.paced.map(p => D.holdTrackWidth(p[0], p[1], p[2], p[3])),
-    pace: input.pace.map(p => D.holdPaceLettersPerSecond(p[0], p[1], p[2], p[3])),
     heldSung: input.heldSung.map(p => D.heldSungOffset(p[0], p[1], p[2])),
     // SungLocalX: each case is one line's edges, advances and tracks, probed at its fractions.
     sungX: input.sungX.map(c => c.at.map(f => D.sungLocalX(f, c.lefts, c.advances, c.tracks))),

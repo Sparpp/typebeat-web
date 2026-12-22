@@ -2342,13 +2342,10 @@ public class WebplayDisplayTest
 
     /// <summary>
     /// The hold tracks' layout (LyricLineDisplay.measureAndLayout's hold loop): a gap after each held
-    /// cell, so the text after it moves right by the track (CellLefts). With every advance 25: the
-    /// first hold has no letter before it, so its track takes the duration rule (half a second at 4
-    /// letters a second is 2 letters, the minimum: 50); the second is paced from 'n' (25 px in 200 ms
-    /// now the lead-in has the 'n' due at 2400, 5 letters a second) over its 400 ms, less its own
-    /// letter: 1 letter, 25.
-    /// HoldTrackWidth's two rules and HoldPaceLettersPerSecond's clamps and nulls are pinned on their
-    /// own beside it (and against the game's statics by WireCompat's HoldDisplayParityTest).
+    /// cell, so the text after it moves right by the track (CellLefts). With every advance 25, at 6
+    /// letters a second: the 500 ms hold's track is 3 letters (75) and the 400 ms one's 2.4 (60).
+    /// HoldTrackWidth is pinned on its own beside it (and against the game's static by WireCompat's
+    /// HoldDisplayParityTest).
     /// </summary>
     [Test]
     public void HoldTracksOpenAGapAfterTheHeldLetter()
@@ -2357,17 +2354,11 @@ public class WebplayDisplayTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(JsHarness.Doubles(holds, "gaps"), Is.EqualTo(new[] { 50d, 0d, 0d, 0d, 0d, 0d, 25d }).Within(1e-4));
-            Assert.That(JsHarness.Doubles(holds, "lefts"), Is.EqualTo(new[] { 0d, 75d, 100d, 125d, 150d, 175d, 200d, 250d }).Within(1e-4));
+            Assert.That(JsHarness.Doubles(holds, "gaps"), Is.EqualTo(new[] { 75d, 0d, 0d, 0d, 0d, 0d, 60d }).Within(1e-4));
+            Assert.That(JsHarness.Doubles(holds, "lefts"), Is.EqualTo(new[] { 0d, 100d, 125d, 150d, 175d, 200d, 225d, 310d }).Within(1e-4));
 
-            // Duration alone: 500 ms (2 letters), 100 ms (clamped up to 2), 2 s (8), 5 s (clamped to 12).
-            Assert.That(JsHarness.Doubles(holds, "trackByDuration"), Is.EqualTo(new[] { 50d, 50d, 200d, 300d }));
-            Assert.That(Num(holds, "trackPacedNull"), Is.EqualTo(200), "no pace is the duration rule");
-            // Paced: 1.5 letters less 0.8 clamps up to 1; 8 less 1 is 7; 80 less 1 clamps to 12.
-            Assert.That(JsHarness.Doubles(holds, "trackPaced"), Is.EqualTo(new[] { 25d, 140d, 240d }));
-            // 12 a second clamps to 8; 3.33 stays; no previous letter, a non-positive span and a zero
-            // reference are null; 0.2 a second clamps up to 1.
-            Assert.That(NullableDoubles(holds, "pace"), Is.EqualTo(new double?[] { 8, 10d / 3, null, null, 1, null }));
+            // 500 ms (3 letters), 100 ms (0.6), 2 s (12), 5 s (clamped to 18).
+            Assert.That(JsHarness.Doubles(holds, "trackByDuration"), Is.EqualTo(new[] { 75d, 15d, 300d, 450d }).Within(1e-4));
         });
     }
 

@@ -179,7 +179,11 @@ public static class ScoreEndpoints
             "SELECT id, blocked FROM builds WHERE version_hash = @versionHash",
             new { versionHash });
 
-        if (build.Blocked)
+        // Builds before ANY_LENGTH_HOLDS_API_VERSION ignore holds under 100 ms (088). The browser game
+        // plays them whatever version it names: it never ran without them, and names its source's date.
+        if (build.Blocked
+            || (!user.WebClient && !ScoreSubmission.PlaysHoldsUnder100Ms(ctx.Request.Headers["x-api-version"].ToString())
+                && await conn.ExecuteScalarAsync<bool>("SELECT holds_under_100ms FROM beatmaps WHERE id = @beatmapId", new { beatmapId })))
             return WireJson.Error(status_unprocessable, "outdated client");
 
         long tokenId = await conn.ExecuteScalarAsync<long>(

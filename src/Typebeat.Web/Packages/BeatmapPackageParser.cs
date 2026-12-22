@@ -305,6 +305,7 @@ public static class BeatmapPackageParser
         long? beatmapId = null, beatmapSetId = null;
         string? background = null, video = null;
         double? bpm = null;
+        var timing = new SortedDictionary<double, double>();
 
         string section = string.Empty;
         var lyricLines = new List<string>();
@@ -396,17 +397,18 @@ public static class BeatmapPackageParser
                     // unless the editor's BPM tools authored timing (PR 3), in which case it writes
                     // every authored row, kiai effect rows (negative beatLength) folded in, and an
                     // [Editor] section with BeatDivisor this parser ignores. None of it reaches a
-                    // cell, a rating or the gameplay fingerprint: every target comes from [Lyrics].
-                    if (bpm != null)
-                        break;
-
+                    // cell or the gameplay fingerprint: every target comes from [Lyrics]. The
+                    // uninherited rows pace the holds' rating, read as the game's decoder reads them.
                     string[] fields = line.Split(',');
                     if (fields.Length < 2)
                         break;
 
                     double? beatLength = parseDouble(fields[1]);
-                    if (beatLength is > 0)
+                    if (bpm == null && beatLength is > 0)
                         bpm = 60000 / beatLength.Value;
+
+                    if ((fields.Length < 7 || fields[6].StartsWith('1')) && parseDouble(fields[0]) is double time && beatLength is double length && !double.IsNaN(length))
+                        timing.TryAdd(time, Math.Clamp(length, 6, 60000));
 
                     break;
                 }
@@ -434,6 +436,15 @@ public static class BeatmapPackageParser
         else
             languageList = BeatmapLanguages.ParseList(language);
 
+        // As the game's ControlPointInfo.TimingPointAt: the last row at or before the time, else the first, else 1000 ms.
+        double[] timingTimes = timing.Keys.ToArray(), beatLengths = timing.Values.ToArray();
+
+        double beatLengthAt(double time)
+        {
+            int i = Array.BinarySearch(timingTimes, time);
+            return beatLengths.Length == 0 ? 1000 : beatLengths[Math.Max(0, i >= 0 ? i : ~i - 1)];
+        }
+
         return new ParsedDifficulty
         {
             Languages = languageList,
@@ -457,6 +468,7 @@ public static class BeatmapPackageParser
             BackgroundFilename = background,
             VideoFilename = video,
             Bpm = bpm,
+            BeatLengthAt = beatLengthAt,
             LyricSectionLines = lyricLines,
             StripBackingVocals = formatVersion < LiteralBracketsFromVersion,
             Lines = parsedLines,

@@ -30,8 +30,8 @@ public static class WordObjectsValidation
                     if (hold.Char < 0 || hold.Char >= unit.Text.Length)
                         return $"{at}: a hold sits outside the word";
 
-                    if (!(hold.EndTime - hold.StartTime >= HeldWord.MIN_HOLD_MS))
-                        return $"{at}: a hold is shorter than {HeldWord.MIN_HOLD_MS:0} ms";
+                    if (!(hold.EndTime > hold.StartTime))
+                        return $"{at}: a hold has no length";
 
                     if (hold.StartTime < unit.StartTime - 0.5 || hold.EndTime > unit.EndTime)
                         return $"{at}: a hold runs outside the word's timing";

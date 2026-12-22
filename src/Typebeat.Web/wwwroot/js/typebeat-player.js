@@ -1278,12 +1278,8 @@
     // the C# rounds to single precision), so WireCompat's HoldDisplayParityTest holds it against
     // LyricLineDisplay's public statics with no tolerance. The DOM half lives in mountPlayer
     // (layoutHolds, placeHolds, paintHold).
-    const HOLD_TRACK_LETTERS_PER_SECOND = 4;      // LyricLineDisplay.HOLD_TRACK_LETTERS_PER_SECOND
-    const HOLD_TRACK_MIN_LETTERS = 2;             // LyricLineDisplay.HOLD_TRACK_MIN_LETTERS
-    const HOLD_TRACK_MAX_LETTERS = 12;            // LyricLineDisplay.HOLD_TRACK_MAX_LETTERS
-    const HOLD_TRACK_PACED_MIN_LETTERS = 1;       // LyricLineDisplay.HOLD_TRACK_PACED_MIN_LETTERS
-    const HOLD_PACE_MIN_LETTERS_PER_SECOND = 1;   // LyricLineDisplay.HOLD_PACE_MIN_LETTERS_PER_SECOND
-    const HOLD_PACE_MAX_LETTERS_PER_SECOND = 8;   // LyricLineDisplay.HOLD_PACE_MAX_LETTERS_PER_SECOND
+    const HOLD_TRACK_LETTERS_PER_SECOND = 6;      // LyricLineDisplay.HOLD_TRACK_LETTERS_PER_SECOND
+    const HOLD_TRACK_MAX_LETTERS = 18;            // LyricLineDisplay.HOLD_TRACK_MAX_LETTERS
     // The bar's thickness and a tick's size, in px: the desktop's sizes at its default font, as the
     // sweep rail (3px, SWEEP_RAIL_HEIGHT) and the cue bars already are here. HOLD_TRACK_HEIGHT is
     // the rail's plus one pixel, and a tick is half the track wide and three tracks tall.
@@ -1299,27 +1295,9 @@
         return value < lo ? lo : (value > hi ? hi : value);
     }
 
-    /// LyricLineDisplay.HoldTrackWidth, both overloads in one: a track sized so the playhead keeps
-    /// the word's pace (`lettersPerSecond`, holdPaceLettersPerSecond's) across the held letter and
-    /// its track, less the letter's own advance, clamped in the font's letter widths; with no pace
-    /// (null or omitted), the duration-only rule at HOLD_TRACK_LETTERS_PER_SECOND. Single precision
-    /// exactly where the C# is.
-    function holdTrackWidth(durationMs, refAdvance, lettersPerSecond, heldAdvance) {
-        const ref = f32(refAdvance);
-        if (typeof lettersPerSecond === 'number') {
-            const letters = f32(durationMs / 1000 * lettersPerSecond - f32(f32(heldAdvance) / ref));
-            return f32(ref * clampTo(letters, HOLD_TRACK_PACED_MIN_LETTERS, HOLD_TRACK_MAX_LETTERS));
-        }
-        return f32(ref * clampTo(f32(durationMs / 1000 * HOLD_TRACK_LETTERS_PER_SECOND), HOLD_TRACK_MIN_LETTERS, HOLD_TRACK_MAX_LETTERS));
-    }
-
-    /// LyricLineDisplay.HoldPaceLettersPerSecond: the playhead's pace into a hold, in letter widths
-    /// per second, `leadInPx` covered from the previous letter's time to the hold's start, clamped;
-    /// null without a previous letter (or a non-positive span or reference).
-    function holdPaceLettersPerSecond(holdStart, previousTime, leadInPx, refAdvance) {
-        if (typeof previousTime !== 'number' || !(holdStart > previousTime) || !(f32(refAdvance) > 0)) return null;
-        const letters = f32(f32(f32(leadInPx) / f32(refAdvance)) * 1000);
-        return clampTo(letters / (holdStart - previousTime), HOLD_PACE_MIN_LETTERS_PER_SECOND, HOLD_PACE_MAX_LETTERS_PER_SECOND);
+    /// LyricLineDisplay.HoldTrackWidth, in single precision exactly where the C# is.
+    function holdTrackWidth(durationMs, refAdvance) {
+        return f32(f32(refAdvance) * Math.min(f32(durationMs / 1000 * HOLD_TRACK_LETTERS_PER_SECOND), HOLD_TRACK_MAX_LETTERS));
     }
 
     /// Whether a cell is held at all: LyricLineDisplay.holdDurations' rule (a span on both ends, of
@@ -1328,33 +1306,13 @@
         return typeof cell.holdStart === 'number' && typeof cell.holdEnd === 'number' ? cell.holdEnd - cell.holdStart : 0;
     }
 
-    /// The track gap after each cell (LyricLineDisplay.measureAndLayout's hold loop, with its
-    /// private holdPaceAt): 0 except after a held cell, whose gap is holdTrackWidth at the pace into
-    /// it from the nearest earlier typeable cell (that cell's hold end or target, to this one's hold
-    /// start), the lead-in being every advance and gap between them. `advances` are the cells'
-    /// measured widths and `refAdvance` the reference letter's. Gaps fill left to right, so a later
-    /// hold's lead-in takes an earlier hold's track in. The desktop also counts an auto-completed
-    /// cell as a previous letter; the browser has no Shorthand, so no cell is ever one.
-    function holdGapsFor(cells, advances, refAdvance) {
-        const n = cells.length;
-        const gaps = new Array(n).fill(0);
-        for (let i = 0; i < n; i++) {
-            const duration = holdDurationOf(cells[i]);
-            if (!(duration > 0)) continue;
-            let pace = null;
-            for (let j = i - 1; j >= 0; j--) {
-                const previous = cells[j];
-                if (!previous.typeable) continue;
-                let leadInPx = 0;
-                for (let k = j; k < i; k++) leadInPx = f32(leadInPx + f32(f32(advances[k]) + gaps[k]));
-                const start = typeof cells[i].holdStart === 'number' ? cells[i].holdStart : cells[i].target;
-                const previousTime = typeof previous.holdEnd === 'number' ? previous.holdEnd : previous.target;
-                pace = holdPaceLettersPerSecond(start, previousTime, leadInPx, refAdvance);
-                break;
-            }
-            gaps[i] = holdTrackWidth(duration, refAdvance, pace, advances[i]);
-        }
-        return gaps;
+    /// The track gap after each cell (LyricLineDisplay.measureAndLayout's hold loop): holdTrackWidth
+    /// after a held cell, else 0.
+    function holdGapsFor(cells, refAdvance) {
+        return cells.map(cell => {
+            const duration = holdDurationOf(cell);
+            return duration > 0 ? holdTrackWidth(duration, refAdvance) : 0;
+        });
     }
 
     /// LyricLineDisplay.CellLefts: each cell's left edge, and last the line's width, the running sum
@@ -3163,7 +3121,7 @@
                 if (line.cells[i].typeable && line.cells[i].expected !== ' ' && advances[i] > 0.1) { refAdvance = advances[i]; break; }
             }
             if (refAdvance <= 0.1) refAdvance = (parseFloat(getComputedStyle(rowObj.row).fontSize) || 42) * 0.6;
-            const gaps = holdGapsFor(line.cells, advances, refAdvance);
+            const gaps = holdGapsFor(line.cells, refAdvance);
             for (const h of rowObj.holds) rowObj.spans[h.index].style.marginRight = gaps[h.index].toFixed(3) + 'px';
             rowObj.advances = advances;
             rowObj.gaps = gaps;
@@ -4513,7 +4471,6 @@
         // and sungLocalX), the fill and the ticks' places, pinned by PlayerDisplayHarness and,
         // against LyricLineDisplay's public statics, by WireCompat's HoldDisplayParityTest.
         holdTrackWidth,
-        holdPaceLettersPerSecond,
         holdDurationOf,
         holdGapsFor,
         cellLefts,
@@ -4525,8 +4482,7 @@
         holdTailNeverOpened,
         holdResultTone,
         holdConstants: {
-            HOLD_TRACK_LETTERS_PER_SECOND, HOLD_TRACK_MIN_LETTERS, HOLD_TRACK_MAX_LETTERS,
-            HOLD_TRACK_PACED_MIN_LETTERS, HOLD_PACE_MIN_LETTERS_PER_SECOND, HOLD_PACE_MAX_LETTERS_PER_SECOND,
+            HOLD_TRACK_LETTERS_PER_SECOND, HOLD_TRACK_MAX_LETTERS,
             HOLD_TRACK_HEIGHT, HOLD_TICK_WIDTH, HOLD_TICK_HEIGHT,
             HOLD_RESULT_FLASH_MS
         },
