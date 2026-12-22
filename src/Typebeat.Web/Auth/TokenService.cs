@@ -11,7 +11,7 @@ public sealed record TokenPair(string AccessToken, string RefreshToken, long Exp
 public sealed record SessionToken(string AccessToken, long ExpiresInSeconds);
 
 /// <param name="Verified">Whether the account's email is verified (<c>users.verified_at</c> set).</param>
-/// <param name="DiscordSatisfied">Whether it has a linked Discord account or is exempt (<see cref="DiscordRequirement"/>).</param>
+/// <param name="DiscordSatisfied">Whether it has a linked Discord or Google account or is exempt (<see cref="DiscordRequirement"/>).</param>
 /// <param name="WebClient">Whether this is the game on /play: its token was issued from a website session.</param>
 public sealed record AuthedUser(long Id, string Username, string CountryCode, bool IsAdmin, bool Restricted, bool MapReviewer = false,
     string? AvatarKey = null, bool PreferOriginalMetadata = false, bool CountryChosen = false, bool Verified = true,

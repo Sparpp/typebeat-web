@@ -77,12 +77,14 @@ public class DiscordRequirementTest
     {
         long unlinked = await seedUserAsync();
         long linked = await seedUserAsync(link: true);
+        long google = await seedUserAsync();
+        await linkGoogleAsync(google);
         long exempt = await seedUserAsync();
         await exemptAsync(exempt, "on");
         long owner = await seedUserAsync();
         var (setId, _, _) = await seedMapAsync("loved");
 
-        foreach (var (user, refused) in new[] { (unlinked, true), (linked, false), (exempt, false) })
+        foreach (var (user, refused) in new[] { (unlinked, true), (linked, false), (google, false), (exempt, false) })
         {
             string bearer = await bearerAsync(user);
             var upload = await sendAsync(HttpMethod.Put, "/bss/beatmapsets", bearer, json(new { beatmaps_to_create = 1, beatmaps_to_keep = Array.Empty<int>() }));
@@ -109,12 +111,15 @@ public class DiscordRequirementTest
         long user = await seedUserAsync();
         long exempt = await seedUserAsync();
         await exemptAsync(exempt, "on");
+        long google = await seedUserAsync();
+        await linkGoogleAsync(google);
         string held = (await new TokenService(db).IssueAsync(user)).RefreshToken;
 
         var wrong = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(user)), ("password", "not the password"));
         var refused = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(user)), ("password", "hunter2hunter2"));
         var refresh = await grantAsync(client, ("grant_type", "refresh_token"), ("refresh_token", held));
         var exempted = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(exempt)), ("password", "hunter2hunter2"));
+        var withGoogle = await grantAsync(client, ("grant_type", "password"), ("username", await nameAsync(google)), ("password", "hunter2hunter2"));
         // The shared host has the requirement off.
         var off = await grantAsync(WebsiteFixture.Client, ("grant_type", "password"), ("username", await nameAsync(user)), ("password", "hunter2hunter2"));
         await linkAsync(user);
@@ -127,7 +132,7 @@ public class DiscordRequirementTest
             // The game shows the hint, on every version of it.
             Assert.That((string?)refused["hint"], Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
             Assert.That(refused.ContainsKey("access_token") || refresh.ContainsKey("access_token"), Is.False);
-            Assert.That(new[] { exempted, off, linked, refreshed }.Select(r => r.ContainsKey("access_token")), Is.All.True);
+            Assert.That(new[] { exempted, withGoogle, off, linked, refreshed }.Select(r => r.ContainsKey("access_token")), Is.All.True);
         });
     }
 
@@ -346,6 +351,9 @@ public class DiscordRequirementTest
 
     private async Task linkAsync(long userId)
         => Assert.That(await ExternalLogins.LinkDiscordAsync(db, userId, new DiscordIdentity($"{200000000000000000 + userId}", "player")), Is.EqualTo(ExternalLogins.LinkResult.Linked));
+
+    private async Task linkGoogleAsync(long userId)
+        => Assert.That(await ExternalLogins.LinkAsync(db, userId, new GoogleIdentity($"g{userId}", $"g{userId}@example.com", null)), Is.EqualTo(ExternalLogins.LinkResult.Linked));
 
     private async Task exemptAsync(long userId, string state)
     {
