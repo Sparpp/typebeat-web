@@ -125,8 +125,8 @@ public static class Seo
         + "Disallow: /verify\n"
         + "Disallow: /error/\n"
         // Backlog 417: binary and JSON routes with nothing to index. /download/game is a prefix,
-        // so it covers game-linux, game-macos and game-macos-intel as well, but not the /download
-        // page itself.
+        // so it covers every platform's (game-linux, game-macos and so on) as well, but not the
+        // /download page itself.
         + "Disallow: /beatmapsets/*/download\n"
         + "Disallow: /download/game\n"
         + "Disallow: /play/map/\n"

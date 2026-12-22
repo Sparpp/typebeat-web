@@ -829,9 +829,9 @@ The `/download` page shows "coming soon" until both of these are true:
    variable (forwarded by compose.prod.yml's environment block) reaches the app.
 
 Each platform card is independent and has its own key; a platform with no key set (or no file
-stored) just shows "coming soon" rather than a dead link. The Linux and macOS artifacts are
-published by the game repo's `build-linux.yml` / `build-macos.yml` workflows under stable,
-un-versioned names, so their keys are set once and never change:
+stored) just shows "coming soon" rather than a dead link. The Linux, macOS and Android artifacts are
+published by the game repo's `build-linux.yml` / `build-macos.yml` / `build-android.yml` workflows
+under stable, un-versioned names, so their keys are set once and never change:
 
 | Key | Card | Value the workflow publishes |
 |-----|------|------------------------------|
@@ -839,13 +839,15 @@ un-versioned names, so their keys are set once and never change:
 | `TYPEBEAT_GAME_DOWNLOAD_LINUX` | Linux | `typebeat-linux.AppImage` |
 | `TYPEBEAT_GAME_DOWNLOAD_MACOS` | macOS (Apple Silicon) | `typebeat-macos.pkg` |
 | `TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL` | macOS (Intel), no `.env` line needed | `typebeat-macos-intel.pkg` |
+| `TYPEBEAT_GAME_DOWNLOAD_ANDROID` | Android, no `.env` line needed | `typebeat-android.apk` |
 
 All of them must be declared in `compose.prod.yml`'s `environment:` block: compose does not forward
 undeclared host env vars, so an `.env` entry with no matching declaration is silently ignored.
 
-The Intel Mac key (backlog 555) is the exception to "set it once in `.env`": `compose.prod.yml`
-defaults it to `typebeat-macos-intel.pkg`, the name `build-macos.yml` always deploys, and the page
-offers it only once that file exists. It has no card of its own. Every Mac browser's User-Agent says
+The Intel Mac key (backlog 555) and the Android one are the exceptions to "set it once in `.env`":
+`compose.prod.yml` defaults them to `typebeat-macos-intel.pkg` and `typebeat-android.apk`, the names
+`build-macos.yml` and `build-android.yml` always deploy, and the page offers each only once its file
+exists. The Intel Mac build has no card of its own. Every Mac browser's User-Agent says
 "Intel Mac OS X", Apple Silicon included, so the macOS card links the Apple Silicon installer and
 `wwwroot/js/download-arch.js` moves its button and mirror link onto `/download/game-macos-intel`
 when the browser shows an Intel Mac (the architecture client hint in Chromium browsers; the WebGL
@@ -869,7 +871,7 @@ the download counter:
 
 | Route | Redirects when | Bucket key |
 |---|---|---|
-| `/download/game`, `-linux`, `-macos` | the bucket holds the installer | `downloads/<name>` |
+| `/download/game`, `-linux`, `-macos`, `-macos-intel`, `-android` | the bucket holds the installer | `downloads/<name>` |
 | `/releases/*.nupkg` | the bucket holds the file (since backlog 380; a stat cached about a minute) | `downloads/releases/<name>` |
 | `/beatmapsets/<id>/download` and the `/api/v2` alias | the set is published and `set_versions.public_key` is set; with `?noVideo=1` only when the map has no video to leave out | `packages/<id>/<v>-<hash16>.typb` |
 

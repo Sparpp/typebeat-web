@@ -214,6 +214,7 @@ public class LandingPageTest
     [TestCase(GameDownloadKeys.Macos)]
     [TestCase(GameDownloadKeys.Linux)]
     [TestCase(GameDownloadKeys.Windows)]
+    [TestCase(GameDownloadKeys.Android)]
     public async Task HeroDownloadGate_ShowsWhenAnySinglePlatformIsStored(string configKey)
     {
         Assert.That(await gateAsync(configured: [configKey], stored: [configKey]), Is.True);

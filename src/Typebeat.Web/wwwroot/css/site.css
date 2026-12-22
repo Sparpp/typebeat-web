@@ -2112,6 +2112,9 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 @media (max-width: 640px) {
     .download-grid { grid-template-columns: 1fr; }
+
+    /* A phone's own card, the last of the four, comes first. */
+    .download-card--featured { order: -1; }
 }
 
 .download-card {

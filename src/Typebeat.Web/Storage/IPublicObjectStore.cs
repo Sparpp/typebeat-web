@@ -184,6 +184,13 @@ public static class PublicObjectMetadata
     public const string InstallerCacheControl = "no-cache";
 
     /// <summary>
+    /// What a release download is served as. Only Android looks: some of its browsers change the name of
+    /// an .apk sent as anything else, and then it does not open.
+    /// </summary>
+    public static string DownloadContentType(string fileName)
+        => fileName.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) ? "application/vnd.android.package-archive" : "application/octet-stream";
+
+    /// <summary>
     /// An attachment disposition carrying <paramref name="fileName"/> both as an ASCII fallback and
     /// RFC 5987 encoded, since S3 metadata headers must be ASCII to sign.
     /// </summary>
