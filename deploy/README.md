@@ -1123,10 +1123,11 @@ already linked stay shown and can still be unlinked.
 `TYPEBEAT_REQUIRE_DISCORD=on` makes a linked Discord account a requirement: without one an account can
 still sign in to the website, browse and download, but cannot sign in to the game, upload maps, comment,
 chat or play multiplayer, and its plays are held unranked. The first start with it on signs every game
-install out, once (`Auth/GameSignOut.cs`); website sessions without "Remember me" end with them. Linking ranks the held plays of the last 7 days. The admin tool's
+install out, once (`Auth/GameSignOut.cs`); website sessions without "Remember me" end with them. A linked
+Google account meets the requirement too. Linking ranks the held plays of the last 7 days. The admin tool's
 `discord-exempt <username> on` lets one account off, and `off` ends that. Unset is off.
 
-While it is on, housekeeping also deletes, once a day, accounts with no linked Discord account, under 20 pp
+While it is on, housekeeping also deletes, once a day, accounts with no linked Discord or Google account, under 20 pp
 and with no score in the last 30 days (`Ops/InactiveAccounts.cs`). Deletions start 30 days after the
 requirement was turned on; until then the log says each day how many accounts match. Staff, restricted
 and exempted accounts and the owners of published maps are never deleted. Turning the requirement off
