@@ -30,6 +30,22 @@ public static class PackageValidator
     /// </summary>
     public const long MaxFontBytes = 5 * 1024 * 1024;
 
+    /// <summary>Lyric letters in one upload, spaces and originals included, all difficulties together. Real ones reach 11,037.</summary>
+    public const int MaxLyricLetters = 50_000;
+
+    /// <summary>The same for one lyric line. Real ones reach 205.</summary>
+    public const int MaxLineLetters = 500;
+
+    /// <summary>
+    /// Minutes from a difficulty's first lyric to its last. The rating reads at most 30
+    /// (<see cref="LyricDifficulty"/>), which Half Time, at 0.75x, makes of 22.5.
+    /// </summary>
+    public const int MaxLyricMinutes = 22;
+
+    internal static readonly string TooManyLyrics = FormattableString.Invariant($"Too many lyrics, maximum of {MaxLyricLetters:N0} characters reached");
+
+    internal static string LineTooLong(string filename, int line) => $"\"{filename}\": lyric line {line} is too long; the maximum is {MaxLineLetters} letters";
+
     /// <param name="package">The parsed upload.</param>
     /// <param name="targetSetId">The set being submitted to (route id).</param>
     /// <param name="allocatedBeatmapIds">Beatmap ids the server has allocated for this set.</param>
@@ -50,6 +66,19 @@ public static class PackageValidator
 
         if (diffCount > MaxDifficulties)
             throw new PackageValidationException($"The package contains {diffCount} difficulties; the maximum is {MaxDifficulties}");
+
+        // First, because everything after this does work for every word. The two parses keep
+        // different lines, so a difficulty is as long as the longer of them.
+        if (package.Difficulties.Sum(d => Math.Max(lyricLetters(d, d.Lines), lyricLetters(d, d.PolyglotLines))) > MaxLyricLetters)
+            throw new PackageValidationException(TooManyLyrics);
+
+        foreach (var diff in package.Difficulties)
+        {
+            double minutes = Math.Max(lyricMinutes(diff.Lines), lyricMinutes(diff.PolyglotLines));
+
+            if (minutes > MaxLyricMinutes)
+                throw new PackageValidationException(FormattableString.Invariant($"\"{diff.Filename}\": the lyrics run for {minutes:0.0} minutes; the maximum is {MaxLyricMinutes} minutes"));
+        }
 
         // Duplicate archive paths would collide in the version manifest (and on case-insensitive
         // filesystems); the game's own file stores are case-insensitive, so compare that way.
@@ -164,6 +193,29 @@ public static class PackageValidator
             }
         }
     }
+
+    /// <summary>The letters of <paramref name="lines"/>, spaces and originals included.</summary>
+    /// <exception cref="PackageValidationException">One line has more than <see cref="MaxLineLetters"/>.</exception>
+    private static long lyricLetters(ParsedDifficulty diff, IReadOnlyList<LyricLine> lines)
+    {
+        long letters = 0;
+
+        for (int i = 0; i < lines.Count; i++)
+        {
+            LyricLine line = lines[i];
+            int onLine = line.RawText.Length + (line.Original?.Length ?? 0) + line.Units.Sum(u => u.Original?.Length ?? 0);
+
+            if (onLine > MaxLineLetters)
+                throw new PackageValidationException(LineTooLong(diff.Filename, i + 1));
+
+            letters += onLine;
+        }
+
+        return letters;
+    }
+
+    private static double lyricMinutes(IReadOnlyList<LyricLine> lines)
+        => lines.Count == 0 ? 0 : (lines.Max(l => l.EndTime) - lines.Min(l => l.StartTime)) / 60000;
 
     private static void requireSingle(ParsedPackage package, Func<ParsedDifficulty, string> selector, string what)
     {

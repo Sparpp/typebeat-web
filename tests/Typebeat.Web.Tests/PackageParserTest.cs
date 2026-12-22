@@ -520,6 +520,60 @@ public class PackageParserTest
         Assert.That(ex!.Message, Does.Contain("map.osu"));
     }
 
+    /// <summary>Two difficulties that each fit under the cap do not fit under it together.</summary>
+    [Test]
+    public void Parse_OversizedDifficultiesTogether_Throw422able()
+    {
+        byte[] half = SyntheticPackage.Utf8(SyntheticPackage.OsuText() + new string('\n', (int)(BeatmapPackageParser.MaxDifficultyBytes / 2)));
+
+        using var one = SyntheticPackage.Zip(("a.osu", half));
+        using var two = SyntheticPackage.Zip(("a.osu", half), ("b.osu", half));
+
+        Assert.DoesNotThrow(() => BeatmapPackageParser.Parse(one));
+        Assert.Throws<PackageValidationException>(() => BeatmapPackageParser.Parse(two));
+    }
+
+    /// <summary>A lyric line's timing is capped with its text: a word may carry no more syllables than fit.</summary>
+    [Test]
+    public void Parse_OversizedLyricLine_Throws422able()
+    {
+        string syllables = string.Join(',', Enumerable.Range(0, 5_000).Select(i => $"{{\"start_ms\":{1000 + i / 10.0}}}"));
+        string lyrics = $"{{\"version\":2,\"song_end_ms\":4000,\"granularity\":\"Word\"}}\n"
+                        + $"{{\"text\":\"hey\",\"start_ms\":1000,\"end_ms\":2000,\"words\":[{{\"text\":\"hey\",\"start_ms\":1000,\"end_ms\":2000,\"syllables\":[{syllables}]}}]}}";
+
+        using var zip = SyntheticPackage.Zip(("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: lyrics))));
+
+        var ex = Assert.Throws<PackageValidationException>(() => BeatmapPackageParser.Parse(zip));
+        Assert.That(ex!.Message, Does.Contain("map.osu").And.Contain("line 1"));
+    }
+
+    /// <summary>The words of a line are rated in time that grows with their number, not with its square.</summary>
+    [Test]
+    public void OneLongLine_RatesAsFastAsTheSameWordsOverManyLines()
+    {
+        const int words = 1_200;
+
+        static double seconds(int perLine)
+        {
+            static string word(int i) => $"{{\"text\":\"la\",\"start_ms\":{i * 100},\"end_ms\":{i * 100 + 100}}}";
+
+            string lyrics = $"{{\"version\":2,\"song_end_ms\":{words * 100},\"granularity\":\"Word\"}}\n"
+                            + string.Join('\n', Enumerable.Range(0, words / perLine).Select(l => l * perLine).Select(from =>
+                                $"{{\"text\":\"{string.Join(' ', Enumerable.Repeat("la", perLine))}\",\"start_ms\":{from * 100},\"end_ms\":{(from + perLine) * 100},\"words\":[{string.Join(',', Enumerable.Range(from, perLine).Select(word))}]}}"));
+            byte[] osu = SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: lyrics));
+
+            // The fastest of three, so another program's work does not count.
+            return Enumerable.Range(0, 3).Min(_ =>
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.That(BeatmapPackageParser.ParseDifficulty("map.osu", osu).Pace.WordCount, Is.EqualTo(words));
+                return watch.Elapsed.TotalSeconds;
+            });
+        }
+
+        Assert.That(seconds(words), Is.LessThan(5 * seconds(10)));
+    }
+
     /// <summary>The package's decompressed budget is a small multiple of the upload limit.</summary>
     [Test]
     public void Parse_DeclaredLengthPastTheBudget_Throws422able()

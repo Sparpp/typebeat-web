@@ -405,9 +405,7 @@ public static class LyricDifficulty
         out double[] preZ,
         out double[] preScored)
     {
-        var dens = new double[nb];
-        var densZ = new double[nb];
-        var densScored = new double[nb];
+        // Accumulate bin i at i + 1 so the prefix sum can overwrite each bin in place.
         pre = new double[nb + 1];
         preZ = new double[nb + 1];
         preScored = new double[nb + 1];
@@ -427,19 +425,19 @@ public static class LyricDifficulty
                     continue;
 
                 double mass = per * (hi - lo);
-                dens[i] += mass;
-                densZ[i] += mass * w.Z;
+                pre[i + 1] += mass;
+                preZ[i + 1] += mass * w.Z;
 
                 if (w.Scored)
-                    densScored[i] += mass;
+                    preScored[i + 1] += mass;
             }
         }
 
         for (int i = 0; i < nb; i++)
         {
-            pre[i + 1] = pre[i] + dens[i];
-            preZ[i + 1] = preZ[i] + densZ[i];
-            preScored[i + 1] = preScored[i] + densScored[i];
+            pre[i + 1] = pre[i] + pre[i + 1];
+            preZ[i + 1] = preZ[i] + preZ[i + 1];
+            preScored[i + 1] = preScored[i] + preScored[i + 1];
         }
     }
 
@@ -785,6 +783,9 @@ public static class LyricDifficulty
             string[] tokens = line.RawText.Split(' ');
             var wordIndices = new int[tokens.Length];
             Array.Fill(wordIndices, -1);
+            bool hasScoreResult = false;
+            bool scored = false;
+            double z = 0;
 
             for (int j = 0; j < tokens.Length; j++)
             {
@@ -862,8 +863,12 @@ public static class LyricDifficulty
                 // drops them: an any-key slot has no spelling to be slow at, so leaving the
                 // ampersands in makes the index score glyphs the player never types - and the
                 // lab has never seen them, so the two sides would disagree about the same line.
-                string typedText = (literate ? line.RawText : Typeability.ToDefaultStream(line.RawText)).Replace("&", string.Empty);
-                bool scored = scores(typedText, out double z);
+                if (!hasScoreResult)
+                {
+                    string typedText = (literate ? line.RawText : Typeability.ToDefaultStream(line.RawText)).Replace("&", string.Empty);
+                    scored = scores(typedText, out z);
+                    hasScoreResult = true;
+                }
 
                 wordIndices[j] = words.Count;
                 if (j < line.Units.Count && PolyglotDifficulty.SegmentsFor(line.Units[j]) is { Count: > 0 } segments)
@@ -998,6 +1003,8 @@ public static class LyricDifficulty
     internal static List<RhythmicComplexity.Press> BuildPresses(IReadOnlyList<Word> words, bool literate, double toleranceMs, Shelter shelter, Func<Word, double> weightOf)
     {
         var presses = new List<RhythmicComplexity.Press>(words.Count * 4);
+        var intervals = new List<Interval>();
+        var targets = new List<Interval>();
         double idle = 0, pause = 0, previousEnd = double.NegativeInfinity;
         bool hasPrevious = false;
 
@@ -1030,10 +1037,10 @@ public static class LyricDifficulty
             // passage.
             double weight = weightOf(word);
 
-            var intervals = new List<Interval>();
+            intervals.Clear();
             PressIntervals(timed, toleranceMs, toleranceMs, literate, intervals, shelter);
 
-            var targets = new List<Interval>();
+            targets.Clear();
             PressIntervals(timed, 0, 0, literate, targets, Shelter.Point);
 
             for (int j = 0; j < intervals.Count; j++)
