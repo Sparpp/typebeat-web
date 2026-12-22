@@ -9,7 +9,7 @@ export function createGL(canvas, heap) {
         premultipliedAlpha: false,
         preserveDrawingBuffer: false,
         powerPreference: 'high-performance',
-        desynchronized: true,
+        // Never desynchronized: Chrome then also shows frames that are still being drawn, which flickers.
     });
     if (!gl) throw new Error('This browser does not support WebGL 2.');
 
