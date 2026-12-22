@@ -84,7 +84,7 @@ public class DiscordRequirementTest
         long owner = await seedUserAsync();
         var (setId, _, _) = await seedMapAsync("loved");
 
-        foreach (var (user, refused) in new[] { (unlinked, true), (linked, false), (google, false), (exempt, false) })
+        foreach (var (user, refused, uploadsRefused) in new[] { (unlinked, true, true), (linked, false, false), (google, false, true), (exempt, false, false) })
         {
             string bearer = await bearerAsync(user);
             var upload = await sendAsync(HttpMethod.Put, "/bss/beatmapsets", bearer, json(new { beatmaps_to_create = 1, beatmaps_to_keep = Array.Empty<int>() }));
@@ -96,12 +96,49 @@ public class DiscordRequirementTest
 
             Assert.Multiple(async () =>
             {
-                Assert.That(await errorAsync(upload), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
-                Assert.That(await errorAsync(session), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Not.EqualTo(DiscordRequirement.MESSAGE));
+                Assert.That(await errorAsync(upload), uploadsRefused ? Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE) : Is.Null);
+                Assert.That(await errorAsync(session), uploadsRefused ? Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE) : Is.Not.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
                 Assert.That(await errorAsync(comment), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
                 Assert.That(await errorAsync(chat), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Not.EqualTo(DiscordRequirement.MESSAGE));
                 Assert.That(multiplayer, Is.EqualTo(refused));
             });
+        }
+    }
+
+    [TestCase("avatar")]
+    [TestCase("banner")]
+    public async Task AProfilePicture_NeedsDiscord_NotGoogle(string kind)
+    {
+        long user = await seedUserAsync();
+        await linkGoogleAsync(user);
+
+        using var browser = required.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = WebsiteFixture.BaseAddress });
+        browser.DefaultRequestHeaders.Add("Cookie", $"{SessionCookieAuth.CookieName}={(await new TokenService(db).IssueAsync(user, webSession: true)).AccessToken}");
+
+        string refused = await uploadAsync();
+        string? keyRefused = await keyAsync();
+        await linkAsync(user);
+        string served = await uploadAsync();
+
+        Assert.That(refused, Does.Contain(DiscordRequirement.SIGN_IN_MESSAGE));
+        Assert.That(keyRefused, Is.Null);
+        Assert.That(served, Does.Not.Contain(DiscordRequirement.SIGN_IN_MESSAGE));
+        Assert.That(await keyAsync(), Is.Not.Null);
+
+        async Task<string> uploadAsync()
+        {
+            using var form = new MultipartFormDataContent { { new StringContent(await WebsiteFixture.GetAntiforgeryTokenAsync(browser, "/settings")), "__RequestVerificationToken" } };
+            var file = new ByteArrayContent(Convert.FromBase64String(AccountSettingsTest.PngBase64));
+            file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(file, kind, $"{kind}.png");
+            using var response = await browser.PostAsync($"/settings?handler={(kind == "banner" ? "Banner" : "Avatar")}", form);
+            return await response.Content.ReadAsStringAsync();
+        }
+
+        async Task<string?> keyAsync()
+        {
+            await using var conn = await db.OpenAsync();
+            return await conn.ExecuteScalarAsync<string?>($"SELECT {(kind == "banner" ? "cover_key" : "avatar_key")} FROM users WHERE id = @user", new { user });
         }
     }
 

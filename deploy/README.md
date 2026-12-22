@@ -1124,7 +1124,7 @@ already linked stay shown and can still be unlinked.
 still sign in to the website, browse and download, but cannot sign in to the game, upload maps, comment,
 chat or play multiplayer, and its plays are held unranked. The first start with it on signs every game
 install out, once (`Auth/GameSignOut.cs`); website sessions without "Remember me" end with them. A linked
-Google account meets the requirement too. Linking ranks the held plays of the last 7 days. The admin tool's
+Google account meets the requirement too, except for uploading maps and profile pictures. Linking ranks the held plays of the last 7 days. The admin tool's
 `discord-exempt <username> on` lets one account off, and `off` ends that. Unset is off.
 
 While it is on, housekeeping also deletes, once a day, accounts with no linked Discord or Google account, under 20 pp

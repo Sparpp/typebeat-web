@@ -38,6 +38,7 @@ namespace Typebeat.Web.Pages.Settings;
 /// </summary>
 public sealed class IndexModel(
     Db db, IFileStore store, TokenService tokens, GoogleOidc google, GoogleCookies googleCookies, DiscordOAuth discord, DiscordCookies discordCookies,
+    DiscordRequirement requirement,
     PasswordService passwords, EmailCodeService codes, IEmailSender email, DiskGuard disk, ILogger<IndexModel> logger) : TypebeatPageModel
 {
     public const int MaxDescriptionLength = 2000;
@@ -350,6 +351,12 @@ public sealed class IndexModel(
 
         long id = CurrentUser.Id;
         string what = isBanner ? "banner" : "avatar";
+
+        await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
+        {
+            if (await requirement.BlocksUploadsAsync(conn, id))
+                return await failAsync(id, DiscordRequirement.SIGN_IN_MESSAGE);
+        }
 
         if (file is null || file.Length == 0)
             return await failAsync(id, "Choose an image");
