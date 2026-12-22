@@ -271,27 +271,27 @@ public class PackageValidationTest
         Assert.DoesNotThrow(() => PackageValidator.Validate(package, set_id, allocated, "uploader"));
     }
 
-    // ---- the bundled lyric font (backlog 291): .ttf/.otf/.woff2, one per set, 5 MiB cap ----
+    // ---- the bundled lyric font (backlog 291): a .ttf, one per set, 5 MiB cap ----
 
-    [TestCase("lyricfont.ttf")]
-    [TestCase("lyricfont.otf")]
-    [TestCase("lyricfont.woff2")]
-    public void FontFile_AdmittedFormatsWithinTheCap_Pass(string filename)
+    [Test]
+    public void FontFile_TtfWithinTheCap_Passes()
     {
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
             ("audio.mp3", SyntheticPackage.Audio("audio")),
-            (filename, SyntheticPackage.Utf8("fake font bytes")));
+            ("lyricfont.ttf", SyntheticPackage.Utf8("fake font bytes")));
 
         Assert.DoesNotThrow(() => PackageValidator.Validate(package, set_id, allocated, "uploader"));
     }
 
+    [TestCase("lyricfont.otf")]
+    [TestCase("lyricfont.woff2")]
+    [TestCase("LyricFont.WOFF2")]
     [TestCase("lyricfont.ttc")]
     [TestCase("lyricfont.otc")]
-    public void FontCollection_Throws(string filename)
+    public void FontOfAnotherKind_Throws(string filename)
     {
-        // The game's editor refuses to bundle a collection (one file, several faces), so one in a
-        // package never came from the editor and is rejected rather than admitted as a set file.
+        // The game shows a .ttf only, and its editor bundles nothing else.
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
             ("audio.mp3", SyntheticPackage.Audio("audio")),
@@ -321,7 +321,7 @@ public class PackageValidationTest
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
             ("audio.mp3", SyntheticPackage.Audio("audio")),
-            ("lyricfont.otf", new byte[PackageValidator.MaxFontBytes]));
+            ("lyricfont.ttf", new byte[PackageValidator.MaxFontBytes]));
 
         Assert.DoesNotThrow(() => PackageValidator.Validate(package, set_id, allocated, "uploader"));
     }
@@ -329,13 +329,12 @@ public class PackageValidationTest
     [Test]
     public void SecondFontFile_Throws()
     {
-        // One font per set, matching the editor (it writes exactly one lyricfont.<ext>); mixed
-        // extensions do not evade the rule.
+        // One font per set, matching the editor (it writes exactly one lyricfont.ttf).
         var package = parse(
             ("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText())),
             ("audio.mp3", SyntheticPackage.Audio("audio")),
             ("lyricfont.ttf", SyntheticPackage.Utf8("fake font bytes")),
-            ("another.woff2", SyntheticPackage.Utf8("more fake font bytes")));
+            ("another.ttf", SyntheticPackage.Utf8("more fake font bytes")));
 
         Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(package, set_id, allocated, "uploader"));

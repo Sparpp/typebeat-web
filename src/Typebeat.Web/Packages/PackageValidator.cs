@@ -91,20 +91,20 @@ public static class PackageValidator
         }
 
         // The bundled lyric font (backlog 291), on the game editor's own bundling rules
-        // (TypeBeatSetupSection): single-face .ttf/.otf/.woff2 only, at most ONE per set, each
-        // under MaxFontBytes. A .ttc/.otc collection never leaves the editor (one file carrying
-        // several faces has no single family to register), so one here is hand-made and refused
-        // outright rather than admitted as an ordinary set file.
+        // (TypeBeatSetupSection): a .ttf, the one kind the game shows, at most ONE per set, under
+        // MaxFontBytes. Any other kind of font is refused outright rather than admitted as an
+        // ordinary set file: the game would show the default font in its place. Maps uploaded
+        // before 2026-12-22 can still carry an .otf or a .woff2, until their next update.
         string? fontFilename = null;
 
         foreach (var file in package.Files)
         {
             string extension = Path.GetExtension(file.Filename).ToLowerInvariant();
 
-            if (extension is ".ttc" or ".otc")
-                throw new PackageValidationException($"\"{file.Filename}\" is a font collection (.ttc/.otc); bundle a single-face .ttf, .otf or .woff2 instead");
+            if (extension is ".otf" or ".woff2" or ".ttc" or ".otc")
+                throw new PackageValidationException($"\"{file.Filename}\" can't be used for lyrics; use a .ttf font instead");
 
-            if (extension is not (".ttf" or ".otf" or ".woff2"))
+            if (extension != ".ttf")
                 continue;
 
             if (file.Size > MaxFontBytes)

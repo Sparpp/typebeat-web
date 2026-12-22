@@ -24,6 +24,12 @@ public sealed class PreviewGenerator
     private static readonly TimeSpan process_timeout = TimeSpan.FromSeconds(60);
 
     /// <summary>
+    /// What a map's song can come in, the sound of a video included. ffmpeg goes by a file's content, so without
+    /// this list a "song" can be a playlist, and the preview is made of the file it names.
+    /// </summary>
+    private const string input_formats = "-format_whitelist mp3,ogg,wav,w64,flac,aac,aiff,mov,matroska,avi,flv,asf,mpeg,mpegts";
+
+    /// <summary>
     /// True when an ffmpeg binary responds on PATH. Cheap enough to call per upload; also the
     /// skip condition for the ffmpeg-dependent tests.
     /// </summary>
@@ -53,7 +59,7 @@ public sealed class PreviewGenerator
     /// <summary>
     /// Writes <c>previews/{setId}.mp3</c> from the given audio bytes.
     /// </summary>
-    /// <param name="audio">The full audio track (any format ffmpeg can read).</param>
+    /// <param name="audio">The full audio track, in one of <see cref="input_formats"/>.</param>
     /// <param name="previewTimeMs">The map's PreviewTime; negative = unset -> 40% fallback.</param>
     public async Task<Status> GenerateAsync(Stream audio, double previewTimeMs, long setId, IFileStore store, CancellationToken ct = default)
     {
@@ -82,7 +88,7 @@ public sealed class PreviewGenerator
             }
 
             string args = string.Create(CultureInfo.InvariantCulture,
-                $"-y -v error -ss {startSeconds:0.###} -i \"{inputPath}\" -t {ClipSeconds:0.###} -map 0:a:0 -codec:a libmp3lame -b:a 128k -f mp3 \"{outputPath}\"");
+                $"-y -v error -ss {startSeconds:0.###} {input_formats} -i \"{inputPath}\" -t {ClipSeconds:0.###} -map 0:a:0 -codec:a libmp3lame -b:a 128k -f mp3 \"{outputPath}\"");
 
             var (exitCode, _, _) = await runAsync("ffmpeg", args, ct);
 
@@ -112,7 +118,7 @@ public sealed class PreviewGenerator
         {
             var (exitCode, stdout, _) = await runAsync(
                 "ffprobe",
-                $"-v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{inputPath}\"",
+                $"-v error {input_formats} -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 \"{inputPath}\"",
                 ct);
 
             if (exitCode == 0 && double.TryParse(stdout.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
@@ -124,7 +130,7 @@ public sealed class PreviewGenerator
         }
 
         // `ffmpeg -i x` exits non-zero (no output requested) but prints "Duration: hh:mm:ss.cc".
-        var (_, _, stderr) = await runAsync("ffmpeg", $"-i \"{inputPath}\"", ct);
+        var (_, _, stderr) = await runAsync("ffmpeg", $"{input_formats} -i \"{inputPath}\"", ct);
 
         int idx = stderr.IndexOf("Duration:", StringComparison.Ordinal);
 
