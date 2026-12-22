@@ -506,6 +506,10 @@ public static class LyricPace
     /// <para>v31 = a hold rates as its key pressed every half beat (the BPM at its start) instead of a
     /// release. A map without holds rates as at v30. pp is unchanged.</para>
     ///
+    /// <para>v32 = a Japanese word's reading follows the mapper's romaji (持ち under "mochi" was read じち after
+    /// 力), so the Polyglot cells and the Polyglot combo of some Japanese maps move, and with them the pp of the
+    /// Polyglot plays there. Nothing else does. The pp formula is unchanged.</para>
+    ///
     /// <para>The paragraph below is now SPENT HISTORY, kept because it explains what v9 dragged
     /// along with it. It was NOT bumped for the punctuation change (backlog 59) at the time. The
     /// arithmetic now
@@ -518,7 +522,7 @@ public static class LyricPace
     /// what kept the backfill away from them: existing rows were not touched, and only a re-upload
     /// re-derived. v9 is that moment, so no deferral remains.</para>
     /// </summary>
-    public const int VERSION = 31;
+    public const int VERSION = 32;
 
     /// <summary>
     /// Typeable cells per word, the typing-test convention. Same 5 as the game's

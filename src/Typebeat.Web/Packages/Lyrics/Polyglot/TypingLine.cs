@@ -47,7 +47,7 @@ namespace Typebeat.Web.Packages.Lyrics
     /// <c>JapaneseInput</c> plan and the <c>CellRules</c>. What is left out, because no server figure
     /// reads it: the syllable groupings, the word groups, the sung-position
     /// polyline, the seal grace and the era setters a replay flips (the server only ever builds the
-    /// live eras: word timing on, character timing on, the plan's third era on).</para>
+    /// live eras: word timing on, character timing on, the plan's third era and authored readings on).</para>
     ///
     /// <para>The aligned target era is built DIRECTLY (the game builds the legacy targets and swaps
     /// the aligned ones in through its lazy factory; the cells and their order are identical, so the

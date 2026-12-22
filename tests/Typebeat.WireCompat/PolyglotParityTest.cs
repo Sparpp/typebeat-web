@@ -86,7 +86,8 @@ public class PolyglotParityTest
     /// A Japanese map: word originals with kanji and kana, a line whose original lives on the LINE only
     /// (the dictionary's own segmentation pairs it with the typed words), a small tsu, a long vowel,
     /// a subdivided word, a paused word, a mapper reading that differs from the dictionary, a
-    /// spelling only the dictionary can read and a Latin word inside a Japanese line.
+    /// spelling only the dictionary can read, a Latin word inside a Japanese line, words the dictionary
+    /// joins across the mapper's own cut, and a long vowel whose romaji carries punctuation.
     /// </summary>
     private static ClientLine[] japanese() =>
     [
@@ -106,6 +107,9 @@ public class PolyglotParityTest
         // read this character, so the minimum inputs here come from Kawazu alone.
         line("kiss wa yume", 16000, 19000, null,
             unit("kiss", 16000, 17000, "愛"), unit("wa", 17000, 17400, "は"), unit("yume", 17400, 18500, "夢")),
+        line("chikara mochi kao dashite", 19000, 23000, null,
+            unit("chikara", 19000, 19800, "力"), unit("mochi", 19800, 20600, "持ち"), unit("kao", 20600, 21400, "顔"), unit("dashite", 21400, 22500, "出して")),
+        line("chigaugaa?", 23000, 26000, null, unit("chigaugaa?", 23000, 25500, "違うがー？")),
     ];
 
     private static (string Name, ClientLine[] Lines, BeatmapLanguage Language)[] fixtures() =>

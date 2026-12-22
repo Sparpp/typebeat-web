@@ -148,8 +148,8 @@ public class JapaneseReadingParityTest
             foreach (string text in Corpus())
             foreach (bool characterTiming in new[] { false, true })
             {
-                object gameResult = call(gamePlan, "Create", text, null, true, true, characterTiming)!;
-                object serverResult = call(serverPlan, "Create", text, null, true, true, characterTiming)!;
+                object gameResult = call(gamePlan, "Create", text, null, true, true, characterTiming, true)!;
+                object serverResult = call(serverPlan, "Create", text, null, true, true, characterTiming, true)!;
                 string arm = $"{text} (character timing {characterTiming})";
 
                 Assert.That(describe(groups(serverResult)), Is.EqualTo(describe(groups(gameResult))), $"{arm}: groups");
