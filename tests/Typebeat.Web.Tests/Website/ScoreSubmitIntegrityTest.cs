@@ -469,6 +469,36 @@ public class ScoreSubmitIntegrityTest
         });
     }
 
+    /// <summary>A play knows whether it was made on /play; both kinds rank by the same rules.</summary>
+    [Test]
+    public async Task APlay_KnowsWhetherItWasMadeOnPlay()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Play Page Song");
+
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        var tokens = new TokenService(new Db(dataSource));
+        string session = (await tokens.IssueAsync(typistId, webSession: true)).AccessToken;
+        string onPlay = (await tokens.ForSessionAsync(session, current: null))!.AccessToken;
+
+        var installed = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000);
+        var web = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, bearer: onPlay);
+        // A player of its own: the shared one's sign-ins are close to the emailed-code limit.
+        await WebsiteFixture.SeedUserAsync("integrity classic", "integrity.classic@example.com", browser_password, verified: true);
+        await browserSubmitAsync(beatmapId, new Dictionary<string, int> { ["great"] = 5 }, new Dictionary<string, int> { ["great"] = 5 },
+            player: "integrity classic");
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+        var stored = (await conn.QueryAsync<(long Id, bool Web, bool Ranked)>(
+            "SELECT id, web, ranked FROM scores WHERE beatmap_id = @beatmapId ORDER BY id", new { beatmapId })).ToArray();
+
+        Assert.That(stored, Is.EqualTo(new[]
+        {
+            ((long)installed["id"]!, false, true),
+            ((long)web["id"]!, true, true),
+            (stored[^1].Id, true, false), // the classic player, never ranked
+        }));
+    }
+
     // ---- helpers ----
 
     /// <summary>Stamps a seeded map's judged cell counts, as ingest or the startup backfill would.</summary>
@@ -500,7 +530,7 @@ public class ScoreSubmitIntegrityTest
     /// </summary>
     private static async Task<(JObject Body, long TokenId)> browserSubmitAsync(long beatmapId,
         Dictionary<string, int> statistics, Dictionary<string, int> maximumStatistics, HttpStatusCode expected = HttpStatusCode.OK,
-        Func<long, Task>? beforeSubmit = null)
+        Func<long, Task>? beforeSubmit = null, string player = browser_name)
     {
         long setId;
 
@@ -510,9 +540,9 @@ public class ScoreSubmitIntegrityTest
 
         var (client, _) = WebsiteFixture.CreateBrowser();
         using var _c = client;
-        using (await WebsiteFixture.LoginAndVerifyAsync(client, browser_name, browser_password)) { }
+        using (await WebsiteFixture.LoginAndVerifyAsync(client, player, browser_password)) { }
 
-        string page = await (await client.GetAsync("/play")).Content.ReadAsStringAsync();
+        string page = await (await client.GetAsync("/play?classic=1")).Content.ReadAsStringAsync();
         var csrfMatch = Regex.Match(page, "csrf:\\s*\"([^\"]+)\"");
         Assert.That(csrfMatch.Success, Is.True, "the /play page must publish an antiforgery token");
         string csrf = csrfMatch.Groups[1].Value;
@@ -584,13 +614,13 @@ public class ScoreSubmitIntegrityTest
     /// </summary>
     private static async Task<JObject> submitScoreAsync(long beatmapId, string checksum, long totalScore,
         object[]? mods = null, Dictionary<string, int>? statistics = null, Dictionary<string, int>? maximumStatistics = null,
-        HttpStatusCode expected = HttpStatusCode.OK, Func<Task>? beforeSubmit = null)
+        HttpStatusCode expected = HttpStatusCode.OK, Func<Task>? beforeSubmit = null, string? bearer = null)
     {
         long tokenId;
 
         using (var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v2/beatmaps/{beatmapId}/solo/scores"))
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", typistBearer);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer ?? typistBearer);
             request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["version_hash"] = "7e570000000000000000000000000008",
@@ -609,7 +639,7 @@ public class ScoreSubmitIntegrityTest
 
         using (var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v2/beatmaps/{beatmapId}/solo/scores/{tokenId}"))
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", typistBearer);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer ?? typistBearer);
             request.Content = new StringContent(JsonConvert.SerializeObject(new
             {
                 passed = true,

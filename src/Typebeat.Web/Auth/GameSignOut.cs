@@ -10,7 +10,8 @@ namespace Typebeat.Web.Auth;
 ///
 /// <para>A token does not say what minted it, so its lifetime decides: the game's last
 /// <see cref="TokenService.ACCESS_LIFETIME_SECONDS"/>, as does a website session without "Remember me",
-/// which ends with them. A remembered website session outlives that and is left alone.</para>
+/// which ends with them. A remembered website session outlives that and is left alone. A token of the
+/// game on /play has no refresh token to its name, but the session it came from.</para>
 /// </summary>
 public static class GameSignOut
 {
@@ -31,7 +32,7 @@ public static class GameSignOut
             UPDATE oauth_tokens
             SET revoked_at = now()
             WHERE revoked_at IS NULL
-              AND refresh_expires_at > now()
+              AND (refresh_expires_at > now() OR (session_id IS NOT NULL AND access_expires_at > now()))
               AND access_expires_at <= created_at + make_interval(secs => @lifetime) + interval '1 hour'
             """,
             new { lifetime = (double)TokenService.ACCESS_LIFETIME_SECONDS }, transaction);

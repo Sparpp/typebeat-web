@@ -67,6 +67,8 @@ public class PolyglotMirrorSourceTest
         ],
         ["JapaneseReading"] =
         [
+            // Only the phone apps have to unpack the dictionary. Here it is always beside the program.
+            ("new KawazuConverter(JapaneseDictionary.UnpackedDirectory)", "new KawazuConverter()"),
             ("                Logger.Error(e, \"Japanese reading dictionary could not be loaded; kanji will need manual readings\");",
              "                // The game logs through osu.Framework's Logger; the server has no logger in this\n"
              + "                // static path, so the one failure line goes to standard error (the container log).\n"
@@ -154,7 +156,11 @@ public class PolyglotMirrorSourceTest
         ("OriginalLyricGenerator", "PolyglotImportMirror", "private static string letters(string text)", []),
         ("JapaneseLyricGenerator", "PolyglotImportMirror", "internal static bool HasDictionaryReading(string surface, string authored)", []),
         ("JapaneseLyricGenerator", "PolyglotImportMirror", "private static string normaliseReading(string reading)", []),
-        ("JapaneseLyricGenerator.SurfaceReadings", "PolyglotImportMirror", "private sealed class SurfaceDictionary", []),
+        ("JapaneseLyricGenerator.SurfaceReadings", "PolyglotImportMirror", "private sealed class SurfaceDictionary",
+        [
+            // The folder beside the program, which the phone apps do not have.
+            ("Path.Combine(JapaneseDictionary.Directory, \"sys.dic\")", "Path.Combine(AppContext.BaseDirectory, \"IpaDic\", \"sys.dic\")"),
+        ]),
         ("TypingLine", "TypingLine", "private void configureJapaneseEndpoints()", []),
         ("TypingLine", "TypingLine", "internal double JapaneseCharacterEnd(int cell)", []),
         ("TypingLine", "TypingLine", "internal sealed class CellRules", []),

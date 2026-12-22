@@ -19,3 +19,8 @@ deploy/maintenance.on
 # The aligner worker's script is the game pin's lyriclab/, staged here by the CI deploy job (see
 # deploy/aligner/Dockerfile); a copy committed here would be the third copy backlog 413 forbids.
 deploy/aligner/lyriclab/
+
+# Browser-only source overlay and generated WebAssembly deployment.
+.local/
+src/Typebeat.Web/wwwroot/client/
+external/packages/*.nupkg

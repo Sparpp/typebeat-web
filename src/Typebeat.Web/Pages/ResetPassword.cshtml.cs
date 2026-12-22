@@ -24,7 +24,8 @@ namespace Typebeat.Web.Pages;
 ///    the password never burns a good code; those checks are account-independent, so they leak nothing.
 /// </summary>
 public sealed class ResetPasswordModel(
-    Db db, PasswordService passwords, TokenService tokens, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ILogger<ResetPasswordModel> logger)
+    Db db, PasswordService passwords, TokenService tokens, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge,
+    ReturnAddress returning, ILogger<ResetPasswordModel> logger)
     : TypebeatPageModel
 {
     public const string GENERIC_CODE_ERROR = "That code is incorrect or has expired. Request a new code below";
@@ -110,7 +111,7 @@ public sealed class ResetPasswordModel(
         SessionCookieAuth.SignIn(HttpContext, await tokens.IssueAsync(user.Id, webSession: true));
 
         logger.LogInformation("Password reset completed for user {UserId}", user.Id);
-        return Redirect("/");
+        return Redirect(returning.Take(HttpContext));
     }
 
     public async Task<IActionResult> OnPostResendAsync()

@@ -10,13 +10,13 @@
 <section class="hero download-hero">
     @if (Model.AnyAvailable)
     {
-        @* Three cards in a two-column grid, so auto-placement puts macOS under Windows and leaves
-           the slot under Linux empty: the trio reads as an L. Card order here IS the layout, do
-           not reorder without re-checking .download-grid in site.css. *@
+        @* Four cards in a two-column grid: macOS lands under Windows and Android under Linux. Card
+           order here IS the layout, do not reorder without re-checking .download-grid in site.css. *@
         <div class="download-grid">
             <partial name="_DownloadCard" model="(Model.Windows, Model.DetectedOs)" />
             <partial name="_DownloadCard" model="(Model.Linux, Model.DetectedOs)" />
             <partial name="_DownloadCard" model="(Model.Macos, Model.DetectedOs)" />
+            <partial name="_DownloadCard" model="(Model.Android, Model.DetectedOs)" />
         </div>
 
         <p class="hero-note">Builds aren't code-signed yet, so your OS may warn on first launch</p>

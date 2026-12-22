@@ -26,7 +26,8 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 /// sign-in is not configured.
 /// </summary>
 public sealed class CallbackModel(
-    Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge, ILogger<CallbackModel> logger)
+    Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge, ReturnAddress returning,
+    ILogger<CallbackModel> logger)
     : TypebeatPageModel
 {
     private const string try_again = "That sign-in didn't go through. Please try again";
@@ -71,7 +72,7 @@ public sealed class CallbackModel(
                 cookies.ClearPending(HttpContext);
                 SessionCookieAuth.SignIn(HttpContext,
                     await tokens.IssueAsync(outcome.UserId!.Value, SessionCookieAuth.LifetimeSeconds(flow.RememberMe), webSession: true));
-                return Redirect("/");
+                return Redirect(returning.Take(HttpContext));
 
             case ExternalLogins.SignInKind.NeedsAccount:
                 cookies.IssuePending(HttpContext, identity, flow.RememberMe);

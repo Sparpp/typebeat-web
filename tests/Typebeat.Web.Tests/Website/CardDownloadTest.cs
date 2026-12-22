@@ -83,7 +83,7 @@ public class CardDownloadTest
     [Test]
     public async Task PlayPicker_RendersNoDownloadExpand()
     {
-        string html = await GetHtml("/play");
+        string html = await GetHtml("/play?classic=1");
 
         Assert.Multiple(() =>
         {

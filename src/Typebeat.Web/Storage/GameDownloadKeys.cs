@@ -23,5 +23,7 @@ public static class GameDownloadKeys
     /// </summary>
     public const string MacosIntel = "TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL";
 
-    public static readonly string[] All = [Windows, Linux, Macos, MacosIntel];
+    public const string Android = "TYPEBEAT_GAME_DOWNLOAD_ANDROID";
+
+    public static readonly string[] All = [Windows, Linux, Macos, MacosIntel, Android];
 }

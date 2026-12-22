@@ -729,7 +729,7 @@ public class PlayHistoryTest
 
     private static async Task<string> browserCsrfAsync(HttpClient client)
     {
-        string page = await (await client.GetAsync("/play")).Content.ReadAsStringAsync();
+        string page = await (await client.GetAsync("/play?classic=1")).Content.ReadAsStringAsync();
 
         var csrfMatch = Regex.Match(page, "csrf:\\s*\"([^\"]+)\"");
         Assert.That(csrfMatch.Success, Is.True, "the /play page must publish an antiforgery token");

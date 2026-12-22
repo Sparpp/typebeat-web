@@ -105,8 +105,8 @@ public class RestrictedOwnerTest
     [Test]
     public async Task PlayPicker_And_DeepLink_OmitRestrictedMappersSets()
     {
-        using var picker = await WebsiteFixture.Client.GetAsync("/play");
-        using var deepLink = await WebsiteFixture.Client.GetAsync($"/play?set={restrictedSetId}");
+        using var picker = await WebsiteFixture.Client.GetAsync("/play?classic=1");
+        using var deepLink = await WebsiteFixture.Client.GetAsync($"/play?classic=1&set={restrictedSetId}");
 
         string pickerHtml = await picker.Content.ReadAsStringAsync();
         string deepLinkHtml = await deepLink.Content.ReadAsStringAsync();

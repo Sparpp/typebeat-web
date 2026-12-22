@@ -87,10 +87,10 @@ public static class MediaEndpoints
         // The game-client release artifacts (downloads/{TYPEBEAT_GAME_DOWNLOAD}, the Velopack
         // Windows Setup.exe; downloads/{TYPEBEAT_GAME_DOWNLOAD_LINUX}, the Linux AppImage;
         // downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS}, the Apple Silicon macOS .pkg installer;
-        // downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL}, the Intel Mac one, backlog 555). The
-        // /download page links here per-platform, the macOS card to whichever Mac build the browser
-        // detects. 404 when the platform's build is unconfigured or unstored. Anonymous: anyone can
-        // grab the game.
+        // downloads/{TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL}, the Intel Mac one, backlog 555;
+        // downloads/{TYPEBEAT_GAME_DOWNLOAD_ANDROID}, the Android .apk). The /download page links
+        // here per-platform, the macOS card to whichever Mac build the browser detects. 404 when the
+        // platform's build is unconfigured or unstored. Anonymous: anyone can grab the game.
         app.MapGet("/download/game", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
             => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.Windows));
         app.MapGet("/download/game-linux", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
@@ -99,6 +99,8 @@ public static class MediaEndpoints
             => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.Macos));
         app.MapGet("/download/game-macos-intel", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
             => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.MacosIntel));
+        app.MapGet("/download/game-android", (HttpContext ctx, IConfiguration config, IFileStore store, IPublicObjectStore publicStore, GameInstallers installers)
+            => DownloadArtifactAsync(ctx, config, store, publicStore, installers, GameDownloadKeys.Android));
 
         // The Velopack update feed (downloads/releases/{file}): the release manifest + full
         // package the installed client's VelopackUpdateManager polls (SimpleWebSource at
@@ -180,10 +182,10 @@ public static class MediaEndpoints
 
         // Attachment disposition + Content-Length + range (seekable FileStream); a download
         // manager's segmented/resumed fetch works. Content type follows the artifact (installer
-        // exe / AppImage / pkg today, zip historically).
+        // exe / AppImage / pkg / apk today, zip historically).
         string contentType = fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
             ? "application/zip"
-            : "application/octet-stream";
+            : PublicObjectMetadata.DownloadContentType(fileName);
 
         return Results.Stream(stream, contentType, fileDownloadName: fileName, enableRangeProcessing: true);
     }

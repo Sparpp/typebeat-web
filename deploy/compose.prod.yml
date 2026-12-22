@@ -118,6 +118,10 @@ services:
       # here and needs no deploy/.env line. Harmless before the first Intel build lands: the page
       # and the mirror only offer an installer whose file exists.
       TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL: "${TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL:-typebeat-macos-intel.pkg}"
+      # The Android app (the /download page's Android card + /download/game-android). The game repo's
+      # build-android.yml workflow always deploys it as typebeat-android.apk, which is the default
+      # here for the same reason; the card says "coming soon" until that file exists.
+      TYPEBEAT_GAME_DOWNLOAD_ANDROID: "${TYPEBEAT_GAME_DOWNLOAD_ANDROID:-typebeat-android.apk}"
       # The public Cloudflare R2 bucket (backlog 364, DUAL-HOME). With all five set, the installers,
       # the feed's *.nupkg and published beatmap packages answer a request on the Cloudflare hosts
       # with a 302 to TYPEBEAT_R2_PUBLIC_BASE_URL (an https custom domain such as

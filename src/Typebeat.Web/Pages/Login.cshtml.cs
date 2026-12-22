@@ -17,7 +17,8 @@ namespace Typebeat.Web.Pages;
 /// its way in is the "Continue with Google" button (GoogleSignIn/Start), shown when configured.
 /// </summary>
 public sealed class LoginModel(
-    Db db, PasswordService passwords, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ILogger<LoginModel> logger) : TypebeatPageModel
+    Db db, PasswordService passwords, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ReturnAddress returning,
+    ILogger<LoginModel> logger) : TypebeatPageModel
 {
     // Same budget as the OAuth password grant: 10 attempts per IP per 5 minutes (speed bump;
     // Cloudflare is the real layer). Static so it survives across requests.
@@ -38,7 +39,13 @@ public sealed class LoginModel(
     public string? Error { get; private set; }
 
     public IActionResult OnGet()
-        => CurrentUser is not null ? Redirect("/") : Page();
+    {
+        if (CurrentUser is not null)
+            return Redirect(ReturnAddress.Of(HttpContext) ?? "/");
+
+        returning.Keep(HttpContext);
+        return Page();
+    }
 
     public async Task<IActionResult> OnPostAsync()
     {

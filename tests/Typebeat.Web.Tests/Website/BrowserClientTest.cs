@@ -1,0 +1,123 @@
+using System.Net;
+using System.Net.Http.Json;
+using Dapper;
+using Npgsql;
+
+namespace Typebeat.Web.Tests.Website;
+
+public class BrowserClientTest
+{
+    [Test]
+    public void PlayCookie_RestoresSafePreferencesWhenFullSettingsAreMissing()
+    {
+        var result = JsHarness.Run("PlayPreferencesHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
+    public void SongCache_LoadsOnDemandAndReleasesOnlyCommittedUnsharedFiles()
+    {
+        var result = JsHarness.Run("PlaySongCacheHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
+    public void Session_KeepsTheGameSignedInAsTheWebsiteIs()
+    {
+        var result = JsHarness.Run("PlaySessionHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
+    public async Task StagedClient_BootsFromPlayAndHasItsRuntimeAndDictionary()
+    {
+        string root = Path.Combine(JsHarness.RepoRoot(), "src", "Typebeat.Web", "wwwroot", "client");
+        if (!File.Exists(Path.Combine(root, "main.js")))
+            Assert.Ignore("Build src/Typebeat.Play first to test the staged WebAssembly client.");
+
+        using var page = await WebsiteFixture.Client.GetAsync("/play?set=1");
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.That(html, Does.Contain("/client/main.js"));
+        Assert.That(html, Does.Contain("<canvas"));
+
+        Assert.That(html, Does.Not.Contain("Choose song"));
+        Assert.That(html, Does.Not.Contain("start-game"));
+        foreach (var link in new[] { "/play", "/beatmapsets", "/rankings", "/download" })
+            Assert.That(html, Does.Contain($"href=\"{link}\""));
+
+        foreach (string name in new[] { "song-cache.js", "preferences.js", "session.js", "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
+        {
+            using var response = await WebsiteFixture.Client.GetAsync("/client/" + name, HttpCompletionOption.ResponseHeadersRead);
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), name);
+            Assert.That(response.Content.Headers.ContentLength, Is.GreaterThan(0), name);
+        }
+    }
+
+    private record Difficulty(long Id);
+    private record Song(long Id, Difficulty[] Difficulties);
+    private record Catalog(int Total, string? Next, Song[] Songs);
+
+    [Test]
+    public async Task Catalog_ListsPublicPlayableMaps_AndOnlyTheirLiveDifficulties()
+    {
+        await PublicSiteSeed.EnsureSeededAsync();
+        var ids = new List<long>();
+        string? url = "/beatmapsets?mode=play";
+        do
+        {
+            var page = await WebsiteFixture.Client.GetFromJsonAsync<Catalog>(url);
+            ids.AddRange(page!.Songs.Select(s => s.Id));
+            url = page.Next;
+            Assert.That(ids.Count, Is.LessThanOrEqualTo(page.Total));
+        } while (url != null);
+
+        Assert.That(ids, Is.Unique);
+        Assert.That(ids, Does.Contain(PublicSiteSeed.PendingId));
+        Assert.That(ids, Does.Contain(PublicSiteSeed.UnrankedSetId));
+        Assert.That(ids, Does.Contain(PublicSiteSeed.MultiDiffSetId));
+        Assert.That(ids, Does.Not.Contain(PublicSiteSeed.HiddenId));
+        Assert.That(ids, Does.Not.Contain(PublicSiteSeed.RemovedId));
+        Assert.That(ids, Does.Not.Contain(PublicSiteSeed.PackagelessId));
+        Assert.That(ids, Does.Not.Contain(PublicSiteSeed.MostPlayedId)); // no .osu difficulty
+
+        var result = await WebsiteFixture.Client.GetFromJsonAsync<Catalog>("/beatmapsets?mode=play&q=Twin%20Peaks%20Typing");
+        var twin = result!.Songs.Single(s => s.Id == PublicSiteSeed.MultiDiffSetId);
+        Assert.That(twin.Difficulties.Select(d => d.Id), Is.EquivalentTo(new[]
+        {
+            PublicSiteSeed.MultiDiffEasyId, PublicSiteSeed.MultiDiffHardId
+        }));
+
+        // The HTML listing and the picker share a path, but never a cache entry.
+        using var html = await WebsiteFixture.Client.GetAsync("/beatmapsets");
+        Assert.That(html.Content.Headers.ContentType?.MediaType, Is.EqualTo("text/html"));
+    }
+
+    [Test]
+    public async Task Catalog_CursorCarriesSearchAndSortBeyondFiftySongs()
+    {
+        await PublicSiteSeed.EnsureSeededAsync();
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        // The paging seed has packages but no difficulties. Add one per set for this test only.
+        var added = (await conn.QueryAsync<long>("""
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, filename)
+            SELECT id, 'Paging', replace(gen_random_uuid()::text, '-', ''), 'paging.osu'
+            FROM beatmapsets WHERE owner_id = @mapper AND title LIKE 'Filler Song %'
+            RETURNING id
+            """, new { mapper = PublicSiteSeed.MapperId })).ToArray();
+        try
+        {
+            var first = await WebsiteFixture.Client.GetFromJsonAsync<Catalog>("/beatmapsets?mode=play&q=Filler%20Song&s=plays");
+            Assert.That(first!.Total, Is.EqualTo(60));
+            Assert.That(first.Songs, Has.Length.EqualTo(50));
+            Assert.That(first.Next, Does.Contain("mode=play").And.Contain("s=plays").And.Contain("q="));
+            var last = await WebsiteFixture.Client.GetFromJsonAsync<Catalog>(first.Next);
+            Assert.That(last!.Next, Is.Null);
+            var all = first.Songs.Concat(last.Songs).SelectMany(s => s.Difficulties).Select(d => d.Id);
+            Assert.That(all, Is.EquivalentTo(added));
+        }
+        finally
+        {
+            await conn.ExecuteAsync("DELETE FROM beatmaps WHERE id = ANY(@added)", new { added });
+        }
+    }
+}

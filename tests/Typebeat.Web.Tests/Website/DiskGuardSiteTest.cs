@@ -219,7 +219,7 @@ public class DiskGuardSiteTest
         await WebsiteFixture.SeedUserAsync(username, username + "@example.com", password, verified: true);
         await WebsiteFixture.LoginAndVerifyAsync(client, username, password);
 
-        string page = await (await client.GetAsync("/play")).Content.ReadAsStringAsync();
+        string page = await (await client.GetAsync("/play?classic=1")).Content.ReadAsStringAsync();
         string csrf = Regex.Match(page, "csrf:\\s*\"([^\"]+)\"").Groups[1].Value;
         Assert.That(csrf, Is.Not.Empty, "the /play page publishes an antiforgery token");
 

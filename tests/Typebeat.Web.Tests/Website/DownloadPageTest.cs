@@ -6,12 +6,12 @@ namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
 /// The /download page (restored after the "remove fluff" deletion). The shared fixture host has
-/// none of TYPEBEAT_GAME_DOWNLOAD / _LINUX / _MACOS configured ⇒ the "coming soon" state. A second
-/// host with all three keys + real files under {TYPEBEAT_FILE_ROOT}/downloads exercises the
-/// per-platform Windows + Linux + macOS cards and their download hrefs.
+/// none of TYPEBEAT_GAME_DOWNLOAD / _LINUX / _MACOS / _ANDROID configured ⇒ the "coming soon" state.
+/// A second host with all of the keys + real files under {TYPEBEAT_FILE_ROOT}/downloads exercises
+/// the per-platform cards and their download hrefs.
 ///
-/// The byte-stream itself (/download/game, /download/game-linux, /download/game-macos) is covered
-/// by DownloadEndpointTest; here we pin the page's rendered states and the User-Agent sniff.
+/// The byte-stream itself (/download/game*) is covered by DownloadEndpointTest; here we pin the
+/// page's rendered states and the User-Agent sniff.
 ///
 /// NonParallelizable: the second case boots its own WebApplicationFactory host, heavy enough to
 /// disturb the shared-host fixture if run concurrently with the rest of the namespace.
@@ -23,6 +23,7 @@ public class DownloadPageTest
     private const string linux_file = "typebeat-linux-x86_64.AppImage";
     private const string macos_file = "typebeat-macos.pkg";
     private const string macos_intel_file = "typebeat-macos-intel.pkg";
+    private const string android_file = "typebeat-android.apk";
 
     [Test]
     public async Task Download_WithoutConfiguredBuilds_HasNoLinks()
@@ -37,6 +38,7 @@ public class DownloadPageTest
             Assert.That(html, Does.Not.Contain("href=\"/download/game\""));
             Assert.That(html, Does.Not.Contain("href=\"/download/game-linux\""));
             Assert.That(html, Does.Not.Contain("href=\"/download/game-macos\""));
+            Assert.That(html, Does.Not.Contain("href=\"/download/game-android\""));
             // No mirror link either: mirrors only render for available downloads.
             Assert.That(html, Does.Not.Contain(DownloadModel.DIRECT_MIRROR_ROOT));
         });
@@ -53,6 +55,7 @@ public class DownloadPageTest
         await File.WriteAllBytesAsync(Path.Combine(root, "downloads", linux_file), new byte[3_145_728]);
         await File.WriteAllBytesAsync(Path.Combine(root, "downloads", macos_file), new byte[6_291_456]);
         await File.WriteAllBytesAsync(Path.Combine(root, "downloads", macos_intel_file), new byte[6_291_456]);
+        await File.WriteAllBytesAsync(Path.Combine(root, "downloads", android_file), new byte[1_048_576]);
 
         using var factory = WebsiteFixture.CreateSecondaryHost(builder =>
         {
@@ -60,6 +63,7 @@ public class DownloadPageTest
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_LINUX", linux_file);
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_MACOS", macos_file);
             builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_MACOS_INTEL", macos_intel_file);
+            builder.UseSetting("TYPEBEAT_GAME_DOWNLOAD_ANDROID", android_file);
             builder.UseSetting("TYPEBEAT_FILE_ROOT", root);
         });
 
@@ -78,12 +82,14 @@ public class DownloadPageTest
                 Assert.That(html, Does.Contain("href=\"/download/game\""));
                 Assert.That(html, Does.Contain("href=\"/download/game-linux\""));
                 Assert.That(html, Does.Contain("href=\"/download/game-macos\""));
+                Assert.That(html, Does.Contain("href=\"/download/game-android\""));
 
                 // Direct-mirror fallback (backlog 191): one per available card, on the direct-origin
                 // host, same root-relative route.
                 Assert.That(html, Does.Contain($"href=\"{DownloadModel.MirrorHref("/download/game")}\""));
                 Assert.That(html, Does.Contain($"href=\"{DownloadModel.MirrorHref("/download/game-linux")}\""));
                 Assert.That(html, Does.Contain($"href=\"{DownloadModel.MirrorHref("/download/game-macos")}\""));
+                Assert.That(html, Does.Contain($"href=\"{DownloadModel.MirrorHref("/download/game-android")}\""));
 
                 // One macOS card for both Macs (backlog 555): it links the Apple Silicon build and
                 // carries the Intel one for js/download-arch.js to swap in, on its button and on its
@@ -96,7 +102,7 @@ public class DownloadPageTest
                 Assert.That(html, Does.Not.Contain(" href=\"/download/game-macos-intel\""));
                 Assert.That(html, Does.Contain("js/download-arch.js"));
 
-                // Card order IS the L-shaped layout (two-column grid, macOS last so it lands under
+                // Card order IS the layout (two-column grid, macOS third so it lands under
                 // Windows). Pin it: a reorder silently reshapes the page.
                 Assert.That(html.IndexOf("/download/game-linux", StringComparison.Ordinal),
                     Is.LessThan(html.IndexOf("/download/game-macos", StringComparison.Ordinal)));
@@ -124,8 +130,8 @@ public class DownloadPageTest
 
     /// <summary>
     /// DownloadModel.DetectOs only picks which card is highlighted, but getting it
-    /// wrong is user-visible on every visit, and the mobile exclusions are the easy thing to break:
-    /// Android UAs contain "Linux", and iPhone/iPad UAs contain "Mac OS X". Neither has a build.
+    /// wrong is user-visible on every visit, and the mobile rules are the easy thing to break:
+    /// Android UAs contain "Linux", and iPhone/iPad UAs contain "Mac OS X".
     /// </summary>
     [TestCase("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", "windows")]
     [TestCase("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15", "macos")]
@@ -133,12 +139,12 @@ public class DownloadPageTest
     [TestCase("Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:127.0) Gecko/20100101 Firefox/127.0", "macos")]
     [TestCase("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", "linux")]
     [TestCase("Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0", "linux")]
-    // iOS: "like Mac OS X" must not be read as a Mac, there is no iOS build.
+    // iOS: "like Mac OS X" must not be read as a Mac, there is no iOS download.
     [TestCase("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1", null)]
     [TestCase("Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1", null)]
     [TestCase("Mozilla/5.0 (iPod touch; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148", null)]
-    // Android: "Linux" must not be read as desktop Linux, same reason.
-    [TestCase("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36", null)]
+    // Android: "Linux" must not be read as desktop Linux.
+    [TestCase("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36", "android")]
     [TestCase("", null)]
     public void DetectOs_ClassifiesRealUserAgents(string userAgent, string? expected)
     {

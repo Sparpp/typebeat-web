@@ -10,6 +10,24 @@
     bool preferOriginal = user?.PreferOriginalMetadata ?? false;
 }
 
+@if (Model.UseBrowserClient)
+{
+    ViewData["BrowserClient"] = true;
+    @* What session.js signs the game in with, and who the header above names; see Endpoints/PlaySessionEndpoints.cs. *@
+    <canvas aria-label="type!beat" tabindex="-1" data-csrf="@Model.CsrfToken" data-user="@user?.Id"></canvas>
+    <div id="loading">
+        <img class="launch-logo" src="~/client/logo.png" asp-append-version="true" alt="type!beat" />
+        <div class="launch-controls">
+            <span class="status" role="status">Loading type!beat</span>
+            <progress aria-label="Download progress"></progress>
+            <a class="classic-link" href="/play?classic=1" hidden>Use classic player</a>
+        </div>
+    </div>
+    <div id="song-status" role="status" hidden></div>
+    <script type="module" src="~/client/main.js" asp-append-version="true"></script>
+    return;
+}
+
 <section class="play-head">
     <h1>play in your browser</h1>
     @* The sign-in prompt is the only thing left under the heading, so the whole

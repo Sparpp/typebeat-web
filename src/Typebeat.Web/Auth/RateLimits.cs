@@ -53,6 +53,7 @@ public static class RateLimits
     public const string Lookup = "lookup";
     public const string Report = "report";
     public const string ServerAlignSubmit = "server-align-submit";
+    public const string PlaySession = "play-session";
 
     public const int ScoreTokenPerMinute = 30;
     public const int ScoreSubmitPerMinute = 30;
@@ -81,6 +82,13 @@ public static class RateLimits
     /// </summary>
     public const int ServerAlignSubmitsPerMinute = 6;
 
+    /// <summary>
+    /// The game on /play asking whether the site's sign-in is still the one it has
+    /// (<see cref="Endpoints.PlaySessionEndpoints"/>): once as it opens and once each time the player
+    /// comes back to the tab, which the page itself spaces out.
+    /// </summary>
+    public const int PlaySessionPerMinute = 60;
+
     /// <summary>The message a limited wire caller (and so the player) reads.</summary>
     public const string RejectionMessage = "Too many requests. Please wait a minute and try again";
 
@@ -108,6 +116,7 @@ public static class RateLimits
             o.AddPolicy(Leaderboard, ctx => perMinute(ctx, LeaderboardPerMinute));
             o.AddPolicy(BeatmapsetSearch, ctx => perMinute(ctx, BeatmapsetSearchPerMinute));
             o.AddPolicy(ServerAlignSubmit, ctx => perMinute(ctx, ServerAlignSubmitsPerMinute));
+            o.AddPolicy(PlaySession, ctx => perMinute(ctx, PlaySessionPerMinute));
 
             // Import of a beatmap pack fires one lookup per difficulty, hundreds at once: a deep
             // bucket that refills fast, rather than a window that would cut the burst off.

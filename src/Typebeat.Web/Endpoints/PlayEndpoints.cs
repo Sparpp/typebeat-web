@@ -404,8 +404,8 @@ public static class PlayEndpoints
 
         long tokenId = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id)
-            VALUES (@userId, @beatmapId, 0, @beatmapHash, @buildId)
+            INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id, web)
+            VALUES (@userId, @beatmapId, 0, @beatmapHash, @buildId, true)
             RETURNING id
             """,
             new { userId = user.Id, beatmapId = beatmap.Id, beatmapHash = beatmap.ChecksumMd5, buildId = build.Id });
@@ -592,11 +592,11 @@ public static class PlayEndpoints
             INSERT INTO scores
                 (user_id, beatmap_id, ruleset_id, total_score, accuracy, completion, max_combo, rank, passed,
                  ranked, preserve, mods, statistics, maximum_statistics, build_id, started_at, ended_at,
-                 pp, pp_version)
+                 pp, pp_version, web)
             VALUES
                 (@userId, @beatmapId, 0, @totalScore, @accuracy, @completion, @maxCombo, @rank, @passed,
                  @ranked, @preserve, CAST(@mods AS jsonb), CAST(@statistics AS jsonb), CAST(@maximumStatistics AS jsonb),
-                 @buildId, @startedAt, @endedAt, @pp, @ppVersion)
+                 @buildId, @startedAt, @endedAt, @pp, @ppVersion, true)
             RETURNING id
             """,
             new
@@ -918,8 +918,9 @@ public static class PlayEndpoints
 
     /// <summary>
     /// The synthetic acronym a browser play typed through a phone's on-screen keyboard is stored
-    /// with: the game's <c>TypeBeatModMobile</c> ("Mobile", a <c>ModType.System</c> mark nobody can
-    /// select), priced at exactly 1.0x by <see cref="ModMultiplier"/> and both pp tables.
+    /// with, and the phone apps send with every play: the game's <c>TypeBeatModMobile</c> ("Mobile",
+    /// a <c>ModType.System</c> mark nobody can select), priced at exactly 1.0x by
+    /// <see cref="ModMultiplier"/> and both pp tables.
     /// </summary>
     public const string MobileAcronym = "MB";
 

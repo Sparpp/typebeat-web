@@ -26,6 +26,8 @@ public class GuestReadsTest
         ["POST /users"] = "registration",
         ["POST /play/token"] = "browser play: website session cookie, checked in the handler",
         ["POST /play/submit"] = "browser play: website session cookie, checked in the handler",
+        ["POST /play/session"] = "the website's sign-in for the game on /play: session cookie, answers null without one",
+        ["DELETE /play/session"] = "the game's Sign out on /play: ends the caller's own website session",
         ["PUT /api/v2/ops/stems/{setId:long}"] = "operator tool behind the buddy key",
     };
 

@@ -28,7 +28,8 @@ namespace Typebeat.Web.Storage;
 /// <item>Never touches anything outside <c>downloads/</c> (packages/ is PackageIngest's).</item>
 /// </list>
 ///
-/// <para>Same HTTP metadata 364 chose: application/octet-stream everywhere, feed files
+/// <para>Same HTTP metadata 364 chose: application/octet-stream everywhere but for the Android app
+/// (<see cref="PublicObjectMetadata.DownloadContentType"/>), feed files
 /// <see cref="PublicObjectMetadata.PackageCacheControl"/>, installers
 /// <see cref="PublicObjectMetadata.InstallerCacheControl"/> with an attachment disposition.</para>
 ///
@@ -188,7 +189,7 @@ public sealed class ReleasesMirror(
             if (await attemptAsync("upload", file.Key, failures, async () =>
                 {
                     await using var stream = new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
-                    await publicStore.PutAsync(file.Key, stream, "application/octet-stream", file.CacheControl, file.ContentDisposition, ct);
+                    await publicStore.PutAsync(file.Key, stream, PublicObjectMetadata.DownloadContentType(file.Key), file.CacheControl, file.ContentDisposition, ct);
                 }, ct))
                 uploaded++;
         }

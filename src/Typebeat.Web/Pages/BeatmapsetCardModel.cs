@@ -178,7 +178,8 @@ public sealed record BeatmapsetCardModel(
 /// chip reads, per row. <paramref name="Polyglot"/> is whether the difficulty carries its lyrics in
 /// their original script (039_lyrics_original.sql, backlog 332), which is what makes the desktop
 /// client's Polyglot mod available on it; absent from the json reads as false.</summary>
-public sealed record CardDifficulty(long Id, string Name, double Stars, double? Wpm, bool Polyglot = false);
+public sealed record CardDifficulty(long Id, string Name, double Stars, double? Wpm, bool Polyglot = false,
+    double LengthSeconds = 0, double Bpm = 0);
 
 /// <summary>Status wording shared by the card partial and the set page.</summary>
 public static class BeatmapsetDisplay
@@ -221,8 +222,15 @@ public static class BeatmapsetCardSql
     /// parameters against the reader's columns POSITIONALLY, so a new column must be added at the
     /// same index in both this SELECT and <see cref="BeatmapsetCardModel"/>.
     /// </summary>
-    public const string Select =
-        """
+    // The in-game picker pages over playable sets only. Filter before counting
+    // and applying the cursor so incomplete uploads cannot create empty pages.
+    public const string HasPackage = "EXISTS (SELECT 1 FROM set_versions v WHERE v.set_id = s.id AND v.package_key IS NOT NULL)";
+    public const string HasPlayableDiff = "EXISTS (SELECT 1 FROM beatmaps b2 WHERE b2.set_id = s.id AND b2.filename LIKE '%.osu')";
+    public const string Select = card_columns + ") d ON true";
+    public const string SelectForPlay = card_columns + " AND b.filename LIKE '%.osu') d ON true";
+
+    private const string card_columns =
+        $"""
         SELECT s.id               AS Id,
                s.title            AS Title,
                s.artist           AS Artist,
@@ -240,11 +248,11 @@ public static class BeatmapsetCardSql
                coalesce(d.stars, 0)      AS Stars,
                d.wpm::double precision   AS Wpm,
                EXISTS (SELECT 1 FROM favourites f WHERE f.set_id = s.id AND f.user_id = @viewerId) AS IsFavourited,
-               EXISTS (SELECT 1 FROM set_versions v WHERE v.set_id = s.id AND v.package_key IS NOT NULL) AS HasPackage,
+               {HasPackage} AS HasPackage,
                s.explicit         AS Explicit,
                -- Same predicate as PlayEndpoints.ResolveOsuFilenameAsync: if this is false the
                -- browser player has nothing to load, so the card must not offer webplay.
-               EXISTS (SELECT 1 FROM beatmaps b2 WHERE b2.set_id = s.id AND b2.filename LIKE '%.osu') AS HasPlayableDiff,
+               {HasPlayableDiff} AS HasPlayableDiff,
                s.has_video        AS HasVideo,
                coalesce(d.diffs, '[]')::text AS DiffsJson
         FROM beatmapsets s
@@ -271,6 +279,8 @@ public static class BeatmapsetCardSql
                        'id', b.id,
                        'name', b.version_name,
                        'stars', b.difficulty_rating,
+                       'lengthSeconds', coalesce(b.total_length_s, 0),
+                       'bpm', coalesce(s.bpm, 0),
                        'wpm', coalesce(b.target_wpm, b.wpm::double precision),
                        -- 039_lyrics_original.sql (backlog 332): the difficulty carries its original
                        -- script, so the chip marks Polyglot available on it.
@@ -278,6 +288,5 @@ public static class BeatmapsetCardSql
                        ORDER BY b.difficulty_rating DESC, b.id) AS diffs
             FROM beatmaps b
             WHERE b.set_id = s.id AND b.filename IS NOT NULL
-        ) d ON true
         """;
 }

@@ -1,0 +1,501 @@
+using System.Collections;
+
+namespace Realms
+{
+    internal sealed class Table
+    {
+        public readonly ModelInfo Info;
+        public readonly List<RealmObjectBase> Items = new List<RealmObjectBase>();
+        public readonly Dictionary<object, RealmObjectBase> ByKey = new Dictionary<object, RealmObjectBase>();
+
+        public Table(ModelInfo info)
+        {
+            Info = info;
+        }
+
+        public object? KeyOf(RealmObjectBase item) => Info.PrimaryKey?.Get(item);
+
+        public void Insert(RealmObjectBase item, int index = -1)
+        {
+            if (index < 0 || index > Items.Count)
+                Items.Add(item);
+            else
+                Items.Insert(index, item);
+
+            if (KeyOf(item) is object key)
+                ByKey[key] = item;
+        }
+
+        public int Delete(RealmObjectBase item)
+        {
+            int index = Items.IndexOf(item);
+            if (index >= 0) Items.RemoveAt(index);
+
+            if (KeyOf(item) is object key && ByKey.TryGetValue(key, out var existing) && ReferenceEquals(existing, item))
+                ByKey.Remove(key);
+
+            return index;
+        }
+
+        /// <summary>
+        /// Items are copied on enumeration so callers can add or remove while iterating a query.
+        /// </summary>
+        public IEnumerable<T> Live<T>() => new DeferredEnumerable<T>(() => Items.ToArray().Cast<T>());
+    }
+
+    internal sealed class WriteLog
+    {
+        public readonly List<RealmObjectBase> Added = new List<RealmObjectBase>();
+        public readonly List<(RealmObjectBase Item, int Index)> Removed = new List<(RealmObjectBase, int)>();
+    }
+
+    /// <summary>
+    /// One in-memory database per path, shared by every <see cref="Realm"/> instance opened on it.
+    /// The browser runs the game on a single thread, so there is no locking here.
+    /// </summary>
+    internal sealed class Database
+    {
+        private static readonly Dictionary<string, Database> open = new Dictionary<string, Database>();
+
+        public readonly string Path;
+        public readonly Realm Instance;
+        public ulong SchemaVersion;
+
+        /// <summary>
+        /// Increments on every committed write, so cached query snapshots know when to refresh.
+        /// </summary>
+        public long Version;
+
+        public WriteLog? Current;
+
+        private readonly Dictionary<Type, Table> tables = new Dictionary<Type, Table>();
+
+
+        private Database(string path, RealmConfigurationBase config)
+        {
+            Path = path;
+            SchemaVersion = config.SchemaVersion;
+            Instance = new Realm(this, config, true);
+        }
+
+        public static Database Open(RealmConfigurationBase config)
+        {
+            string path = config.DatabasePath;
+
+            if (!open.TryGetValue(path, out var db))
+            {
+                open[path] = db = new Database(path, config);
+
+                try
+                {
+                    var data = BrowserStore.Load?.Invoke(path);
+                    if (data != null) Persistence.Load(db, data);
+                }
+                catch (Exception e)
+                {
+                    Console.Error.WriteLine($"Realm stand-in: could not read {path}, starting fresh. {e}");
+                    db.tables.Clear();
+                }
+            }
+
+            return db;
+        }
+
+        public static bool Close(string path) => open.Remove(path);
+
+        public IEnumerable<Table> Tables => tables.Values;
+
+        public Table TableFor(Type type)
+        {
+            if (!tables.TryGetValue(type, out var table))
+                tables[type] = table = new Table(ModelInfo.For(type));
+            return table;
+        }
+
+        public bool HasTable(Type type) => tables.ContainsKey(type);
+
+        #region Writes
+
+        public void Begin()
+        {
+            if (Current != null)
+                throw new InvalidOperationException("The Realm is already in a write transaction");
+
+            Current = new WriteLog();
+        }
+
+        public void Commit()
+        {
+            if (Current == null)
+                throw new InvalidOperationException("No write transaction is open.");
+
+            manageReachableObjects();
+            Current = null;
+            Version++;
+
+            BrowserStore.Changed?.Invoke(Path, () => Persistence.Save(this));
+            Subscription.Schedule(this);
+        }
+
+        public void Rollback()
+        {
+            var tx = Current;
+            if (tx == null) return;
+
+            Current = null;
+
+            foreach (var item in tx.Added)
+            {
+                TableFor(item.GetType()).Delete(item);
+                item.Owner = null;
+            }
+
+            foreach (var (item, index) in Enumerable.Reverse(tx.Removed))
+            {
+                if (tx.Added.Contains(item)) continue;
+
+                item.Removed = false;
+                TableFor(item.GetType()).Insert(item, index);
+            }
+        }
+
+        private void requireWrite()
+        {
+            if (Current == null)
+                throw new InvalidOperationException("Cannot modify managed objects outside of a write transaction.");
+        }
+
+        public RealmObjectBase Add(RealmObjectBase item, bool update)
+        {
+            requireWrite();
+
+            if (item.Owner == this && !item.Removed)
+                return item;
+
+            var info = ModelInfo.For(item.GetType());
+            if (info.Embedded)
+                throw new InvalidOperationException("Embedded objects can only be added through their parent.");
+
+            var table = TableFor(item.GetType());
+
+            if (table.KeyOf(item) is object key && table.ByKey.TryGetValue(key, out var existing) && !ReferenceEquals(existing, item))
+            {
+                if (!update)
+                    throw new InvalidOperationException($"A {info.Type.Name} with primary key {key} already exists.");
+
+                copyInto(existing, item, update);
+                item.Owner = this;
+                return existing;
+            }
+
+            item.Owner = this;
+            item.Removed = false;
+            table.Insert(item);
+            Current!.Added.Add(item);
+
+            manageChildren(item, update);
+            return item;
+        }
+
+        private void copyInto(RealmObjectBase target, RealmObjectBase source, bool update)
+        {
+            foreach (var p in ModelInfo.For(target.GetType()).Properties)
+            {
+                if (p == ModelInfo.For(target.GetType()).PrimaryKey) continue;
+
+                switch (p.Kind)
+                {
+                    case PropertyKind.ValueList:
+                    case PropertyKind.ObjectList:
+                    case PropertyKind.EmbeddedList:
+                        var from = p.GetList(source);
+                        var to = p.GetList(target);
+                        if (to == null || from == null || ReferenceEquals(to, from)) break;
+
+                        var values = from.Cast<object?>().ToArray();
+                        to.Clear();
+                        foreach (var v in values) to.Add(v);
+                        break;
+
+                    default:
+                        p.Set(target, p.Get(source));
+                        break;
+                }
+            }
+
+            manageChildren(target, update);
+        }
+
+        private void manageChildren(object item, bool update)
+        {
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                switch (p.Kind)
+                {
+                    case PropertyKind.Object:
+                        if (p.Get(item) is RealmObjectBase child && !(child.Owner == this && !child.Removed))
+                        {
+                            var managed = Add(child, update);
+                            if (!ReferenceEquals(managed, child)) p.Set(item, managed);
+                        }
+
+                        break;
+
+                    case PropertyKind.Embedded:
+                        if (p.Get(item) is RealmObjectBase embedded)
+                        {
+                            embedded.Owner = this;
+                            embedded.Removed = false;
+                            manageChildren(embedded, update);
+                        }
+
+                        break;
+
+                    case PropertyKind.ObjectList:
+                        if (p.GetList(item) is IList list)
+                        {
+                            for (int i = 0; i < list.Count; i++)
+                            {
+                                if (list[i] is RealmObjectBase element && !(element.Owner == this && !element.Removed))
+                                {
+                                    var managed = Add(element, update);
+                                    if (!ReferenceEquals(managed, element)) list[i] = managed;
+                                }
+                            }
+                        }
+
+                        break;
+
+                    case PropertyKind.EmbeddedList:
+                        if (p.GetList(item) is IList embeddedList)
+                        {
+                            foreach (var element in embeddedList.OfType<RealmObjectBase>())
+                            {
+                                element.Owner = this;
+                                element.Removed = false;
+                                manageChildren(element, update);
+                            }
+                        }
+
+                        break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Realm adds an unmanaged object as soon as a managed object or list refers to it.
+        /// Without property interception that is done at commit, by walking what is stored.
+        /// </summary>
+        private void manageReachableObjects()
+        {
+            foreach (var table in tables.Values.ToArray())
+            {
+                if (table.Info.Properties.All(p => p.Kind == PropertyKind.Value || p.Kind == PropertyKind.ValueList))
+                    continue;
+
+                foreach (var item in table.Items.ToArray())
+                    manageChildren(item, true);
+            }
+        }
+
+        public void Remove(RealmObjectBase item)
+        {
+            requireWrite();
+
+            if (item.Owner != this || item.Removed)
+                throw new ArgumentException("Object is not managed by this Realm.");
+
+            if (ModelInfo.For(item.GetType()).Embedded)
+            {
+                detachEmbedded(item);
+                markRemoved(item);
+                return;
+            }
+
+            int index = TableFor(item.GetType()).Delete(item);
+            Current!.Removed.Add((item, index));
+            markRemoved(item);
+            unlink(item);
+        }
+
+        private static void markRemoved(RealmObjectBase item)
+        {
+            item.Removed = true;
+
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                if (p.Kind == PropertyKind.Embedded && p.Get(item) is RealmObjectBase embedded)
+                    markRemoved(embedded);
+                else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
+                    foreach (var e in list.OfType<RealmObjectBase>())
+                        markRemoved(e);
+            }
+        }
+
+        /// <summary>
+        /// Removing an object clears links to it, as Realm does.
+        /// </summary>
+        private void unlink(RealmObjectBase removed)
+        {
+            var type = removed.GetType();
+
+            foreach (var table in tables.Values)
+            {
+                if (!table.Info.Properties.Any(p => p.Kind is PropertyKind.Object or PropertyKind.ObjectList or PropertyKind.Embedded or PropertyKind.EmbeddedList))
+                    continue;
+
+                foreach (var item in table.Items)
+                    unlinkFrom(item, removed, type);
+            }
+        }
+
+        private static void unlinkFrom(object item, RealmObjectBase removed, Type removedType)
+        {
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                switch (p.Kind)
+                {
+                    case PropertyKind.Object:
+                        if (p.ValueType.IsAssignableFrom(removedType) && ReferenceEquals(p.Get(item), removed))
+                            p.Set(item, null);
+                        break;
+
+                    case PropertyKind.ObjectList:
+                        if (p.ElementType!.IsAssignableFrom(removedType) && p.GetList(item) is IList list)
+                            while (list.Contains(removed)) list.Remove(removed);
+                        break;
+
+                    case PropertyKind.Embedded:
+                        if (p.Get(item) is RealmObjectBase embedded)
+                            unlinkFrom(embedded, removed, removedType);
+                        break;
+
+                    case PropertyKind.EmbeddedList:
+                        if (p.GetList(item) is IList embeddedList)
+                            foreach (var e in embeddedList.OfType<RealmObjectBase>())
+                                unlinkFrom(e, removed, removedType);
+                        break;
+                }
+            }
+        }
+
+        private void detachEmbedded(RealmObjectBase embedded)
+        {
+            foreach (var table in tables.Values)
+            {
+                foreach (var item in table.Items)
+                    detachEmbeddedFrom(item, embedded);
+            }
+        }
+
+        private static bool detachEmbeddedFrom(object item, RealmObjectBase embedded)
+        {
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                if (p.Kind == PropertyKind.Embedded)
+                {
+                    var value = p.Get(item);
+                    if (ReferenceEquals(value, embedded))
+                    {
+                        p.Set(item, null);
+                        return true;
+                    }
+
+                    if (value != null && detachEmbeddedFrom(value, embedded)) return true;
+                }
+                else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
+                {
+                    if (list.Contains(embedded))
+                    {
+                        list.Remove(embedded);
+                        return true;
+                    }
+
+                    foreach (var e in list)
+                        if (e != null && detachEmbeddedFrom(e, embedded)) return true;
+                }
+            }
+
+            return false;
+        }
+
+        public void RemoveAll(Type type)
+        {
+            requireWrite();
+
+            if (!tables.TryGetValue(type, out var table)) return;
+
+            foreach (var item in table.Items.ToArray())
+                Remove(item);
+        }
+
+        public void RemoveEverything()
+        {
+            requireWrite();
+
+            foreach (var table in tables.Values.ToArray())
+                RemoveAll(table.Info.Type);
+        }
+
+        #endregion
+
+        public RealmObjectBase? Find(Type type, object? key)
+        {
+            if (key == null || !tables.TryGetValue(type, out var table)) return null;
+
+            return table.ByKey.GetValueOrDefault(key);
+        }
+
+        /// <summary>
+        /// Objects of type <typeparamref name="T"/>, stored or embedded anywhere, whose property <paramref name="property"/> refers to <paramref name="target"/>.
+        /// </summary>
+        public IEnumerable<T> FindReferrers<T>(RealmObjectBase target, string property)
+        {
+            var results = new List<T>();
+            var embedded = typeof(IEmbeddedObject).IsAssignableFrom(typeof(T));
+
+            foreach (var table in tables.Values.ToArray())
+            {
+                foreach (var item in table.Items.ToArray())
+                {
+                    if (embedded)
+                        collectEmbedded(item, target, property, results);
+                    else if (item is T match && refersTo(item, property, target))
+                        results.Add(match);
+                }
+            }
+
+            return results;
+        }
+
+        private static void collectEmbedded<T>(object item, RealmObjectBase target, string property, List<T> results)
+        {
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                if (p.Kind == PropertyKind.Embedded && p.Get(item) is object value)
+                {
+                    if (value is T match && refersTo(value, property, target)) results.Add(match);
+                    collectEmbedded(value, target, property, results);
+                }
+                else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
+                {
+                    foreach (var e in list)
+                    {
+                        if (e is T match && refersTo(e, property, target)) results.Add(match);
+                        if (e != null) collectEmbedded(e, target, property, results);
+                    }
+                }
+            }
+        }
+
+        private static bool refersTo(object item, string property, RealmObjectBase target)
+        {
+            var p = ModelInfo.For(item.GetType()).Find(property);
+            if (p == null) return false;
+
+            return p.Kind == PropertyKind.ObjectList
+                ? p.GetList(item)?.Contains(target) == true
+                : ReferenceEquals(p.Get(item), target);
+        }
+    }
+}

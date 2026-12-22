@@ -2,7 +2,7 @@
 @{
     var p = Model.Platform;
     bool featured = Model.DetectedOs == p.Os;
-    string label = p.Os switch { "windows" => "Windows", "macos" => "macOS", _ => "Linux" };
+    string label = p.Os switch { "windows" => "Windows", "macos" => "macOS", "android" => "Android", _ => "Linux" };
 }
 
 <div class="download-card card @(featured ? "download-card--featured" : "") @(p.Available ? "" : "download-card--soon")">

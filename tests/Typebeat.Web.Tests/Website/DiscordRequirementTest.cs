@@ -4,6 +4,7 @@ using System.Text;
 using Dapper;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json;
@@ -172,6 +173,35 @@ public class DiscordRequirementTest
         });
     }
 
+    /// <summary>The game on /play signs in with the website's session (Endpoints/PlaySessionEndpoints.cs).</summary>
+    [Test]
+    public async Task TheGameOnPlay_SignsInOnlyWithALink_AndSaysWhy()
+    {
+        long user = await seedUserAsync();
+        var cookies = new CookieContainer();
+        cookies.Add(WebsiteFixture.BaseAddress, new Cookie(SessionCookieAuth.CookieName, (await new TokenService(db).IssueAsync(user, webSession: true)).AccessToken));
+        using var browser = required.CreateDefaultClient(WebsiteFixture.BaseAddress, new CookieContainerHandler(cookies));
+        browser.DefaultRequestHeaders.Add("X-CSRF-TOKEN", await WebsiteFixture.GetAntiforgeryTokenAsync(browser, "/settings"));
+
+        var refused = await signInAsync();
+        await linkAsync(user);
+        var linked = await signInAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((string?)refused["access_token"], Is.Null);
+            Assert.That((string?)refused["error"], Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
+            Assert.That((string?)linked["access_token"], Is.Not.Null);
+            Assert.That((string?)linked["error"], Is.Null);
+        });
+
+        async Task<JObject> signInAsync()
+        {
+            using var response = await browser.PostAsync("/play/session", json(new { }));
+            return JObject.Parse(await response.Content.ReadAsStringAsync());
+        }
+    }
+
     [Test]
     public async Task SigningUpInTheGame_MakesTheAccount_AndAsksForALink()
     {
@@ -196,7 +226,8 @@ public class DiscordRequirementTest
         long user = await seedUserAsync(link: true);
         var tokens = new TokenService(db);
         var game = await tokens.IssueAsync(user);
-        var remembered = await tokens.IssueAsync(user, SessionCookieAuth.LifetimeSeconds(rememberMe: true));
+        var remembered = await tokens.IssueAsync(user, SessionCookieAuth.LifetimeSeconds(rememberMe: true), webSession: true);
+        var onPlay = await tokens.ForSessionAsync(remembered.AccessToken, null);
 
         await using var conn = await db.OpenAsync();
         long[] others = (await conn.QueryAsync<long>("SELECT id FROM oauth_tokens WHERE user_id <> @user AND revoked_at IS NULL", new { user })).ToArray();
@@ -206,6 +237,7 @@ public class DiscordRequirementTest
         {
             await startAsync();
             var ended = (await tokens.ResolveAsync(game.AccessToken), await tokens.RefreshAsync(game.RefreshToken));
+            var endedOnPlay = await tokens.ResolveAsync(onPlay!.AccessToken);
             var kept = await tokens.ResolveAsync(remembered.AccessToken);
 
             // Signed in again, then another start.
@@ -213,6 +245,7 @@ public class DiscordRequirementTest
             await startAsync();
 
             Assert.That(ended, Is.EqualTo(((AuthedUser?)null, (TokenPair?)null)));
+            Assert.That(endedOnPlay, Is.Null, "the game on /play");
             Assert.That(kept, Is.Not.Null, "a remembered website session");
             Assert.That(await tokens.ResolveAsync(again.AccessToken), Is.Not.Null);
         }

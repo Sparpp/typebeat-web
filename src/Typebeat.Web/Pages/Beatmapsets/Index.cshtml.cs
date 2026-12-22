@@ -54,10 +54,13 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
     /// <summary>Querystring link for the next page, or null when this page is the last.</summary>
     public string? NextPageUrl { get; private set; }
 
-    public async Task OnGetAsync(string? q, string? s, string? status, bool? unplayed,
+    private bool playMode;
+
+    public async Task<IActionResult> OnGetAsync(string? q, string? s, string? status, bool? unplayed,
         long? after, [FromQuery(Name = "after_id")] long? afterId,
-        [FromQuery(Name = "after_tier")] int? afterTier)
+        [FromQuery(Name = "after_tier")] int? afterTier, string? mode = null)
     {
+        playMode = mode == "play";
         Query = (q ?? string.Empty).Trim();
         Sort = s is "plays" or "favs" ? s : "newest";
         StatusFilter = status is "ranked" or "pending" or "wip" or "unranked" or "loved" ? status : "any";
@@ -81,6 +84,8 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
         // Restricted mappers' sets are delisted site-wide (their profiles 404, so every
         // "mapped by" link would be dead); the owner still finds their own.
         var where = new StringBuilder($"WHERE {statusPredicate} AND (NOT u.restricted OR s.owner_id = @viewerId)");
+        if (playMode)
+            where.Append($" AND {BeatmapsetCardSql.HasPackage} AND {BeatmapsetCardSql.HasPlayableDiff}");
         var param = new Dapper.DynamicParameters();
         param.Add("viewerId", CurrentUser?.Id ?? 0);
 
@@ -214,7 +219,7 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
 
         // One extra row tells us whether a next page exists.
         var rows = (await conn.QueryAsync<BeatmapsetCardModel>(
-            $"{BeatmapsetCardSql.Select}\n{where}\n{orderBy}\nLIMIT {PageSize + 1}",
+            $"{(playMode ? BeatmapsetCardSql.SelectForPlay : BeatmapsetCardSql.Select)}\n{where}\n{orderBy}\nLIMIT {PageSize + 1}",
             param)).ToList();
 
         bool hasMore = rows.Count > PageSize;
@@ -243,6 +248,38 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
 
             NextPageUrl = BuildUrl(nextAfter, last.Id, afterTier: nextTier);
         }
+
+        if (!playMode)
+            return Page();
+
+        bool original = CurrentUser?.PreferOriginalMetadata ?? false;
+        return new JsonResult(new
+        {
+            total = TotalCount,
+            next = NextPageUrl,
+            songs = Sets.Select(set => new
+            {
+                id = set.Id,
+                title = set.DisplayTitle(original),
+                artist = set.DisplayArtist(original),
+                creator = set.Creator,
+                creatorId = set.OwnerId,
+                submitted = set.Date,
+                cover = set.CoverUrl,
+                explicitContent = set.Explicit,
+                status = set.StatusLabel,
+                difficulties = set.Diffs.Select(d => new
+                {
+                    id = d.Id,
+                    name = d.Name,
+                    lengthSeconds = d.LengthSeconds,
+                    bpm = d.Bpm,
+                    stars = BeatmapsetCardModel.FormatStars(d.Stars),
+                    wpm = d.Wpm is double w ? BeatmapsetCardModel.FormatWpm(w) : null,
+                    colour = DifficultyColour.ForStars(d.Stars),
+                }),
+            }),
+        });
     }
 
     /// <summary>Listing URL preserving query/status/sort; cursor params only when paging.</summary>
@@ -250,6 +287,8 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
         int? afterTier = null)
     {
         var parts = new List<string>();
+        if (playMode)
+            parts.Add("mode=play");
 
         if (Query.Length > 0)
             parts.Add("q=" + Uri.EscapeDataString(Query));

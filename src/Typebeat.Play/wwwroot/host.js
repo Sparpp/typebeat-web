@@ -1,0 +1,313 @@
+// The page side of the browser game host (see Framework/Browser/BrowserWindow.cs and BrowserGameHost.cs):
+// DOM events in, window and system requests out.
+
+// KeyboardEvent.code to osuTK.Input.Key. Physical positions, as SDL scancodes are on desktop.
+const keys = (() => {
+    const map = {
+        ShiftLeft: 1, ShiftRight: 2, ControlLeft: 3, ControlRight: 4, AltLeft: 5, AltRight: 6, MetaLeft: 7, MetaRight: 8, OSLeft: 7, OSRight: 8, ContextMenu: 9,
+        ArrowUp: 45, ArrowDown: 46, ArrowLeft: 47, ArrowRight: 48, Enter: 49, Escape: 50, Space: 51, Tab: 52, Backspace: 53,
+        Insert: 54, Delete: 55, PageUp: 56, PageDown: 57, Home: 58, End: 59, CapsLock: 60, ScrollLock: 61, PrintScreen: 62, Pause: 63, NumLock: 64,
+        NumpadDivide: 77, NumpadMultiply: 78, NumpadSubtract: 79, NumpadAdd: 80, NumpadDecimal: 81, NumpadEnter: 82,
+        Backquote: 119, Minus: 120, Equal: 121, BracketLeft: 122, BracketRight: 123, Semicolon: 124, Quote: 125, Comma: 126, Period: 127, Slash: 128, Backslash: 129, IntlBackslash: 130,
+        AudioVolumeMute: 256, MediaPlayPause: 257, MediaStop: 258, AudioVolumeUp: 259, AudioVolumeDown: 260, MediaTrackPrevious: 261, MediaTrackNext: 262,
+    };
+    for (let i = 1; i <= 24; i++) map['F' + i] = 9 + i;
+    for (let i = 0; i <= 9; i++) {
+        map['Numpad' + i] = 67 + i;
+        map['Digit' + i] = 109 + i;
+    }
+    for (let i = 0; i < 26; i++) map['Key' + String.fromCharCode(65 + i)] = 83 + i;
+    return map;
+})();
+
+// Keys the browser keeps: reloading, developer tools, fullscreen and the clipboard shortcuts (whose
+// paste event carries the text the game reads).
+function browserKeeps(event) {
+    if (['F5', 'F11', 'F12'].includes(event.code)) return true;
+    const command = event.ctrlKey || event.metaKey;
+    if (!command) return false;
+    if (['KeyR', 'KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyL', 'KeyV', 'KeyC', 'KeyX'].includes(event.code)) return true;
+    return event.shiftKey && ['KeyI', 'KeyJ', 'KeyC'].includes(event.code);
+}
+
+export function createHost(canvas, { window: win, clipboard, files }) {
+    let textActive = false;
+    let composing = false;
+    let locked = false;
+
+    // A hidden text field receives typed text and IME compositions, so the OS keyboard layout,
+    // dead keys, input methods and on-screen keyboards all work as they do for any web page.
+    const field = document.createElement('input');
+    field.type = 'text';
+    field.setAttribute('autocomplete', 'off');
+    field.setAttribute('autocorrect', 'off');
+    field.setAttribute('autocapitalize', 'off');
+    field.setAttribute('spellcheck', 'false');
+    field.setAttribute('aria-hidden', 'true');
+    field.className = 'text-input';
+    document.body.append(field);
+
+    const scale = () => Math.min(window.devicePixelRatio || 1, 2);
+    const point = event => {
+        const rect = canvas.getBoundingClientRect();
+        return [(event.clientX - rect.left) * canvas.width / rect.width, (event.clientY - rect.top) * canvas.height / rect.height];
+    };
+
+    // Site controls own their input, even while a game screen
+    // (e.g. song select) has requested text entry or an IME composition.
+    const ownsInput = () => !document.querySelector('.site-nav :focus') && document.getElementById('loading')?.hidden;
+    const focusField = () => {
+        if (textActive && ownsInput()) field.focus({ preventScroll: true });
+    };
+    // Keyboard.
+    function key(event, down) {
+        if (down && !ownsInput()) return;
+        const code = keys[event.code];
+        if (code) win.KeyEvent(code, down);
+        if (event.getModifierState) win.CapsLock(event.getModifierState('CapsLock'));
+
+        if (!down || browserKeeps(event)) return;
+
+        // With text input active, keys that produce text go on to the text field.
+        const producesText = !event.ctrlKey && !event.metaKey && (event.key.length === 1 || event.key === 'Dead' || event.key === 'Process' || event.isComposing);
+        if (textActive && (producesText || composing)) return;
+
+        event.preventDefault();
+    }
+
+    window.addEventListener('keydown', event => key(event, true), { capture: true });
+    window.addEventListener('keyup', event => key(event, false), { capture: true });
+
+    field.addEventListener('input', event => {
+        if (composing || event.isComposing) return;
+        if (event.data && (event.inputType === 'insertText' || event.inputType === 'insertReplacementText' || event.inputType === 'insertFromPaste'))
+            win.Text(event.data);
+        field.value = '';
+    });
+    field.addEventListener('compositionstart', () => { composing = true; });
+    field.addEventListener('compositionupdate', event => {
+        const text = event.data ?? '';
+        win.Composition(text, text.length, 0);
+    });
+    field.addEventListener('compositionend', event => {
+        composing = false;
+        win.Composition('', 0, 0);
+        if (event.data) win.Text(event.data);
+        field.value = '';
+    });
+    field.addEventListener('blur', () => {
+        if (textActive) setTimeout(focusField, 0);
+    });
+
+    document.addEventListener('paste', event => {
+        if (!ownsInput()) return;
+        const text = event.clipboardData?.getData('text/plain');
+        if (text != null) clipboard.Pasted(text);
+    });
+
+    // Pointer: the mouse as a mouse, fingers as touches.
+    const touches = new Map();
+    canvas.addEventListener('pointermove', event => {
+        if (event.pointerType === 'touch') {
+            const index = touches.get(event.pointerId);
+            if (index !== undefined) win.TouchEvent(index, ...point(event), true);
+            return;
+        }
+        if (locked) win.MouseMoveBy(event.movementX * scale(), event.movementY * scale());
+        else win.MouseMoveTo(...point(event));
+    });
+    canvas.addEventListener('pointerdown', event => {
+        try { canvas.setPointerCapture?.(event.pointerId); } catch { }
+        canvas.focus({ preventScroll: true });
+        focusField();
+        if (event.pointerType === 'touch') {
+            let index = 0;
+            const used = new Set(touches.values());
+            while (used.has(index)) index++;
+            if (index > 9) return;
+            touches.set(event.pointerId, index);
+            win.TouchEvent(index, ...point(event), true);
+            return;
+        }
+        win.MouseMoveTo(...point(event));
+        win.Button(event.button, true);
+        event.preventDefault();
+    });
+    const release = event => {
+        if (event.pointerType === 'touch') {
+            const index = touches.get(event.pointerId);
+            if (index === undefined) return;
+            touches.delete(event.pointerId);
+            win.TouchEvent(index, ...point(event), false);
+            return;
+        }
+        win.Button(event.button, false);
+    };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+    canvas.addEventListener('pointerenter', () => win.PointerInside(true));
+    canvas.addEventListener('pointerleave', () => win.PointerInside(false));
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
+    canvas.addEventListener('wheel', event => {
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 1 / 3 : event.deltaMode === 2 ? 1 : 1 / 100;
+        win.Wheel(-event.deltaX * unit, -event.deltaY * unit, event.deltaMode === 0);
+    }, { passive: false });
+
+    document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
+    document.addEventListener('fullscreenchange', () => {
+        win.FullscreenChanged(!!document.fullscreenElement);
+        if (document.getElementById('loading').hidden) {
+            canvas.focus({ preventScroll: true });
+            focusField();
+        }
+    });
+
+    window.addEventListener('focus', () => win.Focus(true));
+    window.addEventListener('blur', () => win.Focus(false));
+    document.addEventListener('visibilitychange', () => win.Visibility(document.visibilityState === 'visible'));
+
+    // Files from the player's computer are written into the runtime's file system and handed over as paths.
+    const store = async file => files.Store(file.name, new Uint8Array(await file.arrayBuffer()));
+
+    canvas.addEventListener('dragover', event => {
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
+    canvas.addEventListener('drop', async event => {
+        event.preventDefault();
+        for (const file of event.dataTransfer?.files ?? []) {
+            try {
+                win.Dropped(await store(file));
+            } catch (error) {
+                console.error(`Could not read ${file.name}`, error);
+            }
+        }
+    });
+
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.hidden = true;
+    document.body.append(picker);
+
+    const imports = {
+        setTitle: title => { document.title = title; },
+        setCursor: visible => { canvas.style.cursor = visible ? 'default' : 'none'; },
+        startTextInput: (type, allowIme) => {
+            textActive = true;
+            // TextInputType.Password and NumericalPassword.
+            field.type = type === 5 || type === 6 ? 'password' : 'text';
+            field.inputMode = type === 4 || type === 6 ? 'numeric' : 'text';
+            focusField();
+        },
+        stopTextInput: () => {
+            textActive = false;
+            composing = false;
+            field.blur();
+            field.value = '';
+        },
+        setTextInputRect: (x, y, width, height) => {
+            const bounds = canvas.getBoundingClientRect();
+            field.style.left = `${bounds.left + x}px`;
+            field.style.top = `${bounds.top + y + height}px`;
+        },
+        resetIme: () => {
+            field.blur();
+            field.value = '';
+            focusField();
+        },
+        setFullscreen: fullscreen => {
+            if (fullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+            else if (!fullscreen && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+        },
+        pointerLock: lock => {
+            if (lock) canvas.requestPointerLock?.()?.catch?.(() => {});
+            else if (document.pointerLockElement === canvas) document.exitPointerLock();
+        },
+        openUrl: url => {
+            try {
+                const target = new URL(url, location.href);
+                if (target.protocol === 'http:' || target.protocol === 'https:') window.open(target.href, '_blank', 'noopener');
+            } catch { }
+        },
+        download: (name, view) => {
+            const blob = new Blob([view.slice()]);
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = name;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        },
+        writeClipboard: text => { navigator.clipboard?.writeText(text).catch(() => {}); },
+        // Decode with the browser codec. Bound the readback before allocating the
+        // canvas and return dimensions and tightly packed RGBA in a single transfer.
+        decodeImage: async (encoded, maxSize) => {
+            const bitmap = await createImageBitmap(new Blob([encoded]));
+            try {
+                const { width, height } = bitmap;
+                if (!width || !height || width > maxSize || height > maxSize || width * height > 8388608)
+                    throw new Error('Invalid online image dimensions');
+                const surface = document.createElement('canvas');
+                surface.width = width;
+                surface.height = height;
+                const ctx = surface.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(bitmap, 0, 0);
+                const result = new Uint8Array(8 + width * height * 4);
+                new Uint32Array(result.buffer, 0, 2).set([width, height]);
+                result.set(ctx.getImageData(0, 0, width, height).data, 8);
+                return { pixels: result };
+            } finally {
+                bitmap.close();
+            }
+        },
+        // A request the game makes synchronously (see BrowserNet.Send). The page waits for it.
+        requestSync: (method, url, headers, body) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open(method, url, false);
+            // Bytes come back unchanged as the low byte of each character.
+            xhr.overrideMimeType('text/plain; charset=x-user-defined');
+            for (let i = 0; i + 1 < headers.length; i += 2) {
+                try { xhr.setRequestHeader(headers[i], headers[i + 1]); } catch { }
+            }
+            try {
+                xhr.send(body && body.length ? new Uint8Array(body) : null);
+            } catch (error) {
+                return { status: 0, error: String(error), headers: '', body: new Uint8Array(0) };
+            }
+            const text = xhr.responseText;
+            const bytes = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff;
+            return { status: xhr.status, headers: xhr.getAllResponseHeaders(), body: bytes };
+        },
+
+        pickFiles: (request, accept, multiple) => {
+            picker.accept = accept;
+            picker.multiple = multiple;
+            picker.value = '';
+            let answered = false;
+            const answer = paths => {
+                if (answered) return;
+                answered = true;
+                files.Picked(request, paths);
+            };
+            picker.onchange = async () => {
+                const paths = [];
+                for (const file of picker.files ?? []) {
+                    try {
+                        paths.push(await store(file));
+                    } catch (error) {
+                        console.error(`Could not read ${file.name}`, error);
+                    }
+                }
+                answer(paths);
+            };
+            picker.oncancel = () => answer([]);
+            picker.click();
+        },
+    };
+
+    return {
+        imports,
+        scale,
+    };
+}

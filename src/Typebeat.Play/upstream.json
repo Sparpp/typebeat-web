@@ -1,0 +1,11 @@
+{
+  "osu-framework": {
+    "version": "2026.1203.0",
+    "commit": "163d3f6d5f43403781dde2610ec9b5cb064a4858",
+    "sha256": "22540cf5bd35fc00c403a34c4511b5076d865d4852d1084f52be4f72ee108d72"
+  },
+  "typebeat.Game.Resources": {
+    "version": "2026.1025.0",
+    "payload": "CBE6CE002C61EFD79724D803FA69B5FDC201A566CA36E65ACB2F3157EBAB58DD"
+  }
+}

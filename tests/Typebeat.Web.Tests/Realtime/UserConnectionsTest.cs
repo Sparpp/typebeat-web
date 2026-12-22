@@ -28,6 +28,24 @@ public class UserConnectionsTest
     }
 
     [Test]
+    public void TheGameOnPlay_NeverReplacesAnInstalledGame()
+    {
+        var connections = new UserConnections();
+        var hub = typeof(SpectatorHub);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(connections.Register(hub, 1, "tab", webClient: true), Is.Null);
+            Assert.That(connections.Register(hub, 1, "other tab", webClient: true), Is.EqualTo("tab"));
+            Assert.That(connections.HeldByInstalledGame(hub, 1), Is.False);
+            Assert.That(connections.Register(hub, 1, "installed"), Is.EqualTo("other tab"));
+            Assert.That(connections.HeldByInstalledGame(hub, 1), Is.True);
+            Assert.That(connections.Register(hub, 1, "tab again", webClient: true), Is.Null);
+            Assert.That(connections.CurrentOf(hub, 1), Is.EqualTo("installed"));
+        });
+    }
+
+    [Test]
     public void HubsAndUsers_AreIndependent()
     {
         var connections = new UserConnections();

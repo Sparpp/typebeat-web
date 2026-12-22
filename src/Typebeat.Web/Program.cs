@@ -65,6 +65,9 @@ builder.Services.AddSingleton(sp => DiscordRequirement.FromConfiguration(builder
 builder.Services.AddSingleton<HeldScores>();
 builder.Services.AddSingleton<DiscordCookies>();
 
+// Where a sign-in goes back to (/login?return=...).
+builder.Services.AddSingleton<ReturnAddress>();
+
 // Real delivery via Resend when TYPEBEAT_RESEND_API_KEY is set; otherwise the LogEmailSender
 // writes the code to the log so dev/tests and a not-yet-configured prod box still work. The
 // chosen sender is logged at startup.
@@ -316,6 +319,24 @@ app.UseWhen(
 
 app.UseWebSockets();
 
+// The browser client (/play): the .NET runtime fetches ICU data next to its WebAssembly modules,
+// and the game's resources and precompiled shaders come as .pack files. The runtime's own files carry
+// a content hash in their names and can be kept; the page scripts and the packs keep one name across
+// releases, so they are revalidated (a 304 when unchanged) on every visit.
+var clientTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+clientTypes.Mappings[".dat"] = "application/octet-stream";
+clientTypes.Mappings[".wasm"] = "application/wasm";
+clientTypes.Mappings[".pack"] = "application/octet-stream";
+app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/client"), branch =>
+    branch.UseStaticFiles(new StaticFileOptions
+    {
+        ContentTypeProvider = clientTypes,
+        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl =
+            ctx.File.Name.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || ctx.File.Name.EndsWith(".pack", StringComparison.OrdinalIgnoreCase)
+                ? "no-cache"
+                : "public,max-age=604800,immutable",
+    }));
+
 // Website assets (css/fonts/favicon) from wwwroot, with browser caching (backlog 417):
 // StaticAssetCaching.Apply says which files may be kept, and for how long.
 app.UseStaticFiles(new StaticFileOptions
@@ -450,6 +471,9 @@ OpsStemEndpoints.Map(app);
 // The in-browser web player's backend (score tokens/submission + map/audio serving). Additive;
 // cookie-session authed, mirrors the bearer score flow in ScoreEndpoints.
 PlayEndpoints.Map(app);
+
+// The website's sign-in, handed to the game on /play.
+PlaySessionEndpoints.Map(app);
 
 // The website pages ("/", /login, /register, /legal/dmca, ...). Mapped after the wire modules;
 // none of their routes overlap the API surface.

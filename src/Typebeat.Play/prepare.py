@@ -1,0 +1,948 @@
+"""Generate the browser build's source overlay. Neither upstream checkout is edited.
+
+The overlay is the pinned client (external/typebeat-osu) and the pinned osu-framework, copied into
+.local/play and changed only where a browser tab differs from a desktop: one thread, no native
+libraries (BASS, SDL, Realm, SPIR-V), WebGL2 for OpenGL ES and Web Audio for BASS. Every change is an
+exact-text patch that fails loudly if upstream moves, so a submodule bump cannot silently drift.
+Every patch is tried before the build stops, so one run lists all the patches an upstream change broke.
+
+upstream.json pins the osu-framework release (its commit and archive digest) and the payload digest of
+the typebeat.Game.Resources version, both of which must be the ones the pinned game references;
+src/Typebeat.Play/update.py moves them with the game.
+
+    python3 src/Typebeat.Play/prepare.py            prepare the overlay and build the packs
+    python3 src/Typebeat.Play/prepare.py --check    only apply the patches and report the ones that fail
+"""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+# Windows opens text files in its own code page unless told otherwise; the game's sources are UTF-8.
+if sys.platform == 'win32' and not sys.flags.utf8_mode:
+    raise SystemExit(subprocess.run([sys.executable, '-X', 'utf8', *sys.argv]).returncode)
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument('--check', action='store_true', help='apply every patch, report the failures, and stop before building the packs')
+parser.add_argument('--failures', type=Path, help='also write the failed patches to this file as JSON')
+args = parser.parse_args()
+
+src = Path(__file__).resolve().parent
+root = src.parents[1]
+build = root / '.local/play'
+build.mkdir(parents=True, exist_ok=True)
+upstream = root / 'external/typebeat-osu'
+if not (upstream / 'typebeat.Game').is_dir():
+    raise SystemExit('Run git submodule update --init external/typebeat-osu first')
+
+
+def package_version(project, name):
+    """The version a game project references a package at."""
+    found = re.findall(rf'<PackageReference Include="{re.escape(name)}" Version="([^"]+)"', project.read_text())
+    if len(found) != 1:
+        raise SystemExit(f'Expected one {name} reference in {project}, found {len(found)}')
+    return found[0]
+
+
+game_project = upstream / 'typebeat.Game/typebeat.Game.csproj'
+resources_version = package_version(game_project, 'typebeat.Game.Resources')
+framework = json.loads((src / 'upstream.json').read_text())['osu-framework']
+rev = framework['commit']
+if package_version(game_project, 'ppy.osu.Framework') != framework['version']:
+    raise SystemExit(f"The game references osu-framework {package_version(game_project, 'ppy.osu.Framework')} but "
+                     f"src/Typebeat.Play/upstream.json pins {framework['version']}: run python3 src/Typebeat.Play/update.py --sync")
+
+archive = build / f'framework-{rev}.tar.gz'
+if not archive.exists():
+    subprocess.run(['curl', '-fLsS', f'https://codeload.github.com/ppy/osu-framework/tar.gz/{rev}', '-o', archive], check=True)
+if hashlib.sha256(archive.read_bytes()).hexdigest() != framework['sha256']:
+    raise SystemExit('Unexpected framework archive digest')
+
+# Extracted under a fixed name, so the projects that reference it (the overlay, tools/PlayShaders)
+# need no change when the pin moves.
+fw_root = build / 'osu-framework'
+fw = fw_root / 'osu.Framework'
+if fw_root.exists():
+    shutil.rmtree(fw_root)
+with tarfile.open(archive) as tar:
+    for f in tar:
+        parts = f.name.split('/')
+        if f.isfile() and len(parts) > 1 and parts[1] in ['osu.Framework', 'LICENCE', 'CodeAnalysis', 'Directory.Build.props', 'osu-framework.licenseheader', 'assets']:
+            f.name = '/'.join(['osu-framework', *parts[1:]])
+            tar.extract(f, build, filter='data')
+
+# The browser build reports the pinned client's release version (YYYY.MDD.0 from its commit date), so
+# the server sees the same API version as that desktop release and a version hash of its own.
+commit, stamp = subprocess.run(['git', '-C', upstream, 'log', '-1', '--format=%H %cd', '--date=format-local:%Y %m %d'],
+                               check=True, capture_output=True, text=True, env={'TZ': 'UTC', 'PATH': '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin'}).stdout.split(' ', 1)
+year, month, day = (int(x) for x in stamp.split())
+version = f'{year}.{month}{day:02}.0'
+(build / 'Version.props').write_text(f'''<Project>
+  <PropertyGroup>
+    <Version>{version}</Version>
+    <InformationalVersion>{version}+{commit}</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>
+''')
+
+game = build / 'game'
+for item in ('typebeat.Game', 'typebeat.Game.Rulesets.TypeBeat', 'Directory.Build.props', 'CodeAnalysis', 'FodyWeavers.xml', 'app.manifest', 'typebeat.licenseheader', 'assets', 'tools/upstream-sync/UPSTREAM'):
+    target = game / item
+    original = upstream / item
+    if original.is_dir():
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(original, target, ignore=shutil.ignore_patterns('bin', 'obj'))
+    elif original.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(original, target)
+
+
+failures = []
+# What region() gives back for text it could not find: patches over it are skipped, as the failure
+# that caused it is already recorded.
+MISSING = '\0 missing region \0'
+
+
+def fail(path, message):
+    """Records a patch that no longer applies; the run stops once every patch has been tried."""
+    shown = path.relative_to(build) if isinstance(path, Path) and path.is_relative_to(build) else path
+    failures.append({'file': str(shown), 'problem': message})
+    print(f'Upstream change in {shown}: {message}', file=sys.stderr)
+
+
+def found(text, old):
+    return f'expected one of {old[:200]!r}, found {text.count(old)}'
+
+
+def text_of(path):
+    """The file's text, or nothing (with the failure recorded) when upstream removed it."""
+    if path.exists():
+        return path.read_text()
+    fail(path, 'the file no longer exists')
+    return ''
+
+
+def still_there(path):
+    """For a file the game may delete as unused osu! code: whether it is still there to patch. When it is
+    gone and no other file declares its type, the code the patch was for went with it and the patch is
+    skipped; a type that moved to another file fails like any other upstream change."""
+    if path.exists():
+        return True
+    declared = re.compile(rf'\b(class|record|struct|interface)\s+{re.escape(path.stem)}\b')
+    moved = [f for f in game.rglob('*.cs') if declared.search(f.read_text(errors='ignore'))]
+    if moved:
+        fail(path, f'the file no longer exists, and {path.stem} is now declared in ' + ', '.join(str(f.relative_to(build)) for f in moved[:3]))
+    else:
+        print(f'Skipped the patch for {path.relative_to(build)}: the game removed it.')
+    return False
+
+
+def patch(path, old, new, count=1):
+    if old == MISSING:
+        return
+    if not path.exists():
+        return fail(path, 'the file no longer exists')
+    text = path.read_text()
+    if text.count(old) != count:
+        return fail(path, f'expected {count} of {old[:200]!r}, found {text.count(old)}')
+    path.write_text(text.replace(old, new))
+
+
+def region(text, start, end, path='(region)'):
+    """The text from start up to (not including) end, each found exactly once."""
+    if text.count(start) != 1 or text.find(end, text.find(start)) < 0:
+        fail(path, f'expected one {start[:200]!r} followed by {end[:120]!r}')
+        return MISSING
+    begin = text.index(start)
+    stop = text.index(end, begin)
+    return text[begin:stop]
+
+
+def patch_region(path, start, end, replacements):
+    """Exact-text replacements applied only between start and end (each old text once in that span)."""
+    text = text_of(path)
+    old = region(text, start, end, path)
+    if old == MISSING:
+        return
+    new = old
+    for a, b in replacements:
+        if new.count(a) != 1:
+            return fail(path, f'{found(new, a)} between {start[:120]!r} and {end[:120]!r}')
+        new = new.replace(a, b)
+    path.write_text(text.replace(old, new))
+
+
+def copy_region(path, start, end, replacements, before):
+    """Inserts a changed copy of the text between start and end ahead of before."""
+    text = text_of(path)
+    copy = region(text, start, end, path)
+    if copy == MISSING:
+        return
+    for a, b in replacements:
+        if copy.count(a) != 1:
+            return fail(path, f'{found(copy, a)} between {start[:120]!r} and {end[:120]!r}')
+        copy = copy.replace(a, b)
+    if text.count(before) != 1:
+        return fail(path, found(text, before))
+    path.write_text(text.replace(before, copy + before))
+
+
+browser = 'OperatingSystem.IsBrowser()'
+
+# ---------------------------------------------------------------------------------------------
+# Framework
+# ---------------------------------------------------------------------------------------------
+
+# The browser host, window, WebGL2 binding and Web Audio components compile into the framework.
+patch(fw / 'osu.Framework.csproj', '</Project>', '''  <ItemGroup Label="BrowserFiles">
+    <Compile Include="../../../../src/Typebeat.Play/Framework/**/*.cs" />
+  </ItemGroup>
+</Project>''')
+
+patch(fw / 'RuntimeInfo.cs', 'if (OS == 0)\n                throw', f'if ({browser}) OS = Platform.Browser;\n            if (OS == 0)\n                throw')
+patch(fw / 'RuntimeInfo.cs', 'Android = 5\n', 'Android = 5, Browser = 6\n')
+
+# Background work runs on the page's thread between frames: there are no other threads.
+scheduler = fw / 'Threading/ThreadedTaskScheduler.cs'
+patch(scheduler, 'threads = Enumerable.Range', f'threads = {browser} ? [] : Enumerable.Range')
+patch(scheduler, 'tasks.Add(task);', f'if ({browser}) {{ ThreadPool.QueueUserWorkItem(_ => TryExecuteTask(task)); return; }}\n                tasks.Add(task);')
+patch(scheduler, '=> threads.Length;', '=> Math.Max(1, threads.Length);')
+patch(scheduler, '=> threads.Contains(Thread.CurrentThread) && TryExecuteTask(task);', f'=> ({browser} || threads.Contains(Thread.CurrentThread)) && TryExecuteTask(task);')
+
+# Waiting on a task runs the queued work it depends on (see BrowserThreading).
+tasks = fw / 'Extensions/TaskExtensions.cs'
+patch(tasks, '#pragma warning disable RS0030\n            task.Wait();', f'if ({browser}) osu.Framework.Platform.Browser.BrowserThreading.RunUntilCompleted(task);\n\n#pragma warning disable RS0030\n            task.Wait();')
+patch(tasks, '#pragma warning disable RS0030\n            return task.Result;', f'if ({browser}) osu.Framework.Platform.Browser.BrowserThreading.RunUntilCompleted(task);\n\n#pragma warning disable RS0030\n            return task.Result;')
+
+# Frames are paced by requestAnimationFrame, never by sleeping.
+patch(fw / 'Timing/ThrottledFrameClock.cs', 'if (Throttling && MaximumUpdateHz > 0', f'if (Throttling && !{browser} && MaximumUpdateHz > 0')
+
+# Images decode through ImageSharp (managed) instead of the native stb_image.
+patch(fw / 'Graphics/Textures/TextureUpload.cs', 'if (loadUsingStbi(', f'if (!{browser} && loadUsingStbi(')
+
+# The browser runtime has no MD5; content hashes use a managed implementation.
+extensions = fw / 'Extensions/ExtensionMethods.cs'
+patch(extensions, 'Convert.ToHexStringLower(MD5.HashData(stream))', f'Convert.ToHexStringLower({browser} ? osu.Framework.Platform.Browser.Md5.HashData(stream) : MD5.HashData(stream))')
+patch(extensions, 'Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(input)))', f'Convert.ToHexStringLower({browser} ? osu.Framework.Platform.Browser.Md5.HashData(Encoding.UTF8.GetBytes(input)) : MD5.HashData(Encoding.UTF8.GetBytes(input)))')
+# Shaders are cross-compiled at build time (tools/PlayShaders); the browser has no SPIR-V compiler.
+patch(fw / 'Graphics/Shaders/ShaderCompilationStore.cs', '            if (tryGetCached(filename, out VertexFragmentShaderCompilation? existing))',
+      f'            if ({browser})\n                return osu.Framework.Platform.Browser.BrowserShaders.Get(filename);\n\n            if (tryGetCached(filename, out VertexFragmentShaderCompilation? existing))')
+# Glyph caches are keyed by font name rather than by hashing every font file at startup.
+patch(fw / 'IO/Stores/GlyphStore.cs', 'string hash = s.ComputeMD5Hash();', 'string hash = AssetName;')
+
+# The OpenGL renderer runs unchanged, with its GL calls answered by WebGL2.
+for file in sorted((fw / 'Graphics/OpenGL').rglob('*.cs')):
+    text = file.read_text()
+    if 'using osuTK.Graphics.ES30;' in text:
+        file.write_text(text.replace('using osuTK.Graphics.ES30;', 'using osuTK.Graphics.ES30;\nusing GL = osu.Framework.Platform.Browser.WebGL;', 1))
+
+# Audio: Web Audio components in place of BASS. Everything shares one thread, so audio work runs inline.
+audio = fw / 'Audio'
+patch(audio / 'AudioComponent.cs', 'protected bool CanPerformInline =>\n            ThreadSafety.IsAudioThread', f'protected bool CanPerformInline =>\n            {browser} || ThreadSafety.IsAudioThread')
+manager = audio / 'AudioManager.cs'
+patch(manager, '            syncAudioDevices();\n\n            // check for changes', f'            if ({browser}) return;\n\n            syncAudioDevices();\n\n            // check for changes')
+patch(manager, 'var mixer = new BassAudioMixer(this, fallbackMixer, identifier);', f'AudioMixer mixer = {browser} ? new osu.Framework.Platform.Browser.WebAudioMixer(fallbackMixer, identifier) : new BassAudioMixer(this, fallbackMixer, identifier);')
+patch(fw / 'Threading/AudioThread.cs', 'cpu_usage.Value = Bass.CPUUsage;', f'cpu_usage.Value = {browser} ? 0 : Bass.CPUUsage;')
+patch(audio / 'Track/TrackStore.cs', 'TrackBass trackBass = new TrackBass(dataStream, name);', f'Track trackBass = {browser} ? new osu.Framework.Platform.Browser.TrackWebAudio(dataStream, name) : new TrackBass(dataStream, name);')
+samples = audio / 'Sample/SampleStore.cs'
+patch(samples, 'Dictionary<string, SampleBassFactory> factories = new Dictionary<string, SampleBassFactory>();', 'Dictionary<string, AudioCollectionManager<AdjustableAudioComponent>> factories = new Dictionary<string, AudioCollectionManager<AdjustableAudioComponent>>();')
+patch(samples, 'out SampleBassFactory factory', 'out AudioCollectionManager<AdjustableAudioComponent> factory')
+patch(samples, 'new SampleBassFactory(data, name, (BassAudioMixer)mixer) { PlaybackConcurrency = { Value = PlaybackConcurrency } };',
+      f'{browser} ? new osu.Framework.Platform.Browser.SampleWebAudioFactory(data, name, mixer) : new SampleBassFactory(data, name, (BassAudioMixer)mixer) {{ PlaybackConcurrency = {{ Value = PlaybackConcurrency }} }};')
+patch(samples, 'return factory?.CreateSample();', 'return factory is SampleBassFactory bass ? bass.CreateSample() : (factory as osu.Framework.Platform.Browser.SampleWebAudioFactory)?.CreateSample();')
+
+# WebException's browser assembly is a stub that throws; see BrowserNet.
+net = 'osu.Framework.Platform.Browser.BrowserNet'
+request = fw / 'IO/Network/WebRequest.cs'
+patch(request, 'new WebException(', f'{net}.WebException(', count=3)
+patch(request, 'private static bool useIPv6 = Socket.OSSupportsIPv6;', f'private static bool useIPv6 = !{browser} && Socket.OSSupportsIPv6;')
+# Requests go through the browser's fetch (HttpClientHandler), which decompresses and connects by itself.
+patch(request, 'private static readonly HttpClient client = new HttpClient(\n            new SocketsHttpHandler', f'private static readonly HttpClient client = new HttpClient(\n            {browser} ? new HttpClientHandler() : new SocketsHttpHandler')
+patch(request, 'wasTimeout = we.Status == WebExceptionStatus.Timeout;', f'wasTimeout = {net}.Status(we) == WebExceptionStatus.Timeout;')
+# One thread cannot block on fetch: a synchronous Perform goes out as a synchronous XMLHttpRequest
+# (see BrowserNet.Send). Everything the API client queues or performs asynchronously uses fetch.
+patch(request, '        private async Task internalPerform(', '        private bool synchronous;\n\n        private async Task internalPerform(')
+patch(request, '                Task.Factory.StartNew(() => PerformAsync().WaitSafely(), TaskCreationOptions.LongRunning).WaitSafely();',
+      f'                if ({browser})\n                {{\n                    synchronous = true;\n                    PerformAsync().WaitSafely();\n                }}\n                else\n                    Task.Factory.StartNew(() => PerformAsync().WaitSafely(), TaskCreationOptions.LongRunning).WaitSafely();')
+patch(request, '                        response = await client', f'                        response = synchronous ? {net}.Send(request) : await client')
+# The browser sends its own User-Agent; the game's goes along as X-Typebeat-User-Agent (the server's
+# registration route accepts either).
+patch(request, '                    request.Headers.UserAgent.TryParseAdd(UserAgent);',
+      f'                    request.Headers.UserAgent.TryParseAdd(UserAgent);\n                    if ({browser})\n                        request.Headers.TryAddWithoutValidation("X-Typebeat-User-Agent", UserAgent);')
+# Response bodies stream as they arrive, so download progress moves (fetch otherwise buffers the whole body first).
+patch(request, '                    reportForwardProgress();\n\n                    using (request)',
+      f'                    if ({browser} && !synchronous)\n                        request.Options.Set(new HttpRequestOptionsKey<bool>("WebAssemblyEnableStreamingResponse"), true);\n\n                    reportForwardProgress();\n\n                    using (request)')
+
+# ---------------------------------------------------------------------------------------------
+# Client
+# ---------------------------------------------------------------------------------------------
+
+client = game / 'typebeat.Game'
+
+csproj = client / 'typebeat.Game.csproj'
+patch(csproj, f'<PackageReference Include="ppy.osu.Framework" Version="{framework["version"]}"/>', '<ProjectReference Include="../../osu-framework/osu.Framework/osu.Framework.csproj"/>')
+# Realm is native; the client's models are kept by a managed in-memory database with the same API.
+patch(csproj, f'<PackageReference Include="Realm" Version="{package_version(csproj, "Realm")}"/>', '<ProjectReference Include="../../../../src/Typebeat.Realm/Realm.csproj"/>')
+# The resources are read from the assembly the packs below are cut from.
+resources_reference = '<Reference Include="typebeat.Game.Resources"><HintPath>../../assets/typebeat.Game.Resources.dll</HintPath></Reference>'
+patch(csproj, f'<PackageReference Include="typebeat.Game.Resources" Version="{resources_version}"/>', resources_reference)
+
+# Without Realm's weaver, lists are plain lists and backlinks are queries over the database.
+for model in sorted(client.rglob('*.cs')):
+    text = model.read_text()
+    if 'RealmObject' not in text and 'EmbeddedObject' not in text:
+        continue
+    new = re.sub(r'(public IList<(\w+)> (\w+) \{ get; \}) = null!;', r'\1 = new List<\2>();', text)
+    new = re.sub(r'(\[Backlink\(nameof\([\w.]+\)\)\]\s*\n\s*)public IQueryable<(\w+)> (\w+) \{ get; \} = null!;', r'\1public IQueryable<\2> \3 => GetBacklinks<\2>(nameof(\3));', new)
+    if new != text:
+        model.write_text(new)
+
+# The resource assembly's payload is served from memory packs (see BrowserResources).
+patch(client / 'OsuGameBase.cs', 'Resources.AddStore(new DllResourceStore(OsuResources.ResourceAssembly));',
+      f'Resources.AddStore({browser} ? osu.Framework.Platform.Browser.BrowserResources.Game : new DllResourceStore(OsuResources.ResourceAssembly));')
+
+# A map's own volume, which the game bakes into the song's samples through BASS, is applied by the page as the song plays.
+patch(client / 'Audio/ScaledAudioStore.cs', 'return ScaledAudio.Open(source, gain);',
+      f'return {browser} ? new osu.Framework.Platform.Browser.GainedAudio(source, gain) : ScaledAudio.Open(source, gain);')
+
+api = client / 'Online/API/APIAccess.cs'
+patch(api, 'new WebException(', f'{net}.WebException(', count=2)
+patch(api, '(we.Response as HttpWebResponse)?.StatusCode', f'({net}.Response(we) as HttpWebResponse)?.StatusCode')
+patch(api, '(we.Status == WebExceptionStatus.UnknownError', f'({net}.Status(we) == WebExceptionStatus.UnknownError')
+patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClient.cs', 'throw new WebException(', f'throw {net}.WebException(')
+# Browsers set no proxy and no WebSocket headers. The hubs' SignalR client already sends the token as the
+# access_token query on a browser; the notification socket does the same (the server accepts either).
+patch(client / 'Online/HubClientConnector.cs', 'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS)', f'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS && !{browser})')
+patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClientConnector.cs', '''            socket.Options.SetRequestHeader(@"Authorization", @$"Bearer {api.AccessToken}");
+            socket.Options.Proxy = WebRequest.DefaultWebProxy;
+            socket.Options.Proxy?.Credentials = CredentialCache.DefaultCredentials;''', f'''            if ({browser})
+                endpoint += (endpoint.Contains('?') ? "&" : "?") + "access_token=" + Uri.EscapeDataString(api.AccessToken ?? string.Empty);
+            else
+            {{
+                socket.Options.SetRequestHeader(@"Authorization", @$"Bearer {{api.AccessToken}}");
+                socket.Options.Proxy = WebRequest.DefaultWebProxy;
+                socket.Options.Proxy?.Credentials = CredentialCache.DefaultCredentials;
+            }}''')
+# Gameplay waits for the score token, which on desktop the load thread blocks for. A blocked page
+# cannot run the request it waits on, so the token is fetched asynchronously during loading and the
+# loader holds the player back until it has arrived (or failed), keeping the desktop order.
+submitting = client / 'Screens/Play/SubmittingPlayer.cs'
+patch(submitting, '''        protected override void LoadAsyncComplete()
+        {
+            base.LoadAsyncComplete();
+            handleTokenRetrieval();
+        }
+
+        private bool handleTokenRetrieval()''', '''        /// <summary>
+        /// The score token request, which has finished once gameplay may start.
+        /// </summary>
+        public Task TokenRetrieval { get; private set; } = Task.CompletedTask;
+
+        protected override void LoadAsyncComplete()
+        {
+            base.LoadAsyncComplete();
+            TokenRetrieval = handleTokenRetrieval();
+        }
+
+        private async Task<bool> handleTokenRetrieval()''')
+patch(submitting, 'var failure = runTokenRequest(req);', 'var failure = await runTokenRequest(req);')
+patch(submitting, 'failure = runTokenRequest(retry);', 'failure = await runTokenRequest(retry);')
+patch(submitting, 'private Exception runTokenRequest(APIRequest<APIScoreToken> req)', 'private async Task<Exception> runTokenRequest(APIRequest<APIScoreToken> req)')
+patch(submitting, 'if (!tcs.Task.Wait(30000))', 'if (await Task.WhenAny(tcs.Task, Task.Delay(30000)).ConfigureAwait(false) != tcs.Task)')
+patch(submitting, '            return tcs.Task.GetResultSafely();\n        }', '            return await tcs.Task.ConfigureAwait(false);\n        }')
+patch(client / 'Screens/Play/PlayerLoader.cs', '''                // don't push unless the player is ready to start gameplay
+                && ReadyForGameplay;''', '''                // don't push unless the player is ready to start gameplay
+                && ReadyForGameplay
+                // nor before its score token has arrived (see SubmittingPlayer.TokenRetrieval)
+                && (CurrentPlayer as SubmittingPlayer)?.TokenRetrieval.IsCompleted != false;''')
+# A play that is behind the song catches up in steps, for 10 ms at a time. The desktop comes back for more at
+# once; the page does only with its next frame, which on a slow computer let the lyrics fall further and
+# further behind.
+patch(client / 'Rulesets/UI/FrameStabilityContainer.cs', 'private const double max_catchup_milliseconds = 10;',
+      f'private static readonly double max_catchup_milliseconds = {browser} ? 100 : 10;')
+
+# Song select can open before the library has been read, which one thread cannot wait for: it starts out
+# empty instead, and fills as the library does.
+patch(client / 'Database/RealmDetachedBeatmapStore.cs', '            loaded.Wait(cancellationToken ?? CancellationToken.None);',
+      f'            if (!{browser})\n                loaded.Wait(cancellationToken ?? CancellationToken.None);')
+
+# Images from a loopback dev server: fetched without blocking where the caller can wait asynchronously,
+# and as a synchronous request where it cannot (see BrowserNet.Send).
+loopback = client / 'Online/LoopbackAwareStore.cs'
+patch(loopback, '            return Task.Run(() => fetch(url, cancellationToken)!, cancellationToken);',
+      f'            if ({browser})\n                return fetchAsync(url, cancellationToken)!;\n\n            return Task.Run(() => fetch(url, cancellationToken)!, cancellationToken);')
+patch(loopback, '                request.PerformAsync(cancellationToken).GetAwaiter().GetResult();',
+      f'                if ({browser})\n                    request.Perform();\n                else\n                    request.PerformAsync(cancellationToken).GetAwaiter().GetResult();')
+patch(loopback, '        private static byte[]? fetch(string url, CancellationToken cancellationToken)', '''        private static async Task<byte[]?> fetchAsync(string url, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var request = new WebRequest(url) { AllowInsecureRequests = true };
+                await request.PerformAsync(cancellationToken).ConfigureAwait(false);
+                return request.GetResponseData();
+            }
+            catch (Exception e)
+            {
+                Logger.Log($@"Failed to fetch {url} from the local dev server: {e.Message}", LoggingTarget.Network, LogLevel.Verbose);
+                return null;
+            }
+        }
+
+        private static byte[]? fetch(string url, CancellationToken cancellationToken)''')
+patch(client / 'Utils/SentryLogger.cs', 'return we.Status == WebExceptionStatus.Timeout;', f'return {net}.Status(we) == WebExceptionStatus.Timeout;')
+
+# The API client runs its request loop on a thread that blocks on each request. In the browser the
+# same loop runs as an async loop between frames, awaiting each request instead of blocking on it.
+apireq = client / 'Online/API/APIRequest.cs'
+copy_region(apireq, '        public void Perform()\n        {\n            if (API == null)', '        /// <summary>\n        /// Perform any post-processing actions after a successful request.',
+            [('public void Perform()', 'public async System.Threading.Tasks.Task PerformAsync()'),
+             ('WebRequest.Perform();', 'await WebRequest.PerformAsync().ConfigureAwait(false);')],
+            '        /// <summary>\n        /// Perform any post-processing actions after a successful request.')
+
+# Whoever is signed in on the website is signed in in the game, with a token the page hands over
+# (Game/BrowserSession.cs). The loop below takes the page's answers between requests, so that no answer
+# reaches another player than the one who asked, and has the page fetch a new token as the old one runs
+# out. The token is not stored with the settings, and the site's own pages take the login form's place.
+shutil.copy2(src / 'Game/BrowserSession.cs', client / 'Online/API')
+patch(api, '''            authentication.TokenString = config.Get<string>(OsuSetting.Token);
+            authentication.Token.ValueChanged += onTokenChanged;''', '            applySession();')
+patch(api, '        private void onTokenChanged(ValueChangedEvent<OAuthToken> e) => config.SetValue(OsuSetting.Token, config.Get<bool>(OsuSetting.SavePassword) ? authentication.TokenString : string.Empty);',
+      '''        /// <summary>
+        /// Signs in or out as the website's latest answer says, if there is a new one. Another token for the
+        /// player who is signed in already only takes the old one's place.
+        /// </summary>
+        private void applySession()
+        {
+            if (BrowserSession.Take() is not BrowserSession session)
+                return;
+
+            var current = authentication.Token.Value as BrowserSession;
+
+            if (current != null && session.SignedIn && current.UserId == session.UserId)
+            {
+                authentication.Token.Value = session;
+                return;
+            }
+
+            if (current != null)
+                Logout();
+
+            if (!session.SignedIn)
+                return;
+
+            ProvidedUsername = session.Username;
+            authentication.Token.Value = session;
+            state.Value = APIState.Connecting;
+        }
+
+        /// <summary>
+        /// The access token, a new one first when the current one is about to expire.
+        /// </summary>
+        private async Task<string> requestAccessToken()
+        {
+            if (authentication.Token.Value?.IsValid == false)
+            {
+                await BrowserSession.Renew();
+                applySession();
+            }
+
+            return authentication.Token.Value?.IsValid == true ? authentication.Token.Value.AccessToken : null;
+        }''')
+# Elsewhere the current token is used until it actually expires; the loop replaces it 30 seconds ahead.
+patch(client / 'Online/API/OAuth.cs', '            // if we already have a valid access token, let\'s use it.\n            if (accessTokenValid) return true;',
+      f'            // if we already have a valid access token, let\'s use it.\n            if (accessTokenValid) return true;\n\n            if ({browser})\n                return !string.IsNullOrEmpty(Token.Value?.AccessToken) && Token.Value.ExpiresIn > 0;')
+login = client / 'Overlays/Login'
+shutil.copy2(src / 'Game/BrowserLoginForm.cs', login)
+patch(login / 'LoginPanel.cs', '''                    Child = form = new LoginForm
+                    {
+                        RequestHide = RequestHide
+                    };''', '                    Child = new BrowserLoginForm();')
+patch(login / 'LoginPanel.cs', 'api.Logout', 'BrowserSession.SignOut', 2)
+
+patch(api, '            var thread = new Thread(run)', '            var thread = new Thread(() => run().GetAwaiter().GetResult())')
+patch(api, '            thread.Start();\n        }',
+      f'            if ({browser})\n                Task.Run(run).ContinueWith(t => Logger.Error(t.Exception, "The API loop stopped."), TaskContinuationOptions.OnlyOnFaulted);\n            else\n                thread.Start();\n        }}')
+patch_region(api, '        private void run()', '        /// <summary>\n        /// Query the liveness probe', [
+    ('private void run()', 'private async Task run()'),
+    ('            while (!cancellationToken.IsCancellationRequested)\n            {\n', '            while (!cancellationToken.IsCancellationRequested)\n            {\n                applySession();\n\n'),
+    ('Thread.Sleep(5000);', 'await Task.Delay(5000);'),
+    ('if (!probeLiveness(out _))', 'if (!(await probeLiveness()).Alive)'),
+    ('processQueuedRequests(anonymousOnly: true);\n\n                    Thread.Sleep(50);', 'await processQueuedRequests(anonymousOnly: true);\n\n                    await Task.Delay(50);'),
+    ('                    attemptConnect();\n\n                    if (state.Value != APIState.Online)\n                    {\n                        Thread.Sleep(50);',
+     '                    await attemptConnect();\n\n                    if (state.Value != APIState.Online)\n                    {\n                        await Task.Delay(50);'),
+    ('if (authentication.RequestAccessToken() == null)', 'if (await requestAccessToken() == null)'),
+    ('bool alive = probeLiveness(out string reason);', 'var (alive, reason) = await probeLiveness();'),
+    ('                processQueuedRequests();\n                Thread.Sleep(50);', '                await processQueuedRequests();\n                await Task.Delay(50);'),
+])
+patch_region(api, '        private bool probeLiveness([CanBeNull] out string reason)', '        private void triggerOutage(string reason)', [
+    ('private bool probeLiveness([CanBeNull] out string reason)', 'private async Task<(bool Alive, string Reason)> probeLiveness()'),
+    ('            if (Endpoints.LivenessProbeUrl == null)\n            {\n                reason = null;\n                return true;', '            if (Endpoints.LivenessProbeUrl == null)\n            {\n                return (true, null);'),
+    ('req.Perform();', 'await req.PerformAsync();'),
+    ('                Logger.Log($"Liveness probe failed: {ex}", LoggingTarget.Network);\n                reason = null;\n                return true;', '                Logger.Log($"Liveness probe failed: {ex}", LoggingTarget.Network);\n                return (true, null);'),
+    ('            if (req.Aborted || req.ResponseObject == null)\n            {\n                reason = null;\n                return true;', '            if (req.Aborted || req.ResponseObject == null)\n            {\n                return (true, null);'),
+    ('            reason = req.ResponseObject.Reason;\n            return req.ResponseObject.Status != LivenessProbeResponse.LivenessStatus.Down;',
+     '            return (req.ResponseObject.Status != LivenessProbeResponse.LivenessStatus.Down, req.ResponseObject.Reason);'),
+])
+patch_region(api, '        private void processQueuedRequests(bool anonymousOnly = false)', '        /// <summary>\n        /// From a non-connected state', [
+    ('private void processQueuedRequests(', 'private async Task processQueuedRequests('),
+    ('                handleRequest(req, sentAnonymously: anonymousOnly);', '                await handleRequest(req, sentAnonymously: anonymousOnly);'),
+])
+patch(api, region(text_of(api), '            if (!authentication.HasValidAccessToken)', '            switch (state.Value)', api), '''            if (await requestAccessToken() == null)
+            {
+                Logout();
+                return;
+            }
+
+''')
+patch_region(api, '        private void attemptConnect()', '        public void Perform(APIRequest request)', [
+    ('private void attemptConnect()', 'private async Task attemptConnect()'),
+    ('!probeLiveness(out string reason))', 'await probeLiveness() is (false, var reason))'),
+    ('if (!handleRequest(verificationRequest))', 'if (!await handleRequest(verificationRequest))'),
+    ('if (!handleRequest(userReq))', 'if (!await handleRequest(userReq))'),
+    ('Thread.Sleep(500);', 'await Task.Delay(500);'),
+])
+patch(api, '''        public Task PerformAsync(APIRequest request) =>
+            Task.Factory.StartNew(() => Perform(request), TaskCreationOptions.LongRunning);''', '''        public async Task PerformAsync(APIRequest request)
+        {
+            try
+            {
+                request.AttachAPI(this);
+                await request.PerformAsync().ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                // todo: fix exception handling
+                request.Fail(e);
+            }
+        }''')
+patch_region(api, '        private bool handleRequest(APIRequest req, bool sentAnonymously = false)', '        private readonly Bindable<APIState> state', [
+    ('private bool handleRequest(', 'private async Task<bool> handleRequest('),
+    ('req.Perform();', 'await req.PerformAsync();'),
+])
+
+# A dismissed wizard counts as seen on the web. It remains available from Settings.
+patch(client / 'Overlays/FirstRunSetupOverlay.cs', '                base.Show();', '''                base.Show();
+                showFirstRunSetup.Value = false;''')
+
+# Merge detached song metadata into Solo's normal filter, search and card pipeline.
+select = client / 'Screens/Select'
+shutil.copy2(src / 'Game/BrowserCatalog.cs', select)
+carousel = select / 'BeatmapCarousel.cs'
+patch(carousel, 'detachedBeatmaps.BindCollectionChanged(beatmapSetsChanged, true);',
+      'detachedBeatmaps.BindCollectionChanged(beatmapSetsChanged, true);\n            bindCatalog();')
+patch(carousel, '''                    Items.Clear();
+                    break;
+            }''', '''                    Items.Clear();
+                    break;
+            }
+            refreshCatalog();''')
+# Filtering down to one song is not an explicit selection.
+patch(carousel, '            // do not request recommended selection', '''            if (beatmapSetInfo != null && BrowserCatalog.NeedsFiles(beatmapSetInfo.Beatmaps.FirstOrDefault()))
+                return;
+
+            // do not request recommended selection''')
+song = select / 'SongSelect.cs'
+patch(song, '                RequestSelection = queueBeatmapSelection,', '''                IncludeCatalog = this is SoloSongSelect,
+                RequestSelection = queueBeatmapSelection,''')
+patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                if (BrowserCatalog.NeedsFiles(debounceQueuedSelection))
+                {
+                    requestOnline(debounceQueuedSelection);
+                    return;
+                }
+
+                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))''')
+patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (BrowserCatalog.NeedsFiles(beatmap))
+            {
+                cancelDebounceSelection();
+                requestOnline(beatmap, startAction);
+                return;
+            }
+
+            // To ensure sanity, cancel any pending selection''')
+patch(song, '            carousel.CurrentGroupedBeatmap = groupedBeatmap;', '''            if (requested != groupedBeatmap.Beatmap)
+                cancelOnlineSelection();
+            carousel.CurrentGroupedBeatmap = groupedBeatmap;''')
+patch(song, '            // While filtering, let', '''            if (requested != null || (carousel.IncludeCatalog && Beatmap.IsDefault))
+                return false;
+
+            // While filtering, let''')
+patch(song, '        private void onLeavingScreen()\n        {', '''        private void onLeavingScreen()
+        {
+            cancelOnlineSelection();''')
+patch(song, '                    SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);',
+      '                    SelectAndRun(requested ?? Beatmap.Value.BeatmapInfo, OnStart);')
+
+# A confirmed difficulty can enter the actual desktop loader with catalog
+# metadata. Transfer the preview task and defer gameplay until import succeeds.
+play = client / 'Screens/Play'
+shutil.copy2(src / 'Game/BrowserPlayerLoader.cs', play)
+patch(song, '                IncludeCatalog = this is SoloSongSelect,', '''                IncludeCatalog = this is SoloSongSelect,
+                ConfirmDownloadingDifficulty = confirmDownloadingDifficulty,''')
+patch(select / 'HandCard.cs', '                carousel?.Activate(item);', '''            {
+                if (item.Model is GroupedBeatmap difficulty && carousel?.ConfirmDownloadingDifficulty?.Invoke(difficulty.Beatmap) == true)
+                    return true;
+                carousel?.Activate(item);
+            }''')
+solo = select / 'SoloSongSelect.cs'
+patch(solo, 'if (BlankBeatmap.IsBlank(Beatmap.Value))', 'if (PendingLaunch == null && BlankBeatmap.IsBlank(Beatmap.Value))')
+patch(solo, 'this.Push(playerLoader = new PlayerLoader(createPlayer));',
+      'this.Push(playerLoader = new PlayerLoader(createPlayer) { PendingSong = PendingLaunch });')
+loader = play / 'PlayerLoader.cs'
+patch(loader, 'MetadataInfo = new BeatmapMetadataDisplay(Beatmap.Value, Mods, content.LogoFacade)\n                    {',
+      '''MetadataInfo = new BeatmapMetadataDisplay(Beatmap.Value, Mods, content.LogoFacade)
+                    {
+                        PendingSong = PendingSong,''')
+patch(loader, 'if (Beatmap.Value.Beatmap.EpilepsyWarning)', 'if (PendingSong == null && Beatmap.Value.Beatmap.EpilepsyWarning)')
+patch(loader, 'switch (Beatmap.Value.BeatmapInfo.Status)', 'switch (PendingSong?.Map.Status ?? Beatmap.Value.BeatmapInfo.Status)')
+patch(loader, '            refetchLeaderboard(force: false);', '            if (PendingSong == null) refetchLeaderboard(force: false);')
+patch(loader, '            CurrentPlayer = createPlayer();', '''            if (PendingSong != null)
+            {
+                _ = finishDownload(PendingSong);
+                return;
+            }
+
+            CurrentPlayer = createPlayer();''')
+patch(loader, 'AudioSettings = new AudioSettings(),', 'AudioSettings = new AudioSettings { DeferOffset = PendingSong != null },')
+patch(play / 'PlayerSettings/AudioSettings.cs', '''                new BeatmapOffsetControl
+                {
+                    ReferenceScore = { BindTarget = referenceScore },
+                },
+            };''', '''            };
+            if (!DeferOffset) AddBeatmapOffset();
+        }
+
+        internal bool DeferOffset { get; init; }
+
+        internal void AddBeatmapOffset()
+        {
+            Add(new BeatmapOffsetControl { ReferenceScore = { BindTarget = referenceScore } });''')
+
+display = play / 'BeatmapMetadataDisplay.cs'
+patch(display, '            var metadata = beatmap.BeatmapInfo.Metadata;', '''            IBeatmapInfo info = PendingSong?.Map ?? beatmap.BeatmapInfo;
+            var metadata = info.Metadata;''')
+patch(display, 'Text = beatmap.BeatmapInfo.DifficultyName,', 'Text = info.DifficultyName,')
+patch(display, '''                                new Sprite
+                                {
+                                    RelativeSizeAxes = Axes.Both,
+                                    Texture = beatmap.GetBackground(),
+                                    Origin = Anchor.Centre,
+                                    Anchor = Anchor.Centre,
+                                    FillMode = FillMode.Fill,
+                                },''', '''                                browserCover.With(sprite =>
+                                {
+                                    sprite.RelativeSizeAxes = Axes.Both;
+                                    if (PendingSong == null) sprite.Texture = beatmap.GetBackground();
+                                    sprite.Origin = sprite.Anchor = Anchor.Centre;
+                                    sprite.FillMode = FillMode.Fill;
+                                }),''')
+patch(display, '            starDifficulty = difficultyCache.GetBindableDifficulty(beatmap.BeatmapInfo);',
+      '''            if (PendingSong != null) showDownload(PendingSong);
+            starDifficulty = difficultyCache.GetBindableDifficulty(info);''')
+api_download = client / 'Online/API/APIDownloadRequest.cs'
+patch(api_download, '            base.Success += () => Success?.Invoke(filename);', '''            base.Success += () =>
+            {
+                TransferFinished = true;
+                Success?.Invoke(filename);
+            };''')
+patch(api_download, '        private void request_Progress(long current, long total)\n        {',
+      '''        internal bool TransferFinished { get; private set; }
+        internal long ReceivedBytes { get; private set; }
+
+        private void request_Progress(long current, long total)
+        {
+            ReceivedBytes = current;''')
+
+# Only visible cards need cover thumbnails. Never decode or calculate difficulty
+# from an uninstalled map.
+patch(select / 'PanelSetBackground.cs', '                if (working == null && value == null)',
+      '                clearThumbnail();\n                if (working == null && value == null)')
+patch(select / 'HandCardMapset.cs', 'setBackground.Beatmap = beatmaps.GetWorkingBeatmap(s.Beatmaps.MinBy(b => b.OnlineID));',
+      'setBackground.ShowCard(s.Beatmaps.MinBy(b => b.OnlineID)!, beatmaps);')
+for card, panel in [('Standalone', 'beatmapBackground'), ('Difficulty', 'background')]:
+    patch(select / f'HandCard{card}.cs', f'{panel}.Beatmap = beatmaps.GetWorkingBeatmap(b)', f'{panel}.ShowCard(b, beatmaps)')
+patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            lock (bindableUpdateLock)\n            {\n                var linkedSource',
+      '''            if (beatmapInfo is BeatmapInfo map && Screens.Select.BrowserCatalog.NeedsFiles(map))
+                return bindable;
+
+            lock (bindableUpdateLock)
+            {
+                var linkedSource''')
+
+# Keep cold sets out of automatic rotation, background calculations and
+# synchronous file readers. An explicit play action first awaits IndexedDB.
+patch(client / 'Screens/Menu/IntroScreen.cs', 'var ordered = usableBeatmapSets.AsEnumerable()',
+      '''var ordered = usableBeatmapSets.AsEnumerable()
+                                                   .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))''')
+# The start-up pass over the library would rate them as empty maps (their ratings follow the site's list, see
+# Program.cs). It also waits for a play to end by sleeping, and on the page's one thread it then never would.
+processor = client / 'Database/BackgroundDataStoreProcessor.cs'
+rows = 'foreach (var b in r.All<BeatmapInfo>()'
+patch(processor, rows, f'{rows}.Where(b => !Screens.Select.BrowserCatalog.IsDeferred(b.BeatmapSet))', count=max(1, text_of(processor).count(rows)))
+patch(processor, 'private void sleepIfRequired()\n        {', f'private void sleepIfRequired()\n        {{\n            if ({browser})\n                return;\n')
+patch(client / 'Overlays/MusicController.cs', '                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))',
+      '''                 .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))
+                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))''')
+patch(client / 'Overlays/Music/PlaylistOverlay.cs', '            beatmapSet.PerformRead(set =>',
+      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(beatmapSet.Value, Scheduler, () => ItemSelected(beatmapSet)))
+                return;
+
+            beatmapSet.PerformRead(set =>''')
+patch(client / 'OsuGame.cs', '            var detachedSet = databasedSet.PerformRead(s => s.Detach());',
+      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(databasedSet.Value, Scheduler, () => PresentBeatmap(beatmap, difficultyCriteria)))
+                return;
+
+            var detachedSet = databasedSet.PerformRead(s => s.Detach());''')
+patch(client / 'OsuGame.cs', '            Debug.Assert(databasedBeatmap != null);',
+      '''            Debug.Assert(databasedBeatmap != null);
+            if (Screens.Select.BrowserCatalog.RestoreBefore(databasedBeatmap.BeatmapSet, Scheduler, () => PresentScore(score, presentType)))
+                return;''')
+patch(client / 'Database/RealmFileStore.cs', '                        Storage.Delete(file.GetStoragePath());',
+      '''                        Storage.Delete(file.GetStoragePath());
+                        osu.Framework.Platform.Browser.BrowserStorage.Forget(Storage.GetFullPath(file.GetStoragePath()));''')
+patch(client / 'Beatmaps/Drawables/UpdateableBeatmapBackgroundSprite.cs', '            if (model is BeatmapInfo localModel)',
+      '''            if (model is BeatmapInfo cached && Screens.Select.BrowserCatalog.NeedsFiles(cached))
+                return Empty();
+
+            if (model is BeatmapInfo localModel)''')
+
+# Decode network images asynchronously. Keep local textures synchronous and leave
+# both online sources behind the game's own domain and loopback policy.
+textures = fw / 'Graphics/Textures/TextureStore.cs'
+patch(textures, 'public class TextureStore : ITextureStore', 'public partial class TextureStore : ITextureStore')
+patch(textures, 'uploadStore.Dispose();', 'BrowserOnlineSource?.Dispose();\n                uploadStore.Dispose();')
+patch(client / 'OsuGameBase.cs', '''new NamespacedResourceStore<byte[]>(Resources, @"Textures")));
+            largeStore.AddTextureSource(Host.CreateTextureLoaderStore(createOnlineResourceStore()));''',
+      '''new NamespacedResourceStore<byte[]>(Resources, @"Textures")))
+            {
+                BrowserOnlineSource = createOnlineResourceStore()
+            };''')
+cache = client / 'Graphics/OnlineAssetCachingStore.cs'
+patch(cache, 'new LargeTextureStore(host.Renderer, host.CreateTextureLoaderStore(onlineStore));',
+      'new LargeTextureStore(host.Renderer) { BrowserOnlineSource = onlineStore };')
+patch(cache, '            onlineStore.Dispose();\n', '')  # the texture store now owns its source
+patch(cache, '        public Texture? Get(string url)', '''        public void LoadImage(osu.Framework.Graphics.Sprites.Sprite sprite, string url)
+            => largeTextureStore.LoadImage(sprite, url);
+
+        public Texture? Get(string url)''')
+for path, assignment, load in [
+    ('Beatmaps/Drawables/OnlineBeatmapSetCover', 'Texture = textures.Get(resource);', 'textures.LoadImage(this, resource);'),
+    ('Users/Drawables/DrawableTeamFlag', 'sprite.Texture = textures.Get(team.FlagUrl);', 'textures.LoadImage(sprite, team.FlagUrl);'),
+    ('Overlays/News/NewsPostBackground', 'Texture = store.Get(createUrl(sourceUrl));', 'store.LoadImage(this, createUrl(sourceUrl));'),
+    ('Overlays/OverlayHeaderBackground', 'Texture = textures.Get(textureName);', 'textures.LoadImage(this, textureName);'),
+    ('Graphics/Backgrounds/Background', 'Sprite.Texture = textures.Get(textureName);', 'textures.LoadImage(Sprite, textureName);'),
+]:
+    if still_there(client / (path + '.cs')):
+        patch(client / (path + '.cs'), assignment, load)
+# Medals had images of their own online until the game stopped showing them.
+medal = client / 'Overlays/MedalSplash/DrawableMedal.cs'
+if medal.exists() and 'largeTextures' in text_of(medal):
+    patch(medal, 'medalSprite.Texture = largeTextures.Get(medal.ImageUrl);', 'largeTextures.LoadImage(medalSprite, medal.ImageUrl);')
+
+patch(client / 'Users/Drawables/DrawableAvatar.cs', '''            if (user != null && user.OnlineID > 1 && (user as APIUser)?.AvatarUrl is string avatarUrl)
+                Texture = onlineTextures.Get(avatarUrl);
+
+            Texture ??= textures.Get(@"Online/avatar-guest");''', '''            Texture = textures.Get(@"Online/avatar-guest");
+            if (user != null && user.OnlineID > 1 && (user as APIUser)?.AvatarUrl is string avatarUrl)
+                onlineTextures.LoadImage(this, avatarUrl);''')
+patch_region(client / 'Users/CoverBackground.cs', '                    InternalChild = new Sprite', '            protected override void LoadComplete()', [
+    ('InternalChild = new Sprite', 'var sprite = new Sprite'),
+    ('                        Texture = textures.Get(cover.CoverUrl),\n', ''),
+    ('                    };', '''                    };
+                    InternalChild = sprite;
+                    textures.LoadImage(sprite, cover.CoverUrl);'''),
+])
+online_play = client / 'Screens/OnlinePlay/Components/OnlinePlayBackgroundScreen.cs'
+patch(online_play, '            private void load(BeatmapLookupCache lookupCache, LargeTextureStore textures, CancellationToken cancellationToken)',
+      '''            private void load(BeatmapLookupCache lookupCache, LargeTextureStore textures, CancellationToken cancellationToken)
+                => _ = loadCover(lookupCache, textures, cancellationToken);
+
+            private async System.Threading.Tasks.Task loadCover(BeatmapLookupCache lookupCache, LargeTextureStore textures, CancellationToken cancellationToken)''')
+patch(online_play, 'lookupCache.GetBeatmapAsync(beatmapId, cancellationToken).GetResultSafely()', 'await lookupCache.GetBeatmapAsync(beatmapId, cancellationToken)')
+patch(online_play, 'Sprite.Texture = textures.Get(coverImage);', 'textures.LoadImage(Sprite, coverImage);')
+
+# Beatmap videos are neither downloaded nor played: a set's video can be many times the size of the
+# rest of it, and the browser has no video decoder. Every download asks the site for the set without
+# its video (the site keeps a video that is also the set's audio), the set overlay offers that one
+# download, and the "prefer downloads without video" setting, which no longer chooses anything, is
+# hidden. A set that still holds a video (a local import) plays with its background image.
+browser_anywhere = 'System.' + browser  # some of these files do not import System
+patch(client / 'Online/API/Requests/DownloadBeatmapSetRequest.cs', 'this.noVideo = noVideo;', f'this.noVideo = noVideo || {browser_anywhere};')
+patch(client / 'Overlays/BeatmapSet/BeatmapSetHeaderContent.cs', '''                    downloadButtonsContainer.Child = new HeaderDownloadButton(BeatmapSet.Value);
+                    if (BeatmapSet.Value.HasVideo)
+                        downloadButtonsContainer.Add(new HeaderDownloadButton(BeatmapSet.Value, true));''', f'''                    downloadButtonsContainer.Child = new HeaderDownloadButton(BeatmapSet.Value, {browser_anywhere} && BeatmapSet.Value.HasVideo);
+                    if (BeatmapSet.Value.HasVideo && !{browser_anywhere})
+                        downloadButtonsContainer.Add(new HeaderDownloadButton(BeatmapSet.Value, true));''')
+patch(client / 'Overlays/Settings/Sections/Online/ContentDownloadSettings.cs', '                    Keywords = new[] { "no-video" },\n',
+      f'                    Keywords = new[] {{ "no-video" }},\n                    CanBeShown = {{ Value = !{browser_anywhere} }},\n')
+patch(client / 'Storyboards/Drawables/DrawableStoryboardVideo.cs', '''        private void load(TextureStore textureStore, StoryboardTriggerController triggerController)
+        {
+''', f'''        private void load(TextureStore textureStore, StoryboardTriggerController triggerController)
+        {{
+            if ({browser_anywhere})
+                return;
+
+''')
+# Nor is there a video decoder to accelerate.
+patch(client / 'Overlays/Settings/Sections/GraphicsSection.cs', '                new VideoSettings(),\n', '')
+
+banner = client / 'Screens/Menu/OnlineMenuBanner.cs'
+if still_there(banner):
+    patch(banner, region(text_of(banner), '                Texture? texture = textureStore.Get(Image.Image);', '                Action = () =>', banner), '''                var image = new Sprite();
+                Children = new Drawable[] { image, flash = new Sprite { Blending = BlendingParameters.Additive } };
+                float scale = Image.Image.Contains(@"@2x") ? 2 : 1;
+                textureStore.LoadImage(image, Image.Image, scale);
+                textureStore.LoadImage(flash, Image.Image, scale);
+
+''')
+
+# NMeCab 0.10.1 normally memory-maps IPAdic. In WebAssembly, pin the decompressed
+# arrays received from the page and share them with the lyric importer's two indexes.
+mecab_rev = '19ff2f755af978fbb572a8261b112a2ca26c8e66'
+mecab_archive = build / 'mecab.tar.gz'
+if not mecab_archive.exists():
+    subprocess.run(['curl', '-fLsS', f'https://codeload.github.com/komutan/NMeCab/tar.gz/{mecab_rev}', '-o', mecab_archive], check=True)
+if hashlib.sha256(mecab_archive.read_bytes()).hexdigest() != '05cf9ebc91a66b8146643d5de6dfa8378087b6b68fbeff38af189802272ac8d0':
+    raise SystemExit('Unexpected NMeCab archive digest')
+mecab_root = build / f'NMeCab-{mecab_rev}'
+mecab = mecab_root / 'src/LibNMeCab'
+with tarfile.open(mecab_archive) as tar:
+    for entry in tar:
+        if entry.isfile() and (entry.name.startswith(f'{mecab_root.name}/src/LibNMeCab/') or Path(entry.name).name in ('COPYING', 'LGPL')):
+            tar.extract(entry, build, filter='data')
+(mecab / 'LibNMeCab.csproj').write_text('''<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Version>0.10.1</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>
+''')
+shutil.copyfile(src / 'MemoryMappedFileLoader.cs', mecab / 'Core/MemoryMappedFileLoader.cs')
+patch(mecab / 'Core/CharProperty.cs', 'new FileStream(fileName, FileMode.Open, FileAccess.Read, FileShare.Read)',
+      'new MemoryStream(MemoryMappedFileLoader.Read(fileName), writable: false)')
+
+rules = game / 'typebeat.Game.Rulesets.TypeBeat'
+project = rules / 'typebeat.Game.Rulesets.TypeBeat.csproj'
+# The game's project passes a package on to the ruleset's, but not an assembly.
+patch(project, '<PackageReference Include="Kawazu" Version="1.1.4" />',
+      '<Reference Include="Kawazu"><HintPath>../../assets/Kawazu.dll</HintPath></Reference>' + resources_reference)
+patch(project, '<PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0" />',
+      f'<ProjectReference Include="../../{mecab_root.name}/src/LibNMeCab/LibNMeCab.csproj" />')
+for suffix, count in [('', 2), ('.SurfaceReadings', 1)]:
+    patch(rules / f'Import/JapaneseLyricGenerator{suffix}.cs', 'File.ReadAllBytes(', 'NMeCab.Core.MemoryMappedFileLoader.Read(', count)
+
+# Maps are made in the installed game: the map editor, Import (a song and its lyrics), submitting a map
+# and reviewing one. Whatever would open them says that they are unavailable instead, as does a way in
+# that is missing here (see BrowserGame). Playing a finished map from a file still works.
+shutil.copy2(src / 'Game/BrowserUnavailable.cs', client / 'Overlays')
+for selector in (solo, select / 'Legacy/SoloSongSelect.cs'):
+    if still_there(selector):
+        patch(selector, '() => SelectAndRun(beatmap, openEditor))', 'BrowserUnavailable.Notify)')
+patch(client / 'Screens/Menu/MainMenu.cs', 'Buttons.OnImportLyrics = () => this.Push(new ImportLyricsScreen());', 'Buttons.OnImportLyrics = BrowserUnavailable.Notify;')
+for path, method in [
+    ('Screens/ImportLyrics/LyricImportManager', 'private void routeToScreen(string[] paths)'),
+    ('OsuGame', 'public void PresentMapReview(int setId, long reviewId, bool withAnswered = false)'),
+    ('OsuGame', 'public void HandleTimestamp(string timestamp)'),
+]:
+    patch(client / (path + '.cs'), f'        {method}\n        {{\n', f'''        {method}
+        {{
+            if ({browser_anywhere})
+            {{
+                Overlays.BrowserUnavailable.Notify();
+                return;
+            }}
+
+''')
+
+
+def unavailable(path, start, end):
+    """Wraps the control written from start through end, which then says that it is unavailable when used."""
+    control = region(text_of(path), start, end, path)
+    if control != MISSING:
+        patch(path, control + end, f'new Overlays.BrowserUnavailable({control}{end})')
+
+
+# So do the settings that change nothing in a browser tab: the renderer, frame rate, threads and garbage
+# collection, which are the browser's, the editor's font, and the local aligner, whose step of the
+# first-run setup is left out. (The game itself shows its folder and Discord settings on desktops only.)
+renderer = client / 'Overlays/Settings/Sections/Graphics/RendererSettings.cs'
+unavailable(renderer, 'new SettingsItemV2(new RendererDropdown', '@"directx" },\n                }')
+unavailable(renderer, 'new SettingsItemV2(new FormEnumDropdown<FrameSync>', '@"framerate" },\n                }')
+unavailable(renderer, 'new SettingsItemV2(new FormEnumDropdown<ExecutionMode>', '\n                })')
+unavailable(client / 'Overlays/Settings/Sections/DebugSettings/MemorySettings.cs',
+            'new SettingsItemV2(latencyModeDropdown = new FormEnumDropdown<GCLatencyMode>', '\n            })')
+unavailable(rules / 'UI/TypeBeatSettingsSubsection.cs',
+            'new SettingsItemV2(new FormCheckBox\n                {\n                    Caption = "Use typing font in Editor",', '\n                })')
+aligner = rules / 'UI/TypeBeatExperimentalSettingsSubsection.cs'
+unavailable(aligner, 'new SettingsItemV2(new FormCheckBox', '\n                })')
+for button in ('installButton', 'demucsButton'):
+    unavailable(aligner, f'{button} = new InstallAlignerButton', '\n                    }')
+patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenLocalAligner>(() => !RuntimeInfo.IsMobile);\n', '')
+
+# So does the screenshot key. (On F12 it opens the browser's own tools as well.)
+patch(client / 'Graphics/ScreenshotManager.cs', '                case GlobalAction.TakeScreenshot:\n', f'''                case GlobalAction.TakeScreenshot or GlobalAction.TakeAndUploadScreeshot when {browser}:
+                    Overlays.BrowserUnavailable.Notify();
+                    return true;
+
+                case GlobalAction.TakeScreenshot:
+''')
+
+# With no video played (see "Beatmap videos" above), a video in the set is no backdrop for the stage.
+patch(rules / 'UI/StageBackdrop.cs', 'StoryboardVideo video => storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,',
+      f'StoryboardVideo video => !{browser_anywhere} && storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,')
+
+# Same parse, text classifier and Division constructor as Kawazu 1.1.4 GetDivisions,
+# without its Task.Run or the ruleset's outer synchronous wait.
+reading = rules / 'Beatmaps/JapaneseReading.cs'
+patch(reading, 'using System.Threading.Tasks;', 'using NMeCab.Specialized;')
+patch(reading, 'Lazy<KawazuConverter> converter = new Lazy<KawazuConverter>(() => new KawazuConverter(JapaneseDictionary.UnpackedDirectory));',
+      'Lazy<MeCabIpaDicTagger> tagger = new Lazy<MeCabIpaDicTagger>(() => MeCabIpaDicTagger.Create());')
+patch(reading, region(text_of(reading), '            // Kawazu awaits', '\n        }', reading),
+      '''            lock (gate)
+                return tagger.Value.Parse(source).Select(node => new Division(node, Utilities.GetTextType(node.Surface), RomajiSystem.Hepburn)).ToList();''')
+
+if failures:
+    if args.failures:
+        args.failures.write_text(json.dumps(failures, indent=2) + '\n')
+    raise SystemExit(f'{len(failures)} browser patches no longer apply to the pinned game or framework (listed above).')
+if args.failures:
+    args.failures.write_text('[]\n')
+if args.check:
+    print('Every browser patch applies.')
+    raise SystemExit(0)
+
+# The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
+assets = build / 'assets'
+outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
+outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt', 'logo.png', 'menu-background-4.jpg')]
+inputs = [f for name in ('PlayAssets', 'PlayShaders') for f in (root / 'tools' / name).iterdir() if f.suffix in ('.cs', '.csproj')]
+# The resources the packs are cut from are checked against the payload digest pinned for their version.
+pinned_resources = json.loads((src / 'upstream.json').read_text())['typebeat.Game.Resources']
+if pinned_resources['version'] != resources_version:
+    raise SystemExit(f"The game references typebeat.Game.Resources {resources_version} but src/Typebeat.Play/upstream.json pins "
+                     f"{pinned_resources['version']}: run python3 src/Typebeat.Play/update.py --sync")
+package = root / f'external/packages/typebeat.Game.Resources.{resources_version}.nupkg'
+if package.exists():
+    inputs.append(package)
+# Which resources and framework the packs were cut from, so moving either pin rebuilds them.
+stamp = assets / 'built-from.txt'
+built_from = f"typebeat.Game.Resources {resources_version} ({pinned_resources['payload'][:12]}), osu-framework {rev}\n"
+if (not all(o.exists() for o in outputs) or min(o.stat().st_mtime for o in outputs) < max(i.stat().st_mtime for i in inputs)
+        or not stamp.exists() or stamp.read_text() != built_from):
+    subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayAssets', '-c', 'Release', '--', assets, pinned_resources['payload'],
+                    *([package] if package.exists() else [])], check=True)
+    subprocess.run(['dotnet', 'run', '--project', root / 'tools/PlayShaders', '-c', 'Release', '--', assets / 'core.pack', assets / 'shaders.pack'], check=True)
+    stamp.write_text(built_from)
+
+with (assets / 'notices.txt').open('wb') as notices:
+    notices.write(b'Kawazu 1.1.4 by Cutano (GetTextType exposed for single-threaded use)\n')
+    notices.write(f'NMeCab source https://github.com/komutan/NMeCab/tree/{mecab_rev}\nBrowser changes to the dictionary loader and CharProperty are included below.\n'.encode())
+    for path in [assets / 'ipadic.txt', mecab_root / 'COPYING', mecab_root / 'LGPL', mecab / 'Core/CharProperty.cs', src / 'MemoryMappedFileLoader.cs']:
+        notices.write(b'\n' + path.read_bytes() + b'\n')

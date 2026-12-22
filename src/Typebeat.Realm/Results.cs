@@ -1,0 +1,457 @@
+using System.Collections;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
+using Realms.Schema;
+
+namespace Realms
+{
+    public delegate void NotificationCallbackDelegate<in T>(IRealmCollection<T> sender, ChangeSet? changes);
+
+    public interface IRealmCollection<out T> : IReadOnlyList<T>, INotifyCollectionChanged, INotifyPropertyChanged
+    {
+        int IndexOf(object? item);
+        bool Contains(object? item);
+        bool IsValid { get; }
+        Realm Realm { get; }
+        ObjectSchema? ObjectSchema { get; }
+        bool IsFrozen { get; }
+        IRealmCollection<T> Freeze();
+        IDisposable SubscribeForNotifications(NotificationCallbackDelegate<T> callback, KeyPathsCollection? keyPathCollection = null);
+    }
+
+    public class ChangeSet
+    {
+        public int[] InsertedIndices { get; }
+        public int[] ModifiedIndices { get; }
+        public int[] NewModifiedIndices { get; }
+        public int[] DeletedIndices { get; }
+        public Move[] Moves { get; }
+        public bool IsCleared { get; }
+
+        internal ChangeSet(int[] inserted, int[] modified, int[] newModified, int[] deleted, bool cleared = false)
+        {
+            InsertedIndices = inserted;
+            ModifiedIndices = modified;
+            NewModifiedIndices = newModified;
+            DeletedIndices = deleted;
+            Moves = Array.Empty<Move>();
+            IsCleared = cleared;
+        }
+
+        internal bool Empty => InsertedIndices.Length == 0 && ModifiedIndices.Length == 0 && DeletedIndices.Length == 0 && !IsCleared;
+
+        public readonly struct Move
+        {
+            public int From { get; }
+            public int To { get; }
+
+            internal Move(int from, int to)
+            {
+                From = from;
+                To = to;
+            }
+        }
+    }
+
+    public class KeyPathsCollection : IEnumerable<KeyPath>
+    {
+        private readonly KeyPath[] paths;
+
+        private KeyPathsCollection(KeyPath[] paths)
+        {
+            this.paths = paths;
+        }
+
+        public static KeyPathsCollection Of(params KeyPath[] paths) => new KeyPathsCollection(paths);
+
+        public static KeyPathsCollection Shallow => new KeyPathsCollection(Array.Empty<KeyPath>());
+
+        public static KeyPathsCollection Full => new KeyPathsCollection(Array.Empty<KeyPath>());
+
+        public static KeyPathsCollection Default => Full;
+
+        public static implicit operator KeyPathsCollection(string[] paths) => new KeyPathsCollection(paths.Select(p => new KeyPath(p)).ToArray());
+
+        public static implicit operator KeyPathsCollection(List<string> paths) => new KeyPathsCollection(paths.Select(p => new KeyPath(p)).ToArray());
+
+        public IEnumerator<KeyPath> GetEnumerator() => ((IEnumerable<KeyPath>)paths).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    public readonly struct KeyPath
+    {
+        public string? Path { get; }
+
+        public KeyPath(string path)
+        {
+            Path = path;
+        }
+
+        public static implicit operator KeyPath(string path) => new KeyPath(path);
+    }
+
+    /// <summary>
+    /// A query over the in-memory store that also behaves as a live <see cref="IRealmCollection{T}"/>.
+    /// </summary>
+    internal sealed class RealmResults<T> : IOrderedQueryable<T>, IRealmCollection<T>
+    {
+        internal readonly Database? Db;
+        private readonly IQueryable<T> query;
+        private readonly T[]? frozen;
+
+        private T[]? snapshot;
+        private long snapshotVersion = -1;
+
+        public RealmResults(Database? db, IQueryable<T> query, T[]? frozen = null)
+        {
+            Db = db;
+            this.query = query;
+            this.frozen = frozen;
+        }
+
+        public Type ElementType => typeof(T);
+        public Expression Expression => query.Expression;
+        public IQueryProvider Provider => new ResultsProvider(Db, query.Provider);
+
+        internal T[] Snapshot
+        {
+            get
+            {
+                if (frozen != null) return frozen;
+
+                long version = Db?.Version ?? 0;
+
+                if (snapshot == null || snapshotVersion != version)
+                {
+                    snapshot = query.ToArray();
+                    snapshotVersion = version;
+                }
+
+                return snapshot;
+            }
+        }
+
+        internal void SetSnapshot(T[] items)
+        {
+            snapshot = items;
+            snapshotVersion = Db?.Version ?? 0;
+        }
+
+        public IEnumerator<T> GetEnumerator() => frozen != null ? ((IEnumerable<T>)frozen).GetEnumerator() : query.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public int Count => Snapshot.Length;
+
+        public T this[int index] => Snapshot[index];
+
+        public int IndexOf(object? item) => item is T t ? Array.IndexOf(Snapshot, t) : -1;
+
+        public bool Contains(object? item) => IndexOf(item) >= 0;
+
+        public bool IsValid => true;
+
+        public Realm Realm => Db?.Instance ?? throw new InvalidOperationException("This collection does not belong to a Realm.");
+
+        public ObjectSchema? ObjectSchema => null;
+
+        public bool IsFrozen => frozen != null;
+
+        public IRealmCollection<T> Freeze() => new RealmResults<T>(Db, query, Snapshot.ToArray());
+
+        public IDisposable SubscribeForNotifications(NotificationCallbackDelegate<T> callback, KeyPathsCollection? keyPathCollection = null)
+            => Subscription.Add(Db, this, callback);
+
+        public event NotifyCollectionChangedEventHandler? CollectionChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add { }
+            remove { }
+        }
+    }
+
+    internal sealed class ResultsProvider : IQueryProvider
+    {
+        private readonly Database? db;
+        private readonly IQueryProvider inner;
+
+        public ResultsProvider(Database? db, IQueryProvider inner)
+        {
+            this.db = db;
+            this.inner = inner;
+        }
+
+        public IQueryable CreateQuery(Expression expression)
+        {
+            var created = inner.CreateQuery(expression);
+            var type = typeof(RealmResults<>).MakeGenericType(created.ElementType);
+            var queryType = typeof(IQueryable<>).MakeGenericType(created.ElementType);
+            return (IQueryable)Activator.CreateInstance(type, db, created, null)!;
+        }
+
+        public IQueryable<TElement> CreateQuery<TElement>(Expression expression) => new RealmResults<TElement>(db, inner.CreateQuery<TElement>(expression));
+
+        public object? Execute(Expression expression) => inner.Execute(expression);
+
+        public TResult Execute<TResult>(Expression expression) => inner.Execute<TResult>(expression);
+    }
+
+    /// <summary>
+    /// A change subscription. Deliveries are diffed against the previous result list and posted to the
+    /// synchronisation context the subscription was made on, after each committed write.
+    /// </summary>
+    internal abstract class Subscription : IDisposable
+    {
+        // The browser has one database and one thread, so every subscription is checked after any commit.
+        private static readonly List<Subscription> all = new List<Subscription>();
+        private static bool scheduled;
+
+        protected readonly SynchronizationContext? Context;
+        public bool Disposed { get; private set; }
+        protected bool Initialised;
+
+        protected Subscription()
+        {
+            Context = SynchronizationContext.Current;
+        }
+
+        public static IDisposable Add<T>(Database? db, RealmResults<T> results, NotificationCallbackDelegate<T> callback)
+        {
+            var subscription = new Subscription<T>(results, callback);
+            all.Add(subscription);
+            Schedule(db);
+            return subscription;
+        }
+
+        public static void Schedule(Database? db)
+        {
+            if (scheduled) return;
+
+            scheduled = true;
+
+            var context = all.LastOrDefault(s => s.Context != null && !s.Disposed)?.Context ?? SynchronizationContext.Current;
+
+            if (context != null)
+                context.Post(_ => Deliver(db), null);
+            else
+                ThreadPool.QueueUserWorkItem(_ => Deliver(db));
+        }
+
+        public static bool Deliver(Database? db)
+        {
+            scheduled = false;
+
+            bool any = false;
+
+            foreach (var subscription in all.ToArray())
+            {
+                if (subscription.Disposed) continue;
+
+                try
+                {
+                    any |= subscription.Check();
+                }
+                catch (Exception e)
+                {
+                    Console.Error.WriteLine($"Realm stand-in: a change notification failed: {e}");
+                }
+            }
+
+            all.RemoveAll(s => s.Disposed);
+            return any;
+        }
+
+        protected abstract bool Check();
+
+        public void Dispose() => Disposed = true;
+    }
+
+    internal sealed class Subscription<T> : Subscription
+    {
+        private readonly RealmResults<T> results;
+        private readonly NotificationCallbackDelegate<T> callback;
+        private T[] last = Array.Empty<T>();
+        private int[] lastHashes = Array.Empty<int>();
+
+        public Subscription(RealmResults<T> results, NotificationCallbackDelegate<T> callback)
+        {
+            this.results = results;
+            this.callback = callback;
+        }
+
+        protected override bool Check()
+        {
+            var current = results.IsFrozen ? results.Snapshot : results.ToArray();
+            var hashes = current.Select(item => ValueHash.Of(item)).ToArray();
+            results.SetSnapshot(current);
+
+            if (!Initialised)
+            {
+                Initialised = true;
+                last = current;
+                lastHashes = hashes;
+                callback(results, null);
+                return true;
+            }
+
+            var changes = diff(last, lastHashes, current, hashes);
+            last = current;
+            lastHashes = hashes;
+
+            if (changes.Empty) return false;
+
+            callback(results, changes);
+            return true;
+        }
+
+        private static ChangeSet diff(T[] before, int[] beforeHashes, T[] after, int[] afterHashes)
+        {
+            var afterIndex = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < after.Length; i++)
+                if (after[i] is object a) afterIndex.TryAdd(a, i);
+
+            var beforeIndex = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+            for (int i = 0; i < before.Length; i++)
+                if (before[i] is object b) beforeIndex.TryAdd(b, i);
+
+            var deleted = new List<int>();
+            var modified = new List<int>();
+            var newModified = new List<int>();
+
+            for (int i = 0; i < before.Length; i++)
+            {
+                if (before[i] is not object item || !afterIndex.TryGetValue(item, out int j))
+                {
+                    deleted.Add(i);
+                    continue;
+                }
+
+                if (beforeHashes[i] != afterHashes[j])
+                {
+                    modified.Add(i);
+                    newModified.Add(j);
+                }
+            }
+
+            var inserted = new List<int>();
+            for (int j = 0; j < after.Length; j++)
+                if (after[j] is not object item || !beforeIndex.ContainsKey(item))
+                    inserted.Add(j);
+
+            return new ChangeSet(inserted.ToArray(), modified.ToArray(), newModified.ToArray(), deleted.ToArray(),
+                cleared: before.Length > 0 && after.Length == 0);
+        }
+    }
+
+    /// <summary>
+    /// A shallow hash of an object's stored values, used to report modifications.
+    /// </summary>
+    internal static class ValueHash
+    {
+        public static int Of(object? item, int depth = 0)
+        {
+            if (item is not RealmObjectBase model) return item?.GetHashCode() ?? 0;
+
+            var hash = new HashCode();
+            hash.Add(model.Removed);
+
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                switch (p.Kind)
+                {
+                    case PropertyKind.Value:
+                        var value = p.Get(item);
+                        hash.Add(value is byte[] bytes ? bytes.Length : value);
+                        break;
+
+                    case PropertyKind.Object:
+                        hash.Add(RuntimeHelpers.GetHashCode(p.Get(item) ?? 0));
+                        break;
+
+                    case PropertyKind.Embedded:
+                        if (depth < 2) hash.Add(Of(p.Get(item), depth + 1));
+                        break;
+
+                    case PropertyKind.ValueList:
+                    case PropertyKind.ObjectList:
+                    case PropertyKind.EmbeddedList:
+                        var list = p.GetList(item);
+                        hash.Add(list?.Count ?? -1);
+
+                        if (list != null && depth < 1)
+                        {
+                            foreach (var element in list)
+                                hash.Add(p.Kind == PropertyKind.ObjectList ? RuntimeHelpers.GetHashCode(element ?? 0) : Of(element, depth + 1));
+                        }
+
+                        break;
+                }
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
+    public static class CollectionExtensions
+    {
+        public static IRealmCollection<T> AsRealmCollection<T>(this IQueryable<T> query)
+            => query as IRealmCollection<T> ?? new RealmResults<T>(null, query);
+
+        public static IRealmCollection<T> AsRealmCollection<T>(this IList<T> list)
+            => new RealmResults<T>(ownerOf(list), new EnumerableQuery<T>(new DeferredEnumerable<T>(() => list.ToArray())));
+
+        public static IRealmCollection<T> AsRealmCollection<T>(this ISet<T> set)
+            => new RealmResults<T>(null, new EnumerableQuery<T>(new DeferredEnumerable<T>(() => set.ToArray())));
+
+        public static IQueryable<T> AsRealmQueryable<T>(this IList<T> list)
+            => new RealmResults<T>(ownerOf(list), new EnumerableQuery<T>(new DeferredEnumerable<T>(() => list.ToArray())));
+
+        public static IQueryable<T> Filter<T>(this IQueryable<T> query, string predicate, params QueryArgument[] arguments)
+        {
+            var filtered = query.Where(QueryParser.Parse<T>(predicate, arguments));
+            return filtered as RealmResults<T> ?? new RealmResults<T>((query as RealmResults<T>)?.Db, filtered);
+        }
+
+        public static IQueryable<T> Filter<T>(this IList<T> list, string predicate, params QueryArgument[] arguments)
+            => list.AsRealmQueryable().Filter(predicate, arguments);
+
+        public static IQueryable<T> Filter<T>(this ISet<T> set, string predicate, params QueryArgument[] arguments)
+            => set.AsRealmCollection().AsQueryable().Filter(predicate, arguments);
+
+        public static IDisposable SubscribeForNotifications<T>(this IQueryable<T> results, NotificationCallbackDelegate<T> callback, KeyPathsCollection? keyPathCollection = null)
+            => results.AsRealmCollection().SubscribeForNotifications(callback, keyPathCollection);
+
+        public static IDisposable SubscribeForNotifications<T>(this IList<T> list, NotificationCallbackDelegate<T> callback, KeyPathsCollection? keyPathCollection = null)
+            => list.AsRealmCollection().SubscribeForNotifications(callback, keyPathCollection);
+
+        public static IDisposable SubscribeForNotifications<T>(this ISet<T> set, NotificationCallbackDelegate<T> callback, KeyPathsCollection? keyPathCollection = null)
+            => set.AsRealmCollection().SubscribeForNotifications(callback, keyPathCollection);
+
+        public static void Move<T>(this IList<T> list, T item, int index)
+        {
+            int from = list.IndexOf(item);
+            if (from < 0) return;
+
+            list.RemoveAt(from);
+            list.Insert(index, item);
+        }
+
+        public static void PopulateCollection<T>(ICollection<T> source, ICollection<T> target, bool update, bool skipDefaults)
+        {
+            if (ReferenceEquals(source, target)) return;
+
+            foreach (var item in source)
+                target.Add(item);
+        }
+
+        private static Database? ownerOf<T>(IList<T> list) => list.OfType<RealmObjectBase>().FirstOrDefault(o => o.Owner != null)?.Owner;
+    }
+}

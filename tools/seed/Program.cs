@@ -19,6 +19,9 @@
 //   --out    directory for the finalized .osz (default: alongside the input as <name>.online.osz)
 //   --owner  owning user id (default 1)
 //   --db     Npgsql connection string (default env TYPEBEAT_DB, else the standard localhost string)
+//   --files  the server's file root (its TYPEBEAT_FILE_ROOT): also stores the finalized .osz there as the
+//            set's first package version, with its files and manifest as an upload stores them, so the
+//            site serves it for download (/beatmapsets/<id>/download, also ?noVideo=1)
 
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -115,7 +118,7 @@ static class Seed
         long setId = await conn.QuerySingleAsync<long>(
             """
             INSERT INTO beatmapsets (owner_id, title, artist, status)
-            VALUES (@ownerId, @title, @artist, 'public')
+            VALUES (@ownerId, @title, @artist, 'unranked')
             RETURNING id
             """,
             new { ownerId, title, artist }, tx);
@@ -155,22 +158,65 @@ static class Seed
                 UPDATE beatmaps
                 SET checksum_md5   = @checksum,
                     version_name   = @version,
+                    filename       = @filename,
                     total_length_s = @length,
                     drain_length_s = @length
                 WHERE id = @beatmapId
                 """,
-                new { checksum, version = e.Version, length = e.LengthSeconds, beatmapId }, tx);
+                new { checksum, version = e.Version, filename = e.FileName, length = e.LengthSeconds, beatmapId }, tx);
 
             e.OnlineId = beatmapId;
             e.Checksum = checksum;
             injected[e.FileName] = finalBytes;
         }
 
-        await tx.CommitAsync();
-
         // ---- Write the finalized .osz --------------------------------------------------------
         string outPath = ResolveOutputPath(opts);
         WriteFinalizedOsz(opts.InputPath, outPath, injected);
+
+        // ---- Store it as the set's package, where the server's file store keeps packages -----
+        // (StoreKeys.Package in src/Typebeat.Web/Storage/IFileStore.cs).
+        if (opts.FileRoot is { } fileRoot)
+        {
+            string packageKey = $"packages/{setId}/1.typb";
+            long versionId = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO set_versions (set_id, version_no, package_key, uploader_id) VALUES (@setId, 1, @packageKey, @ownerId) RETURNING id",
+                new { setId, packageKey, ownerId }, tx);
+            string packagePath = Path.Combine(Path.GetFullPath(fileRoot), packageKey);
+            Directory.CreateDirectory(Path.GetDirectoryName(packagePath)!);
+            File.Copy(outPath, packagePath, overwrite: true);
+
+            // Its files, as an upload stores them (PackageIngest): content-addressed blobs and the
+            // version's manifest, which the site builds its variants from (a download without video).
+            using (var package = ZipFile.OpenRead(outPath))
+            {
+                foreach (var entry in package.Entries.Where(e => !string.IsNullOrEmpty(e.Name)))
+                {
+                    byte[] content;
+                    using (var stream = entry.Open())
+                    using (var buffer = new MemoryStream())
+                    {
+                        stream.CopyTo(buffer);
+                        content = buffer.ToArray();
+                    }
+
+                    byte[] sha256 = SHA256.HashData(content);
+                    await conn.ExecuteAsync("INSERT INTO files (sha256, size) VALUES (@sha256, @size) ON CONFLICT (sha256) DO NOTHING",
+                        new { sha256, size = (long)content.Length }, tx);
+                    await conn.ExecuteAsync("INSERT INTO version_files (version_id, sha256, filename) VALUES (@versionId, @sha256, @filename)",
+                        new { versionId, sha256, filename = entry.FullName }, tx);
+
+                    string blobPath = Path.Combine(Path.GetFullPath(fileRoot), "files", Convert.ToHexStringLower(sha256));
+                    Directory.CreateDirectory(Path.GetDirectoryName(blobPath)!);
+                    if (!File.Exists(blobPath))
+                        await File.WriteAllBytesAsync(blobPath, content);
+                }
+            }
+
+            Console.WriteLine($"Stored the package and its files under {Path.GetFullPath(fileRoot)}");
+        }
+
+        await tx.CommitAsync();
 
         // ---- Summary -------------------------------------------------------------------------
         Console.WriteLine();
@@ -331,6 +377,7 @@ sealed class SeedOptions
     public string? OutDir { get; init; }
     public long OwnerId { get; init; }
     public required string ConnectionString { get; init; }
+    public string? FileRoot { get; init; }
 
     // Mirror of Db.ResolveConnectionString's default so the tool and server agree out of the box.
     const string DEFAULT_CONNECTION = "Host=localhost;Port=5432;Database=typebeat;Username=typebeat;Password=typebeat";
@@ -341,6 +388,7 @@ sealed class SeedOptions
         string? outDir = null;
         long owner = 1;
         string? db = null;
+        string? files = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -363,6 +411,10 @@ sealed class SeedOptions
                     db = RequireValue(args, ref i, "--db");
                     break;
 
+                case "--files":
+                    files = RequireValue(args, ref i, "--files");
+                    break;
+
                 default:
                     if (args[i].StartsWith("--", StringComparison.Ordinal))
                     {
@@ -381,7 +433,7 @@ sealed class SeedOptions
 
         if (input is null)
         {
-            Console.Error.WriteLine("usage: seed <path-to.osz> [--out <dir>] [--owner <userId>] [--db <connection string>]");
+            Console.Error.WriteLine("usage: seed <path-to.osz> [--out <dir>] [--owner <userId>] [--db <connection string>] [--files <server file root>]");
             return null;
         }
 
@@ -395,6 +447,7 @@ sealed class SeedOptions
             OutDir = outDir,
             OwnerId = owner,
             ConnectionString = connection,
+            FileRoot = files,
         };
     }
 

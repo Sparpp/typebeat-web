@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <!-- The pinned client release version, written by prepare.py. -->
+  <Import Project="../../.local/play/Version.props" Condition="Exists('../../.local/play/Version.props')" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DebugType>none</DebugType>
+    <PublishTrimmed>false</PublishTrimmed>
+    <WasmBuildNative>false</WasmBuildNative>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    <WasmDebugLevel>0</WasmDebugLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Framework/ compiles into osu.Framework (see prepare.py). -->
+    <Compile Remove="Framework/**/*.cs;Game/**/*.cs;MemoryMappedFileLoader.cs" />
+    <!-- What the browser smoke test drives the game through (stage.py sets this with its automation option). -->
+    <Compile Remove="Automation.cs" Condition="'$(PlayAutomation)' != 'true'" />
+    <Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The game's resources, split out of its resource assembly by tools/PlayAssets. -->
+    <Content Include="../../.local/play/assets/*.pack" Link="wwwroot/packs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../.local/play/assets/logo.png;../../.local/play/assets/menu-background-4.jpg" Link="wwwroot/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../.local/play/assets/notices.txt" Link="wwwroot/packs/notices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../../.local/play/game/typebeat.Game.Rulesets.TypeBeat/typebeat.Game.Rulesets.TypeBeat.csproj" />
+  </ItemGroup>
+</Project>

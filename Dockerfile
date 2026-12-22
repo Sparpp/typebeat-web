@@ -1,12 +1,17 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY . .
-# nuget.config declares the external/packages local feed (used only by the wire-compat test
-# job to serve the game's resources package). The folder is excluded from this build context
-# (.dockerignore) and from deploy ships — but NuGet hard-fails restore if a declared local
-# source is missing, so materialize it empty.
+# CI stages the browser publish in wwwroot before sending the build context.
+# No private checkout, package feed credentials or client SDK are needed here.
+# Restore still requires the local feed directory declared in nuget.config.
 RUN mkdir -p external/packages \
-    && dotnet publish src/Typebeat.Web/Typebeat.Web.csproj -c Release -o /app
+    && dotnet publish src/Typebeat.Web/Typebeat.Web.csproj -c Release -o /app \
+    && cd /app/wwwroot/client \
+    && for asset in main.js logo.png menu-background-4.jpg _framework/dotnet.js _framework/Typebeat.Play.*wasm \
+        packs/core.pack packs/extra.pack packs/shaders.pack packs/notices.txt \
+        packs/sys.dic.pack packs/unk.dic.pack packs/char.bin.pack packs/matrix.bin.pack; do \
+        test -s "$asset" || { echo "Missing browser asset $asset. Run python3 src/Typebeat.Play/build.py before docker build."; exit 1; }; \
+       done
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 # libgssapi-krb5-2: Npgsql probes for Kerberos support at startup; without the lib it logs a

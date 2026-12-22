@@ -39,7 +39,7 @@ public class PlaySubmitIntegrityTest
         (client, _) = WebsiteFixture.CreateBrowser();
         await WebsiteFixture.LoginAndVerifyAsync(client, username, password);
 
-        string page = await (await client.GetAsync("/play")).Content.ReadAsStringAsync();
+        string page = await (await client.GetAsync("/play?classic=1")).Content.ReadAsStringAsync();
         var csrfMatch = Regex.Match(page, "csrf:\\s*\"([^\"]+)\"");
         Assert.That(csrfMatch.Success, Is.True, "the /play page must publish an antiforgery token");
         csrf = csrfMatch.Groups[1].Value;
@@ -63,7 +63,7 @@ public class PlaySubmitIntegrityTest
     [Test]
     public async Task ThePlayPage_RendersTheScriptRevision()
     {
-        string page = await (await client.GetAsync("/play")).Content.ReadAsStringAsync();
+        string page = await (await client.GetAsync("/play?classic=1")).Content.ReadAsStringAsync();
         var match = Regex.Match(page, "revision:\\s*\"([0-9a-f]{16})\"");
         Assert.That(match.Success, Is.True, "the /play page must publish a 16-hex revision");
 
@@ -91,7 +91,7 @@ public class PlaySubmitIntegrityTest
     [Test]
     public async Task ThePlayPage_LoadsExactlyTheHashedScripts()
     {
-        string page = await (await client.GetAsync("/play")).Content.ReadAsStringAsync();
+        string page = await (await client.GetAsync("/play?classic=1")).Content.ReadAsStringAsync();
         var tags = Regex.Matches(page, "<script src=\"(/js/[^\"?]+)\\?v=[^\"]+\"></script>").Select(m => m.Groups[1].Value).ToList();
 
         string coreDir = Path.Combine(JsHarness.RepoRoot(), "src", "Typebeat.Web", "wwwroot", "js", "core");

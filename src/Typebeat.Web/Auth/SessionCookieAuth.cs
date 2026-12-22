@@ -90,8 +90,8 @@ public static class SessionCookieAuth
     }
 
     /// <summary>
-    /// Deletes the cookie and revokes its token row (only that row; the user's game-client
-    /// sessions keep their own tokens).
+    /// Deletes the cookie and revokes its token row, and with it the sign-in of the game on /play
+    /// (<see cref="TokenService.ForSessionAsync"/>); the user's installed games keep their own tokens.
     /// </summary>
     public static async Task SignOutAsync(HttpContext ctx, TokenService tokens)
     {
