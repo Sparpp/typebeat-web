@@ -22,7 +22,7 @@ Confirming a difficulty during download opens the game's start screen immediatel
 
 **Browse** in the game and **Beatmaps** on the website remain available.
 
-A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged.
+A link such as `/play?set=2&diff=3` asks the game to open that difficulty after importing its set. The IDs must exist on the site serving the page. The old JavaScript picker is available at `/play?classic=1` and remains the fallback when no client has been staged. It is also what phones and tablets get, with the same map ([main.js](../src/Typebeat.Play/wwwroot/main.js)): the game is typed with key presses, which an on-screen keyboard does not send.
 
 The complete build packs the resources project at the version specified by the game, prepares browser sources and stages the release publish. The local NuGet feed is `external/packages`. Keep that feed, `.local/` and `src/Typebeat.Web/wwwroot/client/` out of Git.
 

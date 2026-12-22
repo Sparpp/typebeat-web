@@ -6,7 +6,7 @@
 // Environment: SMOKE_BASE_URL, SMOKE_SET_ID, SMOKE_WORDS (JSON [{text, start, end, lineEnd}]), SMOKE_LENGTH_MS,
 // SMOKE_USERNAME, SMOKE_PASSWORD, SMOKE_SITE_LOG, SMOKE_OUT, SMOKE_FULL_PACKAGE (the set with its video),
 // and optionally CHROME_PATH.
-const { chromium } = require('playwright-core');
+const { chromium, devices } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
 
@@ -297,6 +297,22 @@ async function main() {
         steps.push({ step: 'video not loaded', seconds: Number(seconds()) });
         note('video not loaded: ok');
         await until('the set with a video to the results screen', s => s.screen === 'SoloResultsScreen', lengthMs + 90000);
+
+        // 11. A phone, whose own keyboard the game cannot read, gets the classic player, open on the same map.
+        const phone = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
+        const game = [];
+        phone.on('request', request => {
+            if (/\/client\/(packs|_framework)\//.test(request.url()))
+                game.push(request.url());
+        });
+        await phone.goto(`${base}/play?set=${setId}`, { waitUntil: 'commit' });
+        await phone.waitForURL(url => url.searchParams.get('classic') === '1' && url.searchParams.get('set') === String(setId), { timeout: 30000 });
+        await phone.waitForSelector('#tb-stage:not([hidden])', { timeout: 30000 });
+        await phone.screenshot({ path: path.join(out, '5-phone.png') });
+        if (game.length)
+            throw new Error(`classic player on a phone: the page also downloaded ${game.join(', ')}`);
+        steps.push({ step: 'classic player on a phone', seconds: Number(seconds()) });
+        note('classic player on a phone: ok');
     }
     catch (error) {
         problems.push(error.message);

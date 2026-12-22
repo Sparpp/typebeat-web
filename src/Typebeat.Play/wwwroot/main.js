@@ -6,6 +6,15 @@ import { createHost } from './host.js';
 import { openStorage } from './storage.js';
 import { createSession } from './session.js';
 
+// The game is typed with key presses, which the on-screen keyboard of a phone or a tablet does not send. The
+// classic player reads what it writes instead, so they get that one, with the same map.
+if (matchMedia('(pointer: coarse)').matches) {
+    const classic = new URL(location.href);
+    classic.searchParams.set('classic', '1');
+    location.replace(classic);
+    await new Promise(() => { }); // nothing else is to load while the browser leaves
+}
+
 const canvas = document.querySelector('canvas');
 const loading = document.querySelector('#loading');
 const status = loading.querySelector('.status');

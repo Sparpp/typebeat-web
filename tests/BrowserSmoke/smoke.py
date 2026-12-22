@@ -6,9 +6,9 @@ what a player does: open the site's link to the map (download without its video,
 select), a whole play on autoplay to the results screen, sign in on the website, which signs the game
 in, the realtime connections, a typed play whose score the site stores, and signing out and in from
 either side. The editor and Import must say that they are unavailable. Last, it imports the map's full
-package, video included, and plays it on autoplay without the video loading. It fails on any page
-error, on a page that stops painting (a blocking wait the browser cannot finish), and on a score that
-does not reach the database.
+package, video included, and plays it on autoplay without the video loading, and opens the map's link on
+a phone, which gets the classic player. It fails on any page error, on a page that stops painting (a
+blocking wait the browser cannot finish), and on a score that does not reach the database.
 
     python3 src/Typebeat.Play/build.py --automation   build and stage a client the test can drive
     dotnet build typebeat-web.slnx -c Release         and the site and the seed tool
