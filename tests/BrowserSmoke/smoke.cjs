@@ -31,6 +31,39 @@ function note(line) {
     console.log(`[${seconds()}] ${line}`);
 }
 
+// How loud the page's audio plays a steady song at 0.4 of full level: as it is, at a map volume of 2, and at a map
+// volume of 4 with the player's own at a half. The last is 0.5: the song is cut off at full level, then turned down.
+async function mapVolume() {
+    const { createAudio } = await import('/client/audio.js');
+    const frames = 96000;
+    const wav = new DataView(new ArrayBuffer(44 + frames * 4));
+    const text = (at, value) => [...value].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF'); wav.setUint32(4, 36 + frames * 4, true); text(8, 'WAVEfmt ');
+    wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 2, true); wav.setUint32(24, 48000, true);
+    wav.setUint32(28, 192000, true); wav.setUint16(32, 4, true); wav.setUint16(34, 16, true); text(36, 'data'); wav.setUint32(40, frames * 4, true);
+    for (let i = 0; i < frames * 2; i++)
+        wav.setInt16(44 + i * 2, 0.4 * 32767, true);
+
+    let audio, song;
+    await new Promise(decoded => {
+        audio = createAudio({ Decoded: decoded });
+        song = audio.decode(new Uint8Array(wav.buffer));
+    });
+    async function heard(scale, volume) {
+        const voice = audio.createVoice(song, 0, true, scale);
+        audio.setVoice(voice, volume, 0, 1);
+        audio.playVoice(voice, 0.5, 1, false, 0);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const level = new Float64Array(2);
+        audio.amplitudes(voice, level);
+        audio.disposeVoice(voice);
+        return level[0];
+    }
+    const levels = { plain: await heard(1, 1), doubled: await heard(2, 1), cutOff: await heard(4, 0.5) };
+    await audio.context.close();
+    return levels;
+}
+
 async function main() {
     const browser = await chromium.launch({
         ...(env.CHROME_PATH ? { executablePath: env.CHROME_PATH } : { channel: 'chrome' }),
@@ -165,6 +198,13 @@ async function main() {
             throw new Error(`download without video: the imported set holds ${JSON.stringify(opened.setFiles)}`);
         steps.push({ step: 'download without video', seconds: Number(seconds()) });
         note('download without video: ok');
+        // ... and at the volume the map sets for its song (the smoke map's is 2).
+        await untilLog("the map's volume", /Audio gain 2x applied/, /Failed to apply the map's audio gain[^\n]*/, 30000);
+        const levels = await page.evaluate(mapVolume);
+        if (Math.abs(levels.plain - 0.4) > 0.02 || Math.abs(levels.doubled - 0.8) > 0.02 || Math.abs(levels.cutOff - 0.5) > 0.02)
+            throw new Error(`the map's volume: a song at 0.4 was heard at ${JSON.stringify(levels)}`);
+        steps.push({ step: "the map's volume, as heard", seconds: Number(seconds()) });
+        note("the map's volume, as heard: ok");
         await page.evaluate(() => window.__smokeFrames.armed = true);
 
         // 2. A whole play on autoplay, to the results screen. While the library is being read, a press only

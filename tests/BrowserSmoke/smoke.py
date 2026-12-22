@@ -3,9 +3,9 @@
 Starts the site (Typebeat.Web, already built) on a throwaway PostgreSQL database, registers a player,
 seeds a short generated map as a downloadable set, then drives headless Chrome (smoke.cjs) through
 what a player does: open the site's link to the map (download without its video, import, song
-select), a whole play on autoplay to the results screen, sign in on the website, which signs the game
-in, the realtime connections, a typed play whose score the site stores, and signing out and in from
-either side. The editor and Import must say that they are unavailable. Last, it imports the map's full
+select, the volume the map sets for its song), a whole play on autoplay to the results screen, sign in
+on the website, which signs the game in, the realtime connections, a typed play whose score the site
+stores, and signing out and in from either side. The editor and Import must say that they are unavailable. Last, it imports the map's full
 package, video included, and plays it on autoplay without the video loading, and opens the map's link on
 a phone, which gets the classic player. It fails on any page error, on a page that stops painting (a
 blocking wait the browser cannot finish), and on a score that does not reach the database.
@@ -75,7 +75,9 @@ def make_map(path):
         'type!beat file format v2', '',
         '[General]', 'AudioFilename: audio.mp3', 'AudioLeadIn: 0', 'PreviewTime: -1', 'Countdown: 0', 'SampleSet: None', '',
         '[Metadata]', 'Title:Browser Smoke Test', 'TitleUnicode:Browser Smoke Test', 'Artist:type!beat CI', 'ArtistUnicode:type!beat CI',
-        'Creator:smoke', 'Version:Smoke', 'Tags:smoke test', '',
+        'Creator:smoke', 'Version:Smoke', 'Tags:smoke test',
+        # A volume of its own, as the editor's slider writes it.
+        'AudioGain:2', '',
         '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5', 'SliderMultiplier:1.4', 'SliderTickRate:1', '',
         # A video, which the browser neither downloads nor plays.
         '[Events]', 'Video,0,"video.mp4"', '',

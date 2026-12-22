@@ -96,11 +96,22 @@ export function createAudio(exports) {
             mixers.delete(id);
         },
 
-        createVoice(buffer, mixer, analyse) {
+        // The scale is a map's own volume: applied to the song itself, with what passes full level cut off,
+        // ahead of the player's volume (setVoice).
+        createVoice(buffer, mixer, analyse, scale) {
             const id = nextVoice++;
             const gain = context.createGain();
             const pan = context.createStereoPanner();
             gain.connect(pan);
+            let input = gain;
+            if (scale !== 1) {
+                input = context.createGain();
+                input.gain.value = scale;
+                const limit = context.createWaveShaper();
+                limit.curve = new Float32Array([-1, 1]);
+                input.connect(limit);
+                limit.connect(gain);
+            }
             let analyser = null;
             if (analyse) {
                 analyser = context.createAnalyser();
@@ -109,7 +120,7 @@ export function createAudio(exports) {
                 pan.connect(analyser);
             }
             pan.connect(mixerInput(mixer));
-            voices.set(id, { buffer, gain, pan, analyser, source: null, rate: 1, mixer, time: null, frequency: null });
+            voices.set(id, { buffer, input, gain, pan, analyser, source: null, rate: 1, mixer, time: null, frequency: null });
             return id;
         },
         playVoice(id, offset, rate, loop, loopStart) {
@@ -128,7 +139,7 @@ export function createAudio(exports) {
                 source.loopStart = Math.min(loopStart, buffer.duration);
                 source.loopEnd = buffer.duration;
             }
-            source.connect(voice.gain);
+            source.connect(voice.input);
             source.start(0, Math.min(Math.max(0, offset), buffer.duration));
             voice.source = source;
             voice.rate = rate;

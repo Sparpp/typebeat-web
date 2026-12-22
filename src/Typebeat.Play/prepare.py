@@ -308,6 +308,10 @@ for model in sorted(client.rglob('*.cs')):
 patch(client / 'OsuGameBase.cs', 'Resources.AddStore(new DllResourceStore(OsuResources.ResourceAssembly));',
       f'Resources.AddStore({browser} ? osu.Framework.Platform.Browser.BrowserResources.Game : new DllResourceStore(OsuResources.ResourceAssembly));')
 
+# A map's own volume, which the game bakes into the song's samples through BASS, is applied by the page as the song plays.
+patch(client / 'Audio/ScaledAudioStore.cs', 'return ScaledAudio.Open(source, gain);',
+      f'return {browser} ? new osu.Framework.Platform.Browser.GainedAudio(source, gain) : ScaledAudio.Open(source, gain);')
+
 api = client / 'Online/API/APIAccess.cs'
 patch(api, 'new WebException(', f'{net}.WebException(', count=2)
 patch(api, '(we.Response as HttpWebResponse)?.StatusCode', f'({net}.Response(we) as HttpWebResponse)?.StatusCode')

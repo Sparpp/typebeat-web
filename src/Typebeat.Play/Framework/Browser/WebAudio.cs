@@ -40,7 +40,7 @@ namespace osu.Framework.Platform.Browser
         internal static partial void DisposeMixer(int mixer);
 
         [JSImport("createVoice", module)]
-        internal static partial int CreateVoice(int buffer, int mixer, bool analyse);
+        internal static partial int CreateVoice(int buffer, int mixer, bool analyse, double gain);
 
         [JSImport("playVoice", module)]
         internal static partial double PlayVoice(int voice, double offset, double rate, bool loop, double loopStart);
@@ -100,6 +100,21 @@ namespace osu.Framework.Platform.Browser
             using var copy = new MemoryStream();
             stream.CopyTo(copy);
             return copy.ToArray();
+        }
+    }
+
+    /// <summary>
+    /// A song and the volume its map gives it (1 is the file as it is). The page scales the samples and cuts off what
+    /// passes full level, as the game's ScaledAudio does with BASS.
+    /// </summary>
+    public sealed class GainedAudio : MemoryStream
+    {
+        public readonly double Gain;
+
+        public GainedAudio(Stream song, double gain)
+            : base(WebAudio.ReadAll(song), false)
+        {
+            Gain = gain;
         }
     }
 
@@ -196,6 +211,7 @@ namespace osu.Framework.Platform.Browser
         public TrackWebAudio(Stream data, string name)
             : base(name)
         {
+            double gain = (data as GainedAudio)?.Gain ?? 1;
             byte[] bytes = WebAudio.ReadAll(data);
             data.Dispose();
 
@@ -205,7 +221,7 @@ namespace osu.Framework.Platform.Browser
                     return;
 
                 Length = length;
-                voice = WebAudio.CreateVoice(buffer, mixer, true);
+                voice = WebAudio.CreateVoice(buffer, mixer, true, gain);
                 isLoaded = true;
                 OnStateChanged();
                 if (isPlayed) startVoice();
@@ -491,7 +507,7 @@ namespace osu.Framework.Platform.Browser
                 if (sample.Buffer == 0) return;
 
                 if (voice == 0)
-                    voice = WebAudio.CreateVoice(sample.Buffer, mixer, false);
+                    voice = WebAudio.CreateVoice(sample.Buffer, mixer, false, 1);
 
                 double rate = rateNow;
                 WebAudio.SetVoice(voice, AggregateVolume.Value, AggregateBalance.Value, rate);
