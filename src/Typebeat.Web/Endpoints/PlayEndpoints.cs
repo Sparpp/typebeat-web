@@ -918,8 +918,9 @@ public static class PlayEndpoints
 
     /// <summary>
     /// The synthetic acronym a browser play typed through a phone's on-screen keyboard is stored
-    /// with: the game's <c>TypeBeatModMobile</c> ("Mobile", a <c>ModType.System</c> mark nobody can
-    /// select), priced at exactly 1.0x by <see cref="ModMultiplier"/> and both pp tables.
+    /// with, and the phone apps send with every play: the game's <c>TypeBeatModMobile</c> ("Mobile",
+    /// a <c>ModType.System</c> mark nobody can select), priced at exactly 1.0x by
+    /// <see cref="ModMultiplier"/> and both pp tables.
     /// </summary>
     public const string MobileAcronym = "MB";
 

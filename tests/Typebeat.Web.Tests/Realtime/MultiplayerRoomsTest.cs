@@ -796,6 +796,10 @@ public partial class MultiplayerRoomsTest
             Assert.That(MultiplayerRules.PlayedModsRefusal([], []), Is.Null);
             Assert.That(MultiplayerRules.PlayedModsRefusal(["HR"], []), Is.Not.Null);
             Assert.That(MultiplayerRules.PlayedModsRefusal([], ["DT"]), Is.Not.Null);
+
+            // The phone apps mark every play of theirs.
+            Assert.That(MultiplayerRules.PlayedModsRefusal(["HR"], ["HR", "MB"]), Is.Null);
+            Assert.That(MultiplayerRules.PlayedModsRefusal(["HR"], ["MB"]), Is.Not.Null);
         });
     }
 

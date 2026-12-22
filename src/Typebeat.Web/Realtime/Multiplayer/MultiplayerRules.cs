@@ -1,3 +1,5 @@
+using Typebeat.Web.Endpoints;
+
 namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
@@ -232,12 +234,16 @@ public static class MultiplayerRules
     /// <summary>
     /// Whether a played stack is the one the room recorded for that player on that item (the required
     /// mods plus the player's own, see <c>MultiplayerRooms.PlayRecordedFor</c>), by acronym: every
-    /// recorded mod played, and nothing else. Null when it is, else the refusal the client is shown.
+    /// recorded mod played, and nothing else but the mark the phone apps put on their plays, which
+    /// nobody chose (<see cref="PlayEndpoints.MobileAcronym"/>). Null when it is, else the refusal the
+    /// client is shown.
     /// </summary>
     public static string? PlayedModsRefusal(IEnumerable<string> expectedAcronyms, IEnumerable<string?> playedAcronyms)
     {
         var expected = expectedAcronyms.Select(a => a.ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
         var played = playedAcronyms.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!.Trim().ToUpperInvariant()).ToHashSet(StringComparer.Ordinal);
+
+        played.Remove(PlayEndpoints.MobileAcronym);
 
         if (!expected.IsSubsetOf(played))
             return "This play does not include the mods required";
