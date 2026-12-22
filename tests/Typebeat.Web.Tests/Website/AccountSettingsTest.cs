@@ -26,7 +26,7 @@ public class AccountSettingsTest
 
     // A tiny valid 64x64 PNG (the same asset StubEndpoints serves as the default avatar), enough
     // for the image pipeline to decode and re-encode into the stored avatar/banner JPEG.
-    private const string png_base64 =
+    internal const string PngBase64 =
         "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAe0lEQVR4nO3PUQkAIBTAQJu9XsY2gSH8OITBAtzWnvN1" +
         "iwsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa" +
         "0IIGtKABLWhACxrQgga0oIHxiJeBC2uMsYdARYnQAAAAAElFTkSuQmCC";
@@ -129,7 +129,7 @@ public class AccountSettingsTest
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/settings");
         using (var form = new MultipartFormDataContent { { new StringContent(token), "__RequestVerificationToken" } })
         {
-            var file = new ByteArrayContent(Convert.FromBase64String(png_base64));
+            var file = new ByteArrayContent(Convert.FromBase64String(PngBase64));
             file.Headers.ContentType = new MediaTypeHeaderValue("image/png");
             form.Add(file, "avatar", "avatar.png");
 
