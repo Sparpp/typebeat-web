@@ -718,13 +718,13 @@ textures = fw / 'Graphics/Textures/TextureStore.cs'
 patch(textures, 'public class TextureStore : ITextureStore', 'public partial class TextureStore : ITextureStore')
 patch(textures, 'uploadStore.Dispose();', 'BrowserOnlineSource?.Dispose();\n                uploadStore.Dispose();')
 patch(client / 'OsuGameBase.cs', '''new NamespacedResourceStore<byte[]>(Resources, @"Textures")));
-            largeStore.AddTextureSource(Host.CreateTextureLoaderStore(createOnlineResourceStore()));''',
+            largeStore.AddTextureSource(new TextureLoaderStore(createOnlineResourceStore()));''',
       '''new NamespacedResourceStore<byte[]>(Resources, @"Textures")))
             {
                 BrowserOnlineSource = createOnlineResourceStore()
             };''')
 cache = client / 'Graphics/OnlineAssetCachingStore.cs'
-patch(cache, 'new LargeTextureStore(host.Renderer, host.CreateTextureLoaderStore(onlineStore));',
+patch(cache, 'new LargeTextureStore(host.Renderer, new TextureLoaderStore(onlineStore));',
       'new LargeTextureStore(host.Renderer) { BrowserOnlineSource = onlineStore };')
 patch(cache, '            onlineStore.Dispose();\n', '')  # the texture store now owns its source
 patch(cache, '        public Texture? Get(string url)', '''        public void LoadImage(osu.Framework.Graphics.Sprites.Sprite sprite, string url)

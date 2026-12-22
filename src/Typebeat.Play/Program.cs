@@ -12,6 +12,7 @@ using typebeat.Game;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Configuration;
 using typebeat.Game.Database;
+using typebeat.Game.Online;
 using typebeat.Game.Online.API;
 using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Overlays;
@@ -127,6 +128,10 @@ public static partial class Program
 /// </summary>
 public partial class BrowserGame : OsuGame
 {
+    // The game talks to the server that served the page (see Boot). A release build takes none from the environment.
+    public override EndpointConfiguration CreateEndpoints()
+        => Environment.GetEnvironmentVariable("TYPEBEAT_API_URL") is { Length: > 0 } server ? new TypebeatEndpointConfiguration(server.TrimEnd('/')) : base.CreateEndpoints();
+
     protected override void LoadComplete()
     {
         base.LoadComplete();
