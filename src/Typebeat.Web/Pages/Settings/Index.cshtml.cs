@@ -75,6 +75,9 @@ public sealed class IndexModel(
     /// <summary>Whether a Discord account can be linked (TYPEBEAT_DISCORD_* configured).</summary>
     public bool DiscordEnabled => discord.Enabled;
 
+    /// <summary>Whether the page opens with the banner asking for a Discord link: no linked Discord account (Google does not count) and not exempt.</summary>
+    public bool AskForDiscord { get; private set; }
+
     /// <summary>The linked Discord username, or null when unlinked.</summary>
     public string? DiscordUsername { get; private set; }
 
@@ -466,6 +469,7 @@ public sealed class IndexModel(
         Country ??= Countries.IsCountry(row.CountryCode) ? row.CountryCode : Countries.Unknown;
         (GoogleLinked, GoogleEmail) = await ExternalLogins.GetGoogleLinkAsync(conn, id);
         DiscordUsername = await ExternalLogins.GetDiscordUsernameAsync(conn, id);
+        AskForDiscord = DiscordEnabled && !await DiscordRequirement.HasDiscordAsync(conn, id);
         HideDiscord = await SettingsQueries.HideDiscordAsync(conn, id);
     }
 }

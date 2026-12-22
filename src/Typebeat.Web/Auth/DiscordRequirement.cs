@@ -42,7 +42,11 @@ public sealed record DiscordRequirement(bool Required)
 
     /// <summary>Whether this account has to link a Discord account, a Google one not counting, before it uploads maps or profile pictures.</summary>
     public async Task<bool> BlocksUploadsAsync(NpgsqlConnection conn, long userId)
-        => Required && !await conn.ExecuteScalarAsync<bool>(
+        => Required && !await HasDiscordAsync(conn, userId);
+
+    /// <summary>Whether this account has a linked Discord account, a Google one not counting, or is exempt.</summary>
+    public static Task<bool> HasDiscordAsync(NpgsqlConnection conn, long userId)
+        => conn.ExecuteScalarAsync<bool>(
             """
             SELECT u.discord_exempt OR EXISTS (SELECT 1 FROM user_external_logins dl WHERE dl.user_id = u.id AND dl.provider = 'discord')
             FROM users u WHERE u.id = @userId
