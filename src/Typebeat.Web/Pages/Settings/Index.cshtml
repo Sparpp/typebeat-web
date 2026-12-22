@@ -13,7 +13,7 @@
         }
     </div>
 
-    @if (Model.DiscordEnabled && Model.CurrentUser is { DiscordSatisfied: false })
+    @if (Model.AskForDiscord)
     {
         <form method="post" asp-page-handler="LinkDiscord" class="discord-banner">
             @Html.AntiForgeryToken()

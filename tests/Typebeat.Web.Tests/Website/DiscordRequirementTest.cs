@@ -119,9 +119,9 @@ public class DiscordRequirementTest
         await linkAsync(user);
         string served = await uploadAsync();
 
-        Assert.That(refused, Does.Contain(DiscordRequirement.SIGN_IN_MESSAGE));
+        Assert.That(refused, Does.Contain(DiscordRequirement.SIGN_IN_MESSAGE).And.Contain("class=\"discord-banner\""));
         Assert.That(keyRefused, Is.Null);
-        Assert.That(served, Does.Not.Contain(DiscordRequirement.SIGN_IN_MESSAGE));
+        Assert.That(served, Does.Not.Contain(DiscordRequirement.SIGN_IN_MESSAGE).And.Not.Contain("class=\"discord-banner\""));
         Assert.That(await keyAsync(), Is.Not.Null);
 
         async Task<string> uploadAsync()
@@ -317,6 +317,9 @@ public class DiscordRequirementTest
 
         string before = await pageAsync("/settings");
         string set = await pageAsync($"/beatmapsets/{setId}");
+        await exemptAsync(user, "on");
+        string exempt = await pageAsync("/settings");
+        await exemptAsync(user, "off");
         await linkAsync(user);
         string after = await pageAsync("/settings");
         string setAfter = await pageAsync($"/beatmapsets/{setId}");
@@ -325,6 +328,7 @@ public class DiscordRequirementTest
         {
             Assert.That(before, Does.Contain("class=\"discord-banner\""));
             Assert.That(set, Does.Contain($"href=\"/settings\">{DiscordRequirement.MESSAGE}").And.Not.Contain("comment-compose"));
+            Assert.That(exempt, Does.Not.Contain("class=\"discord-banner\""));
             Assert.That(after, Does.Not.Contain("class=\"discord-banner\""));
             Assert.That(setAfter, Does.Contain("comment-compose"));
         });
