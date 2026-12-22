@@ -82,6 +82,7 @@ public class InactiveAccountsTest
             ["20 pp"] = await userAsync(),
             ["unpriced play"] = await userAsync(),
             ["linked"] = await userAsync(),
+            ["linked to Google"] = await userAsync(),
             ["exempt"] = await userAsync("discord_exempt = true"),
             ["restricted"] = await userAsync("restricted = true"),
             ["admin"] = await userAsync("is_admin = true"),
@@ -93,8 +94,8 @@ public class InactiveAccountsTest
         await scoreAsync(kept["failed a play lately"], map, daysAgo: 29, pp: 0, passed: false);
         await scoreAsync(kept["20 pp"], map, daysAgo: 300, pp: 20);
         await scoreAsync(kept["unpriced play"], map, daysAgo: 300, pp: 0, ppVersion: 0);
-        await conn.ExecuteAsync("INSERT INTO user_external_logins (provider, subject, user_id) VALUES ('discord', @subject, @id)",
-            new { subject = Guid.NewGuid().ToString("N"), id = kept["linked"] });
+        await conn.ExecuteAsync("INSERT INTO user_external_logins (provider, subject, user_id) VALUES ('discord', @subject, @id), ('google', @subject, @google)",
+            new { subject = Guid.NewGuid().ToString("N"), id = kept["linked"], google = kept["linked to Google"] });
         await mapAsync(kept["mapper"], "pending");
 
         long players = await conn.ExecuteScalarAsync<long>("SELECT count(*) FROM users");

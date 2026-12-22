@@ -10,7 +10,7 @@ using Typebeat.Web.Storage;
 namespace Typebeat.Web.Ops;
 
 /// <summary>
-/// Deletes accounts nobody plays on: no linked Discord account, under <see cref="MIN_PP"/> pp in total,
+/// Deletes accounts nobody plays on: no linked Discord or Google account, under <see cref="MIN_PP"/> pp in total,
 /// and neither made nor played on in the last <see cref="DAYS"/> days. Run by the first housekeeping pass
 /// of each UTC day.
 ///
