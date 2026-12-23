@@ -29,10 +29,12 @@ public static class ProfileMedia
     {
         // Throws UnreadableImageException on a non-image upload, a corrupt one, or one above the
         // pixel budget; the page turns it into a friendly form error rather than a 500.
-        using var image = await CoverGenerator.LoadWithinBudgetAsync(upload, CoverGenerator.MaxSourcePixels, ct);
+        var (image, held) = await CoverGenerator.LoadPhotoAsync(upload, CoverGenerator.MaxSourcePixels, ct);
 
         // Scale to fill, crop the overflow around the centre.
-        await CoverGenerator.WriteCoverFitJpegAsync(image, key, width, height, store, ct);
+        using (image)
+            await CoverGenerator.WriteCoverFitJpegAsync(image, key, width, height, store, ct, held);
+
         return key;
     }
 }
