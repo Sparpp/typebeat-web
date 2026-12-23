@@ -2,8 +2,10 @@ using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Dapper;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
+using Npgsql;
 using Typebeat.Web.Endpoints;
 using Typebeat.Web.Packages;
 
@@ -507,6 +509,39 @@ public class SeoTest
             Assert.That(urls.Keys, Does.Contain(mapper));
             Assert.That(urls.GetValueOrDefault(mapper), Does.Match(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"));
             Assert.That(urls.Keys, Does.Not.Contain(typist));
+        });
+    }
+
+    [Test]
+    public async Task Sitemap_LeavesOutADeletedAccountsProfile_ButNotTheirMaps()
+    {
+        long setId, ownerId;
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+
+            ownerId = await conn.ExecuteScalarAsync<long>(
+                """
+                INSERT INTO users (username, email, password_hash, country_code, deleted_at)
+                VALUES ('sitemap gone', 'sitemap.gone@example.com', 'x', 'US', now())
+                RETURNING id
+                """);
+            setId = await conn.ExecuteScalarAsync<long>(
+                """
+                INSERT INTO beatmapsets (owner_id, title, artist, status)
+                VALUES (@ownerId, 'Left Behind', 'The Mapped', 'ranked')
+                RETURNING id
+                """, new { ownerId });
+        }
+
+        SeoEndpoints.ResetCache();
+        string body = await WebsiteFixture.Client.GetStringAsync("/sitemap.xml");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(body, Does.Contain($"/beatmapsets/{setId}<"));
+            Assert.That(body, Does.Not.Contain($"/users/{ownerId}<"));
         });
     }
 

@@ -560,7 +560,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        bool followable = await ProfileQueries.FollowableAsync(conn, targetId);
+        bool followable = await ProfileQueries.FollowableAsync(conn, targetId, CurrentUser.Id, kind);
 
         if (!followable)
             return NotFound();
@@ -628,7 +628,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     public sealed record UserHeader(
         long Id, string Username, string? AvatarKey, string? CoverKey, string Description,
         DateTime CreatedAt, DateTime? LastVisit, bool Restricted, string CountryCode,
-        string? DiscordId, string? DiscordUsername, bool HideDiscord)
+        string? DiscordId, string? DiscordUsername, bool HideDiscord, bool Deleted)
     {
         /// <summary>Uploaded avatar (settings page), or null → initial-letter fallback.</summary>
         public string? AvatarUrl => AvatarKey is null ? null : $"/{AvatarKey}";

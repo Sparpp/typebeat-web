@@ -98,7 +98,7 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
             $"""
              {UserRowSql.Select}
              JOIN user_follows f ON f.followee_id = u.id
-             WHERE f.follower_id = @viewerId AND f.kind = @kind AND NOT u.restricted
+             WHERE f.follower_id = @viewerId AND f.kind = @kind AND {Friends.Visible("u")}
              ORDER BY f.created_at DESC, u.id DESC
              LIMIT {max_mappers}
              """,

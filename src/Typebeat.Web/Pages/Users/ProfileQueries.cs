@@ -62,7 +62,8 @@ public static class ProfileQueries
                    u.country_code::text AS CountryCode,
                    d.subject      AS DiscordId,
                    d.display_name AS DiscordUsername,
-                   u.hide_discord AS HideDiscord
+                   u.hide_discord AS HideDiscord,
+                   u.deleted_at IS NOT NULL AS Deleted
             FROM users u
             LEFT JOIN user_external_logins d ON d.user_id = u.id AND d.provider = 'discord'
             WHERE u.id = @id
@@ -257,9 +258,19 @@ public static class ProfileQueries
             await conn.ExecuteAsync("UPDATE users SET profile_order = @stored WHERE id = @id", new { stored, id });
     }
 
-    /// <summary>Restricted users are delisted site-wide, and their profile 404s, so they cannot be followed either.</summary>
-    public static Task<bool> FollowableAsync(NpgsqlConnection conn, long targetId)
+    /// <summary>
+    /// Whether the viewer may flip this relation. Restricted users are delisted site-wide, and their profile 404s, so
+    /// they cannot be followed either. A deleted account cannot be followed any more (the game refuses it too), but one
+    /// followed before can still be let go.
+    /// </summary>
+    public static Task<bool> FollowableAsync(NpgsqlConnection conn, long targetId, long viewerId, string kind)
         => conn.ExecuteScalarAsync<bool>(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE id = @targetId AND NOT restricted)",
-            new { targetId });
+            """
+            SELECT EXISTS (SELECT 1 FROM users u
+                           WHERE u.id = @targetId AND NOT u.restricted
+                             AND (u.deleted_at IS NULL
+                                  OR EXISTS (SELECT 1 FROM user_follows f
+                                             WHERE f.follower_id = @viewerId AND f.followee_id = u.id AND f.kind = @kind)))
+            """,
+            new { targetId, viewerId, kind });
 }

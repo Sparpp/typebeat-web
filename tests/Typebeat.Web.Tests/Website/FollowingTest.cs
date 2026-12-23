@@ -3,6 +3,7 @@ using System.Text.Json;
 using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
+using Typebeat.Web.Social;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -273,6 +274,70 @@ public class FollowingTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(followed, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task DeletedAccount_CountsForNothing_AndCanOnlyBeLetGo()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long viewerId = await InsertUserAsync(conn, "outlived", new PasswordService().Hash(fan_password));
+        long goneId = await InsertUserAsync(conn, "gone friend");
+        long goneStrangerId = await InsertUserAsync(conn, "gone stranger");
+        await InsertFollowAsync(conn, viewerId, goneId, "user");
+        await InsertFollowAsync(conn, goneId, viewerId, "user");
+        await InsertFollowAsync(conn, viewerId, goneId, "mapper");
+        await InsertFollowAsync(conn, goneId, viewerId, "mapper");
+        await InsertSetAsync(conn, goneId, "Gone But Playable", days: -1);
+        await conn.ExecuteAsync(
+            "UPDATE users SET deleted_at = now() WHERE id = ANY(@ids)", new { ids = new[] { goneId, goneStrangerId } });
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        await WebsiteFixture.LoginAndVerifyAsync(client, "outlived", fan_password);
+
+        string profile = await client.GetStringAsync($"/users/{viewerId}");
+        string followers = await client.GetStringAsync($"/users/{viewerId}/followers");
+        string following = await client.GetStringAsync($"/users/{viewerId}/following");
+        string watching = await client.GetStringAsync("/watching");
+        int mapperFollowers = await Follows.MapperFollowerCountAsync(conn, viewerId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile, Does.Contain("data-follower-count>0<"));
+            Assert.That(profile, Does.Contain("data-following-count>0<"));
+            Assert.That(followers, Does.Not.Contain($"data-user-id=\"{goneId}\""));
+            Assert.That(following, Does.Not.Contain($"data-user-id=\"{goneId}\""));
+            Assert.That(mapperFollowers, Is.Zero);
+
+            Assert.That(watching, Does.Not.Contain($"data-user-id=\"{goneId}\""));
+            Assert.That(watching, Does.Contain("Gone But Playable"), "their maps stay in the feed");
+        });
+
+        // One never followed: no button, and a post from a stale page is refused.
+        string stranger = await client.GetStringAsync($"/users/{goneStrangerId}");
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/");
+        using var refused = await client.PostAsync($"/users/{goneStrangerId}?handler=Follow",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }));
+        bool strangerFollowed = await HasFollowAsync(viewerId, goneStrangerId, "user");
+
+        // One followed before: the button is there to let go with, and then it is gone.
+        string before = await client.GetStringAsync($"/users/{goneId}");
+        string after = await PostToggleAsync(client, goneId, "Follow");
+        bool stillFollowed = await HasFollowAsync(viewerId, goneId, "user");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(stranger, Does.Not.Contain("data-follow-btn"));
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+            Assert.That(strangerFollowed, Is.False);
+
+            Assert.That(before, Does.Contain("data-follow-kind=\"user\""));
+            Assert.That(after, Does.Not.Contain("data-follow-kind=\"user\""));
+            Assert.That(after, Does.Contain("data-follow-kind=\"mapper\""), "still watched");
+            Assert.That(stillFollowed, Is.False);
         });
     }
 

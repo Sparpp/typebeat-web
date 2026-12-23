@@ -73,26 +73,33 @@
             <div class="profile-header__actions">
                 @if (Model.CurrentUser is not null)
                 {
-                    <form class="js-follow-form" method="post" asp-page="/Users/Profile"
-                          asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Follow">
-                        <input type="hidden" name="returnUrl" value="@followReturnUrl" />
-                        <button type="submit" class="btn btn-small @(Model.FollowState.ViewerFollows ? "btn-ghost is-on" : "btn-primary")"
-                                data-follow-btn data-follow-kind="user">
-                            @(Model.FollowState.ViewerFollows ? "following" : "follow")
-                        </button>
-                    </form>
-                    <form class="js-follow-form" method="post" asp-page="/Users/Profile"
-                          asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Watch">
-                        <input type="hidden" name="returnUrl" value="@followReturnUrl" />
-                        <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
-                                data-follow-btn data-follow-kind="mapper"
-                                title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
-                                aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
-                            <span aria-hidden="true">&#128276;</span>
-                        </button>
-                    </form>
+                    @* A deleted account can only be let go of. *@
+                    @if (!Model.ProfileUser.Deleted || Model.FollowState.ViewerFollows)
+                    {
+                        <form class="js-follow-form" method="post" asp-page="/Users/Profile"
+                              asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Follow">
+                            <input type="hidden" name="returnUrl" value="@followReturnUrl" />
+                            <button type="submit" class="btn btn-small @(Model.FollowState.ViewerFollows ? "btn-ghost is-on" : "btn-primary")"
+                                    data-follow-btn data-follow-kind="user">
+                                @(Model.FollowState.ViewerFollows ? "following" : "follow")
+                            </button>
+                        </form>
+                    }
+                    @if (!Model.ProfileUser.Deleted || Model.FollowState.ViewerWatches)
+                    {
+                        <form class="js-follow-form" method="post" asp-page="/Users/Profile"
+                              asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Watch">
+                            <input type="hidden" name="returnUrl" value="@followReturnUrl" />
+                            <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
+                                    data-follow-btn data-follow-kind="mapper"
+                                    title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
+                                    aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
+                                <span aria-hidden="true">&#128276;</span>
+                            </button>
+                        </form>
+                    }
                 }
-                else
+                else if (!Model.ProfileUser.Deleted)
                 {
                     <a class="btn btn-primary btn-small" href="/login" title="Sign in to follow">follow</a>
                     <a class="bell-btn" href="/login" title="Sign in" aria-label="Sign in">
