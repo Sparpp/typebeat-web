@@ -373,6 +373,63 @@ public class SetCommentsTest
         });
     }
 
+    [Test]
+    public async Task PastTheFirstPage_PostingAndTheNotification_LandOnThePageWithTheComment()
+    {
+        await using var conn = await OpenAsync();
+        long longSet = await InsertSetAsync(conn, "Long Thread Tune");
+
+        // Fifty on the first page; the hidden ones around them take no place on it.
+        await PublicSiteSeed.SeedCommentAsync(conn, longSet, restrictedId, "long remark unseen");
+        for (int i = 1; i <= 50; i++)
+            await PublicSiteSeed.SeedCommentAsync(conn, longSet, authorId, $"long remark {i:000}");
+        await PublicSiteSeed.SeedCommentAsync(conn, longSet, restrictedId, "long remark unseen too");
+
+        // A fresh poster: the shared author's post budget belongs to the other tests.
+        await WebsiteFixture.SeedUserAsync("comment latecomer", "comment.latecomer@example.com", password);
+        using var poster = await SignInAsync("comment latecomer");
+        using var posted = await PostCommentAsync(poster, longSet, "long remark 051");
+        string postedHtml = await posted.Content.ReadAsStringAsync();
+
+        var (commentId, noteId) = await conn.QuerySingleAsync<(long, long)>(
+            """
+            SELECT c.id, n.id FROM beatmapset_comments c
+            JOIN user_notifications n ON n.comment_id = c.id
+            WHERE c.set_id = @longSet AND c.body = 'long remark 051'
+            """,
+            new { longSet });
+
+        using var mapper = await SignInAsync(mapper_name);
+        using var opened = await ReadNotificationAsync(mapper, noteId);
+        string openedHtml = await opened.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            foreach (string html in new[] { postedHtml, openedHtml })
+            {
+                Assert.That(html, Does.Contain($"id=\"comment-{commentId}\""));
+                Assert.That(html, Does.Contain("long remark 002"), "a full page, the new comment its last");
+                Assert.That(html, Does.Not.Contain("long remark 001"));
+            }
+
+            Assert.That(posted.RequestMessage!.RequestUri!.Fragment, Is.EqualTo($"#comment-{commentId}"));
+            Assert.That(opened.RequestMessage!.RequestUri!.Fragment, Is.EqualTo($"#comment-{commentId}"));
+        });
+    }
+
+    [Test]
+    public async Task OnTheFirstPage_PostingLandsOnTheSection()
+    {
+        await using var conn = await OpenAsync();
+        long shortSet = await InsertSetAsync(conn, "Short Thread Tune");
+
+        for (int i = 1; i <= 49; i++)
+            await PublicSiteSeed.SeedCommentAsync(conn, shortSet, authorId, $"short remark {i:000}");
+        long fiftieth = await PublicSiteSeed.SeedCommentAsync(conn, shortSet, authorId, "short remark 050");
+
+        Assert.That(await BeatmapsetComments.UrlAsync(conn, shortSet, fiftieth), Is.EqualTo($"/beatmapsets/{shortSet}#comments"));
+    }
+
     // ---- helpers ----
 
     private static async Task<NpgsqlConnection> OpenAsync()
@@ -408,6 +465,18 @@ public class SetCommentsTest
             {
                 ["__RequestVerificationToken"] = token,
                 ["body"] = body,
+            }));
+    }
+
+    private static async Task<HttpResponseMessage> ReadNotificationAsync(HttpClient client, long notificationId)
+    {
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/");
+
+        return await client.PostAsync("/watching?handler=Read",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+                ["id"] = notificationId.ToString(),
             }));
     }
 

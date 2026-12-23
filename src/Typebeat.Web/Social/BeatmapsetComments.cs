@@ -89,6 +89,29 @@ public static class BeatmapsetComments
                 new { setId, afterId, limit }, cancellationToken: ct))).ToList();
 
     /// <summary>
+    /// Where the set page shows one comment. The first page of the section has the oldest <see cref="PageSize"/>, so
+    /// for a comment past them this is the page of which it is the last, scrolled to the comment itself.
+    /// </summary>
+    public static async Task<string> UrlAsync(NpgsqlConnection conn, long setId, long commentId, CancellationToken ct = default)
+    {
+        long? after = await conn.ExecuteScalarAsync<long?>(
+            new CommandDefinition(
+                $"""
+                 SELECT c.id
+                 FROM beatmapset_comments c
+                 JOIN users u ON u.id = c.user_id
+                 WHERE c.set_id = @setId AND c.id < @commentId AND {visible_predicate}
+                 ORDER BY c.id DESC
+                 OFFSET {PageSize - 1} LIMIT 1
+                 """,
+                new { setId, commentId }, cancellationToken: ct));
+
+        return after is long cursor
+            ? $"/beatmapsets/{setId}?comments_after={cursor}#comment-{commentId}"
+            : $"/beatmapsets/{setId}#comments";
+    }
+
+    /// <summary>
     /// One page of a set's comments for the game's comments section, which pages by number and
     /// sorts both ways rather than keyset-forward like the set page. Same visibility rule as
     /// <see cref="ListAsync"/>; id order is creation order (ids are a bigserial).

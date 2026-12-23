@@ -183,7 +183,7 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
         if (target is null)
             return NotFound();
 
-        return Redirect(target.Url);
+        return Redirect(await target.UrlAsync(conn, HttpContext.RequestAborted));
     }
 
     /// <summary>

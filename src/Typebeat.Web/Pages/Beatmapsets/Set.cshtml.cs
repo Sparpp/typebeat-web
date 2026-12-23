@@ -342,9 +342,9 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (!BeatmapsetComments.PostLimiter.Allow(CurrentUser.Id.ToString(CultureInfo.InvariantCulture)))
             return Redirect($"/beatmapsets/{id}?comment=slow#comments");
 
-        await BeatmapsetComments.PostAsync(conn, id, CurrentUser.Id, normalized, HttpContext.RequestAborted);
+        long commentId = await BeatmapsetComments.PostAsync(conn, id, CurrentUser.Id, normalized, HttpContext.RequestAborted);
 
-        return Redirect($"/beatmapsets/{id}#comments");
+        return Redirect(await BeatmapsetComments.UrlAsync(conn, id, commentId, HttpContext.RequestAborted));
     }
 
     /// <summary>
