@@ -381,6 +381,44 @@ public class FollowingTest
     }
 
     [Test]
+    public async Task WatchingFeed_PagesPastTheFirst24()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long pagerId = await InsertUserAsync(conn, "feed pager", new PasswordService().Hash(fan_password));
+        long mapperId = await InsertUserAsync(conn, "feed mapper delta");
+        await InsertFollowAsync(conn, pagerId, mapperId, "mapper");
+
+        for (int i = 1; i <= 26; i++)
+            await InsertSetAsync(conn, mapperId, $"Delta Dirge {i:00}", days: -i);
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        await WebsiteFixture.LoginAndVerifyAsync(client, "feed pager", fan_password);
+
+        string first = await client.GetStringAsync("/watching");
+        string second = await client.GetStringAsync("/watching?page=2");
+        using var farPast = await client.GetAsync($"/watching?page={int.MaxValue}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Does.Contain("Delta Dirge 24"));
+            Assert.That(first, Does.Not.Contain("Delta Dirge 25"));
+            Assert.That(first, Does.Contain("href=\"/watching?page=2\""));
+
+            Assert.That(second, Does.Contain("Delta Dirge 25"));
+            Assert.That(second, Does.Contain("Delta Dirge 26"));
+            Assert.That(second, Does.Not.Contain("Delta Dirge 24"));
+            Assert.That(second, Does.Contain("href=\"/watching?page=1\""), "the way back");
+            Assert.That(second, Does.Not.Contain("href=\"/watching?page=3\""), "nothing further");
+            Assert.That(second, Does.Not.Contain("notif-page__head"), "the notification list is on the first page only");
+
+            Assert.That(farPast.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        });
+    }
+
+    [Test]
     public async Task WatchingFeed_Anonymous_IsSentToLogin()
     {
         using var response = await WebsiteFixture.Client.GetAsync("/watching");

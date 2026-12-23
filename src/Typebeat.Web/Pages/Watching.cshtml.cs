@@ -67,7 +67,9 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
     public bool HasPrevious => PageNumber > 1;
     public bool HasNext { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(int page = 1)
+    // [FromQuery] is load-bearing: "page" is Razor Pages' reserved route value, so without it the
+    // query string is never read and every page is the first (the rankings page has the same note).
+    public async Task<IActionResult> OnGetAsync([FromQuery(Name = "page")] int page = 1)
     {
         if (CurrentUser is null)
             return Redirect("/login");
@@ -112,7 +114,7 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
              ORDER BY s.submitted_at DESC, s.id DESC
              LIMIT {page_size + 1} OFFSET @offset
              """,
-            new { viewerId, kind = Follows.MapperKind, offset = (PageNumber - 1) * page_size })).ToList();
+            new { viewerId, kind = Follows.MapperKind, offset = (PageNumber - 1L) * page_size })).ToList();
 
         HasNext = sets.Count > page_size;
         if (HasNext)
