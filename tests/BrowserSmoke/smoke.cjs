@@ -3,7 +3,7 @@
 // in src/Typebeat.Play/Automation.cs, in a client staged with --automation), never on timings or screen
 // positions.
 //
-// Environment: SMOKE_BASE_URL, SMOKE_SET_ID, SMOKE_WORDS (JSON [{text, start, end, lineEnd}]), SMOKE_LENGTH_MS,
+// Environment: SMOKE_BASE_URL, SMOKE_SET_ID, SMOKE_OTHER_SET_ID, SMOKE_WORDS (JSON [{text, start, end, lineEnd}]), SMOKE_LENGTH_MS,
 // SMOKE_USERNAME, SMOKE_PASSWORD, SMOKE_SITE_LOG, SMOKE_OUT, SMOKE_FULL_PACKAGE (the set with its video),
 // and optionally CHROME_PATH.
 const { chromium, devices } = require('playwright-core');
@@ -13,6 +13,7 @@ const path = require('path');
 const env = process.env;
 const base = env.SMOKE_BASE_URL;
 const setId = Number(env.SMOKE_SET_ID);
+const otherSetId = Number(env.SMOKE_OTHER_SET_ID);
 const words = JSON.parse(env.SMOKE_WORDS);
 const lengthMs = Number(env.SMOKE_LENGTH_MS);
 const out = env.SMOKE_OUT;
@@ -72,7 +73,9 @@ async function main() {
     });
 
     try {
+        // What the game asks the site for: map packages, which it never is to, and the files of songs.
         const downloads = [];
+        const songFiles = [];
         // A page in a browser profile of its own (its own storage), watched as the test reads it.
         async function openPage() {
             const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -86,6 +89,8 @@ async function main() {
             opened.on('request', request => {
                 if (/\/beatmapsets\/\d+\/download/.test(request.url()))
                     downloads.push(request.url());
+                if (/\/play\/library\/\d+\/|\/covers\//.test(request.url()))
+                    songFiles.push(new URL(request.url()).pathname);
             });
 
             // Measures the longest stretch the page went without painting, from when it is armed.
@@ -182,22 +187,29 @@ async function main() {
             throw new Error(`${step}: no log line matching ${pattern} in ${Math.round(timeoutMs / 1000)} s`);
         }
 
-        // 1. The site's link to a map: the client boots, downloads the set from the site and opens it. The
+        // 1. The site's link to a map: the client boots, with every map of the site in it, and opens that one. The
         // page runs slower meanwhile, as on a slow computer: song select then opens ahead of the game's library.
         await page.goto(`${base}/play?set=${setId}`);
         await until('boot', s => s.screen, 180000);
         const speed = await page.context().newCDPSession(page);
         await speed.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-        const opened = await until('download and open the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId, 300000);
+        const opened = await until('open the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId, 180000);
         await speed.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-        await shot('1-song-select');
-        // ... without the map's video, which the client never asks for.
-        if (!downloads.length || downloads.some(url => !/[?&]noVideo=1\b/.test(url)))
-            throw new Error(`download without video: the set was downloaded as ${JSON.stringify(downloads)}`);
+        await until("the map's song arrives", s => s.beatmapSet === setId && s.songLength > lengthMs - 1000, 30000);
+        await until('every map is in song select', s => s.songs === 2, 30000);
+        // ... of which only the one that is open is fetched, without its video, and the other shown with its cover.
         if (!opened.setFiles?.length || opened.setFiles.some(name => /\.mp4$/i.test(name)))
-            throw new Error(`download without video: the imported set holds ${JSON.stringify(opened.setFiles)}`);
-        steps.push({ step: 'download without video', seconds: Number(seconds()) });
-        note('download without video: ok');
+            throw new Error(`the map's files: the set holds ${JSON.stringify(opened.setFiles)}`);
+        const fetched = (start, kind) => songFiles.filter(file => file.startsWith(start) && file.endsWith(kind)).length;
+        for (let i = 0; i < 80 && !(fetched(`/play/library/${setId}/`, '.png') && fetched(`/covers/${otherSetId}/`, '.jpg')); i++)
+            await sleep(250);
+        await sleep(1500);
+        await shot('1-song-select');
+        if (fetched('/play/library/', '.png') !== 1 || fetched('/play/library/', '.mp3') !== 1 || !fetched(`/covers/${otherSetId}/`, '.jpg')
+            || fetched(`/play/library/${otherSetId}/`, '') || fetched('', '.mp4'))
+            throw new Error(`the map's files: song select fetched ${JSON.stringify(songFiles)}`);
+        steps.push({ step: "the map's files, and no others", seconds: Number(seconds()) });
+        note("the map's files, and no others: ok");
         // ... and at the volume the map sets for its song (the smoke map's is 2).
         await untilLog("the map's volume", /Audio gain 2x applied/, /Failed to apply the map's audio gain[^\n]*/, 30000);
         const levels = await page.evaluate(mapVolume);
@@ -218,12 +230,39 @@ async function main() {
         await page.keyboard.press('Escape');
         await until('back to song select', s => s.screen === 'SoloSongSelect', 30000);
 
-        // 3. Map making is for the installed game: an editor that is opened anyway says so, and closes.
+        // 3. The other map, started while its song is still on its way: the loading screen waits, with a bar.
+        let release;
+        const held = new Promise(resolve => release = resolve);
+        await page.route(url => url.pathname.startsWith(`/play/library/${otherSetId}/`) && url.pathname.endsWith('.mp3'), async route => {
+            await held;
+            await route.continue();
+        });
+        await page.keyboard.press('ArrowRight');
+        const other = await until('land on the other map', s => s.beatmapSet === otherSetId, 30000);
+        if (other.songLength > 0)
+            throw new Error(`land on the other map: its song was there already (${JSON.stringify(other)})`);
+        await page.keyboard.press('Control+Enter');
+        await until('wait for its song', s => s.screen === 'PlayerLoader' && s.waitingForSong, 30000);
+        await sleep(2500);
+        await shot('2-waiting-for-the-song');
+        if (!(await state()).waitingForSong)
+            throw new Error('wait for its song: the loading screen went on without it');
+        release();
+        await until('play it once its song is there', s => s.screen === 'ReplayPlayer' && s.time > 1000 && s.songLength > lengthMs - 1000, 60000);
+        await shot('2-playing-the-other-map');
+        for (let i = 0; i < 20 && (await state())?.screen !== 'SoloSongSelect'; i++) {
+            await page.keyboard.press('Escape');
+            await sleep(1000);
+        }
+        await page.keyboard.press('ArrowLeft');
+        await until('back to the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId && s.songLength > 0, 30000);
+
+        // 4. Map making is for the installed game: an editor that is opened anyway says so, and closes.
         const unavailable = s => s.notices.includes('Unavailable in browser');
         await call('AutomationEdit');
         await until('the editor is unavailable', s => s.screen === 'SoloSongSelect' && unavailable(s), 30000);
 
-        // 4. Signing in on the website, in another tab, signs the game in.
+        // 5. Signing in on the website, in another tab, signs the game in.
         const fromLine = consoleLines.length;
         const site = await page.context().newPage();
         await site.goto(`${base}/login`);
@@ -232,7 +271,7 @@ async function main() {
         await backToTheGame(env.SMOKE_USERNAME);
         await until('signed in with the website', s => s.api === 'Online' && s.user === env.SMOKE_USERNAME, 60000);
 
-        // 5. Every realtime connection the client opens comes up.
+        // 6. Every realtime connection the client opens comes up.
         const connecting = () => new Set([...linesSince(fromLine).matchAll(/(\w+) connecting\.\.\./g)].map(m => m[1]));
         const connected = () => new Set([...linesSince(fromLine).matchAll(/(\w+) connected!/g)].map(m => m[1]));
         for (let i = 0; i < 240; i++) {
@@ -247,7 +286,7 @@ async function main() {
         steps.push({ step: `realtime connections (${[...connected()].join(', ')})`, seconds: Number(seconds()) });
         note(`realtime connections: ${[...connected()].join(', ')}`);
 
-        // 6. A typed play, submitted to the site. The page stalls once, and the play is to catch up with the song.
+        // 7. A typed play, submitted to the site. The page stalls once, and the play is to catch up with the song.
         const playFrom = consoleLines.length;
         await page.keyboard.press('Enter');
         await until('start a play', s => s.screen === 'SoloPlayer', 90000);
@@ -271,12 +310,29 @@ async function main() {
         await untilLog('score submitted', /Score submission completed!/, /Score was not submitted[^\n]*|skipping score submission[^\n]*|Score submission cancelled[^\n]*/, lengthMs + 90000, playFrom);
         await shot('3-submitted');
 
+        // The same set from a file takes the place of the site's. It is still the site's map, though this one was played.
+        await call('AutomationImport', fs.readFileSync(env.SMOKE_FULL_PACKAGE).toString('base64'), 'smoke.osz');
+        const copied = s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId && s.setFiles?.includes('video.mp4') && s.songs === 2 && s.songLength > 0;
+        await until('import a map that was played', copied, 120000);
+
         const frames = await page.evaluate(() => window.__smokeFrames);
         steps.push({ step: `longest time without a frame: ${(frames.longest / 1000).toFixed(1)} s`, seconds: Number(seconds()) });
         if (frames.longest > longestFreezeMs)
             problems.push(`The page froze for ${(frames.longest / 1000).toFixed(1)} s: a blocking wait the browser cannot finish (see docs/browser-port.md)`);
 
-        // 7. Signing out of the website signs the game out, and the game's own sign-in is the website's.
+        // On the next visit the copy and the play are still there, without another look at the site's files. What changed
+        // is saved a moment later.
+        await sleep(3000);
+        songFiles.length = 0;
+        await page.goto(`${base}/play?set=${setId}`);
+        await until('the next visit', copied, 180000);
+        if (songFiles.some(file => file.startsWith(`/play/library/${setId}`)))
+            throw new Error(`the next visit: the map from the file was fetched again (${JSON.stringify(songFiles)})`);
+        const plays = await call('AutomationPlays');
+        if (plays !== 1)
+            throw new Error(`the next visit: the game remembers ${plays} plays of the map`);
+
+        // 8. Signing out of the website signs the game out, and the game's own sign-in is the website's.
         await site.reload();
         await site.evaluate(() => document.querySelector('form[action="/logout"]').submit());
         await site.waitForFunction(() => !document.querySelector('form[action="/logout"]'));
@@ -288,7 +344,7 @@ async function main() {
         if (asked !== `/play?set=${setId}`)
             throw new Error(`sign in from the game: it would come back to ${asked}`);
 
-        // 8. A sign-in that comes back to the game, in a fresh profile, starts it signed in. Signing out
+        // 9. A sign-in that comes back to the game, in a fresh profile, starts it signed in. Signing out
         // there signs out of the website.
         await page.context().close();
         page = await openPage();
@@ -302,14 +358,14 @@ async function main() {
         if ((await (await page.request.get(`${base}/`)).text()).includes('action="/logout"'))
             throw new Error('sign out: the website is still signed in');
 
-        // 9. The main menu's Import says that it is unavailable. The first key only opens the menu.
+        // 10. The main menu's Import says that it is unavailable. The first key only opens the menu.
         for (let i = 0; i < 20 && !unavailable(await state()); i++) {
             await page.keyboard.press('i');
             await sleep(500);
         }
         await until('import is unavailable', s => s.screen === 'MainMenu' && unavailable(s), 1000);
 
-        // 10. A set that does hold a video, imported from a file, plays with its background and no video.
+        // 11. A set that does hold a video, imported from a file, plays with its background and no video.
         await call('AutomationImport', fs.readFileSync(env.SMOKE_FULL_PACKAGE).toString('base64'), 'smoke.osz');
         await until('import the set with its video', s => s.screen === 'SoloSongSelect' && s.setFiles?.includes('video.mp4'), 120000);
         // Song select can still be settling on the set it was just handed and miss a key press; it is
@@ -338,7 +394,7 @@ async function main() {
         note('video not loaded: ok');
         await until('the set with a video to the results screen', s => s.screen === 'SoloResultsScreen', lengthMs + 90000);
 
-        // 11. A phone, whose own keyboard the game cannot read, gets the classic player, open on the same map.
+        // 12. A phone, whose own keyboard the game cannot read, gets the classic player, open on the same map.
         const phone = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
         const game = [];
         phone.on('request', request => {
@@ -353,6 +409,9 @@ async function main() {
             throw new Error(`classic player on a phone: the page also downloaded ${game.join(', ')}`);
         steps.push({ step: 'classic player on a phone', seconds: Number(seconds()) });
         note('classic player on a phone: ok');
+
+        if (downloads.length)
+            problems.push(`The game downloaded map packages: ${downloads.join(', ')}`);
     }
     catch (error) {
         problems.push(error.message);

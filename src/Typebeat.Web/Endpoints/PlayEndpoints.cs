@@ -720,7 +720,7 @@ public static class PlayEndpoints
     // ---- media helpers ----
 
     /// <summary>Published sets (BeatmapsetEndpoints.IsPublished) are world-readable; hidden/removed media only for the owner.</summary>
-    private static async Task<bool> CanSeeSetMediaAsync(HttpContext ctx, NpgsqlConnection conn, long setId)
+    internal static async Task<bool> CanSeeSetMediaAsync(HttpContext ctx, NpgsqlConnection conn, long setId)
     {
         var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
             "SELECT owner_id AS OwnerId, status AS Status FROM beatmapsets WHERE id = @setId",

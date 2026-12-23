@@ -98,10 +98,12 @@ public static class RateLimits
     /// the styled page into a second, empty 429). The beatmap lookup too (backlog 406): a guest's
     /// pack import fires one per difficulty, hundreds at once, and the route's own
     /// <see cref="Lookup"/> bucket (per IP for a guest) is the brake built for exactly that burst.
+    /// And the maps of the game on /play, which asks for a map and its files each time a player
+    /// stops at one in the song list.
     /// </summary>
     private static readonly string[] anonymous_read_exempt =
         ["/covers", "/previews", "/avatars", "/user-covers", "/img", "/releases", "/health", "/error",
-         Endpoints.BeatmapLookupEndpoints.Path];
+         Endpoints.BeatmapLookupEndpoints.Path, Endpoints.PlayLibraryEndpoints.Path];
 
     public static IServiceCollection AddTypebeatRateLimiter(this IServiceCollection services)
     {

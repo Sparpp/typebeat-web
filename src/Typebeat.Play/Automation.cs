@@ -1,9 +1,11 @@
 using System.Reflection;
 using System.Runtime.InteropServices.JavaScript;
 using Newtonsoft.Json;
+using osu.Framework.Allocation;
 using osu.Framework.Graphics.Video;
 using osu.Framework.Screens;
 using osu.Framework.Testing;
+using typebeat.Game.Beatmaps;
 using typebeat.Game.Database;
 using typebeat.Game.Online.API;
 using typebeat.Game.Overlays.Notifications;
@@ -39,6 +41,10 @@ public static partial class Program
     [JSExport]
     public static void AutomationImport(string base64, string filename) => game?.AutomationImport(Convert.FromBase64String(base64), filename);
 
+    /// <summary>How many plays of the current map the game remembers.</summary>
+    [JSExport]
+    public static int AutomationPlays() => game?.AutomationPlays() ?? 0;
+
     /// <summary>How many videos are drawn (or loading) anywhere in the game.</summary>
     [JSExport]
     public static int AutomationVideos() => game?.ChildrenOfType<Video>().Count() ?? 0;
@@ -56,8 +62,13 @@ public partial class BrowserGame
         time = ScreenStack?.CurrentScreen is Player player ? gameplayTime(player) : null,
         firstRun = FirstRunOverlay?.State.Value == osu.Framework.Graphics.Containers.Visibility.Visible,
         setFiles = Beatmap.Value?.BeatmapSetInfo?.Files.Select(f => f.Filename).ToArray(),
+        songs = Dependencies.Get<BeatmapStore>().GetBeatmapSets(null).Count,
+        songLength = Beatmap.Value?.TrackLoaded == true ? Beatmap.Value.Track.Length : 0,
+        waitingForSong = ScreenStack?.CurrentScreen is PlayerLoader loader && loader.ChildrenOfType<SongProgressBar>().Any(),
         notices = Notifications.ChildrenOfType<SimpleNotification>().Select(n => n.Text.ToString()).ToArray(),
     });
+
+    internal int AutomationPlays() => Dependencies.Get<RealmAccess>().Run(r => r.Find<BeatmapInfo>(Beatmap.Value.BeatmapInfo.ID)?.Scores.AsEnumerable().Detach().Count ?? 0);
 
     // The player's clock is not public; read by name, the test falls back to typing without it.
     private static readonly PropertyInfo? gameplay_clock = typeof(Player).GetProperty("GameplayClockContainer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);

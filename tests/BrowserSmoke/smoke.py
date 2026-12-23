@@ -1,14 +1,16 @@
 """Browser smoke test: plays the staged WebAssembly client end to end against the real site.
 
 Starts the site (Typebeat.Web, already built) on a throwaway PostgreSQL database, registers a player,
-seeds a short generated map as a downloadable set, then drives headless Chrome (smoke.cjs) through
-what a player does: open the site's link to the map (download without its video, import, song
-select, the volume the map sets for its song), a whole play on autoplay to the results screen, sign in
-on the website, which signs the game in, the realtime connections, a typed play whose score the site
-stores, and signing out and in from either side. The editor and Import must say that they are unavailable. Last, it imports the map's full
+seeds two short generated maps, then drives headless Chrome (smoke.cjs) through what a player does: open
+the site's link to a map (song select has both maps in it, and the map's song and picture come by
+themselves, at the volume the map sets for its song), a whole play on autoplay to the results screen, a
+play of the other map that is started before its song is there, sign in on the website, which signs the
+game in, the realtime connections, a typed play whose score the site stores, and signing out and in from
+either side. The editor and Import must say that they are unavailable. Last, it imports the map's full
 package, video included, and plays it on autoplay without the video loading, and opens the map's link on
 a phone, which gets the classic player. It fails on any page error, on a page that stops painting (a
-blocking wait the browser cannot finish), and on a score that does not reach the database.
+blocking wait the browser cannot finish), when anything downloads a map's package, and on a score that
+does not reach the database.
 
     python3 src/Typebeat.Play/build.py --automation   build and stage a client the test can drive
     dotnet build typebeat-web.slnx -c Release         and the site and the seed tool
@@ -27,6 +29,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -34,6 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 here = Path(__file__).resolve().parent
 root = here.parents[1]
@@ -62,31 +66,40 @@ def lyrics():
     return '\n'.join(rows), timed
 
 
-def silent_mp3(seconds):
+def silent_mp3(seconds, title):
     """Silent MPEG-1 Layer III frames (128 kbps, 44.1 kHz, 417 bytes each) behind a small ID3v2.3 tag."""
     frame = b'\xff\xfb\x90\x00' + bytes(413)
-    tag = b'browser smoke test'
+    tag = title.encode()
     return b'ID3\x03\x00\x00' + bytes([0, 0, 0, len(tag)]) + tag + frame * int(seconds * 44100 / 1152)
 
 
-def make_map(path):
+def picture(width, height, blue=160):
+    """A PNG with a colour that changes across it."""
+    rows = b''.join(b'\0' + bytes(v for x in range(width) for v in (255 * x // width, 255 * y // height, blue)) for y in range(height))
+    chunk = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
+def make_map(path, title):
     text, timed = lyrics()
     osu = '\n'.join([
         'type!beat file format v2', '',
         '[General]', 'AudioFilename: audio.mp3', 'AudioLeadIn: 0', 'PreviewTime: -1', 'Countdown: 0', 'SampleSet: None', '',
-        '[Metadata]', 'Title:Browser Smoke Test', 'TitleUnicode:Browser Smoke Test', 'Artist:type!beat CI', 'ArtistUnicode:type!beat CI',
+        '[Metadata]', f'Title:{title}', f'TitleUnicode:{title}', 'Artist:type!beat CI', 'ArtistUnicode:type!beat CI',
         'Creator:smoke', 'Version:Smoke', 'Tags:smoke test',
         # A volume of its own, as the editor's slider writes it.
         'AudioGain:2', '',
         '[Difficulty]', 'HPDrainRate:5', 'CircleSize:5', 'OverallDifficulty:5', 'ApproachRate:5', 'SliderMultiplier:1.4', 'SliderTickRate:1', '',
         # A video, which the browser neither downloads nor plays.
-        '[Events]', 'Video,0,"video.mp4"', '',
+        '[Events]', '0,0,"background.png",0,0', 'Video,0,"video.mp4"', '',
         '[TimingPoints]', '0,500,4,2,0,100,1,0', '',
         '[Lyrics]', text, '',
     ])
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
-        z.writestr('type!beat CI - Browser Smoke Test (smoke) [Smoke].osu', osu)
-        z.writestr('audio.mp3', silent_mp3(SONG_MS / 1000 + 1))
+        z.writestr(f'type!beat CI - {title} (smoke) [Smoke].osu', osu)
+        z.writestr('background.png', picture(640, 360, 16 * (len(title) % 16)))
+        z.writestr('audio.mp3', silent_mp3(SONG_MS / 1000 + 1, title))
         # Not a real video: the browser never decodes one, and the site only needs its name.
         z.writestr('video.mp4', b'\x00\x00\x00\x18ftypmp42' + secrets.token_bytes(1 << 20))
     return timed
@@ -170,16 +183,26 @@ def main():
         request = urllib.request.Request(f'{base}/users', data=form, headers={'User-Agent': 'type!beat'})
         user_id = json.load(urllib.request.urlopen(request))['id']
 
-        # The map, seeded as a downloadable set of the player's.
-        timed = make_map(out / 'smoke.osz')
-        seeded = subprocess.run(['dotnet', 'run', '--project', root / 'tools/seed', '-c', args.configuration, '--no-build', '--',
-                                 out / 'smoke.osz', '--owner', str(user_id), '--db', connection, '--files', files, '--out', out],
-                                check=True, capture_output=True, text=True).stdout
-        set_id = int(re.search(r'Seeded set (\d+)', seeded).group(1))
-        print(f'Site {base}, player {username} ({user_id}), set {set_id}')
+        # The maps, both the player's.
+        def seed(name, title):
+            timed = make_map(out / name, title)
+            seeded = subprocess.run(['dotnet', 'run', '--project', root / 'tools/seed', '-c', args.configuration, '--no-build', '--',
+                                     out / name, '--owner', str(user_id), '--db', connection, '--files', files, '--out', out],
+                                    check=True, capture_output=True, text=True).stdout
+            number = int(re.search(r'Seeded set (\d+)', seeded).group(1))
+            # Its cover, which the site makes from the picture when a map is uploaded.
+            cover = files / f'covers/{number}/1/list@2x.jpg'
+            cover.parent.mkdir(parents=True)
+            cover.write_bytes(picture(300, 300))
+            psql(f"UPDATE beatmapsets SET cover_key = 'covers/{number}/1' WHERE id = {number}", database)
+            return timed, number
+
+        timed, set_id = seed('smoke.osz', 'Browser Smoke Test')
+        _, other_set_id = seed('other.osz', 'Second Smoke Test')
+        print(f'Site {base}, player {username} ({user_id}), sets {set_id} and {other_set_id}')
 
         browser = subprocess.run(['node', here / 'smoke.cjs'], env={
-            **os.environ, 'NODE_PATH': playwright_path(), 'SMOKE_BASE_URL': base, 'SMOKE_SET_ID': str(set_id),
+            **os.environ, 'NODE_PATH': playwright_path(), 'SMOKE_BASE_URL': base, 'SMOKE_SET_ID': str(set_id), 'SMOKE_OTHER_SET_ID': str(other_set_id),
             'SMOKE_WORDS': json.dumps(timed), 'SMOKE_LENGTH_MS': str(SONG_MS), 'SMOKE_USERNAME': username,
             'SMOKE_PASSWORD': password, 'SMOKE_SITE_LOG': str(site_log), 'SMOKE_OUT': str(out),
             'SMOKE_FULL_PACKAGE': str(out / 'smoke.online.osz')})

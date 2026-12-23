@@ -22,6 +22,13 @@ public class BrowserClientTest
     }
 
     [Test]
+    public void Library_HandsTheGameTheSongsAndTheirFiles()
+    {
+        var result = JsHarness.Run("PlayLibraryHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
     public void Session_KeepsTheGameSignedInAsTheWebsiteIs()
     {
         var result = JsHarness.Run("PlaySessionHarness.cjs");
@@ -45,7 +52,7 @@ public class BrowserClientTest
         foreach (var link in new[] { "/play", "/beatmapsets", "/rankings", "/download" })
             Assert.That(html, Does.Contain($"href=\"{link}\""));
 
-        foreach (string name in new[] { "song-cache.js", "preferences.js", "session.js", "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
+        foreach (string name in new[] { "library.js", "song-cache.js", "preferences.js", "session.js", "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
         {
             using var response = await WebsiteFixture.Client.GetAsync("/client/" + name, HttpCompletionOption.ResponseHeadersRead);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), name);

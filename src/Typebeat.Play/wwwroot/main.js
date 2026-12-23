@@ -5,6 +5,7 @@ import { createAudio } from './audio.js';
 import { createHost } from './host.js';
 import { openStorage } from './storage.js';
 import { createSession } from './session.js';
+import { createLibrary, fetchSongs } from './library.js';
 
 // The game is typed with key presses, which the on-screen keyboard of a phone or a tablet does not send. The
 // classic player reads what it writes instead, so they get that one, with the same map.
@@ -88,11 +89,12 @@ function songStatus(text, temporary = false) {
     if (temporary) statusTimer = setTimeout(() => { message.hidden = true; }, 6000);
 }
 
-async function openSong(client) {
+async function openSong(client, listed) {
     if (!set) return;
     songStatus('Opening song…');
     let opened = false;
     try {
+        await listed;
         opened = await client.OpenBeatmap(set, id('diff'));
     } catch (error) {
         console.error(error);
@@ -100,20 +102,12 @@ async function openSong(client) {
     songStatus(opened ? '' : 'Could not open this song. Try again from Beatmaps.', true);
 }
 
-// Fetch only the site's playable metadata. The native carousel requests a package
-// through the normal game downloader when the player makes a selection.
-async function loadCatalog(client) {
-    let next = '/beatmapsets?mode=play';
-    const seen = new Set();
-    while (next) {
-        const url = new URL(next, location.origin);
-        if (url.origin !== location.origin || seen.has(url.href)) throw new Error('Invalid song catalog cursor');
-        seen.add(url.href);
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`Song catalog returned ${response.status}`);
-        const page = await response.json();
-        next = page.next;
-        client.AddSongs(JSON.stringify(page.songs), !next);
+// Every song of the site is in the game's song select from the start. Its files follow when it is picked.
+async function loadSongs(client, songs) {
+    const parts = await songs;
+    for (const [index, part] of parts.entries()) {
+        client.AddSongs(part, index === parts.length - 1);
+        await new Promise(requestAnimationFrame);
     }
 }
 
@@ -123,6 +117,8 @@ try {
     const storage = openStorage();
     const session = createSession(canvas);
     const signedIn = session.start();
+    const songs = fetchSongs();
+    songs.catch(() => { }); // told once the game is up
     const corePack = fetchBytes('packs/core.pack', 'core');
     const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => {
         const compressed = await fetchBytes('packs/' + name + '.pack', name);
@@ -148,6 +144,7 @@ try {
     runtime.setModuleImports('session', session.imports);
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);
+    runtime.setModuleImports('library', createLibrary(browser.BrowserLateFiles));
     runtime.setModuleImports('host', host.imports);
 
     // Restore preferences and library metadata before boot. Cached songs stay in IndexedDB.
@@ -198,11 +195,11 @@ try {
     // What only some screens use arrives in the background.
     fetchBytes('packs/extra.pack', 'extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
 
-    loadCatalog(Typebeat.Play.Program).catch(error => {
+    const listed = loadSongs(Typebeat.Play.Program, songs).catch(error => {
         console.warn(error);
         songStatus('Some songs could not be listed. Reload to try again.', true);
     });
-    openSong(Typebeat.Play.Program);
+    openSong(Typebeat.Play.Program, listed);
 
     const gameWindow = browser.BrowserWindow;
     let stopped = false;

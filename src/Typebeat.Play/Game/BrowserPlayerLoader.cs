@@ -1,170 +1,156 @@
-using System;
+// The loading screen, when a song is started before it has arrived (see BrowserLibrary). Gameplay is made once everything
+// it plays with is here, and a bar shows how much of that is.
+
+using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Audio;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
-using osu.Framework.Graphics.Textures;
+using osu.Framework.Graphics.Sprites;
+using osu.Framework.Platform.Browser;
 using osu.Framework.Screens;
+using osu.Framework.Threading;
+using osu.Framework.Utils;
 using osuTK.Graphics;
 using typebeat.Game.Beatmaps;
-using typebeat.Game.Graphics;
-using typebeat.Game.Graphics.Sprites;
-using typebeat.Game.Localisation;
+using typebeat.Game.Overlays;
 using typebeat.Game.Screens.Select;
 
 namespace typebeat.Game.Screens.Play
 {
-    // Owned by PlayerLoader once the player confirms a difficulty. The selector's
-    // preview and the loader await the same import, even for sibling difficulties.
-    internal sealed record BrowserSongLaunch(BeatmapInfo Map, Task<bool> Ready)
-    {
-        public int SetId => Map.BeatmapSet!.OnlineID;
-    }
-
     public partial class PlayerLoader
     {
-        internal BrowserSongLaunch? PendingSong { get; set; }
-
         [Resolved]
-        private BeatmapManager browserMaps { get; set; } = null!;
+        private MusicController music { get; set; } = null!;
 
-        private async Task finishDownload(BrowserSongLaunch launch)
+        private IReadOnlyList<string>? neededFiles;
+        private ScheduledDelegate? nextLook;
+        private bool triedAgain;
+
+        /// <summary>
+        /// Whether the song is not all here yet, in which case <see cref="prepareNewPlayer"/> is run again.
+        /// </summary>
+        private bool waitForSong()
         {
-            bool success;
-            try
-            {
-                success = await launch.Ready;
-            }
-            catch (Exception error)
-            {
-                Console.Error.WriteLine(error);
-                success = false;
-            }
+            nextLook?.Cancel();
+            nextLook = null;
 
-            Schedule(() =>
-            {
-                // Back may have been pressed during the download. Never switch
-                // tracks, alter the selection or start a player on an old screen.
-                if (!this.IsCurrentScreen() || PendingSong != launch) return;
+            var working = Beatmap.Value;
 
-                var set = success ? browserMaps.QueryBeatmapSet(s => s.OnlineID == launch.SetId && !s.DeletePending) : null;
-                var map = set?.Value.Beatmaps.FirstOrDefault(b => b.OnlineID == launch.Map.OnlineID);
-                var working = map == null ? null : browserMaps.GetWorkingBeatmap(map, true);
-                if (working == null || working is DummyWorkingBeatmap || BlankBeatmap.IsBlank(working))
+            if (!BrowserLibrary.IsLibrary(working.BeatmapInfo.ID))
+                return false;
+
+            string? song = BrowserLibrary.SongOf(working.BeatmapInfo);
+
+            if (BrowserLateFiles.HasFailed(song))
+            {
+                if (triedAgain)
                 {
-                    BrowserCatalog.Status(BlankBeatmap.IsBlank(working)
-                        ? SongSelectStrings.BlankBeatmapCannotBePlayed.ToString()
-                        : "Could not load this song. Select it again to retry.", true);
+                    BrowserLibrary.Failed(working.BeatmapInfo);
                     this.Exit();
-                    return;
+                    return true;
                 }
 
-                PendingSong = null;
-                Beatmap.Value.Track.RemoveAdjustment(AdjustableProperty.Volume, volumeAdjustment);
-                Beatmap.Value = working;
+                triedAgain = true;
+                working.Track.RemoveAdjustment(AdjustableProperty.Volume, volumeAdjustment);
+                music.ReloadCurrentTrack();
                 working.Track.AddAdjustment(AdjustableProperty.Volume, volumeAdjustment);
-                ApplyToBackground(b => b.Beatmap = working);
-                MetadataInfo.ShowImportedSong(working);
-                AudioSettings.AddBeatmapOffset();
-                refetchLeaderboard(force: false);
-                if (working.Beatmap.EpilepsyWarning)
-                {
-                    disclaimers.Add(epilepsyWarning = new PlayerLoaderDisclaimer(
-                        PlayerLoaderStrings.EpilepsyWarningTitle, PlayerLoaderStrings.EpilepsyWarningContent));
-                    epilepsyWarning.Alpha = showStoryboards.Value ? 1 : 0;
-                    // Give the warning its usual time on screen after a long download.
-                    Scheduler.AddDelayed(prepareNewPlayer, PlayerPushDelay);
-                }
-                else
-                    prepareNewPlayer();
-            });
+                music.Play();
+            }
+
+            neededFiles ??= BrowserLibrary.FilesFor(working);
+
+            if (BrowserLibrary.HaveArrived(working, neededFiles) && working.Track.IsLoaded)
+            {
+                MetadataInfo.HideProgress();
+                return false;
+            }
+
+            MetadataInfo.ShowProgress(song == null ? neededFiles : neededFiles.Append(song).ToArray());
+            nextLook = Scheduler.AddDelayed(prepareNewPlayer, 50);
+            return true;
         }
     }
 
     public partial class BeatmapMetadataDisplay
     {
-        internal BrowserSongLaunch? PendingSong { get; init; }
+        private SongProgressBar? progress;
 
-        private readonly osu.Framework.Graphics.Sprites.Sprite browserCover = new();
-        private BrowserDownloadBar? browserProgress;
-
-        [Resolved]
-        private LargeTextureStore browserTextures { get; set; } = null!;
-
-        private void showDownload(BrowserSongLaunch launch)
+        private Sprite createPicture()
         {
-            string? url = BrowserCatalog.Cover(launch.SetId);
-            if (!string.IsNullOrEmpty(url))
-                browserTextures.LoadImage(browserCover, url);
-            versionFlow.Add(browserProgress = new BrowserDownloadBar(launch));
+            var picture = new Sprite
+            {
+                RelativeSizeAxes = Axes.Both,
+                Texture = beatmap.GetBackground(),
+                Origin = Anchor.Centre,
+                Anchor = Anchor.Centre,
+                FillMode = FillMode.Fill,
+            };
+
+            BrowserLibrary.AwaitPicture(beatmap as WorkingBeatmap, () => Schedule(() => picture.Texture = beatmap.GetBackground()));
+            return picture;
         }
 
-        internal void ShowImportedSong(WorkingBeatmap working)
+        internal void ShowProgress(IReadOnlyList<string> files)
         {
-            browserProgress?.FadeOut(180).Expire();
-            browserCover.Texture = working.GetBackground();
+            if (progress != null)
+                return;
+
+            versionFlow.Add(progress = new SongProgressBar(files));
+            progress.FadeInFromZero(200);
+        }
+
+        internal void HideProgress()
+        {
+            progress?.FadeOut(200).Expire();
+            progress = null;
         }
     }
 
-    internal partial class BrowserDownloadBar : Container
+    /// <summary>How much of a song has arrived.</summary>
+    public partial class SongProgressBar : Container
     {
-        private readonly BrowserSongLaunch launch;
-        private readonly OsuSpriteText label;
+        private readonly IReadOnlyList<string> files;
         private readonly Box fill;
 
-        public BrowserDownloadBar(BrowserSongLaunch launch)
+        public SongProgressBar(IReadOnlyList<string> files)
         {
-            this.launch = launch;
+            this.files = files;
+
             Anchor = Origin = Anchor.TopCentre;
-            Width = 340;
-            Height = 52;
+
+            // There is room for it below the difficulty, so nothing has to move when it comes and goes.
+            BypassAutoSizeAxes = Axes.Both;
+
+            Margin = new MarginPadding { Top = 8 };
+            Size = new osuTK.Vector2(340, 7);
+            CornerRadius = 3.5f;
+            Masking = true;
             Children = new Drawable[]
             {
-                label = new OsuSpriteText
-                {
-                    Anchor = Anchor.TopCentre,
-                    Origin = Anchor.TopCentre,
-                    Y = 8,
-                    Font = OsuFont.GetFont(size: 19),
-                },
-                new Container
-                {
-                    RelativeSizeAxes = Axes.X,
-                    Anchor = Anchor.BottomCentre,
-                    Origin = Anchor.BottomCentre,
-                    Height = 7, CornerRadius = 3.5f, Masking = true,
-                    Children = new Drawable[]
-                    {
-                        new Box { RelativeSizeAxes = Axes.Both, Colour = Color4.White, Alpha = 0.22f },
-                        fill = new Box { RelativeSizeAxes = Axes.Both, RelativePositionAxes = Axes.X, Colour = new Color4(201, 242, 77, 255) },
-                    },
-                },
+                new Box { RelativeSizeAxes = Axes.Both, Colour = Color4.White, Alpha = 0.22f },
+                fill = new Box { RelativeSizeAxes = Axes.Both, Width = 0, Colour = new Color4(201, 242, 77, 255) },
             };
         }
 
         protected override void Update()
         {
             base.Update();
-            var request = BrowserCatalog.Transfer(launch.Map.BeatmapSet!);
-            float fraction = request?.Progress ?? 0;
-            if (request != null && fraction > 0 && fraction < 1)
+
+            long received = 0;
+            long size = 0;
+
+            foreach (string file in files)
             {
-                fill.X = 0;
-                fill.Width = fraction;
-                label.Text = $"Downloading   {(int)(fraction * 100)}%";
+                var progress = BrowserLateFiles.Progress(file);
+                received += progress.received;
+                size += progress.size;
             }
-            else
-            {
-                fill.Width = 0.32f;
-                fill.X = 0.34f * (1 + (float)Math.Sin(Clock.CurrentTime / 310));
-                label.Text = !BrowserCatalog.IsRemote(launch.Map) ? "Loading from this device…"
-                    : launch.Ready.IsCompleted || request?.TransferFinished == true ? "Preparing song…"
-                    : request?.ReceivedBytes > 0 ? $"Downloading   {request.ReceivedBytes / 1048576d:0.0} MB"
-                    : "Connecting…";
-            }
+
+            if (size > 0)
+                fill.Width = (float)Interpolation.DampContinuously(fill.Width, (double)received / size, 60, Time.Elapsed);
         }
     }
 }

@@ -24,6 +24,7 @@ public static class CachePolicies
     public const string Profile = "profile";
     public const string SetApi = "set-api";
     public const string PlayMap = "play-map";
+    public const string PlayLibrary = "play-library";
 
     /// <summary>Registers the output cache (64 MB) and every named policy above.</summary>
     public static IServiceCollection AddTypebeatOutputCache(this IServiceCollection services)
@@ -60,6 +61,9 @@ public static class CachePolicies
 
             o.AddPolicy(PlayMap, new AnonymousOnlyPolicy(TimeSpan.FromSeconds(60), ["diff"], [],
                 "public, max-age=60", ("setId", "set:")));
+
+            o.AddPolicy(PlayLibrary, new AnonymousOnlyPolicy(TimeSpan.FromSeconds(60), [], [CacheTags.Listing],
+                "public, max-age=60"));
         });
 
         return services;

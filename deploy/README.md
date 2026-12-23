@@ -171,8 +171,9 @@ caches keep serving until you finish all four steps:
    from the blobs if they do; nobody else can reach it. If a notice requires the files themselves
    gone, see "Deleting one file for good" under "Uploaded files on a private R2 bucket".
 3. Purge the Cloudflare cache for the set's media URLs (dashboard → Caching → Purge by URL:
-   `https://typebeat.sh/covers/<SET_ID>/*` and `/previews/<SET_ID>.mp3`), or purge
-   everything for a single-set site. Covers/previews are served with `max-age=86400`, so even
+   `https://typebeat.sh/covers/<SET_ID>/*` and `/previews/<SET_ID>.mp3`; the prefix
+   `typebeat.sh/play/library/<SET_ID>`, where the browser game gets the set's song and pictures),
+   or purge everything for a single-set site. All of them are served with `max-age=86400`, so even
    without a purge every cache ages out within a day; the purge closes that window.
 4. If the takedown was a DMCA notice, note the set id + notice reference in the report row
    (`reports` table) so repeat-infringer tracking works.
@@ -910,7 +911,15 @@ a size match is accepted (counted as `unverified`) rather than re-uploading ever
    cache", Edge TTL "use cache-control header", and do not cache 404s (`.nupkg`, `.typb` and
    `.AppImage` are not cached by default); make sure WAF and Bot Fight Mode do not challenge the
    Velopack or osu.Framework user agents there. Free plan: files over 512 MB are not edge-cached.
-   No bucket CORS is needed.
+   Bucket CORS is only needed where a page has to read a download by script, which nothing on the
+   site does since the browser game takes its maps from `/play/library`. For that, the bucket's CORS
+   policy must allow the site's origin, `GET` and `HEAD`, and the headers the script sends, and the
+   download host's cached copies must be purged once, since they hold answers without the header:
+   ```
+   [{"AllowedOrigins": ["https://typebeat.sh"], "AllowedMethods": ["GET", "HEAD"],
+     "AllowedHeaders": ["x-api-version", "x-typebeat-user-agent", "x-client-instance", "x-client-device"],
+     "MaxAgeSeconds": 7200}]
+   ```
 2. One bucket-scoped R2 API token with Object Read and Write, for the server. Never the
    account-wide token. (CI and `ship-client.ps1` no longer need one since backlog 380.)
 3. Optional since backlog 380 (the mirror's first sweep uploads everything the bucket lacks, and

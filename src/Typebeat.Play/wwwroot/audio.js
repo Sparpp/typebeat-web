@@ -1,10 +1,13 @@
 // Web Audio for the framework's tracks, samples and mixers (see Framework/Browser/WebAudio.cs).
+import { getBytes } from './library.js';
+
 export function createAudio(exports) {
     const context = new AudioContext({ latencyHint: 'interactive' });
     const master = context.createGain();
     master.connect(context.destination);
 
     const buffers = new Map();
+    const loads = new Map(); // what is being fetched or decoded, by the id its buffer will have
     const mixers = new Map();
     const voices = new Map();
     let nextBuffer = 1, nextMixer = 1, nextVoice = 1;
@@ -33,6 +36,13 @@ export function createAudio(exports) {
         return mixers.get(id)?.input ?? master;
     }
 
+    // A buffer given up before it was ready is not kept, and the game does not hear of it again.
+    function finish(id, buffer) {
+        if (!loads.delete(id)) return;
+        if (buffer) buffers.set(id, buffer);
+        exports.Decoded(id, buffer ? buffer.duration : -1);
+    }
+
     return {
         context,
         resume,
@@ -51,13 +61,28 @@ export function createAudio(exports) {
         decode(view) {
             const id = nextBuffer++;
             const bytes = view.slice();
-            context.decodeAudioData(bytes.buffer).then(buffer => {
-                buffers.set(id, buffer);
-                exports.Decoded(id, buffer.duration);
-            }, () => exports.Decoded(id, -1));
+            loads.set(id, null);
+            context.decodeAudioData(bytes.buffer).then(buffer => finish(id, buffer), () => finish(id, null));
+            return id;
+        },
+        // A song of the site's, which plays as soon as it is in.
+        decodeFrom(address, signedIn) {
+            const id = nextBuffer++;
+            const abort = new AbortController();
+            loads.set(id, abort);
+            getBytes(address, signedIn, abort.signal, size => {
+                if (loads.has(id)) exports.Received(id, size);
+            })
+                .then(bytes => context.decodeAudioData(bytes.buffer))
+                .then(buffer => finish(id, buffer), error => {
+                    if (!abort.signal.aborted) console.warn(`Could not load a song: ${error.message}`);
+                    finish(id, null);
+                });
             return id;
         },
         release(id) {
+            loads.get(id)?.abort();
+            loads.delete(id);
             buffers.delete(id);
         },
 

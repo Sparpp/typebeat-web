@@ -6,20 +6,16 @@ using osu.Framework.Platform;
 using osu.Framework.Platform.Browser;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics.Containers;
-using osu.Framework.Logging;
-using osu.Framework.Threading;
 using typebeat.Game;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Configuration;
 using typebeat.Game.Database;
 using typebeat.Game.Online;
 using typebeat.Game.Online.API;
-using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Overlays;
 using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.ImportLyrics;
 using typebeat.Game.Screens.Select;
-using Newtonsoft.Json;
 
 namespace Typebeat.Play;
 
@@ -114,8 +110,7 @@ public static partial class Program
     }
 
     /// <summary>
-    /// Opens a beatmap from the site (the /play?set= and &amp;diff= link): plays it if it is already here,
-    /// otherwise downloads it and opens the chosen difficulty once imported.
+    /// Opens a beatmap from the site (the /play?set= and &amp;diff= link) in song select, on the chosen difficulty.
     /// </summary>
     [JSExport]
     public static Task<bool> OpenBeatmap(int setId, int beatmapId) =>
@@ -146,11 +141,14 @@ public partial class BrowserGame : OsuGame
                 BrowserUnavailable.Notify();
             }
         };
-        BrowserCatalog.Download = (set, diff) => OpenBeatmap(set, diff, present: false);
-        BrowserCatalog.Status = Program.SongStatus;
-        BrowserCatalog.Transfer = set => BeatmapDownloader.GetExistingDownload(set);
-        BrowserCatalog.Cover = id => catalog.GetValueOrDefault(id)?.Beatmaps.FirstOrDefault()?.Metadata.BackgroundFile;
-        Beatmap.BindValueChanged(e => BrowserStorage.SelectSong(e.NewValue.BeatmapSetInfo.ID.ToString()), true);
+        BrowserLibrary.Status = Program.SongStatus;
+        BrowserLibrary.Attach(Scheduler, RulesetStore.GetRuleset("typebeat")!, Dependencies.Get<RealmAccess>(), BeatmapManager,
+            Dependencies.Get<BeatmapDifficultyCache>(), Environment.GetEnvironmentVariable("TYPEBEAT_API_URL") ?? string.Empty);
+        Beatmap.BindValueChanged(e =>
+        {
+            BrowserStorage.SelectSong(e.NewValue.BeatmapSetInfo.ID.ToString());
+            BrowserLibrary.Select(e.NewValue);
+        }, true);
     }
 
     internal void SaveSettings() => LocalConfig?.Save();
@@ -159,199 +157,52 @@ public partial class BrowserGame : OsuGame
 
     internal void Logout() => API.Logout();
 
-    private sealed record Song(int Id, string Title, string Artist, int CreatorId, string Creator,
-                               string? Cover, DateTimeOffset Submitted, string Status, Difficulty[] Difficulties);
-    private sealed record Difficulty(int Id, string Name, double Stars, double? Wpm, double LengthSeconds, double Bpm);
-    private readonly Dictionary<int, BeatmapSetInfo> catalog = new();
+    internal void AddSongs(string json, bool lastPage) => Schedule(() => BrowserLibrary.Add(json, lastPage));
 
-    internal void AddSongs(string json, bool lastPage)
-    {
-        var page = JsonConvert.DeserializeObject<Song[]>(json) ?? [];
-        Schedule(() =>
-        {
-            followRatings(page);
+    private TaskCompletionSource<bool>? opening;
 
-            var ruleset = RulesetStore.GetRuleset("typebeat")!;
-            var origin = new Uri(Environment.GetEnvironmentVariable("TYPEBEAT_API_URL")!);
-            foreach (var song in page)
-            {
-                if (song.Difficulties.Length == 0 || catalog.ContainsKey(song.Id))
-                    continue;
-
-                Enum.TryParse<BeatmapOnlineStatus>(song.Status, true, out var status);
-                var set = new BeatmapSetInfo
-                {
-                    OnlineID = song.Id, Status = status, Hash = $"catalog:{song.Id}",
-                    DateSubmitted = song.Submitted, DateAdded = song.Submitted,
-                };
-                foreach (var diff in song.Difficulties)
-                {
-                    var map = new BeatmapInfo(ruleset)
-                    {
-                        OnlineID = diff.Id, BeatmapSet = set, DifficultyName = diff.Name, Status = status,
-                        Length = diff.LengthSeconds * 1000, BPM = diff.Bpm,
-                        Hash = $"catalog:{diff.Id}", StarRating = diff.Stars, TargetWpm = diff.Wpm ?? -1,
-                    };
-                    map.Metadata.Title = song.Title;
-                    map.Metadata.Artist = song.Artist;
-                    map.Metadata.Author.OnlineID = song.CreatorId;
-                    map.Metadata.Author.Username = song.Creator;
-                    if (song.Cover != null)
-                        map.Metadata.BackgroundFile = new Uri(origin, song.Cover).AbsoluteUri;
-                    set.Beatmaps.Add(map);
-                }
-                catalog.Add(song.Id, set);
-            }
-
-            // Avoid re-filtering the entire carousel on every network page.
-            if (lastPage || BrowserCatalog.Sets.Value.Length == 0)
-                BrowserCatalog.Sets.Value = catalog.Values.ToArray();
-        });
-    }
-
-    /// <summary>
-    /// When an update rates maps anew, the desktop goes through the whole library. Here a stored song's files are
-    /// only read once it is picked, so until then its ratings follow the site's list.
-    /// </summary>
-    private void followRatings(Song[] page)
-    {
-        var listed = page.SelectMany(s => s.Difficulties).DistinctBy(d => d.Id).ToDictionary(d => d.Id, d => d.Stars);
-
-        Dependencies.Get<RealmAccess>().Write(r =>
-        {
-            foreach (var map in r.All<BeatmapInfo>())
-            {
-                // The list rounds to two decimals.
-                if (map.OnlineID > 0 && listed.TryGetValue(map.OnlineID, out double stars) && stars > 0
-                    && Math.Abs(map.StarRating - stars) > 0.01 && BrowserCatalog.IsDeferred(map.BeatmapSet))
-                    map.StarRating = stars;
-            }
-        });
-    }
-
-    private Action? cancelSelection;
-
-    // All map selection runs on the game update thread. A previous download can
-    // still populate the library, but only the latest pick can switch screens.
-    public Task<bool> OpenBeatmap(int setId, int beatmapId, bool present = true)
+    /// <summary>Opens a set of the site's in song select. The latest one asked for is the one that is opened.</summary>
+    public Task<bool> OpenBeatmap(int setId, int beatmapId)
     {
         if (setId <= 0)
             return Task.FromResult(false);
 
         var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         Schedule(() =>
         {
-            cancelSelection?.Invoke();
-            ScheduledDelegate? check = null;
+            opening?.TrySetResult(false);
+            opening = result;
 
-            void complete(bool presented)
+            var set = new BeatmapSetInfo { OnlineID = setId };
+
+            BrowserLibrary.Open(set, ready =>
             {
-                if (result.Task.IsCompleted)
-                    return;
-
-                check?.Cancel();
-                BeatmapDownloader.DownloadFailed -= failed;
-                cancelSelection = null;
-                result.SetResult(presented);
-            }
-
-            void failed(ArchiveDownloadRequest<IBeatmapSetInfo> download)
-            {
-                if (download.Model.OnlineID == setId)
-                    Schedule(() => complete(false));
-            }
-
-            bool restoring = false;
-            bool awaitingFirstRun = false;
-            async Task restore(Guid id)
-            {
-                bool loaded = await BrowserStorage.EnsureSong(id);
-                Schedule(() =>
-                {
-                    if (result.Task.IsCompleted) return;
-                    restoring = false;
-                    if (!loaded || !presentIfAvailable()) complete(false);
-                });
-            }
-
-            bool presentIfAvailable()
-            {
-                var local = BeatmapManager.QueryBeatmapSet(s => s.OnlineID == setId && !s.DeletePending);
-                // A website link can point to a newly published difficulty in
-                // a set cached before that difficulty existed.
-                if (local == null || (beatmapId > 0 && !local.Value.Beatmaps.Any(b => b.OnlineID == beatmapId)))
-                    return false;
-
-                if (BrowserStorage.IsDeferred(local.Value.ID))
-                {
-                    if (!restoring)
-                    {
-                        restoring = true;
-                        _ = restore(local.Value.ID);
-                    }
-                    return true;
-                }
-
-                // A first visit opens the first-run setup, which takes over the game's one pending
-                // screen change (PerformFromScreen) and so would drop the map; it is opened once the
-                // setup has been closed.
-                if (present && firstRunPending())
-                {
-                    if (!awaitingFirstRun)
-                    {
-                        awaitingFirstRun = true;
-                        Scheduler.AddDelayed(() =>
-                        {
-                            awaitingFirstRun = false;
-                            if (!result.Task.IsCompleted && !presentIfAvailable())
-                                complete(false);
-                        }, 500);
-                    }
-                    return true;
-                }
-
-                if (present)
-                    PresentBeatmap(local.Value, b => beatmapId <= 0 || b.OnlineID == beatmapId);
-                complete(true);
-                return true;
-            }
-
-            cancelSelection = () => complete(false);
-            if (presentIfAvailable())
-                return;
-
-            BeatmapDownloader.DownloadFailed += failed;
-            double started = Clock.CurrentTime;
-            check = Scheduler.AddDelayed(() =>
-            {
-                if (!result.Task.IsCompleted && !presentIfAvailable() && Clock.CurrentTime - started > 300_000)
-                    complete(false);
-            }, 500, true);
-
-            var request = new GetBeatmapSetRequest(setId);
-            request.Success += set =>
-            {
-                if (result.Task.IsCompleted)
-                    return;
-                // Ignore a stale or foreign difficulty link, as the website does.
-                if (beatmapId > 0 && !set.Beatmaps.Any(b => b.OnlineID == beatmapId))
-                    beatmapId = 0;
-
-                if (presentIfAvailable())
-                    return;
-
-                if (!set.HasPackage)
-                    complete(false);
+                if (ready)
+                    present();
                 else
-                    BeatmapDownloader.Download(set);
-            };
-            request.Failure += e =>
+                    result.TrySetResult(false);
+            });
+
+            void present()
             {
-                Logger.Log($"Could not look up beatmap set {setId}: {e.Message}");
-                complete(false);
-            };
-            API.Queue(request);
+                if (result.Task.IsCompleted)
+                    return;
+
+                // A first visit opens the first-run setup, which takes over the game's one pending screen change
+                // (PerformFromScreen) and so would drop the map; it is opened once the setup has been closed.
+                if (firstRunPending())
+                {
+                    Scheduler.AddDelayed(present, 500);
+                    return;
+                }
+
+                // A link to a difficulty that is not in the set opens the set, as the website does.
+                PresentBeatmap(set, b => beatmapId <= 0 || b.OnlineID == beatmapId);
+                result.TrySetResult(true);
+            }
         });
+
         return result.Task;
     }
 

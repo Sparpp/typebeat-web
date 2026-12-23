@@ -27,8 +27,11 @@ namespace osu.Framework.Platform.Browser
         [JSImport("decode", module)]
         private static partial int decode([JSMarshalAs<JSType.MemoryView>] Span<byte> data);
 
+        [JSImport("decodeFrom", module)]
+        private static partial int decodeFrom(string address, bool signedIn);
+
         [JSImport("release", module)]
-        internal static partial void Release(int buffer);
+        private static partial void release(int buffer);
 
         [JSImport("createMixer", module)]
         internal static partial int CreateMixer(int parent);
@@ -62,6 +65,8 @@ namespace osu.Framework.Platform.Browser
 
         private static readonly Dictionary<int, Action<double>> pending = new Dictionary<int, Action<double>>();
 
+        private static readonly Dictionary<int, LateFile> songs = new Dictionary<int, LateFile>();
+
         /// <summary>
         /// Starts decoding encoded audio. <paramref name="decoded"/> receives the length in milliseconds, or -1 if
         /// the browser could not decode it.
@@ -73,11 +78,44 @@ namespace osu.Framework.Platform.Browser
             return id;
         }
 
+        /// <summary>
+        /// Starts fetching a song from the site and decoding it, both in the page. <paramref name="decoded"/> receives the
+        /// length in milliseconds, or -1 if the song could not be had or decoded.
+        /// </summary>
+        internal static int DecodeFrom(LateFile song, Action<double> decoded)
+        {
+            song.Failed = false;
+            song.Received = 0;
+
+            int id = decodeFrom(song.Address, song.SignedIn);
+            pending[id] = decoded;
+            songs[id] = song;
+            return id;
+        }
+
+        [JSExport]
+        internal static void Received(int buffer, double bytes)
+        {
+            if (songs.TryGetValue(buffer, out var song))
+                song.Received = (long)bytes;
+        }
+
         [JSExport]
         internal static void Decoded(int buffer, double seconds)
         {
+            if (songs.Remove(buffer, out var song))
+                song.Failed = seconds < 0;
+
             if (pending.Remove(buffer, out var callback))
                 callback(seconds < 0 ? -1 : seconds * 1000);
+        }
+
+        /// <summary>Lets go of a buffer, or of what is still being fetched or decoded for it.</summary>
+        internal static void Release(int buffer)
+        {
+            pending.Remove(buffer);
+            songs.Remove(buffer);
+            release(buffer);
         }
 
         private static readonly double[] amplitude_data = new double[ChannelAmplitudes.AMPLITUDES_SIZE + 2];
@@ -111,10 +149,13 @@ namespace osu.Framework.Platform.Browser
     {
         public readonly double Gain;
 
+        internal readonly LateFile? Late;
+
         public GainedAudio(Stream song, double gain)
             : base(WebAudio.ReadAll(song), false)
         {
             Gain = gain;
+            Late = (song as LateSong)?.File;
         }
     }
 
@@ -193,7 +234,9 @@ namespace osu.Framework.Platform.Browser
         private volatile bool isLoaded;
         public override bool IsLoaded => isLoaded;
 
-        public override bool IsDummyDevice => false;
+        // A song which could not be fetched is no song to wait for, or to hand on to another difficulty.
+        private bool hasFailed;
+        public override bool IsDummyDevice => hasFailed;
 
         private bool isPlayed;
         private bool isRunning;
@@ -212,20 +255,29 @@ namespace osu.Framework.Platform.Browser
             : base(name)
         {
             double gain = (data as GainedAudio)?.Gain ?? 1;
-            byte[] bytes = WebAudio.ReadAll(data);
+            LateFile? late = (data as LateSong)?.File ?? (data as GainedAudio)?.Late;
+            byte[] bytes = late == null ? WebAudio.ReadAll(data) : Array.Empty<byte>();
             data.Dispose();
 
-            buffer = WebAudio.Decode(bytes, length =>
+            buffer = late == null ? WebAudio.Decode(bytes, decoded) : WebAudio.DecodeFrom(late, decoded);
+
+            void decoded(double length)
             {
-                if (IsDisposed || length < 0)
+                if (IsDisposed)
                     return;
+
+                if (length < 0)
+                {
+                    hasFailed = late != null;
+                    return;
+                }
 
                 Length = length;
                 voice = WebAudio.CreateVoice(buffer, mixer, true, gain);
                 isLoaded = true;
                 OnStateChanged();
                 if (isPlayed) startVoice();
-            });
+            }
         }
 
         void IWebAudioChannel.SetMixer(int id)

@@ -472,6 +472,9 @@ OpsStemEndpoints.Map(app);
 // cookie-session authed, mirrors the bearer score flow in ScoreEndpoints.
 PlayEndpoints.Map(app);
 
+// The maps of the game on /play: all of them listed, and each one's files as a player lands on it.
+PlayLibraryEndpoints.Map(app);
+
 // The website's sign-in, handed to the game on /play.
 PlaySessionEndpoints.Map(app);
 

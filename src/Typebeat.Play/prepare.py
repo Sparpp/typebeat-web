@@ -195,6 +195,7 @@ def copy_region(path, start, end, replacements, before):
 
 
 browser = 'OperatingSystem.IsBrowser()'
+browser_anywhere = 'System.' + browser  # some of these files do not import System
 
 # ---------------------------------------------------------------------------------------------
 # Framework
@@ -531,103 +532,160 @@ patch_region(api, '        private bool handleRequest(APIRequest req, bool sentA
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '                base.Show();', '''                base.Show();
                 showFirstRunSetup.Value = false;''')
 
-# Merge detached song metadata into Solo's normal filter, search and card pipeline.
+# Every song of the site is there as if it were installed, with no download and no import. Its record comes from the
+# site's list, what it consists of when somebody lands on it, and its files as they are needed (Game/BrowserLibrary.cs,
+# Framework/Browser/BrowserLateFiles.cs).
 select = client / 'Screens/Select'
-shutil.copy2(src / 'Game/BrowserCatalog.cs', select)
-carousel = select / 'BeatmapCarousel.cs'
-patch(carousel, 'detachedBeatmaps.BindCollectionChanged(beatmapSetsChanged, true);',
-      'detachedBeatmaps.BindCollectionChanged(beatmapSetsChanged, true);\n            bindCatalog();')
-patch(carousel, '''                    Items.Clear();
-                    break;
-            }''', '''                    Items.Clear();
-                    break;
-            }
-            refreshCatalog();''')
-# Filtering down to one song is not an explicit selection.
-patch(carousel, '            // do not request recommended selection', '''            if (beatmapSetInfo != null && BrowserCatalog.NeedsFiles(beatmapSetInfo.Beatmaps.FirstOrDefault()))
-                return;
+play = client / 'Screens/Play'
+for name in ('BrowserLibrary.cs', 'BrowserSongRequest.cs', 'BrowserPictures.cs'):
+    shutil.copy2(src / 'Game' / name, select)
+shutil.copy2(src / 'Game/BrowserLibraryStore.cs', client / 'Database')
+shutil.copy2(src / 'Game/BrowserPlayerLoader.cs', play)
+library = 'Screens.Select.BrowserLibrary'
+late_files = 'osu.Framework.Platform.Browser.BrowserLateFiles'
 
-            // do not request recommended selection''')
-song = select / 'SongSelect.cs'
-patch(song, '                RequestSelection = queueBeatmapSelection,', '''                IncludeCatalog = this is SoloSongSelect,
-                RequestSelection = queueBeatmapSelection,''')
-patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                if (BrowserCatalog.NeedsFiles(debounceQueuedSelection))
-                {
-                    requestOnline(debounceQueuedSelection);
+# They stand beside the stored songs in the list song select is made from.
+detached = client / 'Database/RealmDetachedBeatmapStore.cs'
+patch(detached, '''            lock (detachedBeatmapSets)
+                return detachedBeatmapSets.GetBoundCopy();''', '''            mergeLibrary();
+            return shownBeatmapSets.GetBoundCopy();''')
+patch(detached, '            realmSubscription = realm.RegisterForNotifications(', '''            followLibrary();
+            realmSubscription = realm.RegisterForNotifications(''')
+patch(detached, "            // We can't start processing operations until we have finished detaching the initial list.", '''            mergeLibrary();
+
+            // We can't start processing operations until we have finished detaching the initial list.''')
+
+# A song is got ready before it is selected or started. Meanwhile it is the one that a press of enter means, and
+# nothing else is selected in its place.
+for song in (select / 'Legacy/SongSelect.cs', select / 'SongSelect.cs'):
+    patch(song, '        private BeatmapInfo? debounceQueuedSelection;', '''        private protected readonly BrowserSongRequest request = new BrowserSongRequest();
+
+        private BeatmapInfo? debounceQueuedSelection;''')
+    patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                var picked = debounceQueuedSelection;
+
+                if (request.Wait(this, picked, () =>
+                    {
+                        debounceQueuedSelection = picked;
+                        performDebounceSelection();
+                    }))
                     return;
-                }
 
                 if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))''')
-patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (BrowserCatalog.NeedsFiles(beatmap))
+    patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (request.Wait(this, beatmap, () => SelectAndRun(beatmap, startAction), GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true))
             {
                 cancelDebounceSelection();
-                requestOnline(beatmap, startAction);
                 return;
             }
 
             // To ensure sanity, cancel any pending selection''')
-patch(song, '            carousel.CurrentGroupedBeatmap = groupedBeatmap;', '''            if (requested != groupedBeatmap.Beatmap)
-                cancelOnlineSelection();
+    patch(song, '            carousel.CurrentGroupedBeatmap = groupedBeatmap;', '''            if (request.Map?.Equals(groupedBeatmap.Beatmap) == false)
+                request.Forget();
+
             carousel.CurrentGroupedBeatmap = groupedBeatmap;''')
-patch(song, '            // While filtering, let', '''            if (requested != null || (carousel.IncludeCatalog && Beatmap.IsDefault))
+    patch(song, '            // While filtering, let', '''            if (request.Map != null)
                 return false;
 
             // While filtering, let''')
-patch(song, '        private void onLeavingScreen()\n        {', '''        private void onLeavingScreen()
+    patch(song, '        private void onLeavingScreen()\n        {', '''        private void onLeavingScreen()
         {
-            cancelOnlineSelection();''')
-patch(song, '                    SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);',
-      '                    SelectAndRun(requested ?? Beatmap.Value.BeatmapInfo, OnStart);')
+            request.Forget();''')
+    patch(song, 'SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);', 'SelectAndRun(request.Map ?? Beatmap.Value.BeatmapInfo, OnStart);',
+          count=max(1, text_of(song).count('SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);')))
+    patch(song, '            cancelDebounceSelection();\n\n            var beatmapInfo = workingBeatmap.BeatmapInfo;', '''            cancelDebounceSelection();
+            request.Forget();
 
-# A confirmed difficulty can enter the actual desktop loader with catalog
-# metadata. Transfer the preview task and defer gameplay until import succeeds.
-play = client / 'Screens/Play'
-shutil.copy2(src / 'Game/BrowserPlayerLoader.cs', play)
-patch(song, '                IncludeCatalog = this is SoloSongSelect,', '''                IncludeCatalog = this is SoloSongSelect,
-                ConfirmDownloadingDifficulty = confirmDownloadingDifficulty,''')
-patch(select / 'HandCard.cs', '                carousel?.Activate(item);', '''            {
-                if (item.Model is GroupedBeatmap difficulty && carousel?.ConfirmDownloadingDifficulty?.Invoke(difficulty.Beatmap) == true)
-                    return true;
-                carousel?.Activate(item);
-            }''')
-solo = select / 'SoloSongSelect.cs'
-patch(solo, 'if (BlankBeatmap.IsBlank(Beatmap.Value))', 'if (PendingLaunch == null && BlankBeatmap.IsBlank(Beatmap.Value))')
-patch(solo, 'this.Push(playerLoader = new PlayerLoader(createPlayer));',
-      'this.Push(playerLoader = new PlayerLoader(createPlayer) { PendingSong = PendingLaunch });')
-loader = play / 'PlayerLoader.cs'
-patch(loader, 'MetadataInfo = new BeatmapMetadataDisplay(Beatmap.Value, Mods, content.LogoFacade)\n                    {',
-      '''MetadataInfo = new BeatmapMetadataDisplay(Beatmap.Value, Mods, content.LogoFacade)
-                    {
-                        PendingSong = PendingSong,''')
-patch(loader, 'if (Beatmap.Value.Beatmap.EpilepsyWarning)', 'if (PendingSong == null && Beatmap.Value.Beatmap.EpilepsyWarning)')
-patch(loader, 'switch (Beatmap.Value.BeatmapInfo.Status)', 'switch (PendingSong?.Map.Status ?? Beatmap.Value.BeatmapInfo.Status)')
-patch(loader, '            refetchLeaderboard(force: false);', '            if (PendingSong == null) refetchLeaderboard(force: false);')
-patch(loader, '            CurrentPlayer = createPlayer();', '''            if (PendingSong != null)
+            var beatmapInfo = workingBeatmap.BeatmapInfo;''')
+    # A song of the site's is always there. A stored copy can be deleted, and the site's takes its place.
+    patch(song, '        public void Delete(BeatmapSetInfo beatmapSet) => dialogOverlay?.Push(new BeatmapDeleteDialog(beatmapSet));', '''        public void Delete(BeatmapSetInfo beatmapSet)
+        {
+            if (BrowserLibrary.IsLibrary(beatmapSet.ID))
+                Overlays.BrowserUnavailable.Notify();
+            else
+                dialogOverlay?.Push(new BeatmapDeleteDialog(beatmapSet));
+        }''')
+
+# Ctrl is let go of by the time a song that was not there starts on autoplay.
+for path in (select / 'Legacy/SoloSongSelect.cs', select / 'SoloSongSelect.cs'):
+    patch(path, 'if (GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true)',
+          'if (request.HeldControl || GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true)')
+
+# A set which changes is replaced in the list, and the current map read from the database again. Most have no row there.
+carousel = select / 'BeatmapCarousel.cs'
+for path in (select / 'Legacy/BeatmapCarousel.cs', carousel):
+    patch(path, 'var refreshedNewBeatmap = realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());',
+          'var refreshedNewBeatmap = BrowserLibrary.IsLibrary(id) ? matchingNewBeatmap : realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());')
+for folder in ('', 'Legacy/'):
+    patch(select / f'{folder}FooterButtonOptions.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)!.ToLive(realm));',
+          'realm.Run(r => BrowserLibrary.Recall(r, workingBeatmap.Value.BeatmapInfo)!.ToLive(realm));')
+    patch(select / f'{folder}BeatmapMetadataWedge.cs', 'r.Find<BeatmapInfo>(beatmap.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, beatmap.Value.BeatmapInfo);')
+    patch(select / f'{folder}BeatmapTitleWedge.cs', 'r.Find<BeatmapInfo>(working.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, working.Value.BeatmapInfo);')
+patch(select / 'HandWedgeOptions.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)?.ToLive(realm));',
+      'realm.Run(r => BrowserLibrary.Recall(r, workingBeatmap.Value.BeatmapInfo)?.ToLive(realm));')
+
+# Small pictures are the covers the site made, so that a card on display fetches nothing of its song. The large picture
+# of a song takes its place when it has arrived (Game/BrowserPictures.cs).
+for folder in ('', 'Legacy/'):
+    patch(select / f'{folder}PanelSetBackground.cs', '                if (working == null && value == null)', '''                clearCover();
+
+                if (working == null && value == null)''')
+patch(select / 'PanelSetBackground.cs', '        private void loadContentIfRequired()\n        {', '''        private void loadContentIfRequired()
+        {
+            loadCover();
+''')
+patch(select / 'PanelSetBackground.cs', '            Beatmap = other.Beatmap;', '''            if (other.coverAddress != null)
             {
-                _ = finishDownload(PendingSong);
+                showCover(other.coverAddress);
                 return;
             }
 
+            Beatmap = other.Beatmap;''')
+for card, picture, shown in (('HandCardMapset', 'setBackground', 's.Beatmaps.MinBy(b => b.OnlineID)'),
+                             ('HandCardStandalone', 'beatmapBackground', 'b'),
+                             ('HandCardDifficulty', 'background', 'b'),
+                             ('HandDifficultyTab', 'background', 'Beatmap'),
+                             ('HandSleeveBack', 'Picture', 's.Beatmaps.MinBy(b => b.OnlineID)'),
+                             ('Legacy/PanelBeatmapSet', 'setBackground', 's.Beatmaps.MinBy(b => b.OnlineID)'),
+                             ('Legacy/PanelBeatmapStandalone', 'beatmapBackground', 'b')):
+    patch(select / f'{card}.cs', f'{picture}.Beatmap = beatmaps.GetWorkingBeatmap({shown})', f'{picture}.ShowCard({shown}!, beatmaps)')
+patch(client / 'Beatmaps/Drawables/UpdateableBeatmapBackgroundSprite.cs', '            if (model is BeatmapInfo localModel)',
+      '''            if (model is BeatmapInfo map && BrowserCover.StandsInFor(map))
+                return BrowserCover.CreateFor(map);
+
+            if (model is BeatmapInfo localModel)''')
+background = client / 'Screens/Backgrounds/BackgroundScreenBeatmap.cs'
+patch(background, '''                    cancellationSource?.Cancel();
+                    LoadComponentAsync(new BeatmapBackground(beatmap), switchBackground,''', '''                    cancellationSource?.Cancel();
+
+                    if (waitForPicture())
+                        return;
+
+                    LoadComponentAsync(new BeatmapBackground(beatmap), switchBackground,''')
+patch(background, '            switchBackground(background);', '''            switchBackground(background);
+            waitForPicture();''')
+patch(client / 'Overlays/NowPlayingOverlay.cs', '                sprite.Texture = beatmap.GetBackground() ?? textures.Get(@"Backgrounds/bg2");',
+      f'''                sprite.Texture = beatmap.GetBackground() ?? textures.Get(@"Backgrounds/bg2");
+                {library}.AwaitPicture(beatmap, () => Schedule(() =>
+                {{
+                    sprite.Texture = beatmap.GetBackground() ?? sprite.Texture;
+                    ForceRedraw();
+                }}));''')
+patch(fw / 'Graphics/Textures/TextureUpload.cs', '            return Image.Load<TPixel>(DECODER_OPTIONS, stream);',
+      '''            if (stream is osu.Framework.Platform.Browser.LatePicture picture)
+                return picture.Load<TPixel>();
+
+            return Image.Load<TPixel>(DECODER_OPTIONS, stream);''')
+
+# The loading screen waits for the song (Game/BrowserPlayerLoader.cs). A play has something to remember, so the map gets
+# its row there.
+loader = play / 'PlayerLoader.cs'
+patch(loader, '            CurrentPlayer = createPlayer();', '''            if (waitForSong())
+                return;
+
             CurrentPlayer = createPlayer();''')
-patch(loader, 'AudioSettings = new AudioSettings(),', 'AudioSettings = new AudioSettings { DeferOffset = PendingSong != null },')
-patch(play / 'PlayerSettings/AudioSettings.cs', '''                new BeatmapOffsetControl
-                {
-                    ReferenceScore = { BindTarget = referenceScore },
-                },
-            };''', '''            };
-            if (!DeferOffset) AddBeatmapOffset();
-        }
+patch(loader, '            muteWarningShownOnce = sessionStatics.GetBindable<bool>(', f'''            {library}.Install(Beatmap.Value.BeatmapInfo);
 
-        internal bool DeferOffset { get; init; }
-
-        internal void AddBeatmapOffset()
-        {
-            Add(new BeatmapOffsetControl { ReferenceScore = { BindTarget = referenceScore } });''')
-
+            muteWarningShownOnce = sessionStatics.GetBindable<bool>(''')
 display = play / 'BeatmapMetadataDisplay.cs'
-patch(display, '            var metadata = beatmap.BeatmapInfo.Metadata;', '''            IBeatmapInfo info = PendingSong?.Map ?? beatmap.BeatmapInfo;
-            var metadata = info.Metadata;''')
-patch(display, 'Text = beatmap.BeatmapInfo.DifficultyName,', 'Text = info.DifficultyName,')
 patch(display, '''                                new Sprite
                                 {
                                     RelativeSizeAxes = Axes.Both,
@@ -635,82 +693,216 @@ patch(display, '''                                new Sprite
                                     Origin = Anchor.Centre,
                                     Anchor = Anchor.Centre,
                                     FillMode = FillMode.Fill,
-                                },''', '''                                browserCover.With(sprite =>
-                                {
-                                    sprite.RelativeSizeAxes = Axes.Both;
-                                    if (PendingSong == null) sprite.Texture = beatmap.GetBackground();
-                                    sprite.Origin = sprite.Anchor = Anchor.Centre;
-                                    sprite.FillMode = FillMode.Fill;
-                                }),''')
-patch(display, '            starDifficulty = difficultyCache.GetBindableDifficulty(beatmap.BeatmapInfo);',
-      '''            if (PendingSong != null) showDownload(PendingSong);
-            starDifficulty = difficultyCache.GetBindableDifficulty(info);''')
-api_download = client / 'Online/API/APIDownloadRequest.cs'
-patch(api_download, '            base.Success += () => Success?.Invoke(filename);', '''            base.Success += () =>
-            {
-                TransferFinished = true;
-                Success?.Invoke(filename);
-            };''')
-patch(api_download, '        private void request_Progress(long current, long total)\n        {',
-      '''        internal bool TransferFinished { get; private set; }
-        internal long ReceivedBytes { get; private set; }
+                                },''', '''                                createPicture(),''')
+solo = select / 'SoloSongSelect.cs'
 
-        private void request_Progress(long current, long total)
-        {
-            ReceivedBytes = current;''')
+# Whoever looks a map up finds the site's too, and what the player does to one gives it a row. A set can then have two
+# rows: that one, and the one of a copy the player put here, which goes first.
+manager = client / 'Beatmaps/BeatmapManager.cs'
+patch(manager, '''                if (refetch)
+                    workingBeatmapCache.Invalidate(beatmapInfo);''', f'''                if ({library}.Current(beatmapInfo) is BeatmapInfo current)
+                    return workingBeatmapCache.GetWorkingBeatmap(current);
 
-# Only visible cards need cover thumbnails. Never decode or calculate difficulty
-# from an uninstalled map.
-patch(select / 'PanelSetBackground.cs', '                if (working == null && value == null)',
-      '                clearThumbnail();\n                if (working == null && value == null)')
-patch(select / 'HandCardMapset.cs', 'setBackground.Beatmap = beatmaps.GetWorkingBeatmap(s.Beatmaps.MinBy(b => b.OnlineID));',
-      'setBackground.ShowCard(s.Beatmaps.MinBy(b => b.OnlineID)!, beatmaps);')
-for card, panel in [('Standalone', 'beatmapBackground'), ('Difficulty', 'background')]:
-    patch(select / f'HandCard{card}.cs', f'{panel}.Beatmap = beatmaps.GetWorkingBeatmap(b)', f'{panel}.ShowCard(b, beatmaps)')
-patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            lock (bindableUpdateLock)\n            {\n                var linkedSource',
-      '''            if (beatmapInfo is BeatmapInfo map && Screens.Select.BrowserCatalog.NeedsFiles(map))
-                return bindable;
+                if (refetch)
+                    workingBeatmapCache.Invalidate(beatmapInfo);''')
+patch(manager, '        public bool IsAvailableLocally(IBeatmapInfo model)\n        {', f'''        public bool IsAvailableLocally(IBeatmapInfo model)
+        {{
+            if ({library}.Find(model.OnlineID) != null)
+                return true;
+''')
+patch(manager, '            return Realm.Run(r => r.All<BeatmapSetInfo>().FirstOrDefault(query)?.ToLive(Realm));',
+      f'            return {library}.Find(Realm.Run(r => r.All<BeatmapSetInfo>().Where(query).AsEnumerable().MinBy(s => {library}.IsReplaced(s))?.ToLive(Realm)), query);')
+patch(manager, '''        public BeatmapInfo? QueryBeatmap(Expression<Func<BeatmapInfo, bool>> query) => Realm.Run(r =>
+            r.All<BeatmapInfo>().Filter($@"{nameof(BeatmapInfo.BeatmapSet)}.{nameof(BeatmapSetInfo.DeletePending)} == false").FirstOrDefault(query)?.Detach());''',
+      f'''        public BeatmapInfo? QueryBeatmap(Expression<Func<BeatmapInfo, bool>> query) => {library}.Find(Realm.Run(r =>
+            r.All<BeatmapInfo>().Filter($@"{{nameof(BeatmapInfo.BeatmapSet)}}.{{nameof(BeatmapSetInfo.DeletePending)}} == false")
+             .Where(query).AsEnumerable().MinBy(b => {library}.IsReplaced(b.BeatmapSet))?.Detach()), query);''')
+patch(manager, '''        public BeatmapInfo? QueryOnlineBeatmapId(int id) => Realm.Run(r =>
+            r.All<BeatmapInfo>()
+             .ForOnlineId(id)
+             // See https://github.com/ppy/osu/issues/36234 for why this isn't a SingleOrDefault().
+             .FirstOrDefault()
+             ?.Detach()
+        );''', f'''        public BeatmapInfo? QueryOnlineBeatmapId(int id) => {library}.FindReady(Realm.Run(r =>
+            r.All<BeatmapInfo>()
+             .ForOnlineId(id)
+             .AsEnumerable()
+             .MinBy(b => {library}.IsReplaced(b.BeatmapSet))
+             ?.Detach()
+        ), id);''')
+for change in ('bool Hide(BeatmapInfo beatmapInfo)', 'void Restore(BeatmapInfo beatmapInfo)'):
+    patch(manager, f'        public {change}\n        {{', f'''        public {change}
+        {{
+            {library}.Install(beatmapInfo);
+''')
+patch(manager, '        public void Restore(BeatmapSetInfo beatmapSetInfo)\n        {', f'''        public void Restore(BeatmapSetInfo beatmapSetInfo)
+        {{
+            {library}.Install(beatmapSetInfo.Beatmaps.FirstOrDefault());
+''')
+patch(manager, '''                beatmapInfo = r.Find<BeatmapInfo>(beatmapInfo.ID)!;
 
-            lock (bindableUpdateLock)
-            {
-                var linkedSource''')
+            return beatmapInfo.BeatmapSet!''', '''                beatmapInfo = r.Find<BeatmapInfo>(beatmapInfo.ID) ?? beatmapInfo;
 
-# Keep cold sets out of automatic rotation, background calculations and
-# synchronous file readers. An explicit play action first awaits IndexedDB.
-patch(client / 'Screens/Menu/IntroScreen.cs', 'var ordered = usableBeatmapSets.AsEnumerable()',
-      '''var ordered = usableBeatmapSets.AsEnumerable()
-                                                   .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))''')
-# The start-up pass over the library would rate them as empty maps (their ratings follow the site's list, see
-# Program.cs). It also waits for a play to end by sleeping, and on the page's one thread it then never would.
-processor = client / 'Database/BackgroundDataStoreProcessor.cs'
-rows = 'foreach (var b in r.All<BeatmapInfo>()'
-patch(processor, rows, f'{rows}.Where(b => !Screens.Select.BrowserCatalog.IsDeferred(b.BeatmapSet))', count=max(1, text_of(processor).count(rows)))
-patch(processor, 'private void sleepIfRequired()\n        {', f'private void sleepIfRequired()\n        {{\n            if ({browser})\n                return;\n')
-patch(client / 'Overlays/MusicController.cs', '                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))',
-      '''                 .Where(s => !Screens.Select.BrowserCatalog.IsDeferred(s))
-                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))''')
-patch(client / 'Overlays/Music/PlaylistOverlay.cs', '            beatmapSet.PerformRead(set =>',
-      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(beatmapSet.Value, Scheduler, () => ItemSelected(beatmapSet)))
-                return;
+            return beatmapInfo.BeatmapSet!''')
+for change in ('MarkPlayed', 'MarkNotPlayed'):
+    patch(manager, f'        public void {change}(BeatmapInfo beatmapSetInfo) => Realm.Run(r =>\n        {{', f'''        public void {change}(BeatmapInfo beatmapSetInfo) => Realm.Run(r =>
+        {{
+            {library}.Install(beatmapSetInfo);
+''')
+patch(manager, '        public void SetIntroPoolInclusion(BeatmapSetInfo beatmapSetInfo, bool? inclusion) => Realm.Run(r =>\n        {',
+      f'''        public void SetIntroPoolInclusion(BeatmapSetInfo beatmapSetInfo, bool? inclusion) => Realm.Run(r =>
+        {{
+            {library}.Install(beatmapSetInfo.Beatmaps.FirstOrDefault());
+''')
+patch(client / 'Scoring/ScoreImporter.cs', '                model.BeatmapInfo = realm.Find<BeatmapInfo>(model.BeatmapInfo.ID)!;', f'''            {{
+                {library}.Install(model.BeatmapInfo);
+                model.BeatmapInfo = realm.Find<BeatmapInfo>(model.BeatmapInfo.ID)!;
+            }}''')
+patch(client / 'Scoring/ScoreManager.cs', '                var beatmapScores = r.Find<BeatmapInfo>(beatmap.ID)!.Scores.ToList();', f'''                {library}.Install(beatmap);
+                var beatmapScores = r.Find<BeatmapInfo>(beatmap.ID)!.Scores.ToList();''')
 
-            beatmapSet.PerformRead(set =>''')
-patch(client / 'OsuGame.cs', '            var detachedSet = databasedSet.PerformRead(s => s.Detach());',
-      '''            if (Screens.Select.BrowserCatalog.RestoreBefore(databasedSet.Value, Scheduler, () => PresentBeatmap(beatmap, difficultyCriteria)))
-                return;
-
-            var detachedSet = databasedSet.PerformRead(s => s.Detach());''')
-patch(client / 'OsuGame.cs', '            Debug.Assert(databasedBeatmap != null);',
-      '''            Debug.Assert(databasedBeatmap != null);
-            if (Screens.Select.BrowserCatalog.RestoreBefore(databasedBeatmap.BeatmapSet, Scheduler, () => PresentScore(score, presentType)))
-                return;''')
+# Its files are read from memory, where the page put them. Until its picture is there a map has none: what the game
+# finds now it keeps. Going through a set's charts is only for a video they share, and none is played.
+working_maps = client / 'Beatmaps/WorkingBeatmapCache.cs'
+patch(client / 'Database/RealmFileStore.cs', '            Store = new StorageBackedResourceStore(Storage);',
+      f'            Store = {late_files}.Over(new StorageBackedResourceStore(Storage), Storage.Exists);')
 patch(client / 'Database/RealmFileStore.cs', '                        Storage.Delete(file.GetStoragePath());',
       '''                        Storage.Delete(file.GetStoragePath());
                         osu.Framework.Platform.Browser.BrowserStorage.Forget(Storage.GetFullPath(file.GetStoragePath()));''')
-patch(client / 'Beatmaps/Drawables/UpdateableBeatmapBackgroundSprite.cs', '            if (model is BeatmapInfo localModel)',
-      '''            if (model is BeatmapInfo cached && Screens.Select.BrowserCatalog.NeedsFiles(cached))
-                return Empty();
+patch(working_maps, '                    return new Beatmap { BeatmapInfo = BeatmapInfo };', f'''                    return new Beatmap {{ BeatmapInfo = BeatmapInfo }};
 
-            if (model is BeatmapInfo localModel)''')
+                if ({library}.TakeChart(BeatmapInfo) is IBeatmap chart)
+                    return chart;''')
+patch(working_maps, '                    var texture = store.Get(fileStorePath);', f'''
+                    if ({late_files}.IsMissing(fileStorePath))
+                        return null;
+
+                    var texture = store.Get(fileStorePath);''')
+patch(working_maps, '                foreach (var difficulty in BeatmapSetInfo.Beatmaps)', f'''                if ({browser_anywhere})
+                    return storyboard;
+
+                foreach (var difficulty in BeatmapSetInfo.Beatmaps)''')
+# How long a song is, is only known once it is here. The chart says it well enough to start from the right place.
+patch(client / 'Beatmaps/WorkingBeatmap.cs', '''            if (Track.RestartPoint < 0 || Track.RestartPoint > Track.Length)
+                Track.RestartPoint = 0.4f * Track.Length;''', '''            double length = Track.Length > 0 ? Track.Length : BeatmapInfo.Length;
+
+            if (Track.RestartPoint < 0 || Track.RestartPoint > length)
+                Track.RestartPoint = 0.4f * length;''')
+patch(client / 'Beatmaps/WorkingBeatmap.cs', 'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, Track.Length);',
+      'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, length);')
+# The rating of a map which has not been read is the site's.
+patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            if (localBeatmapInfo == null || localRulesetInfo == null)',
+      f'            if (localBeatmapInfo == null || localRulesetInfo == null || {library}.NeedsFiles(localBeatmapInfo))')
+
+# What goes through the player's own maps by itself leaves out the site's, and the stored ones whose files are not read
+# yet: the start-up pass would rate them as empty maps (their ratings follow the site's list). That pass also waits for a
+# play to end by sleeping, and on the page's one thread it then never would. The music player goes on to the songs that
+# were landed on.
+patch(client / 'Screens/Menu/IntroScreen.cs', 'var ordered = usableBeatmapSets.AsEnumerable()', f'''var ordered = usableBeatmapSets.AsEnumerable()
+                                                   .Where({library}.HasOwnFiles)''')
+processor = client / 'Database/BackgroundDataStoreProcessor.cs'
+rows = 'foreach (var b in r.All<BeatmapInfo>()'
+patch(processor, rows, f'{rows}.Where(b => {library}.HasOwnFiles(b.BeatmapSet))', count=max(1, text_of(processor).count(rows)))
+patch(processor, 'private void sleepIfRequired()\n        {', f'private void sleepIfRequired()\n        {{\n            if ({browser})\n                return;\n')
+patch(client / 'Overlays/MusicController.cs', '                 .Select(s => new RealmLive<BeatmapSetInfo>(s, realm))', f'''                 .Where({library}.HasOwnFiles)
+                 .Select(Live<BeatmapSetInfo> (s) => new RealmLive<BeatmapSetInfo>(s, realm))
+                 .Concat({library}.Landed.Select(s => s.ToLive(realm)))''')
+patch(client / 'Overlays/Music/PlaylistOverlay.cs', '            beatmapSet.PerformRead(set =>', f'''            if ({library}.OpenFirst(beatmapSet.Value, () => ItemSelected(beatmapSet)))
+                return;
+
+            beatmapSet.PerformRead(set =>''')
+
+# Links, scores and rooms can name any map. It is got ready first.
+patch(client / 'OsuGame.cs', '            Logger.Log($"Beginning {nameof(PresentBeatmap)} with beatmap {beatmap}");',
+      f'''            if ({library}.OpenFirst(beatmap, () => PresentBeatmap(beatmap, difficultyCriteria)))
+                return;
+
+            Logger.Log($"Beginning {{nameof(PresentBeatmap)}} with beatmap {{beatmap}}");''')
+patch(client / 'OsuGame.cs', '            Debug.Assert(databasedBeatmap != null);', f'''            Debug.Assert(databasedBeatmap != null);
+
+            if ({library}.OpenFirst(databasedBeatmap.BeatmapSet, () => PresentScore(score, presentType)))
+                return;''')
+# Getting to a screen that can show it may take a while, and what was read of a stored map is let go of by then.
+patch(client / 'OsuGame.cs', '                // Find beatmaps that match our predicate.', f'''                if ({library}.OpenFirst(beatmap, () => PresentBeatmap(beatmap, difficultyCriteria)))
+                    return;
+
+                // Find beatmaps that match our predicate.''')
+patch(client / 'OsuGame.cs', '                Logger.Log($"{nameof(PresentScore)} updating beatmap (', f'''                if ({library}.OpenFirst(databasedBeatmap.BeatmapSet, () => PresentScore(score, presentType)))
+                    return;
+
+                Logger.Log($"{{nameof(PresentScore)}} updating beatmap (''')
+patch(client / 'Screens/OnlinePlay/OnlinePlayBeatmapAvailabilityTracker.cs', '                        bool available = queryBeatmap().Any();',
+      f'''                        var map = {library}.Find(queryBeatmap().AsEnumerable().MinBy(b => {library}.IsReplaced(b.BeatmapSet)), beatmap.OnlineID);
+
+                        if (map != null && {library}.NeedsFiles(map))
+                        {{
+                            availability.Value = BeatmapAvailability.Importing();
+                            {library}.Prepare(map.Detach(), ready => Scheduler.AddDelayed(() => Scheduler.AddOnce(updateAvailability), ready ? 0 : 5000));
+                            break;
+                        }}
+
+                        bool available = map != null;''')
+patch(client / 'Screens/OnlinePlay/OnlinePlayFreestyleSelect.cs', 'r.All<BeatmapInfo>().FirstOrDefault(b => b.OnlineID == beatmapId);',
+      f'{library}.Find(r.All<BeatmapInfo>().Where(b => b.OnlineID == beatmapId).AsEnumerable().MinBy(b => {library}.IsReplaced(b.BeatmapSet)), beatmapId);')
+spectating = client / 'Screens/Spectate/SpectatorScreen.cs'
+patch(spectating, 'foreach (int c in changes.InsertedIndices) beatmapUpdated(items[c]);',
+      f'foreach (int c in changes.InsertedIndices.Where(c => !{library}.IsLibrary(items[c].ID))) beatmapUpdated(items[c]);')
+patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == $0 AND ({nameof(BeatmapInfo.LastOnlineUpdate)} == nil OR {nameof(BeatmapInfo.MD5Hash)} == {nameof(BeatmapInfo.OnlineMD5Hash)})", beatmapId)''',
+      'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && (b.LastOnlineUpdate == null || b.MD5Hash == b.OnlineMD5Hash))')
+patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == $0 AND {nameof(BeatmapInfo.MD5Hash)} == $1", beatmapId, onlineChecksum);''',
+      'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && b.MD5Hash == onlineChecksum);')
+patch(spectating, '                pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);',
+      f'''                if ({library}.NeedsFiles(resolvedBeatmap))
+                {{
+                    {library}.Prepare(resolvedBeatmap, ready =>
+                    {{
+                        if (ready && !IsDisposed && isCurrentState(userId, spectatorState))
+                            startGameplay(userId);
+                    }});
+                    return;
+                }}
+
+                pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);''')
+
+# Nothing is downloaded: every map counts as installed, so nothing offers it. "Update" on a copy that was put here from a
+# file takes the site's version, which is there once the copy is gone.
+patch(client / 'Online/BeatmapDownloadTracker.cs', '            Downloader.DownloadBegan += downloadBegan;', '''            if (TrackedItem.OnlineID > 0)
+            {
+                UpdateState(DownloadState.LocallyAvailable);
+                return;
+            }
+
+            Downloader.DownloadBegan += downloadBegan;''')
+downloads = client / 'Beatmaps/BeatmapModelDownloader.cs'
+patch(downloads, 'public virtual void Download(IBeatmapSetInfo model, bool isAutomaticDownload = false, bool? noVideoOverride = null)\n        {',
+      f'''public virtual void Download(IBeatmapSetInfo model, bool isAutomaticDownload = false, bool? noVideoOverride = null)
+        {{
+            if ({browser_anywhere})
+                return;
+''')
+patch(downloads, 'public void DownloadAsUpdate(BeatmapSetInfo originalModel) => Download(new DownloadBeatmapSetRequest(originalModel, PreferNoVideo.Value), originalModel);',
+      f'''public void DownloadAsUpdate(BeatmapSetInfo originalModel)
+        {{
+            if ({library}.Has(originalModel.OnlineID))
+                beatmapManager?.Delete(originalModel);
+        }}''')
+patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenRecommendedMaps>(() => recommendedBeatmapSets.Value?.Count != 0);\n', '')
+# Importing a set from a file leaves the row of the site's alone, which the set's own copy now stands in front of.
+importer = client / 'Beatmaps/BeatmapImporter.cs'
+patch(importer, '                    existingSetWithSameOnlineID.DeletePending = true;', f'''                    if ({library}.IsLibrary(existingSetWithSameOnlineID.ID))
+                        continue;
+
+                    existingSetWithSameOnlineID.DeletePending = true;''')
+patch(importer, 'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id));',
+      f'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id && !{library}.IsLibrary(b.ID)));')
+# The site says when a set changed.
+patch(client / 'Beatmaps/BeatmapOnlineChangeIngest.cs', '                    var matchingSet = r.All<BeatmapSetInfo>().FirstOrDefault(s => s.OnlineID == id);',
+      f'''                    {library}.MarkStale(id);
+                    var matchingSet = r.All<BeatmapSetInfo>().FirstOrDefault(s => s.OnlineID == id && !{library}.IsLibrary(s.ID));''')
+patch(select / 'RealmPopulatingOnlineLookupSource.cs', '            var onlineBeatmaps = onlineBeatmapSet.Beatmaps.ToDictionary(b => b.OnlineID);',
+      '''            BrowserLibrary.Refresh(onlineBeatmapSet);
+
+            var onlineBeatmaps = onlineBeatmapSet.Beatmaps.ToDictionary(b => b.OnlineID);''')
 
 # Decode network images asynchronously. Keep local textures synchronous and leave
 # both online sources behind the game's own domain and loopback policy.
@@ -772,7 +964,6 @@ patch(online_play, 'Sprite.Texture = textures.Get(coverImage);', 'textures.LoadI
 # its video (the site keeps a video that is also the set's audio), the set overlay offers that one
 # download, and the "prefer downloads without video" setting, which no longer chooses anything, is
 # hidden. A set that still holds a video (a local import) plays with its background image.
-browser_anywhere = 'System.' + browser  # some of these files do not import System
 patch(client / 'Online/API/Requests/DownloadBeatmapSetRequest.cs', 'this.noVideo = noVideo;', f'this.noVideo = noVideo || {browser_anywhere};')
 patch(client / 'Overlays/BeatmapSet/BeatmapSetHeaderContent.cs', '''                    downloadButtonsContainer.Child = new HeaderDownloadButton(BeatmapSet.Value);
                     if (BeatmapSet.Value.HasVideo)
