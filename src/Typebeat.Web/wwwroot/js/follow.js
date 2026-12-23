@@ -68,7 +68,9 @@
             }
         }
 
-        setCount(document.querySelector('[data-follower-count]'), data.followers);
+        const followers = document.querySelector('[data-follower-count]');
+        setCount(followers, data.followers);
+        if (followers) followers.nextElementSibling.textContent = data.followers === 1 ? 'follower' : 'followers';
         setCount(document.querySelector('[data-following-count]'), data.following);
     }
 
