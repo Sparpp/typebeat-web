@@ -55,13 +55,9 @@ public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration 
             """);
 
         NewestSets = (await conn.QueryAsync<BeatmapsetCardModel>(
-            BeatmapsetCardSql.Select +
-            """
-
-            WHERE s.status IN ('unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)
-            ORDER BY s.submitted_at DESC, s.id DESC
-            LIMIT 8
-            """,
+            BeatmapsetCardSql.Page(BeatmapsetCardSql.Select,
+                "WHERE s.status IN ('unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)",
+                "ORDER BY s.submitted_at DESC, s.id DESC", 8),
             new { viewerId = CurrentUser?.Id ?? 0 })).ToList();
     }
 

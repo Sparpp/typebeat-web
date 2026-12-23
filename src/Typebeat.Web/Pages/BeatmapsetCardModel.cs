@@ -229,6 +229,26 @@ public static class BeatmapsetCardSql
     public const string Select = card_columns + ") d ON true";
     public const string SelectForPlay = card_columns + " AND b.filename LIKE '%.osu') d ON true";
 
+    /// <summary>
+    /// The first <paramref name="limit"/> cards of <paramref name="where"/> in
+    /// <paramref name="orderBy"/>, from <see cref="Select"/> or <see cref="SelectForPlay"/>. The sets
+    /// are picked before their cards are built: with the LIMIT on the card SELECT itself, Postgres
+    /// rolls up the difficulties of every matching set and then throws all but a page away. So both
+    /// clauses may only name <c>s</c> and <c>u</c>, and the order must be total, because it is
+    /// applied twice (the join does not promise to keep the inner one).
+    /// </summary>
+    public static string Page(string select, string where, string orderBy, int limit) =>
+        $"""
+         {select}
+         JOIN (
+             SELECT s.id FROM beatmapsets s JOIN users u ON u.id = s.owner_id
+             {where}
+             {orderBy}
+             LIMIT {limit}
+         ) page ON page.id = s.id
+         {orderBy}
+         """;
+
     private const string card_columns =
         $"""
         SELECT s.id               AS Id,
