@@ -255,6 +255,14 @@ public sealed record NotificationTarget(string Kind, long? SetId)
         : "/watching";
 }
 
+/// <summary>The dropdown's contents (Pages/Shared/_NotificationPanel.cshtml).</summary>
+/// <param name="Rows">The newest notifications, <see cref="Notifications.PanelSize"/> of them.</param>
+/// <param name="HasUnread">
+/// Whether the badge counts anything. Not the same as an unread row in <paramref name="Rows"/>: the unread ones can all
+/// be older, and "mark all read" has to be there whenever the bell shows a number.
+/// </param>
+public sealed record NotificationPanelModel(IReadOnlyList<NotificationRowModel> Rows, bool HasUnread);
+
 /// <summary>
 /// One rendered notification (Pages/Shared/_NotificationRow.cshtml). Hydrated positionally by
 /// Dapper from <see cref="Notifications.RecentAsync"/>: the SELECT's column ORDER and this

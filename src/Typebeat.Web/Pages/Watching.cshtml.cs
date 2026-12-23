@@ -53,6 +53,9 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
     /// <summary>This user's recent notifications, newest first (the page's lead section).</summary>
     public IReadOnlyList<NotificationRowModel> Notes { get; private set; } = [];
 
+    /// <summary>Whether the bell shows a number, which is when "mark all read" is offered.</summary>
+    public bool HasUnread { get; private set; }
+
     /// <summary>The mappers being watched, most recently watched first (the "who" strip).</summary>
     public IReadOnlyList<UserRowModel> Mappers { get; private set; } = [];
 
@@ -84,7 +87,10 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
         // through the upload history, and repeating the same newest-first notifications above it
         // would be noise (and a second query per page for a list nobody is paging).
         if (PageNumber == 1)
+        {
             Notes = await Notifications.RecentAsync(conn, viewerId, Notifications.PageSize, HttpContext.RequestAborted);
+            HasUnread = await Notifications.UnreadCountAsync(conn, viewerId, HttpContext.RequestAborted) > 0;
+        }
 
         WatchedCount = await Follows.WatchedMapperCountAsync(conn, viewerId, HttpContext.RequestAborted);
 
@@ -148,7 +154,9 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
         var rows = await Notifications.RecentAsync(
             conn, CurrentUser.Id, Notifications.PanelSize, HttpContext.RequestAborted);
 
-        return Partial("_NotificationPanel", rows);
+        bool hasUnread = await Notifications.UnreadCountAsync(conn, CurrentUser.Id, HttpContext.RequestAborted) > 0;
+
+        return Partial("_NotificationPanel", new NotificationPanelModel(rows, hasUnread));
     }
 
     /// <summary>

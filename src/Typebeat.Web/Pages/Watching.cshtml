@@ -12,7 +12,7 @@
     <section class="profile-section">
         <div class="notif-page__head">
             <h2>Recent</h2>
-            @if (Model.Notes.Any(note => note.IsUnread))
+            @if (Model.HasUnread)
             {
                 <form class="js-notif-readall" method="post" asp-page="/Watching" asp-page-handler="ReadAll">
                     <button type="submit" class="btn btn-ghost btn-small">mark all read</button>
