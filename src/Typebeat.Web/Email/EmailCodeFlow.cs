@@ -7,18 +7,21 @@ namespace Typebeat.Web.Email;
 /// (deliver it), the one place both the website flows and the game-API registration side effect
 /// turn "issue a code for this user" into an actual email. Send failures propagate; callers that
 /// must not fail on a bad send (POST /users) wrap the call.
+/// <para>There is no cancellation: a code goes out even when the visitor has given up on the request, which a second
+/// click on the form's button does. Stopping halfway would leave a new account without its email, or a code nobody was
+/// sent, with no other issued for a minute.</para>
 /// </summary>
 public static class EmailCodeFlow
 {
     public static async Task<EmailCodeService.IssueResult> IssueAndSendAsync(
-        EmailCodeService codes, IEmailSender email, string toEmail, long userId, string purpose, CancellationToken ct = default)
+        EmailCodeService codes, IEmailSender email, string toEmail, long userId, string purpose)
     {
-        var result = await codes.IssueAsync(userId, purpose, ct);
+        var result = await codes.IssueAsync(userId, purpose);
 
         if (result is { Status: EmailCodeService.IssueStatus.Sent, Code: { } code })
         {
             var content = VerificationEmail.Build(purpose, code, result.ExpiryMinutes);
-            await email.SendAsync(toEmail, content.Subject, content.HtmlBody, content.TextBody, ct);
+            await email.SendAsync(toEmail, content.Subject, content.HtmlBody, content.TextBody);
         }
 
         return result;

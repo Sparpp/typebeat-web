@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
@@ -23,7 +24,7 @@ public sealed class VerifyModel(
     ILogger<VerifyModel> logger)
     : TypebeatPageModel
 {
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Code { get; set; } = string.Empty;
 
     /// <summary>"verify" | "login"; drives the page copy.</summary>
@@ -111,7 +112,7 @@ public sealed class VerifyModel(
 
         try
         {
-            var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose, HttpContext.RequestAborted);
+            var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose);
             TempData[status_key] = ResendStatus(result.Status);
         }
         catch (Exception ex)

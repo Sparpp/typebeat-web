@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
@@ -20,7 +21,7 @@ public sealed class UsernameModel(
     Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge, ReturnAddress returning)
     : TypebeatPageModel
 {
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Username { get; set; } = string.Empty;
 
     public string Email { get; private set; } = string.Empty;

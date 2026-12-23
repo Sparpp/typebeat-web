@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
@@ -26,10 +27,10 @@ public sealed class LoginModel(
 
     public const string BAD_CREDENTIALS = "The username or password is incorrect";
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Login { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Password { get; set; } = string.Empty;
 
     /// <summary>When checked, the minted session lasts 30 days instead of the usual 24h.</summary>
@@ -92,7 +93,7 @@ public sealed class LoginModel(
         // (IssueStatus.TooSoon/TooMany) still routes to /verify; the user has a live code there.
         try
         {
-            await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "login", HttpContext.RequestAborted);
+            await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "login");
         }
         catch (Exception ex)
         {

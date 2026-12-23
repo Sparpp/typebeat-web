@@ -76,7 +76,7 @@ public static class RegistrationEndpoints
             // time by signing in on the website.
             try
             {
-                await EmailCodeFlow.IssueAndSendAsync(codes, emailSender, email, result.UserId!.Value, "verify", ctx.RequestAborted);
+                await EmailCodeFlow.IssueAndSendAsync(codes, emailSender, email, result.UserId!.Value, "verify");
             }
             catch (Exception ex)
             {

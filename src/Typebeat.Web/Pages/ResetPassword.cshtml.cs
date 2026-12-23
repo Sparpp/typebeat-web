@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
@@ -30,13 +31,13 @@ public sealed class ResetPasswordModel(
 {
     public const string GENERIC_CODE_ERROR = "That code is incorrect or has expired. Request a new code below";
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Code { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string NewPassword { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string ConfirmPassword { get; set; } = string.Empty;
 
     public string? Error { get; private set; }
@@ -126,7 +127,7 @@ public sealed class ResetPasswordModel(
         {
             try
             {
-                await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "reset", HttpContext.RequestAborted);
+                await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "reset");
             }
             catch (Exception ex)
             {

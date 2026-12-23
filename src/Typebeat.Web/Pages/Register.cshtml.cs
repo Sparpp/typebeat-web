@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
@@ -19,13 +20,13 @@ public sealed class RegisterModel(
     // sign-up's username step (GoogleSignIn/Username), so a new account costs the same either way.
     internal static readonly FixedWindowLimiter RegisterAttempts = new(3, TimeSpan.FromHours(1));
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Username { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Email { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Password { get; set; } = string.Empty;
 
     public string? Error { get; private set; }
@@ -69,7 +70,7 @@ public sealed class RegisterModel(
         // the user so they can retry (they can also just sign in later to get a fresh code).
         try
         {
-            await EmailCodeFlow.IssueAndSendAsync(codes, email, emailAddress, userId, "verify", HttpContext.RequestAborted);
+            await EmailCodeFlow.IssueAndSendAsync(codes, email, emailAddress, userId, "verify");
         }
         catch (Exception ex)
         {

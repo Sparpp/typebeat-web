@@ -283,7 +283,7 @@ public sealed class IndexModel(
 
         try
         {
-            var sent = await EmailCodeFlow.IssueAndSendAsync(codes, email, account.Address, id, set_password_purpose, HttpContext.RequestAborted);
+            var sent = await EmailCodeFlow.IssueAndSendAsync(codes, email, account.Address, id, set_password_purpose);
 
             return sent.Status switch
             {

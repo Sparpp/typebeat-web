@@ -66,6 +66,22 @@ public class EmailVerificationTest
         }
     }
 
+    /// <summary>The browser takes spaces for a filled-in field, and an empty field reached these pages as a null.</summary>
+    [TestCase("/login", "Login", "Password")]
+    [TestCase("/register", "Username", "Email", "Password")]
+    [TestCase("/forgot-password", "Email")]
+    public async Task FieldsOfOnlySpaces_AreAnsweredWithThePage(string path, params string[] fields)
+    {
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+
+        var form = fields.ToDictionary(f => f, _ => "   ");
+        form["__RequestVerificationToken"] = await WebsiteFixture.GetAntiforgeryTokenAsync(client, path);
+        using var response = await client.PostAsync(path, new FormUrlEncodedContent(form));
+
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
     [Test]
     public async Task SixthWrongAttempt_BurnsTheCode_RequiringResend()
     {
