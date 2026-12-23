@@ -116,28 +116,12 @@ public static class FriendEndpoints
          ORDER BY f.created_at DESC, u.id
          """;
 
-    private static RelationWire toWire(RelationRow r, HttpContext ctx)
+    private static RelationWire toWire(RelationRow r, HttpContext ctx) => new()
     {
-        string scheme = ctx.Request.Scheme, host = ctx.Request.Host.Value ?? string.Empty;
-        string? cover = r.CoverKey is null ? null : $"{scheme}://{host}/{r.CoverKey}";
-
-        return new RelationWire
-        {
-            TargetId = r.TargetId,
-            Mutual = r.Mutual,
-            Target = new FriendUserWire
-            {
-                Id = r.TargetId,
-                Username = r.Username,
-                CountryCode = r.CountryCode,
-                AvatarUrl = UserWire.AvatarUrl(scheme, host, r.AvatarKey),
-                CoverUrl = cover ?? string.Empty,
-                Cover = new FriendUserWire.CoverWire { Url = cover, CustomUrl = cover },
-                LastVisit = r.LastVisit is { } seen ? DateTime.SpecifyKind(seen, DateTimeKind.Utc).ToString("o", CultureInfo.InvariantCulture) : null,
-                Statistics = UserWire.RulesetStatistics(r.GlobalRank),
-            },
-        };
-    }
+        TargetId = r.TargetId,
+        Mutual = r.Mutual,
+        Target = FriendUserWire.For(ctx, r.TargetId, r.Username, r.CountryCode, r.AvatarKey, r.CoverKey, r.LastVisit, r.GlobalRank),
+    };
 
     private sealed class RelationRow
     {
@@ -172,9 +156,28 @@ public sealed class RelationWire
 /// <summary>
 /// A friend as the client's APIUser reads it in the friends list: the compact user plus osu-web's list includes
 /// this server has (cover, last visit, the ruleset statistics' rank). No presence here: that is the metadata hub's.
+/// The players a user search finds are sent the same way (<see cref="UserSearchEndpoints"/>).
 /// </summary>
 public sealed class FriendUserWire
 {
+    public static FriendUserWire For(HttpContext ctx, long id, string username, string countryCode, string? avatarKey, string? coverKey, DateTime? lastVisit, long? globalRank)
+    {
+        string scheme = ctx.Request.Scheme, host = ctx.Request.Host.Value ?? string.Empty;
+        string? cover = coverKey is null ? null : $"{scheme}://{host}/{coverKey}";
+
+        return new FriendUserWire
+        {
+            Id = id,
+            Username = username,
+            CountryCode = countryCode,
+            AvatarUrl = UserWire.AvatarUrl(scheme, host, avatarKey),
+            CoverUrl = cover ?? string.Empty,
+            Cover = new CoverWire { Url = cover, CustomUrl = cover },
+            LastVisit = lastVisit is { } seen ? DateTime.SpecifyKind(seen, DateTimeKind.Utc).ToString("o", CultureInfo.InvariantCulture) : null,
+            Statistics = UserWire.RulesetStatistics(globalRank),
+        };
+    }
+
     [JsonProperty("id")]
     public long Id { get; init; }
 

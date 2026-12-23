@@ -418,6 +418,7 @@ RegistrationEndpoints.Map(app);
 MeEndpoints.Map(app);
 SessionVerificationEndpoints.Map(app);
 UserEndpoints.Map(app);
+UserSearchEndpoints.Map(app);
 ProfileScoreEndpoints.Map(app);
 ProfileBeatmapsetEndpoints.Map(app);
 CommentEndpoints.Map(app);
