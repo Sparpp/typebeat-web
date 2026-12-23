@@ -398,4 +398,8 @@ public class PlayerPauseTest
             assertNothingLive(at("cardBack", "afterDestroy"));
         });
     }
+
+    [Test]
+    public void ClosedWhileTheSongIsDecoded_LeavesNothingListening()
+        => Assert.Multiple(() => assertNothingLive(at("closedWhileDecoding")));
 }

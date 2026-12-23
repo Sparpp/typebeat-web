@@ -4302,6 +4302,7 @@
         const bytes = opts.audioArrayBuffer.slice(0);
         audioCtx.decodeAudioData(bytes,
             (buf) => {
+                if (!audioCtx) return; // closed while its song was still being decoded
                 // The map's own track gain, baked into the samples once here, ahead of the fixed 0.1
                 // level startSourceAt applies, so a boosted map clips where the desktop's does.
                 if (beatmap.audioGain !== Core.constants.DEFAULT_AUDIO_GAIN) {

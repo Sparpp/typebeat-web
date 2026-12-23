@@ -173,8 +173,10 @@
     const discordUrl = stageWrap.dataset.discordUrl || '';
 
     let current = null; // active player controller
+    let visit = 0; // moves on with every map picked and every close, so what an earlier one was still loading is dropped
 
     function showPicker() {
+        visit++;
         if (current) { try { current.destroy(); } catch (e) {} current = null; }
         stageWrap.hidden = true;
         picker.hidden = false;
@@ -296,6 +298,7 @@
         const title = map.title || '';
         const artist = map.artist || '';
         const query = diffId ? `?diff=${encodeURIComponent(diffId)}` : '';
+        const mine = ++visit;
 
         showStage();
         stageMount.innerHTML = '<div class="tb-loading">loading map…</div>';
@@ -316,9 +319,10 @@
             audioBuf = await audioRes.arrayBuffer();
         } catch (e) {
             console.error(e);
-            loadError();
+            if (mine === visit) loadError();
             return;
         }
+        if (mine !== visit) return; // closed, or another map picked, while this one was loading
 
         // A fresh token per play (minted at play start, so the server's min-play-time gate keys
         // off the real start). "Play again" re-fires onPlayStart, so each attempt can submit.
@@ -402,12 +406,14 @@
     // difficulty the server vetted. A diffs fetch that fails or comes back empty falls back to the
     // set-addressed load, which is exactly what /play did before the picker existed.
     async function pick(map, preselectedDiffId) {
+        const mine = ++visit;
         showStage();
         stageMount.innerHTML = '<div class="tb-loading">loading map…</div>';
 
         if (preselectedDiffId) return load(map, Number(preselectedDiffId));
 
         const diffs = await fetchDiffs(map.setId);
+        if (mine !== visit) return;
         if (diffs.length === 1) return load(map, diffs[0].id, diffs[0]);
         if (diffs.length === 0) return load(map, 0);
         showDiffStep(map, diffs);

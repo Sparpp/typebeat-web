@@ -897,6 +897,18 @@ const afkOsu = OSU_HEADER +
     out.cardBack = { escBack, ctrlBack, noHost, afterDestroy: live() };
 })();
 
+// Closed while its song is still being decoded: the start gate would arrive afterwards and take the page's keys.
+(function () {
+    const decode = FakeAudioContext.prototype.decodeAudioData;
+    let decoded;
+    FakeAudioContext.prototype.decodeAudioData = function (bytes, ok) { decoded = () => decode.call(this, bytes, ok); };
+    const api = TB.mountPlayer(new FakeElement('div'), { osuText: abcdOsu, audioArrayBuffer: new ArrayBuffer(8), title: 't', artist: 'a' });
+    api.destroy();
+    decoded();
+    out.closedWhileDecoding = live();
+    FakeAudioContext.prototype.decodeAudioData = decode;
+})();
+
 out.endOfPlayConstants = {
     resultsDelayMs: E.RESULTS_DISPLAY_DELAY_MS,
     linesFadeMs: E.LINES_FADE_OUT_MS,

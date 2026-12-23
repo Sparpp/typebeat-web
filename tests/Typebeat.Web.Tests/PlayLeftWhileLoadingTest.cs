@@ -1,0 +1,34 @@
+using System.Text.Json;
+
+namespace Typebeat.Web.Tests;
+
+/// <summary>
+/// Leaving a map that is still loading on the classic player's page (wwwroot/js/play.js), driven through the shipped
+/// script by Js/PlayLeftWhileLoadingHarness.cjs. What was left behind used to arrive on the stage all the same, and played
+/// along with the next map.
+/// </summary>
+[TestFixture]
+public class PlayLeftWhileLoadingTest
+{
+    private static JsonElement root;
+
+    [OneTimeSetUp]
+    public void RunHarness() => root = JsHarness.Run("PlayLeftWhileLoadingHarness.cjs");
+
+    [TestCase("played", new[] { "map 7" }, true, false)]
+    [TestCase("closed", new string[0], false, false)]
+    [TestCase("closedBeforeTheDifficulties", new string[0], false, false)]
+    [TestCase("anotherPicked", new[] { "map 8" }, true, false)]
+    [TestCase("anotherPickedThenTheFirstFailed", new[] { "map 8" }, true, false)]
+    [TestCase("failed", new string[0], true, true)]
+    public void OnlyTheMapThePlayerIsOn_ReachesTheStage(string name, string[] mounted, bool stage, bool error)
+    {
+        var state = root.GetProperty(name);
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.GetProperty("mounted").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(mounted));
+            Assert.That(state.GetProperty("stage").GetBoolean(), Is.EqualTo(stage));
+            Assert.That(state.GetProperty("error").GetBoolean(), Is.EqualTo(error));
+        });
+    }
+}
