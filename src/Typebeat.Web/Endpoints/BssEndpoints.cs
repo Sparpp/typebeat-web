@@ -49,9 +49,10 @@ namespace Typebeat.Web.Endpoints;
 ///  - the same PUT carries the optional <c>explicit</c> boolean (the wizard's explicit-content
 ///    toggle, absent = false). It is a display flag only, applied immediately on create and on
 ///    every re-submission, and surfaces as the site's EXPLICIT badge;
-///  - beatmap rows are NEVER deleted (scores FK); a diff dropped from beatmaps_to_keep, or
-///    absent from an uploaded package, gets <c>filename = NULL</c>, which is the repo-wide
-///    "not part of the current version" marker (live diffs have <c>filename IS NOT NULL</c>);
+///  - beatmap rows are NEVER deleted (scores FK); a diff absent from an uploaded package gets
+///    <c>filename = NULL</c>, which is the repo-wide "not part of the current version" marker
+///    (live diffs have <c>filename IS NOT NULL</c>). Dropping one from beatmaps_to_keep alone
+///    changes nothing: the last version stays whole until the next one is accepted;
 ///  - because nothing is ever deleted, allocation on the create PUT REUSES the set's existing
 ///    NEVER-LIVE placeholder rows before inserting new ones. Without that, every failed upload
 ///    attempt leaks a row per difficulty: the client re-runs the same create on each retry, so
@@ -246,12 +247,6 @@ public static class BssEndpoints
                 string? statusBefore = await conn.ExecuteScalarAsync<string?>(
                     "SELECT status FROM beatmapsets WHERE id = @setId FOR UPDATE", new { setId });
 
-                // Drop diffs the client no longer keeps. Rows stay (scores FK); filename = NULL
-                // marks them as not-part-of-the-current-version.
-                await conn.ExecuteAsync(
-                    "UPDATE beatmaps SET filename = NULL WHERE set_id = @setId AND id <> ALL(@keep)",
-                    new { setId, keep });
-
                 // Apply the ranking-intent choice: always record it (so a still-hidden set publishes
                 // to the right status), and for an already-published, non-ranked set switch it now,
                 // so a mapper moves a set between WIP, Pending and Unranked just by re-submitting.
@@ -281,10 +276,10 @@ public static class BssEndpoints
             // first and insert only the shortfall, which makes the retry idempotent.
             //
             // The predicate is load-bearing on BOTH columns. filename IS NULL also matches a
-            // ONCE-live diff (dropped by the keep UPDATE just above, or by a package that no
-            // longer contains it); those keep their ingest stats and may carry scores, so reusing
-            // one would silently graft a new difficulty onto an old id. word_count is written only
-            // by PackageIngest's upsert and is never nulled again, so word_count IS NULL is the
+            // ONCE-live diff (dropped by a package that no longer contains it); those keep their
+            // ingest stats and may carry scores, so reusing one would silently graft a new
+            // difficulty onto an old id. word_count is written only by PackageIngest's upsert and
+            // is never nulled again, so word_count IS NULL is the
             // "never ingested" marker. The scores NOT EXISTS is belt and braces: it should be
             // vacuous, since a never-live row was never playable.
             //
