@@ -615,8 +615,8 @@ for path in (select / 'Legacy/BeatmapCarousel.cs', carousel):
     patch(path, 'var refreshedNewBeatmap = realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());',
           'var refreshedNewBeatmap = BrowserLibrary.IsLibrary(id) ? matchingNewBeatmap : realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());')
 for folder in ('', 'Legacy/'):
-    patch(select / f'{folder}FooterButtonOptions.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)!.ToLive(realm));',
-          'realm.Run(r => BrowserLibrary.Recall(r, workingBeatmap.Value.BeatmapInfo)!.ToLive(realm));')
+    patch(select / f'{folder}FooterButtonOptions.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)?.ToLive(realm));',
+          'realm.Run(r => BrowserLibrary.Recall(r, workingBeatmap.Value.BeatmapInfo)?.ToLive(realm));')
     patch(select / f'{folder}BeatmapMetadataWedge.cs', 'r.Find<BeatmapInfo>(beatmap.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, beatmap.Value.BeatmapInfo);')
     patch(select / f'{folder}BeatmapTitleWedge.cs', 'r.Find<BeatmapInfo>(working.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, working.Value.BeatmapInfo);')
 patch(select / 'HandWedgeOptions.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)?.ToLive(realm));',

@@ -25,7 +25,7 @@ namespace Typebeat.Web.Tests.Website;
 /// (backlog 572), and the review copy (backlog 557): the listing's .osu history, the copy and its file route, which are
 /// no download. Each test makes its own players and sets, since the limiters are keyed by user.
 /// </summary>
-public class MapReviewsTest
+public partial class MapReviewsTest
 {
     private static NpgsqlDataSource dataSource = null!;
 

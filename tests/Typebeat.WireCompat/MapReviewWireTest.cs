@@ -23,7 +23,7 @@ namespace Typebeat.WireCompat;
 /// plus the refusals the player reads, as the game receives them; and the review copy and its file route (backlog 557).
 /// </summary>
 [TestFixture]
-public class MapReviewWireTest
+public partial class MapReviewWireTest
 {
     [Test]
     public async Task TheReviewFlow_WithTheGamesOwnRequestsAndTypes()
