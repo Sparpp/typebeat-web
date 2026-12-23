@@ -112,6 +112,12 @@ public sealed class ParsedDifficulty
     /// <summary>Whether any hold is under 100 ms, which older game builds ignore (088_holds_under_100ms.sql).</summary>
     public bool HoldsUnder100Ms => Lines.Any(l => l.Units.Any(u => u.Objects.Holds.Any(h => h.EndTime - h.StartTime < 100)));
 
+    /// <summary>Whether any typed or original text holds an escaped mark, which older game builds drop (092_escaped_marks.sql).</summary>
+    // The Polyglot parse, because it also keeps the lines only an original makes playable.
+    public bool HasEscapedMarks => PolyglotLines.Any(l => escaped(l.RawText) || escaped(l.Original) || l.Units.Any(u => escaped(u.Original)));
+
+    private static bool escaped(string? text) => text?.Any(Typeability.IsStandIn) == true;
+
     private LyricPace.PaceStatistics? pace;
 
     /// <summary>

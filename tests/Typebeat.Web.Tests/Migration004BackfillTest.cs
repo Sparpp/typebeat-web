@@ -217,6 +217,7 @@ public class Migration004BackfillTest
             "088_holds_under_100ms.sql",
             "089_wpm_history.sql",
             "090_account_history.sql",
+            "092_escaped_marks.sql",
         }));
     }
 

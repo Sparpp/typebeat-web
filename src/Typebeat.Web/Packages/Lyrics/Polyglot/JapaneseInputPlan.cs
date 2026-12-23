@@ -213,8 +213,9 @@ namespace Typebeat.Web.Packages.Lyrics
         /// whenever the line's dictionary parts, the word read on its own or the romaji itself can. Clear,
         /// this is exactly the plan every replay recorded before that era was played on.</param>
         /// <param name="legacyAlignment">Retain short readings spanning several timed cells for old recordings.</param>
+        /// <param name="literate">Whether <paramref name="text"/> holds the escaped marks, as plain characters.</param>
         internal static JapaneseInputPlan Create(string text, LyricLine? authored = null, bool respectWordBoundaries = true, bool era3 = true, bool characterTiming = false,
-                                                 bool authoredReadings = true, bool legacyAlignment = false)
+                                                 bool authoredReadings = true, bool legacyAlignment = false, bool literate = false)
         {
             var groups = new List<Group>();
             var parts = JapaneseReading.Read(text).ToList();
@@ -243,7 +244,7 @@ namespace Typebeat.Web.Packages.Lyrics
                 {
                     // Punctuation may have been removed by the non-Literate cell stream.
                     surface = PolyglotText.CellText(original);
-                    start = text.IndexOf(surface, nextOriginal, StringComparison.Ordinal);
+                    start = text.IndexOf(literate ? Typeability.ToPlain(surface) : surface, nextOriginal, StringComparison.Ordinal);
                     if (start < 0)
                     {
                         surface = new string(surface.Where(Typeability.IsPolyglotTypeCell).ToArray());

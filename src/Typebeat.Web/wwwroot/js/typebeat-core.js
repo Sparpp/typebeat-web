@@ -37,7 +37,7 @@
     delete global.TypeBeatCoreParts;
 
     const {
-        isTypeable, FREESTYLE_MARKER, isFreestyle, PUNCTUATION, WORD_BREAK, isPunctuation, isCell,
+        isTypeable, FREESTYLE_MARKER, isFreestyle, PUNCTUATION, WORD_BREAK, isPunctuation, isStandIn, toPlain, isCell,
         stripBackingVocals, SPECIAL_LETTERS, spellSpecialLetters, normalize, defaultChar,
         projectDefault, toDefaultStream, FORMAT_MAGIC, FALLBACK_FORMAT_VERSION,
         LITERAL_BRACKETS_FROM_VERSION, parseFormatVersion, DEFAULT_FREESTYLE_COLOUR,
@@ -58,7 +58,7 @@
 
     global.TypeBeatCore = {
         // low-level
-        isTypeable, isFreestyle, isCell, isPunctuation, normalize, spellSpecialLetters,
+        isTypeable, isFreestyle, isCell, isPunctuation, isStandIn, toPlain, normalize, spellSpecialLetters,
         // Exported since backlog 255 took it out of normalize: it is the pre-v2 half of the format
         // version gate, and the fidelity harness holds it against the C# copy on its own.
         stripBackingVocals,
