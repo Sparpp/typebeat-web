@@ -16,26 +16,26 @@ profile) is a separate follow-up with wire + client changes.
 Per play:
 
 ```
-pp = C · SR_eff^2.30
-       · max(0, 1 − (miss/difficult)^1.2)^13.5134       # cleanliness, over DIFFICULT characters
+pp = C · SR_eff^2.20
+       · max(0, 1 − (miss/difficult)^1.2)^15.5          # cleanliness, over DIFFICULT characters
        · accShare(acc) · knee(acc)                      # accuracy (timing quality)
        · modMult                                        # NOT for DT/HT; rate lives in SR_eff only
        · (1 + comboBonus)                               # combo bonus, a FRACTION of the price
        · shortMapMultiplier(playedSeconds)              # 0.40 to 1 below one minute
 
 accShare(acc) = expCurve((acc − 0.5) / (1 − 0.5))       # 0 at or below the floor, 1 at a perfect play
-expCurve(t)   = (e^(1.75·t) − 1) / (e^1.75 − 1)         # or t itself at a steepness of 0
+expCurve(t)   = (e^(2.10·t) − 1) / (e^2.10 − 1)         # or t itself at a steepness of 0
 knee(acc)     = 1                                       # acc_knee_width is 0: the knee is OFF
-comboBonus    = min(10, comboMax/200 · 1)/100 · maxcombo/comboMax · (1.5 on a spotless full combo)
+comboBonus    = min(6, comboMax/200 · 0.6)/100 · maxcombo/comboMax · (1.5 on a spotless full combo)
 comboMax      = cells, or a Japanese Polyglot play's minimum-romaji full combo (v27)
 shortMapMultiplier(d) = 1 − 0.60 · (1 − clamp(d/60, 0, 1))^2    # 0.40 at 0 s, 0.85 at 30 s, 1 from 60 s on
 
-C = 9.0     # global scale constant, does not affect ranking order
+C = 11.75     # global scale constant, does not affect ranking order
 ```
 
 Factor by factor, in descending priority:
 
-* **SR_eff^2.30**: difficulty is the primary driver. SR_eff is the map's star rating
+* **SR_eff^2.20**: difficulty is the primary driver. SR_eff is the map's star rating
   **recomputed at the play's clock rate** for DT/HT, **on the map the conversion mods produced**
   for LT, and **in the play's JUDGEMENT ARM** for EZ/HR (see mods below), not the base SR. The three
   are orthogonal, so the server stores their cross product: three arms times two streams times three
@@ -48,15 +48,14 @@ Factor by factor, in descending priority:
   score and with falling credit below it. It is a property of the MAP, not of the play, and it
   travels in the same stored cell as the rating because a price needs both. A play whose cell is not
   stored yet is PENDING, exactly as an unfilled `sr_dt` has been since backlog 90.
-* **cleanliness^13.5134**: cells the play did not type right. Since the backlog-213 amendment that
+* **cleanliness^15.5**: cells the play did not type right. Since the backlog-213 amendment that
   is `miss + good`, i.e. a cell nobody finished PLUS one finished with the wrong character and never
   corrected; before it, `miss` alone. Since the v22 amendment the count is measured as a FRACTION of
   the map's DIFFICULT CHARACTERS rather than as a raw count over the plain note count, so the same
   miss RATE costs the same share of the core price on every map, where the old shape made the cliff
   move with map size. `count_power` (1.2) is the power the fraction carries and `miss_exponent`
-  (13.5134) the power the base carries; the second is `ln(2)/ln(1/0.95)`, the exponent that puts
-  HALF the core price at a 5% miss rate AT a count power of 1. At the live 1.2 the same 5% keeps
-  0.686, 10% keeps 0.414, 25% keeps 0.059 and half the difficult characters keeps 0.00044. The base
+  (15.5, raised from 13.5134 at v28) the power the base carries. A 5% miss rate keeps 0.649 of the
+  core price, 10% keeps 0.364, 25% keeps 0.039 and half the difficult characters keeps 0.00014. The base
   reaches zero only when EVERY difficult character was missed; the `max(0, ...)` is still
   load-bearing, because misses are cells and a map has fewer difficult characters than cells, so the
   fraction really can exceed 1 and a fractional power on a negative base is not a real number. A map
@@ -82,7 +81,7 @@ Factor by factor, in descending priority:
 * **accShare(acc)**: a NORMALISED EXPONENTIAL above a FLOOR since the v23 amendment, replacing
   `acc^accuracy_exponent`. Accuracy is rescaled onto `[acc_floor, 1]` and run through
   `(e^(k·t) − 1)/(e^k − 1)`, which pins both ends for every steepness: the floor is exactly where
-  the price reaches zero and a perfect play is exactly 1, so `acc_steepness` (1.75) moves the SHAPE
+  the price reaches zero and a perfect play is exactly 1, so `acc_steepness` (2.10) moves the SHAPE
   without moving either end. `acc_floor` (0.5) is the hard end: an accuracy at or below it earns
   nothing at all, which the power curve only ever approached. In type!beat real accuracies live at
   55–93%, not 97–100%, which is why the shaping is done on the bottom of the range rather than by a
@@ -96,10 +95,10 @@ Factor by factor, in descending priority:
   rather than a code change.
 * **(1 + comboBonus)**: a PERCENTAGE OF THE PRICE since the v22 amendment, where backlog 270 had
   made it a number of pp added beside one. The ceiling is a straight line through the origin worth
-  `combo_bonus_at_200_cells` (1.0) percent at 200 cells, capped at `combo_bonus_cap` (10.0) percent
+  `combo_bonus_at_200_cells` (0.6) percent at 200 cells, capped at `combo_bonus_cap` (6.0) percent
   from 2000 cells up, times the share of the map the longest run held, times `combo_bonus_perfect`
-  (1.5) when the play was SPOTLESS and held the whole map in one run. So a 2000-cell map pays +15%
-  for 2000/2000 and just under +10% for 1999/2000, and a 400-cell map pays at most +3%.
+  (1.5) when the play was SPOTLESS and held the whole map in one run. So a 2000-cell map pays +9%
+  for 2000/2000 and just under +6% for 1999/2000, and a 400-cell map pays at most +1.8%.
   * WHY A PERCENTAGE. As an amount the bonus was worth the same number of pp on a play that earned
     150 and on one the miss term had zeroed, so a give-up run that happened to hold a short streak
     still collected something. As a percentage a price zeroed by misses stays zero, and the mod
@@ -199,10 +198,15 @@ stored `ranked = false` and therefore earn no pp.
   map's rating; see the 2026-08-12 Literate amendment for why that became a double count, and for
   the storage consequence (Literate is orthogonal to rate, so the server stores **six** ratings per
   difficulty, not three).
-* **FL** (flashlight): × `max(1.0, 1 + 0.02 + 0.06·log10(notes/100))`. Much smaller than osu's
-  flashlight bonus, but grows with song length, so it pays off on long maps. The `max` clamp is
-  required: unclamped, the raw term dips **below 1.0 under ~46 notes**, which would punish FL on
-  short maps rather than "barely move".
+* **FL** (flashlight): × `max(1.015, 1 + 0.02 + 0.06·log10(memoryNotes/100))`. Much smaller than osu's
+  flashlight bonus, but grows with how much there is to remember, so it pays off on long maps. Since
+  v28 `memoryNotes = round(0.25·notes + 0.75·min(unique, notes))`, where `unique` is the map's UNIQUE
+  MEMORIZABLE CHARACTERS (`LyricDifficulty.ModelResult.UniqueMemorizableCharacters`: the characters of
+  distinct 8-character stretches of its text, freestyle slots excluded), stored as `uc` in the same
+  `beatmaps.ratings` cell. A map that repeats the same few lines therefore pays a smaller bonus, and one
+  that repeats nothing pays what its note count always did. A cell without `uc` reads `notes`. The `max`
+  clamp is required: unclamped, the raw term dips **below 1.0 under ~46 notes**, which would punish FL
+  on short maps. The 1.015 floor holds up to 82 memory notes.
 * **EZ** (Easy): a JUDGEMENT ARM of SR_eff, plus a flat × 0.85. The mod DOUBLES every judgement
   window and shelters the whole WORD rather than the syllable, and since the difficulty rework the
   star rating prices the intervals a press may land in, so the play is rated against the matrix's
@@ -210,22 +214,23 @@ stored `ranked = false` and therefore earn no pp.
   being true then. The flat term is what the PP Sandbox charges for what is LEFT after the arm, at
   its live dial. Its score multiplier is osu's 0.5x for a difficulty reduction, the same value No
   Fail carries; the pp value is separate.
-* **HR** (Hard Rock): a JUDGEMENT ARM of SR_eff, and flat × 1.00, i.e. NEUTRAL in modMult. Since
+* **HR** (Hard Rock): a JUDGEMENT ARM of SR_eff, and flat × 1.08 since v28 (neutral from v22). Since
   backlog 264 the mod judges under the classic per-character point-target rule at the same 1.0x
   windows as an unmodded play (a stored replay from before that change still resolves under the
   halved ladder, carried by the replay's own CONFIG frame). Those point targets are exactly what the
-  rework's rhythm arm reads, so the play is rated against the matrix's `hr` cell and the flat term is
-  left at 1.0 rather than paying for the same change twice, which is the double count this file
-  exists to forbid. It used to be a flat × 1.25 against Easy's 0.75. Its score multiplier is a
+  rework's rhythm arm reads, so the play is rated against the matrix's `hr` cell. The flat 1.08 is for
+  what the arm does not see: measured over players' own plays on the same map with and without the
+  mod, Hard Rock costs about 7% accuracy beyond what the rating pays for. It used to be a flat × 1.25
+  against Easy's 0.75. Its score multiplier is a
   separate 1.10x, chosen so the fattest reachable ranked stack stays under the server's 2.0 stack
   cap.
-* **RE** (Recite): × `1 + 2.0·(FL(notes) − 1)`, i.e. a SCALE on Flashlight's bonus rather than a
+* **RE** (Recite): × `1 + 2.0·(FL(memoryNotes) − 1)`, i.e. a SCALE on Flashlight's bonus rather than a
   flat term (the v23 amendment; it was a flat × 1.07 at v21). The lyric is hidden until the line is
   sung, which is what Flashlight charges for (the map is typed from memory rather than read ahead),
   and that cost grows with how much map there is to hold in the head, so the mod is length-scaled for
   the same reason Flashlight is. `recite_multiplier` (2.0) is the scale: 0 is free, 1 is exactly what
-  Flashlight is worth, and the live 2.0 pays twice it. Under Flashlight's own floor (~46 notes) there
-  is no bonus to scale, so Recite is worth exactly nothing there too. The two mods still MULTIPLY
+  Flashlight is worth, and the live 2.0 pays twice it. On Flashlight's own floor (82 memory
+  notes and under) Recite is worth 1.030. The two mods still MULTIPLY
   when both are selected, exactly as every other pair does.
 * **FC** (Fletcher): flat × 1.02 (backlog 270). The caret is PINNED back to the line the song is
   on, which since backlog 208 is the harder half of the pair (the unpinned caret became the
@@ -1558,3 +1563,37 @@ typability bonus of `1 + max(0, -meanZ)/100`, and a Shift surcharge per shifted 
 Literate), so `LyricPace.VERSION` moves 27 to 28 and the catalogue re-rates, and
 `PerformancePoints.VERSION` moves 26 to 27 so every stored row reprices. Both sweeps run at the next
 boot, in either order, as at v24.
+
+## Amendment (2026-12-23): the ratings are rebuilt, memory mods read unique text (PR 69, v28)
+
+THE RATINGS. The game's difficulty calculator moves to version 20 and `LyricPace.VERSION` to 34, so
+every map is rated again: how easy a line is to type comes from a model trained on real keystrokes
+(for Polyglot too, on the keys actually pressed), the rhythm is read from every press and breaks reset
+it, a repeated stretch of lyrics counts for less where it repeats (the whole-map repetition cut of
+LyricPace v30 is gone), and a freestyle slot counts by the pattern it makes. A hold is unchanged from
+v31: its key pressed again every half beat.
+
+THE FORMULA. The shape of the product is unchanged. The dials:
+
+| constant | v27 | v28 |
+| --- | --- | --- |
+| `scale` | 9.0 | 11.75 |
+| `sr_exponent` | 2.30 | 2.20 |
+| `miss_exponent` | 13.5134 | 15.5 |
+| `acc_steepness` | 1.75 | 2.10 |
+| `combo_bonus_at_200_cells` | 1.0 | 0.6 |
+| `combo_bonus_cap` | 10.0 | 6.0 |
+| `hard_rock_multiplier` | 1.0 | 1.08 |
+| `flashlight_floor` | 1.0 | 1.015 |
+
+FLASHLIGHT AND RECITE take one new input. Both used to grow with the note count; both now grow with
+`EffectiveMemoryNotes(notes, unique)`, a quarter of the notes plus three quarters of the map's unique
+memorizable characters (clamped to the notes). The combo bonus already pays for length, so a map that
+repeats the same few lines no longer pays a memory mod as if every line were new.
+
+STORAGE. Each cell of `beatmaps.ratings` gains `uc` beside `sr` and `dc`. No column is added, so there is
+no migration. A cell written before this change has no `uc` and prices those two mods on the note count
+until the pace sweep, which runs first at boot, rates the map again.
+
+WHAT REPRICES. Everything: both the ratings and the constants moved. Both sweeps run at the next boot, in
+either order, as at v24.

@@ -302,6 +302,8 @@ public class PolyglotParityTest
         string? lang = clientLanguage(decoded);
         var matrix = BeatmapRatings.Parse(serverParse(osu).RatingsJson)!;
 
+        var calculator = new TypeBeatRuleset().CreateDifficultyCalculator(new FlatWorkingBeatmap(decoded));
+
         Assert.That(matrix.Polyglot!.Supported, Is.True, "every fixture is a script the game rates under the mod");
 
         (Mod? Mod, ServerArm Arm, string Name)[] arms = [(null, ServerArm.None, "none"), (new TypeBeatModEasy(), ServerArm.Easy, "ez"), (new TypeBeatModHardRock(), ServerArm.HardRock, "hr")];
@@ -327,6 +329,7 @@ public class PolyglotParityTest
                 Assert.That(cell, Is.Not.Null, arm);
                 Assert.That(cell!.Value.Stars, Is.EqualTo(ClientPp.StarsFor(client, mods, lang)), $"{arm}: stars");
                 Assert.That(cell.Value.DifficultCharacters, Is.EqualTo(ClientPp.DifficultCharactersFor(client, mods, lang)), $"{arm}: difficult characters");
+                Assert.That(cell.Value.UniqueMemorizableCharacters, Is.EqualTo(((TypeBeatDifficultyAttributes)calculator.Calculate(mods)).UniqueMemorizableCharacters), $"{arm}: unique memorizable characters");
             }
 
             // The premise: the projection moves the rating at all (or the cells could be the base ones).

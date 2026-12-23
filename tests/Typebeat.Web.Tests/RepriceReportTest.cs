@@ -203,7 +203,7 @@ public class RepriceReportTest
         {
             Assert.That(Length.Count(parsed.Lines, literate: false), Is.EqualTo(5), "ab + space + cd");
             Assert.That(Length.StarBonus(Length.Count(parsed.Lines, literate: false)), Is.EqualTo(0));
-            Assert.That(parsed.Pace.DifficultyRating, Is.EqualTo(0.94495566349513949));
+            Assert.That(parsed.Pace.DifficultyRating, Is.EqualTo(0.96220845166766023).Within(1e-9));
         });
     }
 
@@ -297,8 +297,8 @@ public class RepriceReportTest
             // of two plays on the same map exactly as every other factor does.
             double bonus = Length.StarBonus(800);
 
-            // 2.30 is sr_exponent; this file is not on the pp tool's marked list, so it is spelled out.
-            Assert.That(row.StarBonusRatio!.Value, Is.EqualTo(Math.Pow((5.0 + bonus) / 5.0, 2.30)).Within(1e-9));
+            // 2.20 is sr_exponent; this file is not on the pp tool's marked list, so it is spelled out.
+            Assert.That(row.StarBonusRatio!.Value, Is.EqualTo(Math.Pow((5.0 + bonus) / 5.0, 2.20)).Within(1e-9));
 
             // And the whole move is the one divided by the other.
             Assert.That(row.Ratio!.Value, Is.EqualTo(row.StarBonusRatio!.Value / Length.DeletedPpFactor(800)).Within(1e-9));

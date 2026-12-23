@@ -30,7 +30,7 @@ public class PerformancePointsTest
     /// full combo. Independently evaluated, so a refactor that looks right and prices wrong fails
     /// here rather than passing every structural assertion below.
     /// </summary>
-    private const double reference_pp = 145.510390; // pp[f.compute(4, 500, 0, 0.9, 500, difficult=500)]
+    private const double reference_pp = 154.520329; // pp[f.compute(4, 500, 0, 0.9, 500, difficult=500)]
 
     [Test]
     public void Compute_MatchesAnIndependentlyEvaluatedReferencePlay()
@@ -57,30 +57,67 @@ public class PerformancePointsTest
     [TestCase(20)]
     [TestCase(45)]
     [TestCase(46)]
-    public void FlashlightMultiplier_ClampsToOneOnShortMaps(int notes)
+    [TestCase(82)]
+    public void FlashlightMultiplier_ClampsToTheFloorOnShortMaps(int notes)
     {
         double raw = 1 + 0.02 + 0.06 * Math.Log10(notes / 100.0); // pp:const flashlight_offset=0.02 flashlight_weight=0.06 reference_notes=100.0
 
         Assert.Multiple(() =>
         {
-            Assert.That(raw, Is.LessThan(1.0), "the raw term is below 1 here, which is what the clamp is for");
-            Assert.That(PerformancePoints.FlashlightMultiplier(notes), Is.EqualTo(1.0).Within(1e-12)); // pp[f.flashlight_floor]
+            Assert.That(raw, Is.LessThan(1.015), "the raw term is below the floor here, which is what the clamp is for"); // pp:const flashlight_floor=1.015
+            Assert.That(PerformancePoints.FlashlightMultiplier(notes), Is.EqualTo(1.015).Within(1e-12)); // pp[f.flashlight_floor]
         });
     }
 
-    [TestCase(47, 1.000326)] // pp[f.flashlight(47)]
+    [TestCase(83, 1.015145)] // pp[f.flashlight(83)]
     [TestCase(100, 1.02)] // pp[f.flashlight(100)]
     [TestCase(500, 1.061938)] // pp[f.flashlight(500)]
     public void FlashlightMultiplier_GrowsWithLengthOnceAboveTheFloor(int notes, double expected)
         => Assert.That(PerformancePoints.FlashlightMultiplier(notes), Is.EqualTo(expected).Within(1e-6));
 
     [Test]
-    public void FlashlightMultiplier_CrossesOneAtAboutFortySixNotes()
+    public void EffectiveMemoryNotes_BlendsTheNotesWithTheUniqueText()
     {
         Assert.Multiple(() =>
         {
-            Assert.That(PerformancePoints.FlashlightMultiplier(46), Is.EqualTo(1.0).Within(1e-12)); // pp[f.flashlight_floor]
-            Assert.That(PerformancePoints.FlashlightMultiplier(47), Is.GreaterThan(1.0));
+            Assert.That(PerformancePoints.EffectiveMemoryNotes(500, null), Is.EqualTo(500), "a cell stored before v28");
+            Assert.That(PerformancePoints.EffectiveMemoryNotes(500, 500), Is.EqualTo(500));
+            Assert.That(PerformancePoints.EffectiveMemoryNotes(500, 600), Is.EqualTo(500));
+            Assert.That(PerformancePoints.EffectiveMemoryNotes(675, 11), Is.EqualTo(177));
+            Assert.That(PerformancePoints.EffectiveMemoryNotes(100, 0), Is.EqualTo(25));
+        });
+    }
+
+    [Test]
+    public void ForScore_ReadsTheUniqueTextOffTheStoredCellForMemoryModsOnly()
+    {
+        static BeatmapRatings Stored(double? unique)
+        {
+            var cell = new JObject { ["sr"] = 6.0, ["dc"] = 500.0 };
+            if (unique is double u)
+                cell["uc"] = u;
+            string key = BeatmapRatings.Key(LyricDifficulty.JudgementArm.None, false, 1.0);
+            var document = new JObject { ["version"] = BeatmapRatings.SCHEMA_VERSION, ["cells"] = new JObject { [key] = cell } };
+            return BeatmapRatings.Parse(BeatmapRatings.Parse(document.ToString())!.ToJson())!;
+        }
+
+        static double Price(BeatmapRatings ratings, params ScoreMod[] mods)
+            => PerformancePoints.ForScore(true, mods, new PerformancePoints.NoteCounts(800, 0), 0.98, 800, ratings).Pp!.Value;
+
+        var varied = Stored(800);
+        var repetitive = Stored(80);
+        var old = Stored(null);
+
+        Assert.Multiple(() =>
+        {
+            foreach (string acronym in new[] { "FL", "RE" })
+            {
+                var mod = new ScoreMod(acronym, null);
+                Assert.That(Price(repetitive, mod), Is.LessThan(Price(varied, mod)), acronym);
+                Assert.That(Price(old, mod), Is.EqualTo(Price(varied, mod)), acronym + ": no stored count reads the notes");
+            }
+
+            Assert.That(Price(repetitive), Is.EqualTo(Price(varied)), "no other play reads it");
         });
     }
 
@@ -95,7 +132,7 @@ public class PerformancePointsTest
     {
         // 1000 notes on a 4-star map with 1000 difficult characters, 900 of them missed: exactly the
         // shape the miss term exists to kill. The missed fraction is 0.9, so the base is
-        // 1 - 0.9^1.2 = 0.1197 and the term is 0.1197^13.5134, about 2.5e-13, which is then
+        // 1 - 0.9^1.2 = 0.1188 and the term is 0.1188^15.5, about 5e-15, which is then
         // multiplied by a timing term of exactly 0 (10% accuracy is under the floor).
         //
         // IT IS AN EXACT ZERO SINCE v22, WHERE v21 LEFT 0.375 pp BEHIND. The combo bonus used to be
@@ -170,18 +207,16 @@ public class PerformancePointsTest
         }
     }
 
-    [TestCase(0.01, 0.947522)]
-    [TestCase(0.02, 0.883235)]
-    [TestCase(0.05, 0.686380)]
-    [TestCase(0.10, 0.414482)]
-    [TestCase(0.25, 0.058506)]
-    [TestCase(0.50, 0.000443)]
+    [TestCase(0.01, 0.940043)] // pp[f.miss_term(1000, 10, 1000)]
+    [TestCase(0.02, 0.867260)] // pp[f.miss_term(1000, 20, 1000)]
+    [TestCase(0.05, 0.649439)] // pp[f.miss_term(1000, 50, 1000)]
+    [TestCase(0.10, 0.364146)] // pp[f.miss_term(1000, 100, 1000)]
+    [TestCase(0.25, 0.038545)] // pp[f.miss_term(1000, 250, 1000)]
+    [TestCase(0.50, 0.000142)] // pp[f.miss_term(1000, 500, 1000)]
     public void Compute_TheCleanlinessCurveIsTheCalibratedOne(double missRate, double expectedShare)
     {
         // The live curve, quoted at six rates so a retune of either dial is unmistakable rather than
-        // merely red. miss_exponent is ln(2)/ln(1/0.95) = 13.5134, which is the exponent that puts
-        // HALF the core price at a 5% miss rate AT count_power 1; the live count_power is 1.2, which
-        // bends the fraction and lands 5% at 0.686 instead, buying a grace region at low miss rates
+        // merely red. count_power (1.2) bends the fraction, buying a grace region at low miss rates
         // and a steeper fall near the top.
         const int difficult = 1000;
         double spotless = PerformancePoints.Compute(4, 2000, difficult, 0, 1.0, 0, no_mods);
@@ -193,7 +228,7 @@ public class PerformancePointsTest
 
             // And the shape spelled out, so the numbers above are checkable rather than recorded.
             Assert.That(kept / spotless,
-                Is.EqualTo(Math.Pow(Math.Max(0, 1 - Math.Pow(missRate, 1.2)), 13.5134)).Within(1e-9)); // pp:const count_power=1.2 miss_exponent=13.5134
+                Is.EqualTo(Math.Pow(Math.Max(0, 1 - Math.Pow(missRate, 1.2)), 15.5000)).Within(1e-9)); // pp:const count_power=1.2 miss_exponent=15.5000
         });
     }
 
@@ -214,8 +249,8 @@ public class PerformancePointsTest
             // Both are the same play but for the count, so the ratio is exactly the two cleanliness
             // terms and nothing else.
             Assert.That(concentrated / spread,
-                Is.EqualTo(Math.Pow(Math.Max(0, 1 - Math.Pow(5 / 100.0, 1.2)), 13.5134)
-                           / Math.Pow(Math.Max(0, 1 - Math.Pow(5 / 500.0, 1.2)), 13.5134)).Within(1e-9));
+                Is.EqualTo(Math.Pow(Math.Max(0, 1 - Math.Pow(5 / 100.0, 1.2)), 15.5) // pp:const count_power=1.2 miss_exponent=15.5
+                           / Math.Pow(Math.Max(0, 1 - Math.Pow(5 / 500.0, 1.2)), 15.5)).Within(1e-9)); // pp:const count_power=1.2 miss_exponent=15.5
         });
     }
 
@@ -224,7 +259,7 @@ public class PerformancePointsTest
     {
         // Same map, same length, same difficult-character count. A sloppy-but-complete play beats a
         // high-accuracy play that dropped 5% of the map's difficult characters, which is what the
-        // 13.5134 exponent is for.
+        // miss exponent is for.
         double sloppyButClean = PerformancePoints.Compute(4, 500, 500, misses: 0, accuracy: 0.85, maxCombo: 500, mods: no_mods);
         double accurateButMissy = PerformancePoints.Compute(4, 500, 500, misses: 25, accuracy: 0.93, maxCombo: 350, mods: no_mods);
 
@@ -247,7 +282,7 @@ public class PerformancePointsTest
         {
             double perfect = PerformancePoints.Compute(stars, 500, 500, 0, 1.0, maxCombo: 0, mods: no_mods);
 
-            Assert.That(perfect, Is.EqualTo(9.0 * Math.Pow(stars, 2.30)), $"stars={stars}"); // pp:const scale=9.0 sr_exponent=2.30
+            Assert.That(perfect, Is.EqualTo(11.75 * Math.Pow(stars, 2.20)), $"stars={stars}"); // pp:const scale=11.75 sr_exponent=2.20
         }
     }
 
@@ -296,7 +331,7 @@ public class PerformancePointsTest
         // the one the knee would break: a play at accuracy exactly acc_knee is NOT worth half of
         // what it would be without a knee.
         double onTheOldKnee = PerformancePoints.Compute(4, 500, 500, 0, 0.80, maxCombo: 0, mods: no_mods);
-        double curveAlone = 9.0 * Math.Pow(4, 2.30) * expCurve((0.80 - 0.5) / 0.5); // pp:const scale=9.0 sr_exponent=2.30 acc_floor=0.5*2
+        double curveAlone = 11.75 * Math.Pow(4, 2.20) * expCurve((0.80 - 0.5) / 0.5); // pp:const scale=11.75 sr_exponent=2.20 acc_floor=0.5*2
 
         Assert.Multiple(() =>
         {
@@ -307,7 +342,7 @@ public class PerformancePointsTest
 
     /// <summary>The normalised exponential, written out so the assertions above are checkable.</summary>
     private static double expCurve(double t)
-        => (Math.Exp(1.75 * t) - 1) / (Math.Exp(1.75) - 1); // pp:const acc_steepness=1.75*2
+        => (Math.Exp(2.10 * t) - 1) / (Math.Exp(2.10) - 1); // pp:const acc_steepness=2.10*2
 
     // ---------------------------------------------------------------------------------------------
     // The combo bonus: a PERCENTAGE of the price, capped, scaled by the map's length, with a kicker
@@ -329,23 +364,22 @@ public class PerformancePointsTest
 
         Assert.Multiple(() =>
         {
-            // 1000 cells earns a 5% ceiling (1% per 200), and half the map collects half of it.
-            // 1000 cells earns a 5% ceiling at combo_bonus_at_200_cells = 1.0 percent per 200,
-            // and half the map collects half of it. Spelled as the 5% rather than as the
+            // 1000 cells earns a 3% ceiling at combo_bonus_at_200_cells = 0.6 percent per 200,
+            // and half the map collects half of it. Spelled as the 3% rather than as the
             // constant, because the derivation is what the assertion is about.
-            Assert.That(halfRun / noRun, Is.EqualTo(1 + 0.05 * 0.5).Within(1e-12));
+            Assert.That(halfRun / noRun, Is.EqualTo(1 + 0.03 * 0.5).Within(1e-12));
             Assert.That(harderHalfRun / harder, Is.EqualTo(halfRun / noRun).Within(1e-12),
                 "the same percentage on a harder map, which an additive bonus could not be");
         });
     }
 
-    [TestCase(100, 0.5)]
-    [TestCase(200, 1.0)]
-    [TestCase(400, 2.0)]
-    [TestCase(1000, 5.0)]
-    [TestCase(2000, 10.0)] // pp:const combo_bonus_cap=10.0
-    [TestCase(5000, 10.0)] // pp:const combo_bonus_cap=10.0
-    [TestCase(20000, 10.0)] // pp:const combo_bonus_cap=10.0
+    [TestCase(100, 0.3)]
+    [TestCase(200, 0.6)]
+    [TestCase(400, 1.2)]
+    [TestCase(1000, 3.0)]
+    [TestCase(2000, 6.0)] // pp:const combo_bonus_cap=6.0
+    [TestCase(5000, 6.0)] // pp:const combo_bonus_cap=6.0
+    [TestCase(20000, 6.0)] // pp:const combo_bonus_cap=6.0
     public void Compute_TheComboCeilingIsAStraightLineThroughTheOriginUntilItCaps(int notes, double expectedPercent)
     {
         // The ceiling a map's LENGTH earns: combo_bonus_at_200_cells percent at 200 cells on a line
@@ -365,7 +399,7 @@ public class PerformancePointsTest
     {
         // THE KICKER IS A CLIFF, deliberately: it is worth combo_bonus_perfect times the ceiling and
         // it needs BOTH halves, every cell in one run AND nothing dropped. A 2000-cell map therefore
-        // pays +15% for 2000/2000 and just under +10% for 1999/2000, and a play that held the whole
+        // pays +9% for 2000/2000 and just under +6% for 1999/2000, and a play that held the whole
         // map in one run while dropping a cell somewhere cannot (the two are mutually exclusive on a
         // real play, and the count clamp makes them so here too).
         double noRun = PerformancePoints.Compute(4, 2000, 2000, 0, 0.9, 0, no_mods);
@@ -374,11 +408,11 @@ public class PerformancePointsTest
 
         Assert.Multiple(() =>
         {
-            // 2000 cells is where combo_bonus_cap (10 percent) takes over, and a spotless full
-            // combo multiplies that ceiling by combo_bonus_perfect (1.5), so 1.15.
-            Assert.That(full / noRun, Is.EqualTo(1.15).Within(1e-12));
-            Assert.That(oneShort / noRun, Is.EqualTo(1.09995).Within(1e-12));
-            Assert.That(full / oneShort, Is.GreaterThan(1.045), "the kicker is a real step, not a rounding");
+            // 2000 cells is where combo_bonus_cap (6 percent) takes over, and a spotless full
+            // combo multiplies that ceiling by combo_bonus_perfect (1.5), so 1.09.
+            Assert.That(full / noRun, Is.EqualTo(1.09).Within(1e-12));
+            Assert.That(oneShort / noRun, Is.EqualTo(1.05997).Within(1e-12));
+            Assert.That(full / oneShort, Is.GreaterThan(1.025), "the kicker is a real step, not a rounding");
         });
     }
 
@@ -439,7 +473,7 @@ public class PerformancePointsTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(pp, Is.EqualTo(364.675083).Within(1e-5)); // pp[f.compute(5, 1, 0, 1, 1, difficult=1)]
+            Assert.That(pp, Is.EqualTo(405.313826).Within(1e-5)); // pp[f.compute(5, 1, 0, 1, 1, difficult=1)]
             Assert.That(pp, Is.GreaterThan(reference_pp));
         });
     }
@@ -638,15 +672,14 @@ public class PerformancePointsTest
         {
             foreach (int notes in new[] { 1, 46, 47, 100, 300, 500, 5000 })
             {
-                // The definition, held at every length including under Flashlight's own floor, where
-                // Recite is therefore worth exactly nothing either.
+                // The definition, held at every length including on Flashlight's own floor.
                 Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("RE", null)], notes),
                     Is.EqualTo(1 + 2.0 * (PerformancePoints.FlashlightMultiplier(notes) - 1)).Within(1e-12), // pp:const recite_multiplier=2.0
                     $"notes={notes}");
             }
 
-            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("RE", null)], 46), Is.EqualTo(1.0).Within(1e-12),
-                "under Flashlight's floor there is no bonus to scale");
+            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("RE", null)], 46), Is.EqualTo(1.0299999999999998).Within(1e-12), // pp[f.recite_multiplier_for(46)]
+                "twice Flashlight's floor");
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("RE", null)], 100), Is.EqualTo(1.04).Within(1e-12), // pp[f.recite_multiplier_for(100)]
                 "twice Flashlight's 2% at the pivot");
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("re", null)], 300),
@@ -680,31 +713,30 @@ public class PerformancePointsTest
     /// EASY AND HARD ROCK ARE NOT WHAT THEY WERE. Both mods move the engine's own windows, and since
     /// the difficulty rework the STAR RATING prices the intervals a press may land in, so each is a
     /// JUDGEMENT ARM of the rating (<see cref="PerformancePoints.JudgementArmFor"/>) and the flat
-    /// term here is only what the sandbox charges for what is LEFT. Hard Rock's is therefore
-    /// NEUTRAL: charging it here as well would pay for the same change twice.
+    /// term here is only for what is LEFT: Easy keeps 0.85, and since v28 Hard Rock adds 1.08.
     /// </summary>
     [Test]
-    public void ModMultiplier_EasyTrimsAndHardRockIsNeutralBecauseTheArmPricesIt()
+    public void ModMultiplier_EasyTrimsAndHardRockAddsWhatTheirArmsLeave()
     {
         Assert.Multiple(() =>
         {
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("EZ", null)], 300), Is.EqualTo(0.85).Within(1e-12)); // pp[f.easy_multiplier]
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("ez", null)], 300), Is.EqualTo(0.85).Within(1e-12)); // pp[f.easy_multiplier]
-            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null)], 300), Is.EqualTo(1.0).Within(1e-12)); // pp[f.hard_rock_multiplier]
-            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("hr", null)], 300), Is.EqualTo(1.0).Within(1e-12)); // pp[f.hard_rock_multiplier]
+            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null)], 300), Is.EqualTo(1.08).Within(1e-12)); // pp[f.hard_rock_multiplier]
+            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("hr", null)], 300), Is.EqualTo(1.08).Within(1e-12)); // pp[f.hard_rock_multiplier]
 
             // Stacks with the other flat multipliers, and a duplicated acronym is applied once.
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("EZ", null), new ScoreMod("NF", null)], 300),
                 Is.EqualTo(0.765).Within(1e-12)); // pp[f.mod_multiplier(["EZ", "NF"], 300)]
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null), new ScoreMod("NF", null)], 300),
-                Is.EqualTo(0.9).Within(1e-12)); // pp[f.mod_multiplier(["HR", "NF"], 300)]
+                Is.EqualTo(0.9720000000000001).Within(1e-12)); // pp[f.mod_multiplier(["HR", "NF"], 300)]
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("EZ", null), new ScoreMod("EZ", null)], 300),
                 Is.EqualTo(0.85).Within(1e-12)); // pp[f.easy_multiplier]
 
             // The client makes Easy and Hard Rock mutually exclusive, so a row carrying both is
             // tamper-shaped; it is priced as the product rather than guessed at.
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null), new ScoreMod("EZ", null)], 300),
-                Is.EqualTo(0.85).Within(1e-12));
+                Is.EqualTo(0.85 * 1.08).Within(1e-12)); // pp:const easy_multiplier=0.85 hard_rock_multiplier=1.08
         });
     }
 
@@ -760,7 +792,7 @@ public class PerformancePointsTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(bare, Is.EqualTo(40.325363).Within(1e-5)); // pp[f.compute(3, 300, 5, 0.8, 250, difficult=300)]
+            Assert.That(bare, Is.EqualTo(41.720032).Within(1e-5)); // pp[f.compute(3, 300, 5, 0.8, 250, difficult=300)]
 
             foreach ((string acronym, double multiplier) in new[] { ("NF", 0.90), ("FT", 0.90), ("EZ", 0.85) }) // pp:const no_fail_multiplier=0.90*2 easy_multiplier=0.85
             {
@@ -769,12 +801,11 @@ public class PerformancePointsTest
             }
 
             // Literate does not reach this function at all: it moves the star rating that was passed
-            // IN, not the multiplier applied here (backlog 144). Nor does Hard Rock, whose flat term
-            // is neutral because the judgement arm prices it.
+            // IN, not the multiplier applied here (backlog 144).
             Assert.That(PerformancePoints.Compute(3, 300, 300, 5, 0.8, 250, [new ScoreMod("LT", null)]),
                 Is.EqualTo(bare).Within(1e-9));
             Assert.That(PerformancePoints.Compute(3, 300, 300, 5, 0.8, 250, [new ScoreMod("HR", null)]),
-                Is.EqualTo(bare).Within(1e-9));
+                Is.EqualTo(bare * 1.08).Within(1e-9)); // pp:const hard_rock_multiplier=1.08
             Assert.That(PerformancePoints.Compute(3, 300, 300, 5, 0.8, 250, [new ScoreMod("FL", null)]),
                 Is.EqualTo(bare * PerformancePoints.FlashlightMultiplier(300)).Within(1e-9));
         });
@@ -1240,11 +1271,9 @@ public class PerformancePointsTest
             Assert.That(dt!.Value, Is.GreaterThan(nomod!.Value));
             Assert.That(ht!.Value, Is.LessThan(nomod.Value));
 
-            // And so does the ARM. Hard Rock's flat multiplier is exactly 1.0, so its whole price
-            // difference comes through the cell it selected, which is the point of making the arm a
-            // rating input instead of a second multiplier.
-            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null)], 500), Is.EqualTo(1.0));
-            Assert.That(hr!.Value, Is.GreaterThan(nomod.Value));
+            // And so does the ARM: Hard Rock is worth more than its flat multiplier, through the cell it
+            // selected.
+            Assert.That(hr!.Value, Is.GreaterThan(nomod.Value * PerformancePoints.ModMultiplier([new ScoreMod("HR", null)], 500)));
         });
     }
 
@@ -1455,7 +1484,7 @@ public class PerformancePointsTest
         // whose cell is missing stays pending rather than being priced with a zeroed
         // difficult-character count. If this moves, so do the game's PerformancePoints.VERSION and
         // docs/pp.md.
-        Assert.That(PerformancePoints.VERSION, Is.EqualTo(27)); // pp:version
+        Assert.That(PerformancePoints.VERSION, Is.EqualTo(28)); // pp:version
     }
 
     [Test]

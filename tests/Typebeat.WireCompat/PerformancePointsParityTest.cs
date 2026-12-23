@@ -58,11 +58,10 @@ namespace Typebeat.WireCompat;
 /// the DIFFICULT-CHARACTER count each carries, which is the second half of a price since
 /// <c>VERSION</c> 22 and which the server stores in <c>beatmaps.ratings</c>
 /// (034_ratings_matrix.sql).</item>
-/// <item>TYPABILITY. Both sides now read an embedded table of per-line scores and, for a line the
-/// table does not carry, compute one from the same model and dictionaries. The server's copy is
-/// embedded under a DIFFERENT MANIFEST PREFIX, which is the one sanctioned difference between the
-/// two files, so "the same bytes are actually reachable on both sides" is a claim that has to be
-/// made here rather than assumed.</item>
+/// <item>TYPABILITY. Both sides score a line with the same trained model, read from embedded tables.
+/// The server's copy is embedded under a DIFFERENT MANIFEST PREFIX, which is the one sanctioned
+/// difference between the two files, so "the same bytes are actually reachable on both sides" is a
+/// claim that has to be made here rather than assumed.</item>
 /// </list>
 ///
 /// <para>
@@ -91,6 +90,14 @@ public class PerformancePointsParityTest
         => Typebeat.Web.ScoreMods.Parse(JsonConvert.SerializeObject(mods.Select(m => new APIMod(m)).ToArray()));
 
     private static IReadOnlyList<Mod> Stack(params Mod[] mods) => mods;
+
+    /// <summary>The map's two counts a client play is priced with, as the game's difficulty calculator reads them.</summary>
+    private static ClientPp.NoteCounts ClientCounts(IReadOnlyDictionary<HitResult, int> play, IReadOnlyList<ClientLine> map, IReadOnlyList<Mod> mods)
+        => ClientPp.CountNotes(play) with
+        {
+            DifficultCharacters = ClientPp.DifficultCharactersFor(map, mods),
+            UniqueMemorizableCharacters = ClientDifficulty.ComputeDetail(map, 1, ClientPp.IsLiterate(mods), ClientDifficulty.Live, ClientPp.JudgementArmFor(mods)).UniqueMemorizableCharacters,
+        };
 
     private static T At<T>(T mod, double rate) where T : ModRateAdjust
     {
@@ -146,7 +153,7 @@ public class PerformancePointsParityTest
     /// </summary>
     private static double ComboFactor(int notes, int maxCombo, int misses)
     {
-        double ceiling = Math.Min(10.0, Math.Max(0, notes) / 200.0 * 1.0) / 100.0; // pp:const combo_bonus_at_200_cells=1.0 combo_bonus_cap=10.0
+        double ceiling = Math.Min(6.0, Math.Max(0, notes) / 200.0 * 0.6) / 100.0; // pp:const combo_bonus_at_200_cells=0.6 combo_bonus_cap=6.0
         double ratio = (double)Math.Clamp(maxCombo, 0, notes) / notes;
         double kicker = misses == 0 && maxCombo >= notes ? 1.5 : 1; // pp:const combo_bonus_perfect=1.5
 
@@ -229,7 +236,7 @@ public class PerformancePointsParityTest
 
                 // And what they agree ON, spelled out, because the two agreeing on a wrong shape is
                 // exactly what a cross-repo hand edit produces: the same mistake made twice.
-                double expected = Math.Pow(Math.Max(0, 1 - Math.Pow(misses / difficult, 1.2)), 13.5134); // pp:const count_power=1.2 miss_exponent=13.5134
+                double expected = Math.Pow(Math.Max(0, 1 - Math.Pow(misses / difficult, 1.2)), 15.5000); // pp:const count_power=1.2 miss_exponent=15.5000
 
                 Assert.That(client / clientSpotless, Is.EqualTo(misses == 0 ? 1 : expected).Within(1e-12), $"miss={misses}");
             }
@@ -319,6 +326,26 @@ public class PerformancePointsParityTest
     }
 
     [Test]
+    public void TheMemoryModsReadTheSameUniqueTextOnBothSides()
+    {
+        // v28: Flashlight and Recite scale by a blend of the notes and the map's unique characters.
+        Assert.Multiple(() =>
+        {
+            foreach (int notes in new[] { 1, 82, 83, 500, 2137 })
+            foreach (double? unique in new double?[] { null, 0, 1, notes / 3.0, notes, notes * 2, double.NaN })
+            {
+                Assert.That(ServerPp.EffectiveMemoryNotes(notes, unique), Is.EqualTo(ClientPp.EffectiveMemoryNotes(notes, unique)), $"notes={notes} unique={unique}");
+
+                foreach (var stack in new[] { no_client_mods, Stack(new TypeBeatModFlashlight()), Stack(new TypeBeatModRecite()), Stack(new TypeBeatModFlashlight(), new TypeBeatModHardRock()) })
+                {
+                    Assert.That(ServerPp.Compute(4.2, notes, notes / 2.0, 0, 0.93, notes, ServerMods(stack), uniqueMemorizableCharacters: unique),
+                        Is.EqualTo(ClientPp.Compute(4.2, notes, notes / 2.0, 0, 0.93, notes, stack, uniqueMemorizableCharacters: unique)), $"notes={notes} unique={unique}");
+                }
+            }
+        });
+    }
+
+    [Test]
     public void TheComboFactorMultipliesThePriceOnBothSides()
     {
         // THE PLACEMENT, which is the one thing this shape invites getting wrong, and it is the
@@ -367,7 +394,7 @@ public class PerformancePointsParityTest
 
             Assert.That(client, Is.EqualTo(bare * modMultiplier).Within(1e-9));
             Assert.That(modMultiplier, Is.GreaterThan(1.05), "the stack really does multiply, so the identity is not trivial");
-            Assert.That(ComboFactor(notes, maxCombo, misses), Is.GreaterThan(1.05), "and the run really does earn something");
+            Assert.That(ComboFactor(notes, maxCombo, misses), Is.GreaterThan(1.03), "and the run really does earn something");
         });
     }
 
@@ -382,9 +409,9 @@ public class PerformancePointsParityTest
 
         foreach ((int misses, int maxCombo, double expected) in new (int, int, double)[]
                  {
-                     (0, notes, 1.15),          // spotless full combo: the ceiling times the kicker
-                     (0, notes - 1, 1.09995),   // one cell short of the run: no kicker
-                     (1, notes, 1.10),          // the whole map in one run but a cell dropped: no kicker
+                     (0, notes, 1.09),          // spotless full combo: the ceiling times the kicker
+                     (0, notes - 1, 1.05997),   // one cell short of the run: no kicker
+                     (1, notes, 1.06),          // the whole map in one run but a cell dropped: no kicker
                  })
         {
             double clientNoRun = ClientPp.Compute(4, notes, difficult, misses, 0.9, 0, no_client_mods);
@@ -436,7 +463,7 @@ public class PerformancePointsParityTest
         // is a SCALE on it rather than a flat term, so the two have to be pinned together: a mirror
         // that kept the flat 1.07 would agree with this one at exactly one note count and nowhere
         // else.
-        foreach (int notes in new[] { -1, 0, 1, 3, 4, 5, 6, 45, 46, 47, 100, 500, 1000, 12345 })
+        foreach (int notes in new[] { -1, 0, 1, 3, 4, 5, 6, 45, 46, 47, 82, 83, 100, 500, 1000, 12345 })
         {
             Assert.That(ClientPp.FlashlightMultiplier(notes), Is.EqualTo(ServerPp.FlashlightMultiplier(notes)), $"flashlight at {notes}");
             Assert.That(ClientPp.ReciteMultiplierFor(notes), Is.EqualTo(ServerPp.ReciteMultiplierFor(notes)), $"recite at {notes}");
@@ -444,10 +471,9 @@ public class PerformancePointsParityTest
 
         Assert.Multiple(() =>
         {
-            // The definition itself, on both sides: under Flashlight's floor there is no bonus to
-            // scale and Recite is worth exactly nothing either.
-            Assert.That(ClientPp.ReciteMultiplierFor(46), Is.EqualTo(1.0).Within(1e-12));
-            Assert.That(ServerPp.ReciteMultiplierFor(46), Is.EqualTo(1.0).Within(1e-12));
+            // The definition itself, on both sides: Recite is worth twice Flashlight's floor under it.
+            Assert.That(ClientPp.ReciteMultiplierFor(46), Is.EqualTo(1.03).Within(1e-12));
+            Assert.That(ServerPp.ReciteMultiplierFor(46), Is.EqualTo(1.03).Within(1e-12));
             Assert.That(ServerPp.ReciteMultiplierFor(500),
                 Is.EqualTo(1 + 2.0 * (ServerPp.FlashlightMultiplier(500) - 1)).Within(1e-12)); // pp:const recite_multiplier=2.0
         });
@@ -462,7 +488,7 @@ public class PerformancePointsParityTest
 
         // And the generation itself, so a half-landed cross-repo change that bumped BOTH mirrors
         // but left docs/pp.md and the two per-repo pins behind is caught here too.
-        Assert.That(ServerPp.VERSION, Is.EqualTo(27)); // pp:version
+        Assert.That(ServerPp.VERSION, Is.EqualTo(28)); // pp:version
     }
 
     #endregion
@@ -595,7 +621,7 @@ public class PerformancePointsParityTest
                          // what a CROSS-REPO pin wants anyway. A tool that recomputed both
                          // sides from its own constant would agree with itself.
                          (new TypeBeatModEasy(), 0.85, "Easy, the rest of what its doubled windows are worth after the arm"),
-                         (new TypeBeatModHardRock(), 1.00, "Hard Rock, NEUTRAL: the arm prices it, and paying twice is the mistake"),
+                         (new TypeBeatModHardRock(), 1.08, "Hard Rock, the accuracy its arm does not see"),
                          (new TypeBeatModFletcher(), 1.02, "Fletcher (FC), the pinned caret"),
                          (new TypeBeatModNoFail(), 0.90, "No Fail"),
                          // The synthetic Classic mark (backlog 398): a score played on a version
@@ -1185,6 +1211,7 @@ public class PerformancePointsParityTest
                 Assert.That(cell, Is.Not.Null, name);
                 Assert.That(cell!.Value.Stars, Is.EqualTo(clientDetail.Stars), $"{name}: stars");
                 Assert.That(cell.Value.DifficultCharacters, Is.EqualTo(clientDetail.DifficultCharacters), $"{name}: difficult characters");
+                Assert.That(cell.Value.UniqueMemorizableCharacters, Is.EqualTo(clientDetail.UniqueMemorizableCharacters), $"{name}: unique memorizable characters");
             }
 
             // THE PREMISE, without which every equality above could hold on a model that returned a
@@ -1399,6 +1426,10 @@ public class PerformancePointsParityTest
             // cell, and a price needs both.
             Assert.That(serverStars.DifficultCharacters,
                 Is.EqualTo(clientStars is null ? 0 : ClientPp.DifficultCharactersFor(client, clientStack)), context);
+
+            // The third number of the cell, what Flashlight and Recite scale by since v28.
+            Assert.That(serverStars.UniqueMemorizableCharacters,
+                Is.EqualTo(clientStars is null ? null : ClientCounts(new Dictionary<HitResult, int>(), client, clientStack).UniqueMemorizableCharacters), context);
         }
     }
 
@@ -1478,26 +1509,18 @@ public class PerformancePointsParityTest
 
     #endregion
 
-    #region 6. Typability: the same table, reachable under two different manifest names
+    #region 6. Typability: the same model, its tables reachable under two different manifest names
 
     [Test]
-    public void TheTypabilityTableIsTheSameTableOnBothSides()
+    public void TheTypabilityDialsAreTheSameOnBothSides()
     {
-        // THE ONE SANCTIONED DIFFERENCE between the two TypabilityIndex files is the manifest
-        // RESOURCE NAME the table is embedded under, so "the same bytes are reachable" is a claim
-        // that cannot be made in either repo alone. A server whose csproj forgot to glob the
-        // resources compiles, runs, and rates every map as if typability were off: the model reads a
-        // line as unscored, the map fails the scored-fraction gate, and every one of its eighteen
-        // ratings comes out at the no-typability value. That is a silent, whole-catalogue divergence
-        // and this is the only place it can be caught.
+        // That the model's tables themselves are reachable on both sides is the next test's: a server
+        // that could not read them would score nothing there.
         Assert.Multiple(() =>
         {
-            Assert.That(ServerTypability.KnownLines, Is.EqualTo(ClientTypability.KnownLines));
-            Assert.That(ServerTypability.KnownLines, Is.GreaterThan(1000),
-                "the table has to have actually loaded; an empty one would make every assertion below vacuous");
-
-            // The dials, which are constants of the model rather than of the table.
             Assert.That(ServerTypability.Strength, Is.EqualTo(ClientTypability.Strength));
+            Assert.That(ServerTypability.EasyStrength, Is.EqualTo(ClientTypability.EasyStrength));
+            Assert.That(ServerTypability.SoftSaturationScale, Is.EqualTo(ClientTypability.SoftSaturationScale));
             Assert.That(ServerTypability.Cv, Is.EqualTo(ClientTypability.Cv));
             Assert.That(ServerTypability.MinCoverage, Is.EqualTo(ClientTypability.MinCoverage));
             Assert.That(ServerTypability.MinScoredFraction, Is.EqualTo(ClientTypability.MinScoredFraction));
@@ -1509,27 +1532,22 @@ public class PerformancePointsParityTest
     [Test]
     public void TheTwoIndexesScoreTheSameLinesTheSameWay()
     {
-        // Lines of both kinds, because they take different paths through the index: one the shipped
-        // TABLE carries (which must win outright) and one it does not (which is computed in-process
-        // from the model tables and the four Hunspell dictionaries, a far longer path and the one
-        // that reads the resources this file exists to check).
-        //
-        // The catalogue line is discovered rather than hard-coded: the table is regenerated by a
-        // tool, so a line spelled here would go stale silently and quietly turn this into a
-        // two-non-catalogue-line test.
         string[] lines =
         [
-            // Plainly not in the bundled catalogue: real English, so it clears the coverage gate and
-            // is scored by the computed index rather than refused.
             "the quick brown fox jumps over the lazy dog",
             "typing is a rhythm not a race",
             "remember the beautiful instrumental together",
             // Marks and capitals, i.e. the Literate stream's form of a line, which the index scores
             // as a different sentence from its stripped form.
             "Remember, the beautiful instrumental. Together!",
-            // Under the coverage gate on both sides: mostly outside every dictionary, so both must
-            // refuse it rather than scoring words the index never saw.
+            // Not English, and not words at all.
+            "boku o tsuretette shimikonde shimau mae ni",
             "zzxq wvbk mjqt phgz",
+            // A Japanese and a Cyrillic line as themselves, and marks and digits on their own.
+            "\u50d5\u3092\u9023\u308c\u3066\u3063\u3066",
+            "\u043f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440",
+            "F. (F) B. (B) I. (I)",
+            "123 456 &&& !!!",
             // Degenerate.
             "",
             "a",
@@ -1559,7 +1577,7 @@ public class PerformancePointsParityTest
             // only ever asserted that both sides refuse everything, which an empty table would also
             // satisfy.
             Assert.That(lines.Count(l => ServerTypability.TryScore(l, out _)), Is.GreaterThan(0),
-                "the computed index has to actually score something, or this test is vacuous");
+                "the model has to actually score something, or this test is vacuous");
 
             // The clamp and the multiplier curve, swept rather than sampled, since they are pure
             // functions of a z and a cheap way to catch a constant landed on one side only.
@@ -1568,6 +1586,7 @@ public class PerformancePointsParityTest
                 double z = step / 10.0;
 
                 Assert.That(ServerTypability.ClampZ(z), Is.EqualTo(ClientTypability.ClampZ(z)), $"clamp at z={z}");
+                Assert.That(ServerTypability.SoftClampZ(z), Is.EqualTo(ClientTypability.SoftClampZ(z)), $"soft clamp at z={z}");
                 Assert.That(ServerTypability.Multiplier(z), Is.EqualTo(ClientTypability.Multiplier(z)), $"multiplier at z={z}");
             }
         });
@@ -1626,7 +1645,7 @@ public class PerformancePointsParityTest
             // THE CLIENT FILLS THE DIFFICULT CHARACTERS FROM THE MAP IT HAS LOADED; the server reads
             // them off the stored cell. That is the seam the whole matrix exists to close, and it is
             // crossed here on every play rather than only in the StarsFor pin above.
-            var clientCounts = ClientPp.CountNotes(play) with { DifficultCharacters = ClientPp.DifficultCharactersFor(client, clientStack) };
+            var clientCounts = ClientCounts(play, client, clientStack);
             var serverCounts = ServerCounts(play);
 
             double? clientStars = ClientPp.StarsFor(client, clientStack);
@@ -1682,7 +1701,7 @@ public class PerformancePointsParityTest
 
         double ClientPrice(IReadOnlyList<Mod> stack)
         {
-            var counts = ClientPp.CountNotes(play) with { DifficultCharacters = ClientPp.DifficultCharactersFor(client, stack) };
+            var counts = ClientCounts(play, client, stack);
             return ClientPp.ForPlay(ClientPp.StarsFor(client, stack)!.Value, counts, 0.93, 380, stack);
         }
 
@@ -1708,15 +1727,13 @@ public class PerformancePointsParityTest
 
                 Assert.That(Price(stack), Is.EqualTo(ServerPp.Compute(
                     cell.Stars!.Value, ServerCounts(play).Notes, cell.DifficultCharacters,
-                    ServerCounts(play).Misses, 0.93, 380, ServerMods(stack), ServerCounts(play).Typos)).Within(1e-12), context);
+                    ServerCounts(play).Misses, 0.93, 380, ServerMods(stack), ServerCounts(play).Typos,
+                    uniqueMemorizableCharacters: cell.UniqueMemorizableCharacters)).Within(1e-12), context);
             }
 
-            // HARD ROCK'S FLAT TERM IS NEUTRAL, so the whole of what it is worth comes through its
-            // cell. That is the double-count this shape exists to avoid, and a flat term reinstated
-            // on either side would show here and nowhere else.
-            Assert.That(ServerPp.ModMultiplier(ServerMods(Stack(new TypeBeatModHardRock())), 400), Is.EqualTo(1.0));
-            Assert.That(Price(Stack(new TypeBeatModHardRock())), Is.Not.EqualTo(Price(no_client_mods)),
-                "and it still moves the price, through the rating");
+            // HARD ROCK MOVES THE PRICE THROUGH ITS CELL, and not only through its flat term.
+            var hardRock = Stack(new TypeBeatModHardRock());
+            Assert.That(Price(hardRock) / ServerPp.ModMultiplier(ServerMods(hardRock), 400), Is.Not.EqualTo(Price(no_client_mods)).Within(1e-9));
         });
     }
 

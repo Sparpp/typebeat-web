@@ -9,8 +9,8 @@ namespace Typebeat.Web.Scoring;
 /// constant below is pinned there and must not drift from it.
 ///
 /// <code>
-/// pp = 9 · SR_eff^2.30
-///      · max(0, 1 − (miss/difficult)^1.2)^13.5134        cleanliness, over DIFFICULT characters
+/// pp = 11.75 · SR_eff^2.20
+///      · max(0, 1 − (miss/difficult)^1.2)^15.5           cleanliness, over DIFFICULT characters
 ///      · accuracyShare(acc) · knee(acc)                  timing quality
 ///      · modMult
 ///      · (1 + comboBonus)                              combo bonus, a FRACTION of the price
@@ -19,7 +19,7 @@ namespace Typebeat.Web.Scoring;
 /// accuracyShare(acc) = expCurve((acc − acc_floor) / (1 − acc_floor))
 /// expCurve(t)        = (e^(k·t) − 1) / (e^k − 1), or t itself when k is 0
 ///
-/// comboBonus = min(10, cells/200 · 1) / 100 · maxCombo/cells · (1.5 on a spotless full combo)
+/// comboBonus = min(6, cells/200 · 0.6) / 100 · maxCombo/cells · (1.5 on a spotless full combo)
 /// </code>
 ///
 /// <para>VERSIONS 22 THROUGH 24 ARE A FORK OF THE PRICING SHAPE, tuned in the PP Sandbox
@@ -44,12 +44,11 @@ namespace Typebeat.Web.Scoring;
 /// score.</description></item>
 /// <item><description>THE LOSS CURVE IS CALIBRATED IN FRACTIONS. The power sits on the missed
 /// FRACTION of those difficult characters, so the same miss RATE costs the same share of the core
-/// price on every map. <c>miss_exponent</c> 13.5134 is <c>ln(2)/ln(1/0.95)</c>: at
-/// <c>count_power</c> 1, missing 5% of the difficult characters keeps exactly half the core. A map
-/// with no difficult characters cannot absorb a miss at all: any dropped cell zeroes the term rather
+/// price on every map. <c>miss_exponent</c> is 15.5 with a <c>count_power</c> of 1.2: missing 5% of
+/// the difficult characters keeps 65% of the core, missing 10% keeps 36%. A map with no difficult characters cannot absorb a miss at all: any dropped cell zeroes the term rather
 /// than producing 0/0.</description></item>
 /// <item><description>THE COMBO BONUS MULTIPLIES THE PRICE INSTEAD OF ADDING TO IT, at a ceiling
-/// that scales with the map: +1% at 200 cells on a straight line through the origin, 10% from 2000
+/// that scales with the map: +0.6% at 200 cells on a straight line through the origin, 6% from 2000
 /// cells up, times the share of the map the longest run held, and times a 1.5 kicker on a spotless
 /// full combo. Because it is a percentage rather than an amount, a price zeroed by misses stays
 /// zero.</description></item>
@@ -69,7 +68,7 @@ namespace Typebeat.Web.Scoring;
 /// land in, so a play in either arm is rated against a different number
 /// (<see cref="JudgementArmFor"/>, <see cref="BeatmapRatings"/>). Their flat terms in
 /// <see cref="ModMultiplier"/> are the sandbox's dials for what is LEFT after that, which is why
-/// Hard Rock's is neutral.</para>
+/// Hard Rock's is small.</para>
 ///
 /// <para>
 /// WHAT COUNTS AS A MISS AND WHAT COUNTS AS A TYPO (backlog 213). A miss is a cell the play did
@@ -469,8 +468,16 @@ public static class PerformancePoints
     /// star rating retune, <c>LyricPace.VERSION</c> 28) and makes Polyglot a ranked mod priced on its
     /// own original-script stream (<see cref="BeatmapRatings.STREAM_POLYGLOT"/>), so every stored row
     /// reprices.</para>
+    ///
+    /// <para>v28 is PR 69, paired with difficulty v20 (<c>LyricPace.VERSION</c> 34). Flashlight and
+    /// Recite scale by <see cref="EffectiveMemoryNotes"/>, a quarter of the notes and three quarters of the
+    /// map's unique memorizable characters (<see cref="MapRating.UniqueMemorizableCharacters"/>, so that a
+    /// map repeating the same few lines earns less for having to remember them), with a 1.015 Flashlight
+    /// floor (1.030 for Recite). The combo ceiling is 0.6% per 200 cells up to 6%, the miss exponent 15.5,
+    /// the accuracy steepness 2.10, the rating exponent 2.20 at a scale of 11.75, and Hard Rock pays 1.08.
+    /// Every map is rated again, so every stored row reprices.</para>
     /// </summary>
-    public const int VERSION = 27;
+    public const int VERSION = 28;
 
     /// <summary>
     /// Decay of the per-play weighting in the total (see <see cref="PpRanking"/>): the i-th best
@@ -488,14 +495,13 @@ public static class PerformancePoints
 
     // ---- formula constants (docs/pp.md, which pins the PP Sandbox's active dials) ----
 
-    private const double scale = 9.0;               // C: global scale, does not affect ranking order
-    private const double sr_exponent = 2.30;
+    private const double scale = 11.75;             // C: global scale, re-anchored for sr_exponent = 2.20
+    private const double sr_exponent = 2.20;
 
     /// <summary>
-    /// <c>ln(2) / ln(1 / 0.95)</c>, rounded: the exponent that puts HALF the core price at a 5% miss
-    /// rate with <see cref="count_power"/> 1, on maps of every size.
+    /// Miss cleanliness exponent (15.5 in v28): stops 6-15 miss passes from out-pricing clean FCs.
     /// </summary>
-    private const double miss_exponent = 13.5134;
+    private const double miss_exponent = 15.5;
 
     /// <summary>
     /// The power the MISSED FRACTION carries. 1 is linear in the fraction, which is what makes the
@@ -512,7 +518,7 @@ public static class PerformancePoints
     // holding the price low through the middle of the range before climbing hard over the last few
     // points. These are the PP Sandbox's active dials, which is where the fork is tuned; see
     // tools/pp-sandbox/pp.mjs.
-    private const double acc_steepness = 1.75;
+    private const double acc_steepness = 2.10;
     private const double acc_floor = 0.5;
 
     /// <summary>
@@ -596,20 +602,20 @@ public static class PerformancePoints
 
     /// <summary>
     /// The percentage a FULL COMBO is worth on a 200-cell map. The ceiling is a straight line
-    /// through the origin, so this one number also sets the slope: 1% here is 2% at 400 cells, 5% at
-    /// 1000 and 10% at 2000, where <see cref="combo_bonus_cap"/> takes over. 0 removes the bonus
+    /// through the origin, so this one number also sets the slope: 0.6% here is 1.2% at 400 cells, 3% at
+    /// 1000 and 6% at 2000, where <see cref="combo_bonus_cap"/> takes over. 0 removes the bonus
     /// exactly.
     /// </summary>
-    private const double combo_bonus_at_200_cells = 1.0;
+    private const double combo_bonus_at_200_cells = 0.6;
 
     /// <summary>
     /// The most the combo bonus can ever be worth, as a percentage of the price, on any map.
     /// </summary>
-    private const double combo_bonus_cap = 10.0;
+    private const double combo_bonus_cap = 6.0;
 
     /// <summary>
     /// What a SPOTLESS full combo (every cell typed, none dropped) multiplies its own ceiling by: a
-    /// 2000-cell map pays +15% for 2000/2000 and just under +10% for 1999/2000. 1 removes the kicker
+    /// 2000-cell map pays +9% for 2000/2000 and just under +6% for 1999/2000. 1 removes the kicker
     /// and leaves the line unbroken.
     /// </summary>
     private const double combo_bonus_perfect = 1.5;
@@ -627,7 +633,7 @@ public static class PerformancePoints
     // THE NUMBERS IN THIS BLOCK ARE CHOSEN, NOT DERIVED FROM THE SCORE MULTIPLIERS. One of them
     // (fletcher_strict_multiplier, 1.02) happens to equal the mod's score multiplier because the
     // user picked the same number twice, and that is a coincidence rather than a rule: Easy is 0.85
-    // here against 0.5x score, Hard Rock 1.0 against 1.10x, No Fail 0.90 against 0.5x, Recite a
+    // here against 0.5x score, Hard Rock 1.08 against 1.10x, No Fail 0.90 against 0.5x, Recite a
     // scale of 2.0 on Flashlight's bonus against a flat 1.07x, and Flashlight a length-scaled bonus
     // against a flat 1.05x. Never read one table off the other.
     //
@@ -690,10 +696,9 @@ public static class PerformancePoints
     /// Separate from the mod's 1.10x SCORE multiplier in <see cref="ModMultiplier"/>, exactly as
     /// Easy's flat term is separate from its 0.5x.
     /// </summary>
-    // NEUTRAL at the PP Sandbox's active dials: Hard Rock's judgement windows are what the rhythm
-    // arm of the star rating reads, so the sandbox leaves the flat term at 1.0 rather than paying
-    // for the same change twice.
-    private const double hard_rock_multiplier = 1.0;
+    // Empirical same-map parity (v28): Hard Rock's point-target rule costs ~7% accuracy beyond
+    // what the rhythm arm prices in SR, so 1.08 restores HR to parity with NM plays.
+    private const double hard_rock_multiplier = 1.08;
 
     private const double fletcher_multiplier = 0.90;
     private const double no_fail_multiplier = 0.90;
@@ -709,7 +714,7 @@ public static class PerformancePoints
     private const double classic_multiplier = 0.95;
     private const double flashlight_offset = 0.02;
     private const double flashlight_weight = 0.06;
-    private const double flashlight_floor = 1.0;
+    private const double flashlight_floor = 1.015;
 
     /// <summary>
     /// Slack when testing a submitted rate against a mod's base rate. Both sides are the same
@@ -793,6 +798,12 @@ public static class PerformancePoints
         /// reader of either one has to find the same rule written down.</para>
         /// </summary>
         public double DifficultCharacters { get; init; }
+
+        /// <summary>
+        /// Unique memorizable non-freestyle characters of the map (from distinct 8-char shingles),
+        /// or null for legacy callers that do not supply it (which fall back to <see cref="Notes"/>).
+        /// </summary>
+        public double? UniqueMemorizableCharacters { get; init; }
     }
 
     /// <summary>
@@ -820,9 +831,14 @@ public static class PerformancePoints
     /// missing half, and the two ways of doing that price the same play very differently. 0 on both
     /// null outcomes, where it is never read.
     /// </param>
-    public readonly record struct RateStars(double? Stars, bool Pending, double DifficultCharacters = 0)
+    /// <param name="UniqueMemorizableCharacters">
+    /// How much different text the map has (<see cref="MapRating"/>), which scales Flashlight and Recite
+    /// since v28. Null on a matrix stored before then, and those two read the note count instead until the
+    /// sweep has rated the map again.
+    /// </param>
+    public readonly record struct RateStars(double? Stars, bool Pending, double DifficultCharacters = 0, double? UniqueMemorizableCharacters = null)
     {
-        public static RateStars Of(MapRating rating) => new(rating.Stars, false, rating.DifficultCharacters);
+        public static RateStars Of(MapRating rating) => new(rating.Stars, false, rating.DifficultCharacters, rating.UniqueMemorizableCharacters);
         public static readonly RateStars Ineligible = new(null, false);
         public static readonly RateStars Unavailable = new(null, true);
     }
@@ -1077,7 +1093,7 @@ public static class PerformancePoints
     ///
     /// <para>Flashlight's bonus grows with song length, so it pays off on long maps and barely moves
     /// on short ones. Its floor clamp is load-bearing: unclamped, the raw term dips BELOW 1.0 under
-    /// ~46 notes, which would turn a bonus mod into a penalty on short maps.</para>
+    /// ~46 notes, which would turn a bonus mod into a penalty on short maps. At 1.015 it holds up to 82.</para>
     ///
     /// <para>No Fail is priced at 0.90 (osu's value) rather than left free: it converts a would-be
     /// fail, which earns nothing at all, into a completed play. Its 0.5x SCORE multiplier stays
@@ -1141,7 +1157,25 @@ public static class PerformancePoints
         return multiplier;
     }
 
-    /// <summary>Flashlight's length-scaled bonus, floored at 1.0 (see <see cref="ModMultiplier"/>).</summary>
+    /// <summary>
+    /// Effective note count for memory mods (<c>FL</c> / <c>RE</c>): blends 25% of total played
+    /// notes (song length / timing memory) with 75% of unique memorizable characters so highly
+    /// repetitive maps earn a smaller memorization bonus while non-repetitive maps stay unchanged.
+    /// Falls back to <paramref name="notes"/> when <paramref name="uniqueMemorizableCharacters"/> is null.
+    /// </summary>
+    public static int EffectiveMemoryNotes(int notes, double? uniqueMemorizableCharacters)
+    {
+        if (notes <= 0)
+            return 0;
+
+        if (!uniqueMemorizableCharacters.HasValue || !double.IsFinite(uniqueMemorizableCharacters.Value))
+            return notes;
+
+        double unique = Math.Clamp(uniqueMemorizableCharacters.Value, 0, notes);
+        return Math.Max(1, (int)Math.Round(0.25 * notes + 0.75 * unique));
+    }
+
+    /// <summary>Flashlight's length-scaled bonus, floored at <see cref="flashlight_floor"/> (see <see cref="ModMultiplier"/>).</summary>
     public static double FlashlightMultiplier(int notes)
         => notes <= 0
             ? flashlight_floor
@@ -1243,7 +1277,8 @@ public static class PerformancePoints
         IReadOnlyList<ScoreMod>? mods,
         int typos = 0,
         double playedDurationSeconds = double.PositiveInfinity,
-        int? comboNotes = null)
+        int? comboNotes = null,
+        double? uniqueMemorizableCharacters = null)
     {
         // No notes describes no play; a zero or non-finite rating prices nothing.
         if (notes <= 0 || !double.IsFinite(starRating) || starRating <= 0)
@@ -1298,7 +1333,8 @@ public static class PerformancePoints
         // not a number of pp beside it: a mod stack scales it along with the core, and a core zeroed
         // by misses cannot keep a consolation bonus. That is the opposite of v21's placement, which
         // is what the version bump records.
-        double core = scale * difficulty * cleanliness * timing * ModMultiplier(mods, notes);
+        int memoryNotes = EffectiveMemoryNotes(notes, uniqueMemorizableCharacters);
+        double core = scale * difficulty * cleanliness * timing * ModMultiplier(mods, memoryNotes);
         double pp = core * (1 + comboBonus) * ShortMapMultiplier(playedDurationSeconds);
 
         return double.IsFinite(pp) && pp > 0 ? pp : 0;
@@ -1377,7 +1413,7 @@ public static class PerformancePoints
             ? basePlayedDurationSeconds / (EligibleRate(mods) ?? 1)
             : basePlayedDurationSeconds;
 
-        return (Compute(effective, notes.Notes, stars.DifficultCharacters, notes.Misses, accuracy, maxCombo, mods, notes.Typos, playedDurationSeconds, comboNotes), true);
+        return (Compute(effective, notes.Notes, stars.DifficultCharacters, notes.Misses, accuracy, maxCombo, mods, notes.Typos, playedDurationSeconds, comboNotes, stars.UniqueMemorizableCharacters), true);
     }
 
     /// <summary>

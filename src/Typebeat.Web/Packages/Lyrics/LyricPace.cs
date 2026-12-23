@@ -514,6 +514,16 @@ public static class LyricPace
     /// kanji's reading is no longer put at that kanji's start (PR 15). As at v32 only the Polyglot cells, counts and
     /// combo of some Japanese maps move, and the pp of the Polyglot plays there. The pp formula is unchanged.</para>
     ///
+    /// <para>v34 = PR 69 (the game's difficulty calculator moves to version 20). How easy a line's text is
+    /// to type comes from a model trained on real keystrokes (<c>TypabilityModel</c>), the Polyglot
+    /// streams included. The rhythm is read from every press, breaks reset it. A repeated chunk of lyrics
+    /// counts for less where it repeats, which replaces v30's whole-map repetition cut. A freestyle slot
+    /// counts by the pattern it makes with the others. A hold still rates as its key pressed every half
+    /// beat (v31), but each of those presses now counts in the syllable it lands in. Every rating can
+    /// move, <c>target_wpm</c> too, and each cell of <c>beatmaps.ratings</c> gains the map's unique
+    /// memorizable characters (<c>uc</c>), so no migration comes with it. <c>PerformancePoints.VERSION</c>
+    /// bumps to 28 in the same change.</para>
+    ///
     /// <para>The paragraph below is now SPENT HISTORY, kept because it explains what v9 dragged
     /// along with it. It was NOT bumped for the punctuation change (backlog 59) at the time. The
     /// arithmetic now
@@ -526,7 +536,7 @@ public static class LyricPace
     /// what kept the backfill away from them: existing rows were not touched, and only a re-upload
     /// re-derived. v9 is that moment, so no deferral remains.</para>
     /// </summary>
-    public const int VERSION = 33;
+    public const int VERSION = 34;
 
     /// <summary>
     /// Typeable cells per word, the typing-test convention. Same 5 as the game's

@@ -16,8 +16,14 @@ namespace Typebeat.Web.Scoring;
 /// <see cref="PerformancePoints.VERSION"/> 22. A caller holding one without the other would have to
 /// invent the missing half, and the two ways of inventing it (0 difficult characters, or the map's
 /// cell count) price the same play very differently.</para>
+///
+/// <para>The unique memorizable characters
+/// (<c>LyricDifficulty.ModelResult.UniqueMemorizableCharacters</c>) are how much different text the map
+/// has, which Flashlight and Recite scale by since v28. Null on a cell stored before then, where those
+/// two read the note count (<see cref="PerformancePoints.EffectiveMemoryNotes"/>) until the sweep rates
+/// the map again.</para>
 /// </summary>
-public readonly record struct MapRating(double Stars, double DifficultCharacters);
+public readonly record struct MapRating(double Stars, double DifficultCharacters, double? UniqueMemorizableCharacters = null);
 
 /// <summary>
 /// THE RATING MATRIX of one beatmap: <c>beatmaps.ratings</c> (034_ratings_matrix.sql), the
@@ -145,7 +151,7 @@ public sealed class BeatmapRatings
     /// guard, would settle the row at a price of 0 forever.</para>
     /// </summary>
     private static bool Finite(MapRating cell)
-        => double.IsFinite(cell.Stars) && double.IsFinite(cell.DifficultCharacters);
+        => double.IsFinite(cell.Stars) && double.IsFinite(cell.DifficultCharacters) && double.IsFinite(cell.UniqueMemorizableCharacters ?? 0);
 
     private static string Key(string arm, string stream, double rate)
         => $"{arm}/{stream}/{rate.ToString("0.00", CultureInfo.InvariantCulture)}";
@@ -189,7 +195,7 @@ public sealed class BeatmapRatings
                     var detail = LyricDifficulty.ComputeDetail(lines, rate, literate, LyricDifficulty.Live, arm, beatLengthAt);
 
                     cells[Key(armKey, literate ? STREAM_LITERATE : STREAM_PLAIN, rate)] =
-                        new MapRating(detail.Stars, detail.DifficultCharacters);
+                        new MapRating(detail.Stars, detail.DifficultCharacters, detail.UniqueMemorizableCharacters);
                 }
             }
         }
@@ -213,7 +219,7 @@ public sealed class BeatmapRatings
                             var detail = LyricDifficulty.ComputeDetail(projected, rate, literate, LyricDifficulty.Live, arm, beatLengthAt);
 
                             cells[Key(armKey, StreamKey(literate, polyglot: true), rate)] =
-                                new MapRating(detail.Stars, detail.DifficultCharacters);
+                                new MapRating(detail.Stars, detail.DifficultCharacters, detail.UniqueMemorizableCharacters);
                         }
                     }
                 }
@@ -264,8 +270,8 @@ public sealed class BeatmapRatings
 
     /// <summary>
     /// The document as it is stored: a <c>version</c> and a flat <c>cells</c> object of
-    /// <c>arm/stream/rate</c> keys, each holding the stars and the difficult characters as
-    /// <c>sr</c> / <c>dc</c>. Round trips exactly through <see cref="Parse"/>, doubles included:
+    /// <c>arm/stream/rate</c> keys, each holding the stars, the difficult characters and the unique
+    /// memorizable characters as <c>sr</c> / <c>dc</c> / <c>uc</c>. Round trips exactly through <see cref="Parse"/>, doubles included:
     /// Newtonsoft writes a double round-trippably by default, so a reparsed cell prices a play at
     /// the same bits the ingest computed.
     /// </summary>
@@ -291,11 +297,16 @@ public sealed class BeatmapRatings
                     if (!cells.TryGetValue(key, out MapRating cell) || !Finite(cell))
                         continue;
 
-                    body[key] = new JObject
+                    var stored = new JObject
                     {
                         ["sr"] = cell.Stars,
                         ["dc"] = cell.DifficultCharacters,
                     };
+
+                    if (cell.UniqueMemorizableCharacters is double unique)
+                        stored["uc"] = unique;
+
+                    body[key] = stored;
                 }
             }
         }
@@ -314,9 +325,10 @@ public sealed class BeatmapRatings
     /// or empty. Malformed input reads as an UNFILLED matrix rather than throwing, so one bad row
     /// leaves its plays pending instead of taking a submission path down with it.
     ///
-    /// <para>A cell missing either number is dropped rather than defaulted: half a cell cannot price
-    /// a play, and dropping it makes that play pending, which is the state the whole column's NULL
-    /// contract already describes.</para>
+    /// <para>A cell missing its stars or its difficult characters is dropped rather than defaulted: half
+    /// a cell cannot price a play, and dropping it makes that play pending, which is the state the whole
+    /// column's NULL contract already describes. A cell without <c>uc</c> was stored before v28 and still
+    /// prices.</para>
     /// </summary>
     public static BeatmapRatings? Parse(string? json)
     {
@@ -350,10 +362,12 @@ public sealed class BeatmapRatings
             double? stars = cell["sr"]?.Type is JTokenType.Float or JTokenType.Integer ? cell["sr"]!.Value<double>() : null;
             double? difficult = cell["dc"]?.Type is JTokenType.Float or JTokenType.Integer ? cell["dc"]!.Value<double>() : null;
 
+            double? unique = cell["uc"]?.Type is JTokenType.Float or JTokenType.Integer ? cell["uc"]!.Value<double>() : null;
+
             if (stars is not double sr || difficult is not double dc)
                 continue;
 
-            var rating = new MapRating(sr, dc);
+            var rating = new MapRating(sr, dc, unique);
 
             if (!Finite(rating))
                 continue;

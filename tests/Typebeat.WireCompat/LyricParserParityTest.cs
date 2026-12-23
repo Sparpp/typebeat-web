@@ -723,6 +723,7 @@ public class LyricParserParityTest
                 Assert.That(cell, Is.Not.Null, name);
                 Assert.That(cell!.Value.Stars, Is.EqualTo(clientDetail.Stars), $"{name}: stars");
                 Assert.That(cell.Value.DifficultCharacters, Is.EqualTo(clientDetail.DifficultCharacters), $"{name}: difficult characters");
+                Assert.That(cell.Value.UniqueMemorizableCharacters, Is.EqualTo(clientDetail.UniqueMemorizableCharacters), $"{name}: unique memorizable characters");
             }
 
             var clientPace = ClientPace.Compute(client);

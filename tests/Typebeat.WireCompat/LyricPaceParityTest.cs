@@ -154,10 +154,9 @@ public class LyricPaceParityTest
         // every one of them even though it stores only the default. It also made authored pauses a
         // rating input. PR 3 (LyricPace v23) then made a rest a PACE input as well, but only past
         // the one-second cap every pause is charged at: the paused fixtures' rests are all shorter
-        // than that, so they still prove the figures did not follow there, and the long-rest fixture
+        // than that, so they still prove the averages did not follow there, and the long-rest fixture
         // is the one whose rests the whole-map rate has to trim. The target reads the chunked axis's
-        // cell DENSITY, which spreads a word's cells over its whole span (only that axis's rhythm
-        // arm reads a word's dividers), on every one of them.
+        // cell DENSITY, which since PR 69 puts a word's cells in its syllables, so it follows a rest.
         var fixtures = new[]
         {
             ("awkward", TwinMaps()),
@@ -188,8 +187,8 @@ public class LyricPaceParityTest
             var (awkwardClient, awkwardServer) = TwinMaps();
             Assert.That(ServerPace.Compute(awkwardServer, false, 1), Is.EqualTo(ServerPace.Compute(awkwardServer)), "the defaults");
 
-            // RESTS UNDER A SECOND DO NOT REACH THE PACE, on either side: the paused fixture and its
-            // bare twin share every figure, because a rest inside the sung span is charged whole up
+            // RESTS UNDER A SECOND DO NOT REACH THE WHOLE-MAP RATE, on either side: the paused fixture and
+            // its bare twin share it, because a rest inside the sung span is charged whole up
             // to the cap. (That the same rests DO move the rating is pinned in
             // PerformancePointsParityTest, on the same fixture.)
             var (pausedClient, pausedServer) = PerformancePointsParityTest.PausedTwinMaps();
@@ -198,10 +197,6 @@ public class LyricPaceParityTest
             Assert.That(ServerPace.Compute(pausedServer).AverageCpm, Is.EqualTo(ServerPace.Compute(bareServer).AverageCpm),
                 "a rest is not a break for the whole-map rate");
             Assert.That(ClientPace.Compute(pausedClient).AverageCpm, Is.EqualTo(ClientPace.Compute(bareClient).AverageCpm),
-                "on the client either");
-            Assert.That(ServerPace.Compute(pausedServer).TargetWpm, Is.EqualTo(ServerPace.Compute(bareServer).TargetWpm),
-                "nor for the target, whose cell density spreads a word over its whole span");
-            Assert.That(ClientPace.Compute(pausedClient).TargetWpm, Is.EqualTo(ClientPace.Compute(bareClient).TargetWpm),
                 "on the client either");
 
             // A REST OVER A SECOND DOES (v23): the part past the cap leaves the denominator, so the
@@ -490,12 +485,12 @@ public class LyricPaceParityTest
     }
 
     /// <summary>
-    /// THE REPETITION CUT is the same on both sides, on every stream, clock and judgement arm: a short
+    /// REPEATED TEXT rates the same on both sides, on every stream, clock and judgement arm: a short
     /// map typing one line over and over, written three ways that play as the same text, with its lines
     /// handed to the server out of order (the game sorts them when it loads a map, the server does not).
     /// </summary>
     [Test]
-    public void AShortRepetitiveMapIsCutTheSameOnBothSides()
+    public void AShortRepetitiveMapRatesTheSameOnBothSides()
     {
         static (string, double, double, (string, double, double)[])[] onRepeat(int times) => Enumerable.Range(0, times).Select(i =>
         {
@@ -519,8 +514,9 @@ public class LyricPaceParityTest
                     $"{arm} literate {literate} at {rate}");
             }
 
-            // Non-vacuity: more of the same line never rates lower on the axis itself, only through the cut.
-            Assert.That(ServerDifficulty.Compute(server), Is.LessThan(ServerDifficulty.Compute(Twin(onRepeat(3)).Server)));
+            // Non-vacuity: the repeats are seen as repeats, so the map has little unique text.
+            var detail = ServerDifficulty.ComputeDetail(server);
+            Assert.That(detail.UniqueMemorizableCharacters, Is.LessThan(detail.Cells / 4));
         });
     }
 
@@ -672,8 +668,10 @@ public class LyricPaceParityTest
             // map moves, so pp stays where it is.
             // 32 follows the Japanese readings a Polyglot play is typed on, which no plain map has, and 33 the
             // captions and character timings of the same plays.
-            Assert.That(ServerPace.VERSION, Is.EqualTo(33));
-            Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(27)); // pp:version
+            // Both moved in PR 69: every map is rated again (pace 34), the pp dials are retuned and the memory
+            // mods read the map's unique text (pp 28).
+            Assert.That(ServerPace.VERSION, Is.EqualTo(34));
+            Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(28)); // pp:version
         });
     }
 
