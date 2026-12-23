@@ -67,8 +67,8 @@ public static class PpRanking
     /// nothing else. <c>set_id</c> is free: the set is already joined for its status. Embed as a
     /// subquery and join <c>scores</c> back on <c>id</c> for display columns AFTER the caller's
     /// <c>LIMIT</c>, never before: the partial index
-    /// <c>ix_scores_pp (user_id, beatmap_id, pp DESC) WHERE ranked AND passed AND pp &gt; 0</c>
-    /// (020_performance_points.sql) covers exactly this row set.
+    /// <c>ix_scores_pp (user_id, beatmap_id, pp DESC, id) WHERE ranked AND passed AND pp &gt; 0</c>
+    /// (091_pp_index_has_id.sql) covers exactly this row set.
     /// </para>
     /// </summary>
     public static readonly string EligiblePlaysSql =
@@ -92,7 +92,7 @@ public static class PpRanking
     /// <para>
     /// AN INTERMEDIATE STAGE, not the unit any pp surface counts in: that is
     /// <see cref="BestPerSetSql"/>, which folds this again onto the song. This stage exists because
-    /// it is the one the partial index <c>ix_scores_pp (user_id, beatmap_id, pp DESC)</c> can serve,
+    /// it is the one the partial index <c>ix_scores_pp (user_id, beatmap_id, pp DESC, id)</c> can serve,
     /// its leading columns being exactly this fold's key.
     /// </para>
     ///

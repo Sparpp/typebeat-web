@@ -452,7 +452,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
             // has done its job in the fold), and just the page's survivors are hydrated by primary
             // key. The
             // per-map stage underneath the set
-            // fold is served by ix_scores_pp (020_performance_points.sql); this board's global pp
+            // fold is served by ix_scores_pp (091_pp_index_has_id.sql); this board's global pp
             // ordering is NOT, since that index leads with user_id, so the folded set is sorted. It
             // is a sort over the eligible plays, the same set the Performance board already folds
             // on every render.
