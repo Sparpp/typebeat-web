@@ -59,11 +59,23 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     const focusField = () => {
         if (textActive && ownsInput()) field.focus({ preventScroll: true });
     };
-    // Keyboard.
+    // Keyboard. A key let go while another window or the browser's own controls have the focus (Alt+Tab, say) sends
+    // no keyup here, so every held key is let go as the focus leaves, as SDL does on desktop.
+    const held = new Set();
+    const releaseKeys = () => {
+        for (const code of held) win.KeyEvent(code, false);
+        held.clear();
+    };
     function key(event, down) {
         if (down && !ownsInput()) return;
         const code = keys[event.code];
-        if (code) win.KeyEvent(code, down);
+        if (code) {
+            if (down) held.add(code);
+            else held.delete(code);
+            win.KeyEvent(code, down);
+            // macOS sends no keyup for a key let go while Command is down.
+            if (!down && event.key === 'Meta') releaseKeys();
+        }
         if (event.getModifierState) win.CapsLock(event.getModifierState('CapsLock'));
 
         if (!down || browserKeeps(event)) return;
@@ -164,7 +176,10 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     });
 
     window.addEventListener('focus', () => win.Focus(true));
-    window.addEventListener('blur', () => win.Focus(false));
+    window.addEventListener('blur', () => {
+        releaseKeys();
+        win.Focus(false);
+    });
     document.addEventListener('visibilitychange', () => win.Visibility(document.visibilityState === 'visible'));
 
     // Files from the player's computer are written into the runtime's file system and handed over as paths.
