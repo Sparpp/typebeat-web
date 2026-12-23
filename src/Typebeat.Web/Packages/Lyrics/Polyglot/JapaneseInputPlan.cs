@@ -212,8 +212,9 @@ namespace Typebeat.Web.Packages.Lyrics
         /// <see cref="TypingEngine.JapaneseAuthoredReadings"/>): a word's reading spells the mapper's romaji
         /// whenever the line's dictionary parts, the word read on its own or the romaji itself can. Clear,
         /// this is exactly the plan every replay recorded before that era was played on.</param>
+        /// <param name="legacyAlignment">Retain short readings spanning several timed cells for old recordings.</param>
         internal static JapaneseInputPlan Create(string text, LyricLine? authored = null, bool respectWordBoundaries = true, bool era3 = true, bool characterTiming = false,
-                                                 bool authoredReadings = true)
+                                                 bool authoredReadings = true, bool legacyAlignment = false)
         {
             var groups = new List<Group>();
             var parts = JapaneseReading.Read(text).ToList();
@@ -312,6 +313,13 @@ namespace Typebeat.Web.Packages.Lyrics
                 string? reading = JapaneseRomaji.ReadAuthored(spelling);
                 if (reading == null)
                     continue;
+
+                // A truncated spelling (hoshi for 欲しい) cannot supply a reading for
+                // each displayed character. Keep the dictionary's kana in that case,
+                // or one press would silently complete several later timed cells.
+                if (!legacyAlignment && characterTiming && reading.Length < surface.Length && surface.Any(Utilities.IsKana))
+                    continue;
+
                 replaceParts(start, readingEnd, new[] { new JapaneseReading.Reading(start, surface.Length, reading) });
             }
 

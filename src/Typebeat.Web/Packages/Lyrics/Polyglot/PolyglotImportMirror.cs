@@ -84,11 +84,12 @@ namespace Typebeat.Web.Packages.Lyrics
 
             public string? Original => Flagged ? CollapseWhitespace(Source) : OriginalFor(Source, Text);
 
-            public int? SourceIndexOfTextSplit(int textSplit)
+            public int? SourceIndexOfTextSplit(int textSplit, bool requireSourceBoundary = false)
             {
                 if (Flagged || result == null || textIndex == null || textSplit <= 0 || textSplit >= Text.Length)
                     return null;
 
+                int previousEnd = 0;
                 foreach (var unit in result.Units)
                 {
                     if (unit.TextLength <= 0)
@@ -96,8 +97,12 @@ namespace Typebeat.Web.Packages.Lyrics
 
                     int at = textIndex[Math.Min(unit.TextStart, textIndex.Length - 1)];
 
+                    // Several morae can belong to the same kanji or dictionary compound. Only
+                    // its first mora opens that source span. Interior cuts need reading alignment.
                     if (at == textSplit)
-                        return unit.SourceStart;
+                        return requireSourceBoundary && unit.SourceStart < previousEnd ? null : unit.SourceStart;
+
+                    previousEnd = unit.SourceStart + unit.SourceLength;
 
                     if (at > textSplit)
                         break;
@@ -407,9 +412,14 @@ namespace Typebeat.Web.Packages.Lyrics
     {
         private static readonly Lazy<SurfaceDictionary> surfaces = new Lazy<SurfaceDictionary>(() => new SurfaceDictionary());
 
+        // A macron marks a long vowel. Use the same pronunciation index as "ko-hi-"
+        // and keep the input intact if the token turns out to be literal text.
+        private static string? readRomaji(string text) => JapaneseRomaji.ReadAuthored(text.ToLowerInvariant()
+            .Replace('’', '\'').Replace("ā", "a-").Replace("ī", "i-").Replace("ū", "u-").Replace("ē", "e-").Replace("ō", "o-"));
+
         internal static bool HasDictionaryReading(string surface, string authored)
         {
-            string? kana = JapaneseRomaji.ReadAuthored(authored);
+            string? kana = readRomaji(authored);
             return kana != null && surfaces.Value.MatchesReading(normaliseReading(kana), surface);
         }
 

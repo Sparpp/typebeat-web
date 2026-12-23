@@ -510,6 +510,10 @@ public static class LyricPace
     /// 力), so the Polyglot cells and the Polyglot combo of some Japanese maps move, and with them the pp of the
     /// Polyglot plays there. Nothing else does. The pp formula is unchanged.</para>
     ///
+    /// <para>v33 = a Japanese caption that only some of its words are linked to is filled in, and a cut inside a
+    /// kanji's reading is no longer put at that kanji's start (PR 15). As at v32 only the Polyglot cells, counts and
+    /// combo of some Japanese maps move, and the pp of the Polyglot plays there. The pp formula is unchanged.</para>
+    ///
     /// <para>The paragraph below is now SPENT HISTORY, kept because it explains what v9 dragged
     /// along with it. It was NOT bumped for the punctuation change (backlog 59) at the time. The
     /// arithmetic now
@@ -522,7 +526,7 @@ public static class LyricPace
     /// what kept the backfill away from them: existing rows were not touched, and only a re-upload
     /// re-derived. v9 is that moment, so no deferral remains.</para>
     /// </summary>
-    public const int VERSION = 32;
+    public const int VERSION = 33;
 
     /// <summary>
     /// Typeable cells per word, the typing-test convention. Same 5 as the game's

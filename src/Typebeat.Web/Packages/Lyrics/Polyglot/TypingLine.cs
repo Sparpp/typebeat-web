@@ -98,7 +98,7 @@ namespace Typebeat.Web.Packages.Lyrics
             var derived = PolyglotLine.Derive(line, language, japaneseWordTiming, japaneseCharacterTiming);
             var result = build(derived.Line, literate, CellRules.Polyglot, alignSubdivisionTargets);
             result.japanese = JapaneseReading.IsJapanese(language);
-            result.japaneseAuthoredLine = line;
+            result.japaneseAuthoredLine = derived.InputLine;
             result.japaneseWordTiming = japaneseWordTiming;
             result.japaneseCharacterTiming = japaneseCharacterTiming;
             result.configureJapaneseEndpoints();

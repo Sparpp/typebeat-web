@@ -49,6 +49,11 @@ public class PolyglotMirrorSourceTest
     /// </summary>
     private static readonly Dictionary<string, (string Game, string Server)[]> adaptations = new()
     {
+        ["JapaneseCaption"] =
+        [
+            ("BeatmapLanguage.Japanese", "\"japanese\""),
+            (" BackingVocals = line.BackingVocals,", ""),
+        ],
         ["PolyglotLine"] =
         [
             ("                : Import.OriginalLyricGenerator.MatchWords(line, line.Original, typebeat.Game.Beatmaps.BeatmapLanguage.Japanese);",
@@ -101,6 +106,7 @@ public class PolyglotMirrorSourceTest
         ],
     };
 
+    [TestCase("JapaneseCaption")]
     [TestCase("PolyglotLine")]
     [TestCase("OriginalLyricSubdivisions")]
     [TestCase("JapaneseReading")]
@@ -131,7 +137,7 @@ public class PolyglotMirrorSourceTest
         ("LyricOriginals", "PolyglotImportMirror", "public static bool CarriesOriginal(string? source)", []),
         ("LyricOriginals", "PolyglotImportMirror", "public static string CollapseWhitespace(string? text)", []),
         ("LyricOriginals", "PolyglotImportMirror", "public static string? OriginalFor(string? source, string typed)", []),
-        ("LyricOriginals", "PolyglotImportMirror", "public int? SourceIndexOfTextSplit(int textSplit)", []),
+        ("LyricOriginals", "PolyglotImportMirror", "public int? SourceIndexOfTextSplit(int textSplit, bool requireSourceBoundary = false)", []),
         ("LyricOriginals", "PolyglotImportMirror", "public static RomanisedWord RomaniseWord(string source, string? language, bool keepMarkers = false)",
         [
             // The server's normaliser has no split-marker option; the mirror never asks for markers.

@@ -670,8 +670,9 @@ public class LyricPaceParityTest
             // formula does not move, and the sweep itself sends the plays on them to be repriced.
             // Pace alone moved to 31 when a hold came to rate as its key pressed every half beat. No plain
             // map moves, so pp stays where it is.
-            // 32 follows the Japanese readings a Polyglot play is typed on, which no plain map has.
-            Assert.That(ServerPace.VERSION, Is.EqualTo(32));
+            // 32 follows the Japanese readings a Polyglot play is typed on, which no plain map has, and 33 the
+            // captions and character timings of the same plays.
+            Assert.That(ServerPace.VERSION, Is.EqualTo(33));
             Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(27)); // pp:version
         });
     }
