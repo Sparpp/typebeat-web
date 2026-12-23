@@ -72,6 +72,14 @@ public class LazerOverlayWireTest
             """,
             new { viewerId, rankedBeatmapId });
 
+        // Lifetime counts: 95 + 3 + 2 + 7 hits, beside the keys that are no hit.
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO user_stats (user_id, play_count, hit_counts)
+            VALUES (@viewerId, 1, '{"great":95,"ok":3,"meh":2,"large_tick_hit":7,"good":4,"miss":5,"large_tick_miss":6,"combo_break":40,"ignore_hit":12}'::jsonb)
+            """,
+            new { viewerId });
+
         await conn.ExecuteAsync(
             """
             INSERT INTO beatmapset_comments (set_id, user_id, body, created_at) VALUES
@@ -146,7 +154,7 @@ public class LazerOverlayWireTest
         Assert.Multiple(() =>
         {
             Assert.That((int)statistics["maximum_combo"]!, Is.EqualTo(80));
-            Assert.That(statistics["total_hits"]!.Type, Is.EqualTo(JTokenType.Integer));
+            Assert.That((int)statistics["total_hits"]!, Is.EqualTo(107), "wrong keypresses and uncorrected typos are not hits");
             Assert.That((int)statistics["replays_watched_by_others"]!, Is.EqualTo(0));
         });
     }

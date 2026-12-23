@@ -60,7 +60,9 @@ public static class UserStatisticsWire
                 cancellationToken: ct));
 
         // The profile's extended details. Total hits are osu's: every judged hit, misses excluded, summed
-        // from the lifetime per-judgement counts submissions accumulate (user_stats.hit_counts). Maximum
+        // from the lifetime per-judgement counts submissions accumulate (user_stats.hit_counts). The hit
+        // keys are named one by one, because leaving out the misses is not enough: combo_break is a wrong
+        // keypress and good is a cell left holding a wrong character (ScoringContract). Maximum
         // combo is the best combo of any stored play; replays watched is every view of this player's
         // replays by anyone (scores.replay_views, 025_replay_views.sql).
         var extended = await conn.QuerySingleAsync<(long TotalHits, int MaximumCombo, long ReplaysWatched)>(
@@ -69,7 +71,7 @@ public static class UserStatisticsWire
                 SELECT
                     COALESCE((SELECT sum(h.value::bigint)
                               FROM user_stats us, jsonb_each_text(us.hit_counts) h
-                              WHERE us.user_id = @userId AND h.key NOT LIKE '%miss%'), 0)::bigint AS TotalHits,
+                              WHERE us.user_id = @userId AND h.key IN ('perfect', 'great', 'ok', 'meh', 'small_tick_hit', 'large_tick_hit', 'slider_tail_hit')), 0)::bigint AS TotalHits,
                     COALESCE((SELECT max(max_combo) FROM scores WHERE user_id = @userId), 0)::int AS MaximumCombo,
                     COALESCE((SELECT sum(replay_views) FROM scores WHERE user_id = @userId), 0)::bigint AS ReplaysWatched
                 """,
