@@ -30,8 +30,11 @@ public static class BeatmapsetComments
     /// <summary>Comments shown per page of the set page's section (keyset-paged, oldest first).</summary>
     public const int PageSize = 50;
 
-    /// <summary>What every write path stores: the body with the whitespace shell trimmed off.</summary>
-    public static string Normalize(string? body) => (body ?? string.Empty).Trim();
+    /// <summary>
+    /// What every write path stores: the body with the whitespace shell trimmed off. A browser's text box counts a line
+    /// break as one character and sends it as two, so a body it let the player write would be over budget here.
+    /// </summary>
+    public static string Normalize(string? body) => (body ?? string.Empty).ReplaceLineEndings("\n").Trim();
 
     /// <summary>
     /// Whether a normalized body may be stored: non-empty and within budget. The REJECT side of

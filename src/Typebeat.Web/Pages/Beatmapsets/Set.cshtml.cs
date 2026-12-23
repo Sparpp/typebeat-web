@@ -291,7 +291,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (CurrentUser is null)
             return Redirect("/login");
 
-        description = (description ?? string.Empty).Trim();
+        description = (description ?? string.Empty).ReplaceLineEndings("\n").Trim();
 
         if (description.Length > Settings.IndexModel.MaxDescriptionLength)
             return Redirect($"/beatmapsets/{id}?description=long");

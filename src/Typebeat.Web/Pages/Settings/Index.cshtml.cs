@@ -146,7 +146,7 @@ public sealed class IndexModel(
         if (CurrentUser is null)
             return Redirect("/login");
 
-        string description = (Description ?? string.Empty).Trim();
+        string description = (Description ?? string.Empty).ReplaceLineEndings("\n").Trim();
 
         if (description.Length > MaxDescriptionLength)
             return await failAsync(CurrentUser.Id, $"Description is too long (max {MaxDescriptionLength} characters)");

@@ -57,6 +57,7 @@ public class SetCommentsTest
         Assert.Multiple(() =>
         {
             Assert.That(BeatmapsetComments.Normalize("  hi there \n"), Is.EqualTo("hi there"));
+            Assert.That(BeatmapsetComments.Normalize("one\r\ntwo"), Is.EqualTo("one\ntwo"), "a line break counts once, as it does in the text box");
             Assert.That(BeatmapsetComments.IsPostable(""), Is.False, "empty never stores");
             Assert.That(BeatmapsetComments.IsPostable(new string('x', 2000)), Is.True, "the budget itself is fine");
             Assert.That(BeatmapsetComments.IsPostable(new string('x', 2001)), Is.False, "one past it is not");
