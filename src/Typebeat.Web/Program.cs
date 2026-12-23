@@ -164,6 +164,9 @@ builder.Services.AddAntiforgery(o =>
 {
     o.HeaderName = "X-CSRF-TOKEN";
     o.SuppressXFrameOptionsHeader = true;
+    // Not the default Strict, which a browser leaves out when a link on another site is followed: that page then
+    // set a new cookie, and every form in a tab opened earlier was answered with a 400.
+    o.Cookie.SameSite = SameSiteMode.Lax;
 });
 
 // Spike survival (backlog 366): anonymous-only output caching with tag eviction, and the ASP.NET
