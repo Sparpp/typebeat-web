@@ -318,6 +318,9 @@ patch(api, 'new WebException(', f'{net}.WebException(', count=2)
 patch(api, '(we.Response as HttpWebResponse)?.StatusCode', f'({net}.Response(we) as HttpWebResponse)?.StatusCode')
 patch(api, '(we.Status == WebExceptionStatus.UnknownError', f'({net}.Status(we) == WebExceptionStatus.UnknownError')
 patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClient.cs', 'throw new WebException(', f'throw {net}.WebException(')
+# The installed game moves to a second address after a request that never arrived, for the rest of its run. A page
+# may only ask the site it came from, so there every later request would fail, scores included, until a reload.
+patch(api, 'new ApiHostSelector(endpoints.APIUrl))', f'new ApiHostSelector(endpoints.APIUrl, {browser} ? null : new ApiHostSelector(endpoints.APIUrl).FallbackApiRoot))')
 # Browsers set no proxy and no WebSocket headers. The hubs' SignalR client already sends the token as the
 # access_token query on a browser; the notification socket does the same (the server accepts either).
 patch(client / 'Online/HubClientConnector.cs', 'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS)', f'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS && !{browser})')
