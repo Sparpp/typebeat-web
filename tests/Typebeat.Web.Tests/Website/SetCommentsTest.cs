@@ -326,6 +326,31 @@ public class SetCommentsTest
         });
     }
 
+    [Test]
+    public async Task DeletedComment_TakesItsNotificationWithIt()
+    {
+        await using var conn = await OpenAsync();
+        long ownerId = await WebsiteFixture.SeedUserAsync("comment recipient", "comment.recipient@example.com", password);
+        long commentSet = await InsertSetAsync(conn, "Taken Back Tune");
+        await conn.ExecuteAsync("UPDATE beatmapsets SET owner_id = @ownerId WHERE id = @commentSet", new { ownerId, commentSet });
+
+        long kept = await BeatmapsetComments.PostAsync(conn, commentSet, authorId, "this one stays");
+        long deleted = await BeatmapsetComments.PostAsync(conn, commentSet, authorId, "this one goes");
+        int before = await Notifications.UnreadCountAsync(conn, ownerId);
+
+        await BeatmapsetComments.SoftDeleteAsync(conn, commentSet, deleted, authorId, canReview: false);
+
+        int badge = await Notifications.UnreadCountAsync(conn, ownerId);
+        var rows = await Notifications.RecentAsync(conn, ownerId, Notifications.PageSize);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.EqualTo(2));
+            Assert.That(badge, Is.EqualTo(1));
+            Assert.That(rows.Select(r => r.CommentId), Is.EqualTo(new long?[] { kept }));
+        });
+    }
+
     // ---- pagination ----
 
     [Test]
