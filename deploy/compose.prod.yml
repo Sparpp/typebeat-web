@@ -58,7 +58,9 @@ services:
     environment:
       # Kestrel listens plain HTTP inside the network; Caddy does TLS.
       ASPNETCORE_URLS: "http://0.0.0.0:8080"
-      TYPEBEAT_DB: "Host=postgres;Port=5432;Database=typebeat;Username=typebeat;Password=${POSTGRES_PASSWORD}"
+      # Postgres takes 100 connections in all: past 80, a request waits for one of the site's own instead of
+      # being refused, and backups and manual queries still get in.
+      TYPEBEAT_DB: "Host=postgres;Port=5432;Database=typebeat;Username=typebeat;Password=${POSTGRES_PASSWORD};Maximum Pool Size=80"
       TYPEBEAT_BEHIND_PROXY: "true"
       # Empty disables Sentry entirely (see Program.cs).
       TYPEBEAT_SENTRY_DSN: "${TYPEBEAT_SENTRY_DSN:-}"
