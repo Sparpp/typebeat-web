@@ -85,10 +85,11 @@ public static class ProfileWpm
                 .ToList();
 
     /// <summary>
-    /// The plays the figure chooses from, one row per (player, map): the player's best play on each
-    /// map's ranked board, eligible as the Best performance list is (loved sets excluded), each with its
-    /// map's target pace (its average while the backfill has not reached it). Every map is returned:
-    /// picking the fastest needs the rate a play's mods carry, which is read in C#. Columns are
+    /// The plays the figure chooses from: the player's most accurate ranked play of each map under each
+    /// mod stack, eligible as the Best performance list is (loved sets excluded), each with its map's
+    /// target pace (its average while the backfill has not reached it). Not the best score alone: a better
+    /// score at a slower rate, or under the accuracy floor, would hide the faster play. Every map is
+    /// returned: picking the fastest needs the rate a play's mods carry, which is read in C#. Columns are
     /// <c>UserId</c> and then <see cref="Play"/>'s.
     /// </summary>
     /// <param name="players">Which players', as a condition on <c>sc.user_id</c>.</param>
@@ -96,10 +97,10 @@ public static class ProfileWpm
         => $"""
             SELECT best.user_id AS UserId, b.set_id AS SetId, coalesce(b.target_wpm, b.wpm) AS MapWpm, best.accuracy AS Accuracy, best.mods AS ModsJson
             FROM (
-                SELECT DISTINCT ON (sc.user_id, sc.beatmap_id) sc.user_id, sc.beatmap_id, sc.accuracy, sc.mods
+                SELECT sc.user_id, sc.beatmap_id, max(sc.accuracy) AS accuracy, sc.mods
                 FROM scores sc
                 WHERE {players} AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
-                ORDER BY sc.user_id, sc.beatmap_id, {BeatmapLeaderboard.Order("sc")}
+                GROUP BY sc.user_id, sc.beatmap_id, sc.mods
             ) best
             JOIN beatmaps b ON b.id = best.beatmap_id
             JOIN beatmapsets s ON s.id = b.set_id
