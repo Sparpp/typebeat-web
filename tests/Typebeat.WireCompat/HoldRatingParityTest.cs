@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Beatmaps.ControlPoints;
 using typebeat.Game.IO;
@@ -12,15 +13,14 @@ using ServerArm = Typebeat.Web.Packages.Lyrics.LyricDifficulty.JudgementArm;
 namespace Typebeat.WireCompat;
 
 /// <summary>
-/// The cross-repo pin on the RATING OF HOLDS, which reads the map's BPM: a hold rates as its key pressed every
-/// half beat, at the beat in effect where it starts. One .osu is rated by the game's difficulty calculator
-/// (its own timing decoder and <c>ControlPointInfo.TimingPointAt</c>) and by the server's ingest (its own read
-/// of <c>[TimingPoints]</c>), and every cell has to agree exactly.
+/// The cross-repo pin on the RATING OF HOLDS: a hold rates by letting go of it in time, so its length and the
+/// key that follows it count and the map's BPM does not. One .osu is rated by the game's difficulty calculator
+/// and by the server's ingest, and every cell has to agree exactly.
 /// </summary>
 [TestFixture]
 public class HoldRatingParityTest
 {
-    // Holds before, across and after the change of BPM below, a 20 ms one, and one shorter than half a beat.
+    // Long and short holds before, across and after the change of BPM below, down to a 20 ms one.
     private const string timing = """
         {"version": 2, "song_end_ms": 14000, "lines": [
           {"text": "love me so", "start_ms": 1000, "end_ms": 6000, "words": [
@@ -34,7 +34,7 @@ public class HoldRatingParityTest
         """;
 
     [Test]
-    public void HoldsRateTheSameOnBothSidesAtTheMapsBeat()
+    public void HoldsRateTheSameOnBothSidesWhateverTheBeat()
     {
         string slow = write(120, 90), fast = write(120, 240);
 
@@ -42,8 +42,11 @@ public class HoldRatingParityTest
         assertSameRatings(fast, "120 then 240 BPM");
         assertSameRatings(LyricOsuFormat.GenerateOsu("Artist", "Title", "audio.mp3", "mapper", timing), "no authored timing");
 
-        Assert.That(serverParse(fast).Pace.DifficultyRating, Is.GreaterThan(serverParse(slow).Pace.DifficultyRating),
-            "the premise: the beat reaches the rating");
+        string withoutHolds = Regex.Replace(timing, @", ""holds"": \[[^\]]*\]", string.Empty);
+        double plain = serverParse(LyricOsuFormat.GenerateOsu("Artist", "Title", "audio.mp3", "mapper", withoutHolds)).Pace.DifficultyRating;
+
+        Assert.That(serverParse(slow).Pace.DifficultyRating, Is.GreaterThan(plain), "the premise: the holds reach the rating");
+        Assert.That(serverParse(fast).Pace.DifficultyRating, Is.EqualTo(serverParse(slow).Pace.DifficultyRating), "the beat does not");
         Assert.That(serverParse(slow).HoldsUnder100Ms, Is.True);
     }
 

@@ -518,11 +518,11 @@ public static class LyricPace
     /// to type comes from a model trained on real keystrokes (<c>TypabilityModel</c>), the Polyglot
     /// streams included. The rhythm is read from every press, breaks reset it. A repeated chunk of lyrics
     /// counts for less where it repeats, which replaces v30's whole-map repetition cut. A freestyle slot
-    /// counts by the pattern it makes with the others. A hold still rates as its key pressed every half
-    /// beat (v31), but each of those presses now counts in the syllable it lands in. Every rating can
-    /// move, <c>target_wpm</c> too, and each cell of <c>beatmaps.ratings</c> gains the map's unique
-    /// memorizable characters (<c>uc</c>), so no migration comes with it. <c>PerformancePoints.VERSION</c>
-    /// bumps to 28 in the same change.</para>
+    /// counts by the pattern it makes with the others. A hold rates by letting go of it in time instead of
+    /// as its key pressed every half beat (v31): a short one costs more than a long one, and so does one the
+    /// next key follows closely, whatever the BPM. Every rating can move, <c>target_wpm</c> too, and each
+    /// cell of <c>beatmaps.ratings</c> gains the map's unique memorizable characters (<c>uc</c>), so no
+    /// migration comes with it. <c>PerformancePoints.VERSION</c> bumps to 28 in the same change.</para>
     ///
     /// <para>The paragraph below is now SPENT HISTORY, kept because it explains what v9 dragged
     /// along with it. It was NOT bumped for the punctuation change (backlog 59) at the time. The

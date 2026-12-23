@@ -1570,8 +1570,9 @@ THE RATINGS. The game's difficulty calculator moves to version 20 and `LyricPace
 every map is rated again: how easy a line is to type comes from a model trained on real keystrokes
 (for Polyglot too, on the keys actually pressed), the rhythm is read from every press and breaks reset
 it, a repeated stretch of lyrics counts for less where it repeats (the whole-map repetition cut of
-LyricPace v30 is gone), and a freestyle slot counts by the pattern it makes. A hold is unchanged from
-v31: its key pressed again every half beat.
+LyricPace v30 is gone), and a freestyle slot counts by the pattern it makes. A hold no longer rates as
+its key pressed again every half beat (v31) but by letting go of it in time: a short hold costs more than
+a long one, and so does one the next key follows closely, whatever the BPM.
 
 THE FORMULA. The shape of the product is unchanged. The dials:
 
