@@ -1114,7 +1114,7 @@ if args.check:
 
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'
-outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
+outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'fonts.pack', assets / 'samples.pack', assets / 'extra.pack', assets / 'shaders.pack']
 outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt', 'logo.png', 'menu-background-4.jpg')]
 inputs = [f for name in ('PlayAssets', 'PlayShaders') for f in (root / 'tools' / name).iterdir() if f.suffix in ('.cs', '.csproj')]
 # The resources the packs are cut from are checked against the payload digest pinned for their version.

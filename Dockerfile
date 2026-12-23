@@ -8,7 +8,7 @@ RUN mkdir -p external/packages \
     && dotnet publish src/Typebeat.Web/Typebeat.Web.csproj -c Release -o /app \
     && cd /app/wwwroot/client \
     && for asset in main.js logo.png menu-background-4.jpg _framework/dotnet.js _framework/Typebeat.Play.*wasm \
-        packs/core.pack packs/extra.pack packs/shaders.pack packs/notices.txt \
+        packs/core.pack packs/fonts.pack packs/samples.pack packs/extra.pack packs/shaders.pack packs/notices.txt \
         packs/sys.dic.pack packs/unk.dic.pack packs/char.bin.pack packs/matrix.bin.pack; do \
         test -s "$asset" || { echo "Missing browser asset $asset. Run python3 src/Typebeat.Play/build.py before docker build."; exit 1; }; \
        done

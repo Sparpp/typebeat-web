@@ -119,7 +119,7 @@ try {
     const signedIn = session.start();
     const songs = fetchSongs();
     songs.catch(() => { }); // told once the game is up
-    const corePack = fetchBytes('packs/core.pack', 'core');
+    const gamePacks = ['core', 'fonts', 'samples'].map(name => fetchBytes(`packs/${name}.pack`, name));
     const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => {
         const compressed = await fetchBytes('packs/' + name + '.pack', name);
         const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -131,7 +131,7 @@ try {
         .withConfig({ onDownloadResourceProgress: (done, total) => report('runtime', done, total) })
         .create();
 
-    const [runtime, core, shaders, files] = await Promise.all([runtimeTask, corePack, shaderPack, dictionary]);
+    const [runtime, shaders, files, ...packs] = await Promise.all([runtimeTask, shaderPack, dictionary, ...gamePacks]);
     const heap = () => runtime.localHeapViewU8();
     const { api: gl } = createGL(canvas, heap);
 
@@ -152,7 +152,7 @@ try {
     runtime.setModuleImports('storage', saved.imports);
     const restored = await saved.restore(browser.BrowserStorage);
     if (restored.count) console.log(`Restored ${restored.count} files (${(restored.bytes / 1048576).toFixed(1)} MB).`);
-    browser.BrowserResources.AddGamePack(core);
+    for (const pack of packs) browser.BrowserResources.AddGamePack(pack);
     browser.BrowserShaders.AddPack(shaders);
 
     const { Typebeat } = await runtime.getAssemblyExports('Typebeat.Play.dll');

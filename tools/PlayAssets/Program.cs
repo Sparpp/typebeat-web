@@ -8,8 +8,11 @@ using System.Text;
 // other resource moves, byte for byte, into packs the page downloads and serves from memory
 // (osu.Framework.Platform.Browser.BrowserResources).
 //
-//   core.pack   what the client needs to reach the main menu and play
-//   extra.pack  what only some screens use; the page loads it after the game starts
+//   core.pack, fonts.pack, samples.pack   what the client needs to reach the main menu and play
+//   extra.pack                            what only some screens use; the page loads it after the game starts
+//
+// The first is in three because Firefox keeps no file above 50 MB between visits: as one file it was downloaded
+// again every time.
 const string file = "typebeat.Game.Resources.dll";
 const string prefix = "typebeat.Game.Resources.";
 
@@ -63,6 +66,8 @@ string[] extraPrefixes =
 };
 
 var core = new List<(string Name, byte[] Data)>();
+var fonts = new List<(string Name, byte[] Data)>();
+var samples = new List<(string Name, byte[] Data)>();
 var extra = new List<(string Name, byte[] Data)>();
 
 foreach (var item in resources.OfType<EmbeddedResource>().ToArray())
@@ -71,7 +76,8 @@ foreach (var item in resources.OfType<EmbeddedResource>().ToArray())
         continue;
 
     string name = item.Name[prefix.Length..];
-    (extraPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)) ? extra : core).Add((name, item.GetResourceData()));
+    bool starts(string with) => name.StartsWith(with, StringComparison.Ordinal);
+    (extraPrefixes.Any(starts) ? extra : starts("Fonts.") ? fonts : starts("Samples.") ? samples : core).Add((name, item.GetResourceData()));
     resources.Remove(item);
 }
 
@@ -80,10 +86,12 @@ foreach (string name in new[] { "logo.png", "menu-background-4.jpg" })
     File.WriteAllBytes(Path.Combine(output.FullName, name), core.Single(r => r.Name == "Textures.Menu." + name).Data);
 
 writePack(Path.Combine(output.FullName, "core.pack"), core);
+writePack(Path.Combine(output.FullName, "fonts.pack"), fonts);
+writePack(Path.Combine(output.FullName, "samples.pack"), samples);
 writePack(Path.Combine(output.FullName, "extra.pack"), extra);
 assembly.Write(Path.Combine(output.FullName, file));
 
-Console.WriteLine($"Packed {core.Count} core and {extra.Count} extra resources ({core.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB + {extra.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB); {resources.Count} stay in the assembly.");
+Console.WriteLine($"Packed {core.Count + fonts.Count + samples.Count} core and {extra.Count} extra resources ({new[] { core, fonts, samples }.Sum(p => p.Sum(c => c.Data.LongLength)) / 1048576.0:F1} MB + {extra.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB); {resources.Count} stay in the assembly.");
 
 // Rebuilding the private package changes the PE metadata. Check the actual release
 // payload, including localisation tables, in a stable order on every platform.

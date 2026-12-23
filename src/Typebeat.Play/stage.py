@@ -20,7 +20,7 @@ assets = output / 'wwwroot'
 required = [
     '_framework/dotnet.js', '_framework/Typebeat.Play.*wasm', '_framework/typebeat.Game.Rulesets.TypeBeat.*wasm',
     'main.js', 'logo.png', 'menu-background-4.jpg', 'host.js', 'gl.js', 'audio.js', 'storage.js', 'song-cache.js', 'library.js', 'preferences.js', 'session.js', 'play.css',
-    'packs/core.pack', 'packs/extra.pack', 'packs/shaders.pack', 'packs/notices.txt',
+    'packs/core.pack', 'packs/fonts.pack', 'packs/samples.pack', 'packs/extra.pack', 'packs/shaders.pack', 'packs/notices.txt',
     'packs/char.bin.pack', 'packs/matrix.bin.pack', 'packs/sys.dic.pack', 'packs/unk.dic.pack',
 ]
 for pattern in required:
