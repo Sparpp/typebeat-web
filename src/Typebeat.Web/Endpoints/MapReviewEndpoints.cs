@@ -46,6 +46,13 @@ namespace Typebeat.Web.Endpoints;
 /// </para>
 ///
 /// <para>
+/// Submitting a review and the owner's answer to a flag need a linked Discord account while the site asks for one
+/// (<see cref="DiscordRequirement"/>), by the rule uploads use: a linked Google account does not count. The refusal is
+/// a 422 with <see cref="DiscordRequirement.SIGN_IN_MESSAGE"/>, asked after the set's visibility (and, for an answer,
+/// ownership), so a set the caller cannot see or does not own stays a 404.
+/// </para>
+///
+/// <para>
 /// The two copy routes serve the same stored files as the set download (MediaEndpoints) but are NOT a download: they
 /// write no <c>beatmapset_downloads</c> row and leave <c>download_count</c> alone, since a reviewer's game rebuilds its
 /// copy whenever the upload changes and a count of that would mean nothing. Each copy route checks the visibility of
@@ -221,7 +228,7 @@ public static class MapReviewEndpoints
         return Results.Stream(content, "application/octet-stream");
     }
 
-    private static async Task<IResult> SubmitAsync(long setId, HttpContext ctx, Db db)
+    private static async Task<IResult> SubmitAsync(long setId, HttpContext ctx, Db db, DiscordRequirement discord)
     {
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
@@ -234,6 +241,9 @@ public static class MapReviewEndpoints
         // submissions never contends with that set's uploads.
         if (!visible(await MapReviews.FindSetAsync(conn, setId, null, forShare: false, ct), user))
             return notFound();
+
+        if (await discord.BlocksUploadsAsync(conn, user.Id))
+            return discordRequired();
 
         // One transaction under the set's ingest lock, with the set row read FOR SHARE: no upload and no status change
         // can land between the checks below and the insert.
@@ -419,7 +429,7 @@ public static class MapReviewEndpoints
         return await reviewAsync(ctx, conn, set!, flag.ReviewId, round, user);
     }
 
-    private static async Task<IResult> ResolveAsync(long setId, long flagId, HttpContext ctx, Db db)
+    private static async Task<IResult> ResolveAsync(long setId, long flagId, HttpContext ctx, Db db, DiscordRequirement discord)
     {
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
@@ -427,6 +437,10 @@ public static class MapReviewEndpoints
         var body = await readAsync<MapReviewResolveBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
+
+        // Read before the transaction, answered after the ownership check below.
+        bool needsDiscord = await discord.BlocksUploadsAsync(conn, user.Id);
+
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         // FOR SHARE: a status change cannot land between the reviewable check and the answer.
@@ -434,6 +448,9 @@ public static class MapReviewEndpoints
 
         if (!visible(set, user) || set!.OwnerId != user.Id)
             return notFound();
+
+        if (needsDiscord)
+            return discordRequired();
 
         var flag = await MapReviews.FindFlagAsync(conn, setId, flagId, tx, ct);
 
@@ -649,4 +666,7 @@ public static class MapReviewEndpoints
             return null;
         }
     }
+
+    /// <summary>The refusal for an account that has to link a Discord account before it reviews or answers a review.</summary>
+    private static IResult discordRequired() => WireJson.Error(StatusCodes.Status422UnprocessableEntity, DiscordRequirement.SIGN_IN_MESSAGE);
 }

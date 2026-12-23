@@ -4,13 +4,13 @@ using Npgsql;
 namespace Typebeat.Web.Auth;
 
 /// <summary>
-/// The rule that an account needs a linked Discord account to rank scores, upload maps, comment, chat
-/// and play multiplayer, and to sign in to the game at all (<see cref="Endpoints.OAuthEndpoints"/>). On
+/// The rule that an account needs a linked Discord account to rank scores, upload maps, comment, chat,
+/// play multiplayer, and submit or answer map reviews, and to sign in to the game at all (<see cref="Endpoints.OAuthEndpoints"/>). On
 /// with <c>TYPEBEAT_REQUIRE_DISCORD=on</c>; off when unset, and while Discord linking itself is not
 /// configured, since nobody could then meet it. Signing in to the website, browsing and downloading
 /// never ask for it. An account with a linked Google account counts as linked, and so does one exempted by
-/// hand (<c>users.discord_exempt</c>). Uploading maps and profile pictures is stricter: there Google does not
-/// count (<see cref="BlocksUploadsAsync"/>).
+/// hand (<c>users.discord_exempt</c>). Uploading maps and profile pictures, and submitting or answering map reviews,
+/// is stricter: there Google does not count (<see cref="BlocksUploadsAsync"/>).
 ///
 /// <para>A play that would have ranked is not refused: it is stored unranked and held, see
 /// <see cref="Scoring.HeldScores"/>. The first start with it on signs every game out once, see

@@ -105,6 +105,50 @@ public class DiscordRequirementTest
         }
     }
 
+    [Test]
+    public async Task SubmittingAndAnsweringAReview_NeedDiscord_NotGoogle()
+    {
+        long unlinked = await seedUserAsync();
+        long linked = await seedUserAsync(link: true);
+        long google = await seedUserAsync();
+        await linkGoogleAsync(google);
+        long exempt = await seedUserAsync();
+        await exemptAsync(exempt, "on");
+        var (setId, _, _) = await seedMapAsync("loved");
+
+        foreach (var (user, refused) in new[] { (unlinked, true), (linked, false), (google, true), (exempt, false) })
+        {
+            string bearer = await bearerAsync(user);
+            var submit = await sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{setId}/reviews", bearer, json(new { }));
+
+            // The answer is the owner's, so each account answers on a set of its own; the flag does not exist, which
+            // an account the rule lets through is told with a 404.
+            var (ownSetId, _, _) = await seedMapAsync("loved", ownerId: user);
+            var answer = await sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{ownSetId}/reviews/flags/999999999/resolve", bearer, json(new { }));
+
+            Assert.Multiple(async () =>
+            {
+                Assert.That(await errorAsync(submit), refused ? Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE) : Is.Not.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
+                Assert.That(await errorAsync(answer), refused ? Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE) : Is.Not.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
+                Assert.That(answer.StatusCode, refused ? Is.EqualTo(HttpStatusCode.UnprocessableEntity) : Is.EqualTo(HttpStatusCode.NotFound));
+            });
+        }
+    }
+
+    [Test]
+    public async Task AnAnswerOnAnotherOwnersSet_AndAReviewOfAMissingSet_AreStill404s_BeforeTheDiscordRule()
+    {
+        long unlinked = await seedUserAsync();
+        var (setId, _, _) = await seedMapAsync("loved", ownerId: await seedUserAsync(link: true));
+        string bearer = await bearerAsync(unlinked);
+
+        var answer = await sendAsync(HttpMethod.Post, $"/api/v2/beatmapsets/{setId}/reviews/flags/999999999/resolve", bearer, json(new { }));
+        var missing = await sendAsync(HttpMethod.Post, "/api/v2/beatmapsets/999999999/reviews", bearer, json(new { }));
+
+        Assert.That(answer.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(missing.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+    }
+
     [TestCase("avatar")]
     [TestCase("banner")]
     public async Task AProfilePicture_NeedsDiscord_NotGoogle(string kind)
@@ -424,7 +468,7 @@ public class DiscordRequirementTest
 
     private async Task<string> bearerAsync(long userId) => (await new TokenService(db).IssueAsync(userId)).AccessToken;
 
-    private async Task<(long SetId, long BeatmapId, string Checksum)> seedMapAsync(string status)
+    private async Task<(long SetId, long BeatmapId, string Checksum)> seedMapAsync(string status, long? ownerId = null)
     {
         await using var conn = await db.OpenAsync();
         string checksum = Guid.NewGuid().ToString("N");
@@ -434,7 +478,7 @@ public class DiscordRequirementTest
             INSERT INTO beatmapsets (owner_id, title, artist, status, submitted_at, updated_at)
             VALUES (@ownerId, 'Discord Requirement Song', 'The Required', @status, now(), now()) RETURNING id
             """,
-            new { ownerId = PublicSiteSeed.MapperId, status });
+            new { ownerId = ownerId ?? PublicSiteSeed.MapperId, status });
 
         long beatmapId = await conn.ExecuteScalarAsync<long>(
             """
