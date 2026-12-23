@@ -129,9 +129,12 @@ function findByClass(node, cls) {
 const docListeners = makeListeners();
 const winListeners = makeListeners();
 
+let siteNav = null; // the site's sticky header, where a scenario has one
+
 global.document = {
     hidden: false,
     activeElement: null,
+    querySelector(selector) { return selector === '.site-nav' ? siteNav : null; },
     createElement(tag) { return new FakeElement(tag); },
     createDocumentFragment() { const f = new FakeElement('#fragment'); f._fragment = true; return f; },
     addEventListener(type, fn) { docListeners.add(type, fn); },
@@ -594,9 +597,19 @@ out.ime = {
     advance(16);
     const scrolled = scrolls.slice();
 
+    // The site's header covers the top of the page: a row behind it is out of view too.
+    siteNav = new FakeElement('header');
+    siteNav.rect = { top: 0, bottom: 180, left: 0, right: 100, width: 100, height: 180 };
+    row.rect = { top: 150, bottom: 170, left: 0, right: 100, width: 100, height: 20 };
+    scrolls.length = 0;
+    vvListeners.fire('resize', {});
+    advance(16);
+    const scrolledFromHeader = scrolls.slice();
+    siteNav = null;
+
     run.api.destroy();
     out.touch = {
-        made, focused, stolen, refocused, tapRefocus, scrolled,
+        made, focused, stolen, refocused, tapRefocus, scrolled, scrolledFromHeader,
         viewportListenersAfterDestroy: vvListeners.count('resize') + vvListeners.count('scroll')
     };
     delete global.window.visualViewport;

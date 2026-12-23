@@ -284,6 +284,11 @@ public class PlayerSoftKeysTest
             var scrolled = at("touch", "scrolled");
             Assert.That(scrolled.GetArrayLength(), Is.EqualTo(1));
             Assert.That(scrolled[0][1].GetDouble(), Is.EqualTo(380));
+
+            // Row centre 160 behind a header that reaches 180: the visible band is [180, 300], so it moves down by 240 - 160.
+            var fromHeader = at("touch", "scrolledFromHeader");
+            Assert.That(fromHeader.GetArrayLength(), Is.EqualTo(1));
+            Assert.That(fromHeader[0][1].GetDouble(), Is.EqualTo(-80));
             Assert.That(num("touch", "viewportListenersAfterDestroy"), Is.Zero);
         });
     }

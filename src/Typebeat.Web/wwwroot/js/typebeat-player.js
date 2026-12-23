@@ -2732,7 +2732,8 @@
 
         // The keyboard covers the bottom of the layout viewport without resizing it on most
         // phones; when the visual viewport moves or shrinks, scroll the current lyric row back into
-        // the part of the page still showing.
+        // the part of the page still showing: below the site's header, which stays at the top of the
+        // page over the player and, wrapped on a small phone, covers half of what the keyboard leaves.
         function onSoftViewportChange() {
             if (softViewportFrame) return;
             softViewportFrame = requestAnimationFrame(function () {
@@ -2745,8 +2746,9 @@
             const vv = window.visualViewport;
             if (!vv || !running || !softField || typeof window.scrollBy !== 'function') return;
             const r = rowCur.row.getBoundingClientRect();
-            const top = vv.offsetTop;
+            const header = document.querySelector('.site-nav');
             const bottom = vv.offsetTop + vv.height;
+            const top = Math.min(Math.max(vv.offsetTop, header ? header.getBoundingClientRect().bottom : 0), bottom);
             if (!(r.bottom > r.top) || (r.top >= top && r.bottom <= bottom)) return;
             window.scrollBy(0, (r.top + r.bottom) / 2 - (top + bottom) / 2);
         }
