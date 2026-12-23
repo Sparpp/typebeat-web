@@ -587,6 +587,17 @@ public static class PlayEndpoints
             // rate; the browser has no rate mods, so no division applies at this call site.
             beatmap.PlayedDurationS ?? double.PositiveInfinity);
 
+        // Denormalized play counters (one per submitted play, passed or failed, ranked or not).
+        // Before the score, and the set before the difficulty: the lock order the game client's route
+        // keeps with a package upload (ScoreEndpoints).
+        await conn.ExecuteAsync(
+            """
+            UPDATE beatmapsets SET play_count = play_count + 1
+            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId);
+            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId
+            """,
+            new { beatmapId }, tx);
+
         long scoreId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO scores
@@ -622,15 +633,6 @@ public static class PlayEndpoints
                 startedAt = token.CreatedAt,
                 endedAt
             }, tx);
-
-        // Denormalized play counters (one per submitted play, passed or failed, ranked or not).
-        await conn.ExecuteAsync(
-            """
-            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId;
-            UPDATE beatmapsets SET play_count = play_count + 1
-            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId)
-            """,
-            new { beatmapId }, tx);
 
         // Aggregate stats accrue only for submissions that held up to the tamper checks; the same
         // invariants that withhold ranking withhold accumulation.

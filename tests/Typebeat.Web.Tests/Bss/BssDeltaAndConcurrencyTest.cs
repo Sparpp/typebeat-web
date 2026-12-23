@@ -255,6 +255,57 @@ public class BssDeltaAndConcurrencyTest
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Lock order (finding: a play finished during an upload deadlocked with it).
+    // ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Re-submitting a set with a difficulty dropped locks the set's row before the difficulty's, as
+    /// an upload and a score submission do: holding the difficulty while waiting for the set could
+    /// deadlock with either.
+    /// </summary>
+    [Test]
+    public async Task DroppingADifficulty_WaitsForTheSet_WithoutHoldingTheDifficulty()
+    {
+        var (bearer, setId, ids) = await CreateUploadedSetAsync("drop order user", diffCount: 2);
+
+        await using var conn = await BssFixture.OpenDbAsync();
+        Task<HttpResponseMessage> putting;
+
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            await conn.ExecuteAsync("UPDATE beatmapsets SET updated_at = now() WHERE id = @setId", new { setId });
+
+            putting = BssSubmissionFlowTest.SendAsync(HttpMethod.Put, "/bss/beatmapsets", bearer,
+                BssSubmissionFlowTest.JsonBody(new
+                {
+                    beatmapset_id = setId,
+                    beatmaps_to_create = 0,
+                    beatmaps_to_keep = new[] { ids[0] },
+                    target = "Pending",
+                    notify_on_discussion_replies = false,
+                }));
+
+            for (int i = 0; i < 600 && !putting.IsCompleted; i++)
+            {
+                if (await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"))
+                    break;
+
+                await Task.Delay(50);
+            }
+
+            Assert.That(putting.IsCompleted, Is.False, "the request waits for the set's row");
+            Assert.DoesNotThrowAsync(() => conn.ExecuteAsync("SELECT 1 FROM beatmaps WHERE id = @id FOR UPDATE NOWAIT", new { id = ids[1] }),
+                "a request waiting for the set must not hold the difficulty it drops");
+
+            await tx.CommitAsync();
+        }
+
+        using var response = await putting;
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await conn.ExecuteScalarAsync<string?>("SELECT filename FROM beatmaps WHERE id = @id", new { id = ids[1] }), Is.Null, "the difficulty is dropped");
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Dangling package repair (finding: missing package object could never heal).
     // ---------------------------------------------------------------------------------------------
 

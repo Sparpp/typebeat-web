@@ -558,6 +558,85 @@ public class ScoreSubmitIntegrityTest
             new { beatmapId, judgedCells, judgedCellsLiterate, version, judgedCellsSpaceless, judgedCellsSpacelessLiterate });
     }
 
+    /// <summary>
+    /// A play finished while its map is being updated. The upload locks the set's row first and the
+    /// difficulty's after it, so a submit has to do the same: one that already held the difficulty
+    /// while waiting for the set deadlocked with the upload, and either the play or the upload was lost.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_APlayFinishedDuringAnUploadOfItsSet_WaitsAndIsStored()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Uploading Song");
+
+        await duringAnUploadAsync(beatmapId, () => submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000));
+
+        Assert.That(await scoreRowsAsync(beatmapId), Is.EqualTo(1));
+        Assert.That(await playCountsAsync(beatmapId), Is.EqualTo((1, 1)));
+    }
+
+    /// <summary>The same on the browser player's route.</summary>
+    [Test]
+    public async Task BrowserRoute_APlayFinishedDuringAnUploadOfItsSet_WaitsAndIsStored()
+    {
+        var (beatmapId, _) = await seedLovedMapAsync("Integrity Browser Uploading Song");
+
+        // A player of its own: one account can only sign in so many times in a row.
+        const string player = "integrity uploading typist";
+        await WebsiteFixture.SeedUserAsync(player, "integrity.uploading@example.com", browser_password, verified: true);
+
+        await duringAnUploadAsync(beatmapId, () => browserSubmitAsync(beatmapId,
+            statistics: new Dictionary<string, int> { ["great"] = 10 },
+            maximumStatistics: new Dictionary<string, int> { ["great"] = 10 },
+            player: player));
+
+        Assert.That(await scoreRowsAsync(beatmapId), Is.EqualTo(1));
+        Assert.That(await playCountsAsync(beatmapId), Is.EqualTo((1, 1)));
+    }
+
+    /// <summary>
+    /// Takes the locks an upload takes, in its order, with <paramref name="submit"/> started in between
+    /// and waiting on the set's row by the time the difficulty's is asked for.
+    /// </summary>
+    private static async Task duringAnUploadAsync(long beatmapId, Func<Task> submit)
+    {
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        Task submitting;
+
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            await conn.ExecuteAsync(
+                "UPDATE beatmapsets SET updated_at = now() WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId)", new { beatmapId });
+
+            submitting = submit();
+
+            for (int i = 0; i < 600 && !submitting.IsCompleted; i++)
+            {
+                if (await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"))
+                    break;
+
+                await Task.Delay(50);
+            }
+
+            Assert.That(submitting.IsCompleted, Is.False, "the submit waits for the set's row");
+            Assert.DoesNotThrowAsync(() => conn.ExecuteAsync("SELECT 1 FROM beatmaps WHERE id = @beatmapId FOR UPDATE NOWAIT", new { beatmapId }),
+                "a submit waiting for the set must not hold the difficulty the upload needs next");
+
+            await tx.CommitAsync();
+        }
+
+        await submitting;
+    }
+
+    private static async Task<(int Map, int Set)> playCountsAsync(long beatmapId)
+    {
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.QuerySingleAsync<(int, int)>(
+            "SELECT b.play_count, s.play_count FROM beatmaps b JOIN beatmapsets s ON s.id = b.set_id WHERE b.id = @beatmapId", new { beatmapId });
+    }
+
     private static async Task<long> scoreRowsAsync(long beatmapId)
     {
         await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);

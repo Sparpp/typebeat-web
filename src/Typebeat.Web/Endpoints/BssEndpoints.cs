@@ -241,6 +241,11 @@ public static class BssEndpoints
             }
             else
             {
+                // The set's row is locked before its difficulties', the order an upload and a score
+                // submission take them in; the other way round could deadlock with either.
+                string? statusBefore = await conn.ExecuteScalarAsync<string?>(
+                    "SELECT status FROM beatmapsets WHERE id = @setId FOR UPDATE", new { setId });
+
                 // Drop diffs the client no longer keeps. Rows stay (scores FK); filename = NULL
                 // marks them as not-part-of-the-current-version.
                 await conn.ExecuteAsync(
@@ -253,9 +258,6 @@ public static class BssEndpoints
                 // A 'loved' set keeps its recorded intent too: the wizard prefills Pending for it, and
                 // overwriting would put a creator-opted-out ('unranked') map in the review queue on Unlove.
                 // A 'ranked' set is never self-demoted here (reviewer-only); 'removed' is unreachable.
-                string? statusBefore = await conn.ExecuteScalarAsync<string?>(
-                    "SELECT status FROM beatmapsets WHERE id = @setId FOR UPDATE", new { setId });
-
                 string? statusAfter = await conn.ExecuteScalarAsync<string?>(
                     """
                     UPDATE beatmapsets

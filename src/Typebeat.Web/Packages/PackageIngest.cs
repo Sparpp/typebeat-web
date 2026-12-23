@@ -264,6 +264,13 @@ public sealed class PackageIngest(
             d => d.BeatmapId!.Value,
             d => GameplayFingerprint.Compute(d, package.Files));
 
+        // ---- the rating matrices, the most expensive thing the upsert below asks for. They are lazy
+        //      and cached, so reading them here keeps that time out of the stretch where this set's
+        //      rows are locked and a submitted play or a download of the set has to wait. ----
+
+        foreach (var diff in package.Difficulties)
+            _ = diff.Ratings;
+
         // ---- dedup-insert files rows + store blobs (content-addressed; orphans are harmless
         //      if the transaction later rolls back, so blob writes need no compensation). ----
 

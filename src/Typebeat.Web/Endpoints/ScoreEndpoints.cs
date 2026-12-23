@@ -523,6 +523,24 @@ public static class ScoreEndpoints
             // when the difficulty declares none (PerformancePoints.ForScore).
             beatmap.SetLanguage);
 
+        // Denormalized play counters. The website reads beatmapsets.play_count (like download_count
+        // / favourite_count); osu clients read beatmaps.playcount. Count one per submitted play,
+        // passed or failed, ranked or not, since every submission inserts a scores row below and
+        // is a genuine attempt. The parent set is bumped through the beatmap's set_id. (This is the
+        // only place either counter is touched; user_stats.play_count below is the player's own
+        // aggregate, a separate thing.)
+        //
+        // BEFORE the score, and the set before the difficulty: a package upload locks them in that
+        // order (PackageIngest), and inserting a score locks its difficulty's row, so counting
+        // afterwards could deadlock with an upload of the same set and lose the play.
+        await conn.ExecuteAsync(
+            """
+            UPDATE beatmapsets SET play_count = play_count + 1
+            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId);
+            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId
+            """,
+            new { beatmapId }, tx);
+
         long scoreId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO scores
@@ -563,20 +581,6 @@ public static class ScoreEndpoints
                 endedAt,
                 web = token.Web || user.WebClient,
             }, tx);
-
-        // Denormalized play counters. The website reads beatmapsets.play_count (like download_count
-        // / favourite_count); osu clients read beatmaps.playcount. Count one per submitted play,
-        // passed or failed, ranked or not, since every submission inserts a scores row above and
-        // is a genuine attempt. The parent set is bumped through the beatmap's set_id. (This is the
-        // only place either counter is touched; user_stats.play_count below is the player's own
-        // aggregate, a separate thing.)
-        await conn.ExecuteAsync(
-            """
-            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId;
-            UPDATE beatmapsets SET play_count = play_count + 1
-            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId)
-            """,
-            new { beatmapId }, tx);
 
         // Upsert user_stats, but ONLY for submissions that held up to the tamper checks. The same
         // invariants that withhold ranking must withhold aggregate accumulation, or a rejected
