@@ -360,6 +360,10 @@ public static class MapReviewEndpoints
         if (!await MapReviews.WithdrawAsync(conn, flag, user.Id, tx, ct))
             return notFound();
 
+        // Taking back the last flag that could still be fixed leaves nothing to upload, as the owner's last answer can.
+        DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
+        await MapReviews.AnnounceWontFixAsync(conn, flag.ReviewId, stamp, tx, ct);
+
         await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionWithdraw, ct);
         await tx.CommitAsync(ct);
 

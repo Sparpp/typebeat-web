@@ -1725,6 +1725,31 @@ public partial class MapReviewsTest
     }
 
     [Test]
+    public async Task Answers_WithdrawingTheLastFlagThatIsNotWontFix_TellsTheRest()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set));
+        long[] flags = flagIds(review);
+        await resolveOkAsync(owner, set, flags[0], "wont_fix", "on purpose");
+
+        await withdrawOkAsync(reviewer, set, flags[1]);
+        var halfway = await announcedOfAsync(flags);
+
+        await withdrawOkAsync(reviewer, set, flags[2]);
+        await backdateAnswersAsync((long)review["id"]!, minutes: 10);
+        var told = await answersOkAsync(reviewer, cursorAt((await dbNowAsync()).AddMinutes(-30)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(halfway, Is.All.Null, "the other flag may still be fixed");
+            Assert.That((int)told["items"]!.Single()["wont_fix"]!, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
     public async Task Answers_AChangedAnswerIsToldAgain_TheSameAnswerSentAgainIsNot()
     {
         var owner = await playerAsync("rv owner");

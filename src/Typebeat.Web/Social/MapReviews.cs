@@ -957,9 +957,10 @@ public static class MapReviews
 
     /// <summary>
     /// Announces a review's answers at once when every flag it has is won't fix: the owner is changing nothing for it, so
-    /// there may never be an upload for <see cref="AnnounceAnswersAsync"/> to tell the reviewer with.
+    /// there may never be an upload for <see cref="AnnounceAnswersAsync"/> to tell the reviewer with. An answer can make
+    /// that true, and so can the reviewer withdrawing the last other flag.
     /// </summary>
-    /// <param name="stamp">The answer's <see cref="StampAsync"/>.</param>
+    /// <param name="stamp">The answer's or the withdrawal's <see cref="StampAsync"/>.</param>
     public static Task AnnounceWontFixAsync(NpgsqlConnection conn, long reviewId, DateTime stamp, NpgsqlTransaction tx, CancellationToken ct)
         => conn.ExecuteAsync(new CommandDefinition(
             $"""
