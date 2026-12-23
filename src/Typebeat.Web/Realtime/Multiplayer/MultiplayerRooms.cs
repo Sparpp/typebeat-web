@@ -442,6 +442,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             throw new InvalidStateException("Cannot abort gameplay while not in gameplay");
 
         await changeUserStateAsync(room, user, MultiplayerUserState.Idle);
+        await checkVotesToSkipPassedAsync(room);
         await updateRoomStateIfRequiredAsync(room);
     });
 
