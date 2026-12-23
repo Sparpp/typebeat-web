@@ -110,6 +110,7 @@
     <None Include="$(TypebeatRulesetDir)\Gameplay\PolyglotText.cs" Link="PolyglotMirror\game\PolyglotText.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Gameplay\PolyglotLine.cs" Link="PolyglotMirror\game\PolyglotLine.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Gameplay\JapaneseRomaji.cs" Link="PolyglotMirror\game\JapaneseRomaji.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(TypebeatRulesetDir)\Gameplay\JapaneseCaption.cs" Link="PolyglotMirror\game\JapaneseCaption.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Gameplay\JapaneseCharacterReadings.cs" Link="PolyglotMirror\game\JapaneseCharacterReadings.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Gameplay\JapaneseInputPlan.cs" Link="PolyglotMirror\game\JapaneseInputPlan.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Gameplay\TypingLine.cs" Link="PolyglotMirror\game\TypingLine.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -130,6 +131,7 @@
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\PolyglotText.cs" Link="PolyglotMirror\server\PolyglotText.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\PolyglotLine.cs" Link="PolyglotMirror\server\PolyglotLine.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\JapaneseRomaji.cs" Link="PolyglotMirror\server\JapaneseRomaji.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\JapaneseCaption.cs" Link="PolyglotMirror\server\JapaneseCaption.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\JapaneseCharacterReadings.cs" Link="PolyglotMirror\server\JapaneseCharacterReadings.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\JapaneseInputPlan.cs" Link="PolyglotMirror\server\JapaneseInputPlan.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\TypingLine.cs" Link="PolyglotMirror\server\TypingLine.txt" CopyToOutputDirectory="PreserveNewest" />

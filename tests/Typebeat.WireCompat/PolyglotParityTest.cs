@@ -110,6 +110,12 @@ public class PolyglotParityTest
         line("chikara mochi kao dashite", 19000, 23000, null,
             unit("chikara", 19000, 19800, "力"), unit("mochi", 19800, 20600, "持ち"), unit("kao", 20600, 21400, "顔"), unit("dashite", 21400, 22500, "出して")),
         line("chigaugaa?", 23000, 26000, null, unit("chigaugaa?", 23000, 25500, "違うがー？")),
+        line("hanarebanare no", 26000, 29000, "離れ離れの",
+            unit("hanarebanare", 26000, 28000, "離れ離れ", boundaries: [26300, 26600, 26800, 27200, 27400], splits: [2, 4, 6, 8, 10]),
+            unit("no", 28100, 28500, "の")),
+        line("nakushita kotoba", 29000, 32000, "失くした言葉",
+            unit("nakushita", 29000, 30500), unit("kotoba", 30500, 31500, "言葉")),
+        line("hoshi", 32000, 34000, "欲しい", unit("hoshi", 32000, 33500, "欲しい")),
     ];
 
     private static (string Name, ClientLine[] Lines, BeatmapLanguage Language)[] fixtures() =>
