@@ -190,11 +190,29 @@ namespace Realms
 
             item.Owner = this;
             item.Removed = false;
+            ownLists(item, info);
             table.Insert(item);
             Current!.Added.Add(item);
 
             manageChildren(item, update);
             return item;
+        }
+
+        /// <summary>
+        /// In Realm an object's lists are new ones once it is stored. Whoever holds a list it was made with (a score that was
+        /// cloned to be saved shares its files with the clone) does not change what is stored by adding to it.
+        /// </summary>
+        private static void ownLists(RealmObjectBase item, ModelInfo info)
+        {
+            foreach (var p in info.Properties)
+            {
+                if (p.Kind is not (PropertyKind.ValueList or PropertyKind.ObjectList or PropertyKind.EmbeddedList) || p.GetList(item) is not IList list)
+                    continue;
+
+                var own = (IList)Activator.CreateInstance(list.GetType())!;
+                foreach (var element in list) own.Add(element);
+                p.Set(item, own);
+            }
         }
 
         private void copyInto(RealmObjectBase target, RealmObjectBase source, bool update)

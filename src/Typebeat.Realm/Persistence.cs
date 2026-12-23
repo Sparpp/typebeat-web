@@ -235,7 +235,13 @@ namespace Realms
                                     list.Add(linked);
                             }
                             else if (element.ValueKind == JsonValueKind.Object)
-                                list.Add(readEmbedded(db, p.ElementType!, element, byId));
+                            {
+                                var embedded = readEmbedded(db, p.ElementType!, element, byId);
+
+                                // A score's replay used to be saved twice, the second time without its file.
+                                if (ModelInfo.For(p.ElementType!).Properties.All(q => q.Kind != PropertyKind.Object || q.Get(embedded) != null))
+                                    list.Add(embedded);
+                            }
                         }
 
                         break;
