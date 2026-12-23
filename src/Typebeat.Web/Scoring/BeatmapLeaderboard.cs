@@ -139,27 +139,28 @@ public static class BeatmapLeaderboard
     /// </para>
     ///
     /// <para>
-    /// It folds straight to the board's TOP row per map rather than folding per user first: the
+    /// It reads straight for the board's TOP row per map rather than folding per user first: the
     /// board's rank-1 row is the maximum of <see cref="Order"/> over the per-user bests, and a
     /// player's best is itself the maximum of that same ordering over their own plays, so the
-    /// two-step fold and this one-step <c>DISTINCT ON (beatmap_id)</c> select the same row. Taking
-    /// the shortcut keeps the tie-break identical by construction (it is literally
-    /// <see cref="Order"/>) instead of by inspection.
+    /// two-step fold and this one-step <c>LIMIT 1</c> select the same row. Taking the shortcut keeps
+    /// the tie-break identical by construction (it is literally <see cref="Order"/>) instead of by
+    /// inspection.
     /// </para>
     ///
     /// <para>
-    /// The fold reads <see cref="OnBoard"/>, listing rule included, so a restricted player's row is
+    /// The top row is read from <see cref="OnBoard"/>, listing rule included, so a restricted player's row is
     /// never a map's top row and the best LISTED player there holds the #1 instead, exactly as the
     /// board shows it. The candidate-map pruning only needs the play half
     /// (<see cref="PlayQualifies"/>): it is about <c>@id</c>'s own plays, and a restricted
-    /// <c>@id</c> holds nothing anyway because the fold drops their rows.
+    /// <c>@id</c> holds nothing anyway because their rows are on no board.
     /// </para>
     ///
     /// <para>
     /// COMPUTED ON READ, no table and no migration: the candidate maps are pruned to the ones the
     /// user has a board-eligible play on (they cannot hold #1 anywhere else), and each map's top row
     /// is an index-order read of <c>ix_scores_leaderboard (beatmap_id, ranked, total_score DESC)</c>,
-    /// which 001_init.sql already created for the boards themselves.
+    /// which 001_init.sql already created for the boards themselves. The LATERAL is what gets that
+    /// read: a <c>DISTINCT ON (beatmap_id)</c> over the same maps sorts every play on them.
     /// </para>
     /// </summary>
     public static readonly string FirstPlacesOfUserSql =
@@ -168,22 +169,23 @@ public static class BeatmapLeaderboard
                 board.total_score, board.max_combo, board.passed, board.ranked, board.pp,
                 board.ended_at, board.mods, board.statistics, board.maximum_statistics, board.has_replay
          FROM (
-             SELECT DISTINCT ON (sc.beatmap_id)
-                    sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.completion, sc.accuracy,
+             SELECT DISTINCT mine.beatmap_id
+             FROM scores mine
+             JOIN beatmaps bm ON bm.id = mine.beatmap_id
+             JOIN beatmapsets bset ON bset.id = bm.set_id
+             WHERE mine.user_id = @id AND {PlayQualifies("mine", "true")}
+               AND bset.status = 'ranked'
+         ) candidate
+         CROSS JOIN LATERAL (
+             SELECT sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.completion, sc.accuracy,
                     sc.total_score, sc.max_combo, sc.passed, sc.ranked, sc.pp,
                     sc.ended_at, sc.mods::text AS mods,
                     sc.statistics::text AS statistics, sc.maximum_statistics::text AS maximum_statistics,
                     sc.replay_key IS NOT NULL AS has_replay
              FROM scores sc
-             JOIN beatmaps bm ON bm.id = sc.beatmap_id
-             JOIN beatmapsets bset ON bset.id = bm.set_id
-             WHERE {OnBoard("sc", "true")}
-               AND bset.status = 'ranked'
-               AND sc.beatmap_id IN (
-                   SELECT mine.beatmap_id FROM scores mine
-                   WHERE mine.user_id = @id AND {PlayQualifies("mine", "true")}
-               )
-             ORDER BY sc.beatmap_id, {Order("sc")}
+             WHERE sc.beatmap_id = candidate.beatmap_id AND {OnBoard("sc", "true")}
+             ORDER BY {Order("sc")}
+             LIMIT 1
          ) board
          WHERE board.user_id = @id
          """;

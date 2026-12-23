@@ -149,6 +149,29 @@ public class FirstPlacesTest
     }
 
     [Test]
+    public async Task FirstPlace_OnAMapPlayedMoreThanOnce_IsListedOnce_AsTheBestPlay()
+    {
+        long holder = await SeedUserAsync("replayer");
+        long rival = await SeedUserAsync("replayer rival");
+
+        long map = await NewMapAsync(rankedSetId);
+        await SeedScoreAsync(holder, map, 68_110);
+        await SeedScoreAsync(holder, map, 68_330);
+        await SeedScoreAsync(holder, map, 68_220);
+        await SeedScoreAsync(rival, map, 68_100);
+
+        string html = await ProfileAsync(WebsiteFixture.Client, holder);
+        string section = FirstPlacesSection(html);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(section, Does.Contain("68,330"));
+            Assert.That(RowCount(section), Is.EqualTo(1));
+            Assert.That(StatCount(html), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
     public async Task FirstPlaces_IgnoreUnrankedSets_UnrankedScores_AndFails()
     {
         long holder = await SeedUserAsync("filtered");
