@@ -374,6 +374,52 @@ public class RankingsPageTest
         Assert.That(delisted, Is.Zero);
     }
 
+    /// <summary>
+    /// The one-pass <see cref="PpRanking.StandingForUserAsync"/> a player's statistics are read from
+    /// gives what the separate board reads give, for every player: ties (which share a rank), more
+    /// than one country, the unknown country (no country rank), and players on no board at all.
+    /// </summary>
+    [Test]
+    public async Task Standing_AgreesWithTheSeparateBoardReads()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        // Rolled back, so nothing else sees these countries or the extra tie.
+        await using var transaction = await conn.BeginTransactionAsync();
+        await conn.ExecuteAsync("UPDATE users SET country_code = 'JP' WHERE id = ANY(@ids)",
+            new { ids = new[] { decayId, bobId, tieFirstId } });
+        await conn.ExecuteAsync("UPDATE users SET country_code = 'XX' WHERE id = @topPlayId", new { topPlayId });
+        await conn.ExecuteAsync("UPDATE scores SET pp = 30 WHERE user_id = @dedupId AND pp > 0", new { dedupId });
+
+        var ids = (await conn.QueryAsync<long>("SELECT id FROM users ORDER BY id")).ToList();
+        long players = await PpRanking.RankedPlayerCountAsync(conn);
+        int ranked = 0;
+
+        foreach (long id in ids)
+        {
+            var pp = await PpRanking.ForUserAsync(conn, id);
+            var standing = await PpRanking.StandingForUserAsync(conn, id);
+
+            Assert.That(await GlobalRanking.RankedScoreForUserAsync(conn, id),
+                Is.EqualTo((await GlobalRanking.ForUserAsync(conn, id)).RankedScore), $"ranked score of {id}");
+
+            if (pp.GlobalRank is null)
+            {
+                Assert.That(standing, Is.Null, $"user {id} is on no board");
+                continue;
+            }
+
+            ranked++;
+            Assert.That(standing, Is.EqualTo(new PpRanking.Standing(
+                pp.TotalPp, pp.GlobalRank.Value, await PpRanking.CountryRankForUserAsync(conn, id), players)), $"standing of {id}");
+        }
+
+        Assert.That(ranked, Is.EqualTo(players));
+        Assert.That(ids, Has.Count.GreaterThan(ranked));
+        Assert.That((await PpRanking.StandingForUserAsync(conn, topPlayId))!.Value.CountryRank, Is.Null);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // The page.
     // ---------------------------------------------------------------------------------------------

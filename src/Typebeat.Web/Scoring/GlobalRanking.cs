@@ -77,4 +77,17 @@ public static class GlobalRanking
 
         return row is { } r ? new UserRanking(r.RankedScore, r.GlobalRank, r.RankedMapCount) : UserRanking.Unranked;
     }
+
+    /// <summary>
+    /// One user's ranked score alone, 0 when they have no qualifying score: the value
+    /// <see cref="ForUserAsync"/> gives, without ranking everyone. The outer <c>user_id</c> condition
+    /// reaches the plays themselves (it is a key of every fold inside the fragment), so only this
+    /// user's rows are read.
+    /// </summary>
+    public static async Task<long> RankedScoreForUserAsync(NpgsqlConnection conn, long userId, CancellationToken ct = default)
+        => await conn.QuerySingleOrDefaultAsync<long>(
+            new CommandDefinition(
+                $"SELECT ranked_score FROM ({PerUserCumulativeSql}) totals WHERE user_id = @userId",
+                new { userId },
+                cancellationToken: ct));
 }

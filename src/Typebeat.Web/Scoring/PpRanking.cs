@@ -209,6 +209,46 @@ public static class PpRanking
         return row is { } r ? new UserPp(r.TotalPp, r.GlobalRank, r.PpPlayCount) : UserPp.Unranked;
     }
 
+    /// <summary>
+    /// Everything a player's statistics block says about the pp board: their total, their global rank,
+    /// their rank in their own country (null for 'XX'), and how many players hold a rank at all.
+    /// </summary>
+    public readonly record struct Standing(double TotalPp, long GlobalRank, long? CountryRank, long RankedPlayers);
+
+    /// <summary>
+    /// One user's <see cref="Standing"/>, from ONE pass over the board: the same answers as
+    /// <see cref="ForUserAsync"/>, <see cref="CountryRankForUserAsync"/> and
+    /// <see cref="RankedPlayerCountAsync"/>, which each fold every pp-earning play of every player.
+    /// The ranks count the DISTINCT totals above the player's, which is dense_rank. Null when the
+    /// player has no pp-earning play.
+    /// </summary>
+    public static async Task<Standing?> StandingForUserAsync(NpgsqlConnection conn, long userId, CancellationToken ct = default)
+    {
+        var row = await conn.QuerySingleOrDefaultAsync<(double TotalPp, long GlobalRank, long? CountryRank, long RankedPlayers)?>(
+            new CommandDefinition(
+                $"""
+                 WITH board AS MATERIALIZED (
+                     SELECT totals.user_id, totals.total_pp, u.country_code
+                     FROM ({PerUserTotalSql}) totals
+                     JOIN users u ON u.id = totals.user_id
+                 )
+                 SELECT me.total_pp AS TotalPp,
+                        1 + (SELECT count(DISTINCT above.total_pp) FROM board above
+                             WHERE above.total_pp > me.total_pp) AS GlobalRank,
+                        CASE WHEN me.country_code <> 'XX' THEN
+                            1 + (SELECT count(DISTINCT above.total_pp) FROM board above
+                                 WHERE above.total_pp > me.total_pp AND above.country_code = me.country_code)
+                        END AS CountryRank,
+                        (SELECT count(*) FROM board) AS RankedPlayers
+                 FROM board me
+                 WHERE me.user_id = @userId
+                 """,
+                new { userId },
+                cancellationToken: ct));
+
+        return row is { } r ? new Standing(r.TotalPp, r.GlobalRank, r.CountryRank, r.RankedPlayers) : null;
+    }
+
     /// <summary>How many players hold a pp rank at all: the denominator of a rank's percentile.</summary>
     public static async Task<long> RankedPlayerCountAsync(NpgsqlConnection conn, CancellationToken ct = default)
         => await conn.ExecuteScalarAsync<long>(new CommandDefinition($"SELECT count(*) FROM ({PerUserTotalSql}) totals", cancellationToken: ct));

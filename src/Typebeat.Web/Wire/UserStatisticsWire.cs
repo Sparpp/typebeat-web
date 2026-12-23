@@ -40,21 +40,17 @@ public static class UserStatisticsWire
     private static async Task<(object Statistics, long? GlobalRank)> statisticsAsync(NpgsqlConnection conn, long userId, CancellationToken ct)
     {
         // The pp board: total + rank. Its rank is what the client's single global_rank slot carries
-        // (see UserWire.ProfileStatistics for why), and a user with no pp-earning play comes back
-        // as (0, null), which is exactly the "0 pp, unranked" the wire wants to say.
-        var performance = await PpRanking.ForUserAsync(conn, userId, ct);
-
-        // The profile header's "Country Ranking", off the same pp board partitioned by country.
-        long? countryRank = await PpRanking.CountryRankForUserAsync(conn, userId, ct);
+        // (see UserWire.ProfileStatistics for why), and a user with no pp-earning play has no standing,
+        // which is exactly the "0 pp, unranked" the wire wants to say. The country rank is the profile
+        // header's "Country Ranking", off the same board.
+        var performance = await PpRanking.StandingForUserAsync(conn, userId, ct);
 
         // The header's ranking-tier colour reads the rank as a fraction of everyone ranked (osu's global_rank_percent).
-        double? rankPercent = performance.GlobalRank is { } rank
-            ? (double)rank / Math.Max(1, await PpRanking.RankedPlayerCountAsync(conn, ct))
-            : null;
+        double? rankPercent = performance is { } standing ? (double)standing.GlobalRank / standing.RankedPlayers : null;
 
-        // The cumulative-score board, still read for its VALUE (ranked_score). Its rank has no slot
-        // on the client and is deliberately dropped rather than blended with the pp rank.
-        var score = await GlobalRanking.ForUserAsync(conn, userId, ct);
+        // The cumulative-score board, read for its VALUE (ranked_score). Its rank has no slot on the
+        // client and is deliberately dropped rather than blended with the pp rank.
+        long rankedScore = await GlobalRanking.RankedScoreForUserAsync(conn, userId, ct);
 
         // Lifetime aggregates. Absent row (a user who has never submitted) → all zeros.
         var totals = await conn.QuerySingleOrDefaultAsync<(int PlayCount, long TotalScore, long PlayTimeS)>(
@@ -83,10 +79,10 @@ public static class UserStatisticsWire
         var (ss, s, a, accuracyPercent) = await gradeCountsAsync(conn, userId, ct);
 
         return (UserWire.ProfileStatistics(
-            performance.TotalPp, performance.GlobalRank, rankPercent, countryRank, score.RankedScore,
+            performance?.TotalPp ?? 0, performance?.GlobalRank, rankPercent, performance?.CountryRank, rankedScore,
             totals.TotalScore, totals.PlayCount, totals.PlayTimeS,
             accuracyPercent, ss, s, a,
-            extended.TotalHits, extended.MaximumCombo, extended.ReplaysWatched), performance.GlobalRank);
+            extended.TotalHits, extended.MaximumCombo, extended.ReplaysWatched), performance?.GlobalRank);
     }
 
     /// <summary>
