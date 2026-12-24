@@ -132,7 +132,17 @@ public static class MediaEndpoints
         var stream = await store.OpenObjectReadAsync(StoreKeys.Cover(setId, version, file[..^4]), ctx.RequestAborted);
 
         if (stream == null)
-            return Results.NotFound();
+        {
+            // CoverPrune keeps the last versions only, while a link preview in a chat keeps the address it was given. It leads to today's picture.
+            await using var conn = await db.OpenAsync(ctx.RequestAborted);
+            string? current = await conn.ExecuteScalarAsync<string?>("SELECT cover_key FROM beatmapsets WHERE id = @setId", new { setId });
+
+            if (current is null || current == StoreKeys.CoverPrefix(setId, version))
+                return Results.NotFound();
+
+            ctx.Response.Headers.CacheControl = covers_cache_control;
+            return Results.Redirect($"/{current}/{file}");
+        }
 
         ctx.Response.Headers.CacheControl = covers_cache_control;
         return Results.Stream(stream, "image/jpeg");
