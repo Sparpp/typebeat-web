@@ -98,19 +98,28 @@ export function createAudio(exports) {
         setMixerEffects(id, values) {
             const mixer = mixers.get(id);
             if (!mixer) return;
-            mixer.input.disconnect();
-            for (const filter of mixer.filters) filter.disconnect();
-            mixer.filters = [];
-            let tail = mixer.input;
+            // A filter keeps its node while the game moves it, which it does every frame of a sweep: a new node starts from
+            // silence, and the jump is heard as a click.
+            const before = [...mixer.filters];
+            const filters = [];
             for (let i = 0; i + 3 < values.length; i += 4) {
-                const filter = context.createBiquadFilter();
-                filter.type = filterTypes[values[i]] ?? 'lowpass';
+                const type = filterTypes[values[i]] ?? 'lowpass';
+                const at = before.findIndex(filter => filter.type === type);
+                const filter = at < 0 ? context.createBiquadFilter() : before.splice(at, 1)[0];
+                filter.type = type;
                 filter.frequency.value = Math.min(values[i + 1], context.sampleRate / 2 - 1);
                 filter.Q.value = values[i + 2];
                 filter.gain.value = values[i + 3];
+                filters.push(filter);
+            }
+            if (filters.length === mixer.filters.length && filters.every((filter, i) => filter === mixer.filters[i])) return;
+            mixer.input.disconnect();
+            for (const filter of mixer.filters) filter.disconnect();
+            mixer.filters = filters;
+            let tail = mixer.input;
+            for (const filter of filters) {
                 tail.connect(filter);
                 tail = filter;
-                mixer.filters.push(filter);
             }
             tail.connect(mixer.output);
         },

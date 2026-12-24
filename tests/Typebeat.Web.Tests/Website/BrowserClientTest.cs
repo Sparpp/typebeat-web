@@ -56,6 +56,13 @@ public class BrowserClientTest
     }
 
     [Test]
+    public void Audio_MovesAFilterWithoutReplacingIt()
+    {
+        var result = JsHarness.Run("PlayAudioHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
     public void Sockets_WriteNothingForAReceiveThatDotnetGaveUp()
     {
         var result = JsHarness.Run("PlaySocketsHarness.cjs");
