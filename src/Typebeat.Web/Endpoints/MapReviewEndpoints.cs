@@ -103,7 +103,7 @@ public static class MapReviewEndpoints
             SetId = set!.Id,
             OwnerId = set.OwnerId,
             Reviewable = reviewable(set, round),
-            CanModerate = MapReviews.IsModerator(user, set.OwnerId),
+            CanModerate = MapReviews.IsModerator(user, user.CanReviewMaps && await Collaborators.IsInvolvedAsync(conn, setId, user.Id, null, ct)),
             VersionNo = round,
             Beatmaps = await MapReviews.LiveBeatmapsAsync(conn, setId, ct),
             Reviews = await MapReviews.LoadAsync(conn, ids, round, user.Id == set.OwnerId, urlBase(ctx), null, ct),
@@ -255,7 +255,7 @@ public static class MapReviewEndpoints
         if (!visible(set, user))
             return notFound();
 
-        if (set!.OwnerId == user.Id)
+        if (set!.OwnerId == user.Id || await Collaborators.HasAcceptedAsync(conn, setId, user.Id, tx, ct))
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.OwnMapMessage);
 
         if (body?.VersionNo == null)
@@ -370,7 +370,8 @@ public static class MapReviewEndpoints
     /// The reviewer changes their own sent flag in place (backlog 584): its kind, severity and detail, never its place.
     /// The withdrawal's rules decide who and when (the flag's reviewer, on the current round, while the owner has not
     /// answered it), and the changed flag must pass the same <see cref="MapReviews.Refusal"/> a submitted one does.
-    /// Like a submission it needs a reviewable set. Answers with the flag's review, as a withdrawal does.
+    /// Like a submission it needs a reviewable set and is refused to a collaborator of the map. Answers with the flag's
+    /// review, as a withdrawal does.
     /// </summary>
     private static async Task<IResult> EditAsync(long setId, long flagId, HttpContext ctx, Db db)
     {
@@ -392,6 +393,9 @@ public static class MapReviewEndpoints
 
         if (flag == null || flag.ReviewerId != user.Id)
             return notFound();
+
+        if (await Collaborators.HasAcceptedAsync(conn, setId, user.Id, tx, ct))
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.OwnMapMessage);
 
         int round = await MapReviews.RoundAsync(conn, setId, tx, ct);
 
@@ -483,7 +487,7 @@ public static class MapReviewEndpoints
         if (!await MapReviews.ResolveAsync(conn, flag, setId, user.Id, body.Status!, body.Note, stamp, tx, ct))
             return notFound();
 
-        // The reviewer is told with the owner's next upload, unless the review leaves nothing to upload.
+        // The reviewer is told with the next upload that carries it, unless the review leaves nothing to upload.
         await MapReviews.AnnounceWontFixAsync(conn, flag.ReviewId, stamp, tx, ct);
 
         await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionResolve, ct);
@@ -546,7 +550,7 @@ public static class MapReviewEndpoints
             return notFound();
 
         var review = await MapReviews.FindReviewAsync(conn, setId, reviewId, tx, ct);
-        bool moderator = MapReviews.IsModerator(user, set!.OwnerId);
+        bool moderator = MapReviews.IsModerator(user, user.CanReviewMaps && await Collaborators.IsInvolvedAsync(conn, setId, user.Id, tx, ct));
 
         if (review == null || (!moderator && review.ReviewerId != user.Id))
             return notFound();
@@ -571,10 +575,11 @@ public static class MapReviewEndpoints
 
     /// <summary>
     /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>), and
-    /// with <c>answers=1</c> the owners' answers to the caller's own reviews too (backlog 572). Every signed-in caller
-    /// gets an answer, one who owns and reviewed nothing an empty one, and a missing or unreadable <c>since</c> is
-    /// "start from now", never a refusal: the game asks in the background and keeps whatever cursor it is given. Any
-    /// <c>answers</c> value but <c>1</c> is no opt-in, so a game from before answer items exist never gets one.
+    /// with <c>answers=1</c> the owners' answers to the caller's own reviews too (backlog 572), and with <c>uploads=1</c>
+    /// what others uploaded to the maps the caller owns or collaborates on. Every signed-in caller gets an answer, one
+    /// with nothing of theirs in it an empty one, and a missing or unreadable <c>since</c> is "start from now", never a
+    /// refusal: the game asks in the background and keeps whatever cursor it is given. Any value but <c>1</c> is no
+    /// opt-in, so a game from before answer or upload items exist never gets one.
     /// </summary>
     private static async Task<IResult> ActivityAsync(HttpContext ctx, Db db)
     {
@@ -586,9 +591,10 @@ public static class MapReviewEndpoints
 
         DateTime? since = MapReviews.ParseActivityCursor(ctx.Request.Query["since"].ToString());
         bool answers = ctx.Request.Query[MapReviews.ActivityAnswersParameter].ToString() == "1";
+        bool uploads = ctx.Request.Query[MapReviews.ActivityUploadsParameter].ToString() == "1";
 
         await using var conn = await db.OpenAsync(ct);
-        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, answers, ct));
+        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, answers, uploads, ct));
     }
 
     /// <summary>

@@ -89,7 +89,7 @@ public static class BeatmapSearchSql
             {
                 FilterField.Title => $"(s.title ILIKE @{p} OR s.title_unicode ILIKE @{p})",
                 FilterField.Artist => $"(s.artist ILIKE @{p} OR s.artist_unicode ILIKE @{p})",
-                FilterField.Creator => $"u.username::text ILIKE @{p}",
+                FilterField.Creator => $"(u.username::text ILIKE @{p} OR {FreeTextSearch.CollaboratorNameLike(p)})",
                 FilterField.Source => $"s.source ILIKE @{p}",
                 FilterField.Tag => $"s.tags ILIKE @{p}",
                 _ => throw new ArgumentOutOfRangeException(nameof(query), f.Field, "not a text field"),

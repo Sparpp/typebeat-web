@@ -77,16 +77,14 @@ public static class MapReviewChanges
     /// </summary>
     public static async Task<long[]> CurrentReviewIdsAsync(NpgsqlConnection conn, long setId, CancellationToken ct)
         => (await conn.QueryAsync<long>(new CommandDefinition(
-            """
-            SELECT r.id
-            FROM map_reviews r
-            JOIN users u ON u.id = r.reviewer_id
-            WHERE r.set_id = @setId AND r.deleted_at IS NULL AND NOT u.restricted
-              AND r.version_no = (SELECT COALESCE(max(v.version_no), 0)
-                                    FROM set_versions v
-                                   WHERE v.set_id = @setId AND v.uploader_id IS NOT NULL)
-            ORDER BY r.id
-            """,
+            $"""
+             SELECT r.id
+             FROM map_reviews r
+             JOIN users u ON u.id = r.reviewer_id
+             WHERE r.set_id = @setId AND r.deleted_at IS NULL AND NOT u.restricted
+               AND r.version_no = {MapReviews.RoundSql("@setId")}
+             ORDER BY r.id
+             """,
             new { setId }, cancellationToken: ct))).ToArray();
 
     /// <summary>
@@ -99,19 +97,17 @@ public static class MapReviewChanges
             return [];
 
         var reviews = (await conn.QueryAsync<ReviewState>(new CommandDefinition(
-            """
-            SELECT r.id AS Id, r.set_id AS SetId, r.reviewer_id AS ReviewerId, u.username::text AS Reviewer,
-                   r.version_no AS VersionNo,
-                   (SELECT COALESCE(max(v.version_no), 0)
-                      FROM set_versions v
-                     WHERE v.set_id = r.set_id AND v.uploader_id IS NOT NULL) AS Round,
-                   (r.deleted_at IS NOT NULL OR u.restricted) AS Deleted,
-                   r.hidden_at IS NOT NULL AS Hidden,
-                   (SELECT min(c.id) FROM map_review_changes c WHERE c.review_id = r.id) AS FirstChangeId
-            FROM map_reviews r
-            JOIN users u ON u.id = r.reviewer_id
-            WHERE r.id = ANY(@reviewIds)
-            """,
+            $"""
+             SELECT r.id AS Id, r.set_id AS SetId, r.reviewer_id AS ReviewerId, u.username::text AS Reviewer,
+                    r.version_no AS VersionNo,
+                    {MapReviews.RoundSql("r.set_id")} AS Round,
+                    (r.deleted_at IS NOT NULL OR u.restricted) AS Deleted,
+                    r.hidden_at IS NOT NULL AS Hidden,
+                    (SELECT min(c.id) FROM map_review_changes c WHERE c.review_id = r.id) AS FirstChangeId
+             FROM map_reviews r
+             JOIN users u ON u.id = r.reviewer_id
+             WHERE r.id = ANY(@reviewIds)
+             """,
             new { reviewIds }, cancellationToken: ct))).ToDictionary(r => r.Id);
 
         var flags = (await conn.QueryAsync<FlagState>(new CommandDefinition(
@@ -190,8 +186,8 @@ public static class MapReviewChanges
         public int Round { get; set; }
 
         /// <summary>
-        /// Whether the review belongs to the set's current round. False once a newer version is uploaded: the review is
-        /// then read-only (no flag can be added, edited, withdrawn or answered), so its post is frozen.
+        /// Whether the review belongs to the set's current round. False once the owner uploads a newer version: the review
+        /// is then read-only (no flag can be added, edited, withdrawn or answered), so its post is frozen.
         /// </summary>
         [JsonProperty("current")]
         public bool Current => Round > 0 && VersionNo == Round;

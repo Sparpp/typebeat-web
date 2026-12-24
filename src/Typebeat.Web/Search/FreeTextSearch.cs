@@ -19,7 +19,7 @@ namespace Typebeat.Web.Search;
 /// unfinished last one, and the AND across the words keeps it narrow. One-character words stay
 /// whole-lexeme only, since <c>a:*</c> would match most of the catalogue.</item>
 /// <item><b>Substring</b> (tier 2): the text as a case-insensitive fragment of title, artist (both
-/// scripts), tags, source or mapper name, so mid-word fragments (<c>cula</c>) and original-script
+/// scripts), tags, source or mapper name (the owner's or a collaborator's), so mid-word fragments (<c>cula</c>) and original-script
 /// titles the <c>simple</c> parser splits oddly still match.</item>
 /// <item><b>Typo</b> (tier 3, <see cref="FreeTextPredicate.TypoWhere"/>, fallback only): every word
 /// of three or more characters has a <c>pg_trgm</c> <c>word_similarity</c> above
@@ -213,8 +213,13 @@ public static class FreeTextSearch
         => $"""
             (s.title ILIKE @{param_prefix}like OR s.title_unicode ILIKE @{param_prefix}like
              OR s.artist ILIKE @{param_prefix}like OR s.artist_unicode ILIKE @{param_prefix}like
-             OR s.tags ILIKE @{param_prefix}like OR s.source ILIKE @{param_prefix}like OR u.username::text ILIKE @{param_prefix}like)
+             OR s.tags ILIKE @{param_prefix}like OR s.source ILIKE @{param_prefix}like OR u.username::text ILIKE @{param_prefix}like
+             OR {CollaboratorNameLike(param_prefix + "like")})
             """;
+
+    /// <summary>A collaborator's name matches parameter <paramref name="name"/>. Uncorrelated, so it runs once a query.</summary>
+    internal static string CollaboratorNameLike(string name)
+        => $"s.id IN (SELECT set_id FROM beatmapset_collaborator_names WHERE username ILIKE @{name})";
 }
 
 /// <param name="Where">The literal match: a parenthesised boolean expression to AND into the WHERE

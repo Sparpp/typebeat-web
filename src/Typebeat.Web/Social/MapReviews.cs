@@ -14,8 +14,8 @@ namespace Typebeat.Web.Social;
 /// (Endpoints/MapReviewEndpoints.cs) stay thin. Not the rank levers, which are <see cref="BeatmapsetReview"/>.
 ///
 /// <para>
-/// A review belongs to one ROUND, the set's latest version with an uploader (<see cref="RoundAsync"/>); an admin
-/// stem cut does not start one, and neither does a status change. Only a review of the current round takes new
+/// A review belongs to one ROUND, the owner's latest upload (<see cref="RoundSql"/>); a collaborator's upload does not
+/// start one, and neither does an admin stem cut or a status change. Only a review of the current round takes new
 /// flags, withdrawals or answers. Nothing here writes a notification row: reviews reach the editor, the set's owner
 /// hears of new ones only because their own game asks (<see cref="ActivityAsync"/>, backlog 556), and a reviewer
 /// hears of the owner's answers the same way (backlog 572).
@@ -134,7 +134,7 @@ public static class MapReviews
     /// <summary>The most entries a listing's <c>osu_history</c> carries; past it the oldest versions are dropped.</summary>
     public const int MaxOsuHistory = 1000;
 
-    // ---- the activity feed: the owner's (backlog 556) and the reviewer's (backlog 572) ----
+    // ---- the activity feed: the owner's (backlog 556), the reviewer's (backlog 572) and the uploads to shared maps ----
 
     /// <summary>An activity item for a review its author started after the cursor.</summary>
     public const string ActivityReview = "review";
@@ -149,16 +149,26 @@ public static class MapReviews
     public const string ActivityAnswers = "answers";
 
     /// <summary>
+    /// An activity item for new versions somebody else uploaded, after the cursor, of a map the caller owns or
+    /// collaborates on. Only sent when the request opts in with <see cref="ActivityUploadsParameter"/>.
+    /// </summary>
+    public const string ActivityUpload = "upload";
+
+    /// <summary>
     /// The query parameter a request sets to <c>1</c> to be sent <see cref="ActivityAnswers"/> items too. A game
     /// from before them reads every item as a review or flags item, so without it the answer is exactly what it was
     /// before they existed.
     /// </summary>
     public const string ActivityAnswersParameter = "answers";
 
+    /// <summary>The same for <see cref="ActivityUpload"/> items.</summary>
+    public const string ActivityUploadsParameter = "uploads";
+
     /// <summary>
-    /// Submissions, and with <see cref="ActivityAnswersParameter"/> answers to single flags too, that one activity
-    /// answer covers, oldest first. Each review's are merged into one item, so an answer has at most this many items;
-    /// past it the answer says there is more.
+    /// Submissions, and with <see cref="ActivityAnswersParameter"/> answers to single flags and with
+    /// <see cref="ActivityUploadsParameter"/> uploaded versions too, that one activity answer covers, oldest first. Each
+    /// review's are merged into one item, and so are each uploader's to one map, so an answer has at most this many
+    /// items; past it the answer says there is more.
     /// </summary>
     public const int MaxActivitySubmissions = 50;
 
@@ -214,11 +224,11 @@ public static class MapReviews
     public static bool IsReviewableStatus(string dbStatus) => dbStatus is "pending" or "wip";
 
     /// <summary>
-    /// Whether <paramref name="user"/> moderates reviews on a set owned by <paramref name="ownerId"/>: a map reviewer
-    /// on somebody else's set, or any admin. A map reviewer does not moderate the reviews of their own map, as they
-    /// may not rank it either.
+    /// Whether <paramref name="user"/> moderates reviews on a set: a map reviewer who is not
+    /// <paramref name="involved"/> in it (<see cref="Collaborators.InvolvedSql"/>), or any admin. A map reviewer does
+    /// not moderate the reviews of a map they worked on, as they may not rank it either.
     /// </summary>
-    public static bool IsModerator(AuthedUser user, long ownerId) => user.IsAdmin || (user.CanReviewMaps && user.Id != ownerId);
+    public static bool IsModerator(AuthedUser user, bool involved) => user.IsAdmin || (user.CanReviewMaps && !involved);
 
     /// <summary>
     /// Why a submitted flag is refused, or null when it may be stored. The single predicate over a flag's own fields
@@ -438,27 +448,40 @@ public static class MapReviews
             "SELECT pg_advisory_xact_lock(hashtextextended('map-review-user:' || @reviewerId::text, 0))",
             new { reviewerId }, transaction: tx, cancellationToken: ct));
 
-    /// <summary>The set's round: its highest version with an uploader, 0 when it has none.</summary>
+    /// <summary>
+    /// SQL: the round of the set <paramref name="set"/> (an SQL expression) names: its newest version not uploaded by a
+    /// collaborator, 0 without one. What a former owner uploaded before accepting a difficulty counts.
+    /// </summary>
+    public static string RoundSql(string set)
+        => $"""
+            (SELECT COALESCE(max(rv.version_no) FILTER (WHERE rv.uploader_id = rs.owner_id
+                                                           OR NOT {Collaborators.EverAcceptedSql("rv.uploader_id", "rs.id", by: "rv.created_at")}),
+                             max(rv.version_no), 0)
+             FROM set_versions rv
+             JOIN beatmapsets rs ON rs.id = rv.set_id
+             WHERE rv.set_id = {set} AND rv.uploader_id IS NOT NULL)
+            """;
+
+    /// <summary>The set's round (<see cref="RoundSql"/>).</summary>
     public static Task<int> RoundAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction? tx, CancellationToken ct)
         => conn.ExecuteScalarAsync<int>(new CommandDefinition(
-            """
-            SELECT COALESCE(max(v.version_no), 0)
-            FROM set_versions v
-            WHERE v.set_id = @setId AND v.uploader_id IS NOT NULL
-            """,
-            new { setId }, transaction: tx, cancellationToken: ct));
+            $"SELECT {RoundSql("@setId")}", new { setId }, transaction: tx, cancellationToken: ct));
 
     /// <summary>The set's live difficulties (a file to serve), easiest first, checksums lowercase.</summary>
     public static async Task<List<MapReviewBeatmapWire>> LiveBeatmapsAsync(NpgsqlConnection conn, long setId, CancellationToken ct)
-        => (await conn.QueryAsync<(long Id, string Version, string Checksum)>(new CommandDefinition(
+        => (await conn.QueryAsync<(long Id, string Version, string Checksum, long[]? Collaborators)>(new CommandDefinition(
                 """
-                SELECT b.id, b.version_name, lower(b.checksum_md5)
+                SELECT b.id, b.version_name, lower(b.checksum_md5),
+                       (SELECT array_agg(c.user_id ORDER BY c.id)
+                        FROM beatmap_collaborators c
+                        JOIN users u ON u.id = c.user_id
+                        WHERE c.beatmap_id = b.id AND c.accepted_at IS NOT NULL AND c.ended_at IS NULL AND u.deleted_at IS NULL)
                 FROM beatmaps b
                 WHERE b.set_id = @setId AND b.filename IS NOT NULL
                 ORDER BY b.difficulty_rating, b.id
                 """,
                 new { setId }, cancellationToken: ct)))
-            .Select(b => new MapReviewBeatmapWire { Id = b.Id, Version = b.Version, Checksum = b.Checksum })
+            .Select(b => new MapReviewBeatmapWire { Id = b.Id, Version = b.Version, Checksum = b.Checksum, Collaborators = b.Collaborators })
             .ToList();
 
     /// <summary>
@@ -566,8 +589,10 @@ public static class MapReviews
                    f.target_ms AS TargetMs, f.target_count AS TargetCount, f.target_split AS TargetSplit,
                    f.detail_text AS Text, f.status AS Status, f.resolution_note AS ResolutionNote,
                    f.resolved_at AS ResolvedAt, f.batch AS Batch, f.created_at AS CreatedAt,
-                   f.setting_screen AS SettingScreen, f.setting_key AS SettingKey, f.setting_label AS SettingLabel
+                   f.setting_screen AS SettingScreen, f.setting_key AS SettingKey, f.setting_label AS SettingLabel,
+                   COALESCE(f.beatmap_md5 <> lower(b.checksum_md5), false) AS Outdated
             FROM map_review_flags f
+            LEFT JOIN beatmaps b ON b.id = f.beatmap_id
             WHERE f.review_id = ANY(@reviewIds) AND f.withdrawn_at IS NULL
             ORDER BY f.review_id, f.id
             """,
@@ -580,24 +605,26 @@ public static class MapReviews
             if (!reviews.TryGetValue(id, out var r))
                 continue;
 
+            bool current = round > 0 && r.VersionNo == round;
+
             wire.Add(new MapReviewWire
             {
                 Id = r.Id,
                 VersionNo = r.VersionNo,
-                Current = round > 0 && r.VersionNo == round,
+                Current = current,
                 UserId = r.ReviewerId,
                 User = UserWire.Compact(urlBase, r.ReviewerId, r.Username, r.CountryCode, r.AvatarKey),
                 CreatedAt = r.CreatedAt,
                 UpdatedAt = r.UpdatedAt,
                 Hidden = ownerView && r.Hidden,
-                Flags = flags[id].Select(toWire).ToList(),
+                Flags = flags[id].Select(f => toWire(f, current)).ToList(),
             });
         }
 
         return wire;
     }
 
-    private static MapReviewFlagWire toWire(FlagRow f) => new()
+    private static MapReviewFlagWire toWire(FlagRow f, bool current) => new()
     {
         Id = f.Id,
         BeatmapId = f.BeatmapId,
@@ -626,6 +653,7 @@ public static class MapReviews
         SettingScreen = f.SettingScreen,
         SettingKey = f.SettingKey,
         SettingLabel = f.SettingLabel,
+        Outdated = current && f.Outdated,
     };
 
     // ---- submit ----
@@ -927,13 +955,16 @@ public static class MapReviews
     /// <summary>
     /// Announces the owner's answers to the set's reviews (077): called by the upload of a new version, so a reviewer
     /// is told (<see cref="ActivityAsync"/>) when the map with the fixes in it is there to open, not while the owner is
-    /// still marking flags. No answer can slip in behind it: one can only be given on the current version, under a lock
-    /// on the set's row that the upload holds by now.
+    /// still marking flags. No answer can slip in behind it: one is given under a lock on the set's row that the upload
+    /// holds by now, so it comes before the upload or waits for the next.
     /// </summary>
+    /// <param name="beatmapIds">
+    /// The difficulties a collaborator's upload changed, whose answers alone are announced. Null announces all.
+    /// </param>
     /// <remarks>
     /// The time is read after the flags' rows are locked (<see cref="StampAsync"/>), for the reason a submission's is.
     /// </remarks>
-    public static async Task AnnounceAnswersAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction tx, CancellationToken ct)
+    public static async Task AnnounceAnswersAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction tx, CancellationToken ct, long[]? beatmapIds = null)
     {
         long[] flags = (await conn.QueryAsync<long>(new CommandDefinition(
             $"""
@@ -941,10 +972,11 @@ public static class MapReviews
              FROM map_review_flags f
              JOIN map_reviews r ON r.id = f.review_id
              WHERE r.set_id = @setId AND {unannounced_predicate}
+               AND (@beatmapIds::bigint[] IS NULL OR f.beatmap_id = ANY(@beatmapIds))
              ORDER BY r.id, f.id
              FOR UPDATE OF r, f
              """,
-            new { setId }, transaction: tx, cancellationToken: ct))).ToArray();
+            new { setId, beatmapIds }, transaction: tx, cancellationToken: ct))).ToArray();
 
         if (flags.Length == 0)
             return;
@@ -1055,7 +1087,7 @@ public static class MapReviews
     /// <para>
     /// With <paramref name="answers"/> (backlog 572), also one <see cref="ActivityAnswers"/> item per review of the
     /// caller's whose flags the set's owner answered, once the answers are announced (<c>announced_at</c>, 077: with the
-    /// owner's next upload, or at once when the whole review is won't fix) after the cursor: each such flag is
+    /// next upload that carries them, or at once when the whole review is won't fix) after the cursor: each such flag is
     /// counted once, by the answer it holds now (fixed, won't fix, or open again after an announced answer). Withdrawn flags never
     /// count. Left out entirely: deleted reviews, the caller's reviews while they are restricted (the same delisting,
     /// which also stops their owner answering), sets no longer published (deleted, or taken back to the owner alone,
@@ -1064,16 +1096,23 @@ public static class MapReviews
     /// </para>
     ///
     /// <para>
+    /// With <paramref name="uploads"/>, also one <see cref="ActivityUpload"/> item per map and uploader for versions others
+    /// uploaded after the cursor, of maps the caller owns or had accepted a difficulty of by then. Left out: restricted or
+    /// deleted uploaders, and the sets answers are left out for.
+    /// </para>
+    ///
+    /// <para>
     /// The window ends <see cref="ActivitySettle"/> before the database clock and the answer carries the cursor for
     /// the next ask: the window's end, or, when more than <see cref="MaxActivitySubmissions"/> submissions (and
-    /// answers to flags, counted alike) fall in it, the time of the last one sent, with <c>more</c> set so the game
-    /// asks again from there. Without a cursor (or with one that cannot be read, or that lies in the future) there are
-    /// no items, only a cursor from now, so a game's first ask never floods its player with old reviews unless it
-    /// chooses to send an early cursor. Without <paramref name="answers"/> the answer is exactly what it was before
-    /// answer items existed.
+    /// answers to flags and uploaded versions, counted alike) fall in it, the time of the last one sent, with
+    /// <c>more</c> set so the game asks again from there. Without a cursor (or with one that cannot be read, or that lies
+    /// in the future) there are no items, only a cursor from now, so a game's first ask never floods its player with old
+    /// reviews unless it chooses to send an early cursor. Without <paramref name="answers"/> and
+    /// <paramref name="uploads"/> the answer is exactly what it was before their items existed.
     /// </para>
     /// </summary>
-    public static async Task<MapReviewActivityWire> ActivityAsync(NpgsqlConnection conn, long userId, DateTime? since, bool answers, CancellationToken ct)
+    public static async Task<MapReviewActivityWire> ActivityAsync(
+        NpgsqlConnection conn, long userId, DateTime? since, bool answers, bool uploads, CancellationToken ct)
     {
         DateTime now = DateTime.SpecifyKind(
             await conn.ExecuteScalarAsync<DateTime>(new CommandDefinition("SELECT now()", cancellationToken: ct)), DateTimeKind.Utc);
@@ -1130,10 +1169,39 @@ public static class MapReviews
                  """,
                 new { reviewerId = userId, after, until, take = MaxActivitySubmissions + 1 }, cancellationToken: ct))).ToList();
 
-        // Both, oldest first, as one stream: the top of each list holds the top of both. The sort is stable, so with
-        // no answers this is the submissions exactly as the query ordered them.
+        // One row per uploaded version, whose only time is when it went live, so it is in at most one window.
+        List<ActivityUploadRow> uploaded = !uploads
+            ? []
+            : (await conn.QueryAsync<ActivityUploadRow>(new CommandDefinition(
+                $"""
+                 SELECT v.published_at AS StampedAt, v.set_id AS SetId, s.artist AS Artist, s.title AS Title,
+                        v.uploader_id AS UploaderId, u.username::text AS UploaderUsername
+                 FROM (
+                     SELECT id AS set_id, '-infinity'::timestamptz AS joined_at FROM beatmapsets WHERE owner_id = @userId
+                     UNION ALL
+                     SELECT b.set_id, min(c.accepted_at)
+                     FROM beatmap_collaborators c
+                     JOIN beatmaps b ON b.id = c.beatmap_id
+                     WHERE c.user_id = @userId AND c.accepted_at IS NOT NULL AND c.ended_at IS NULL
+                     GROUP BY b.set_id
+                 ) mine
+                 JOIN set_versions v ON v.set_id = mine.set_id AND v.published_at > mine.joined_at
+                 JOIN beatmapsets s ON s.id = v.set_id
+                 JOIN users o ON o.id = s.owner_id
+                 JOIN users u ON u.id = v.uploader_id
+                 WHERE v.published_at > @after AND v.published_at <= @until
+                   AND v.uploader_id <> @userId AND NOT u.restricted AND u.deleted_at IS NULL
+                   AND s.status IN {BeatmapsetEndpoints.PublishedSql} AND NOT o.restricted
+                 ORDER BY StampedAt, v.id
+                 LIMIT @take
+                 """,
+                new { userId, after, until, take = MaxActivitySubmissions + 1 }, cancellationToken: ct))).ToList();
+
+        // All of them, oldest first, as one stream: the top of each list holds the top of all. The sort is stable, so
+        // without an opt-in this is the submissions exactly as the query ordered them.
         var units = submissions.Select(s => new ActivityUnit(s.StampedAt, s, null))
                                .Concat(answered.Select(a => new ActivityUnit(a.StampedAt, null, a)))
+                               .Concat(uploaded.Select(v => new ActivityUnit(v.StampedAt, null, null, v)))
                                .OrderBy(u => u.StampedAt)
                                .Take(MaxActivitySubmissions + 1)
                                .ToList();
@@ -1154,14 +1222,26 @@ public static class MapReviews
                 page = units.Take(MaxActivitySubmissions).ToList();
         }
 
-        // GroupBy keeps the order in which each review first appears, so items stay oldest first. A review is never
-        // both the caller's own and on a set they own, but the key keeps the two kinds apart regardless.
-        var items = page.GroupBy(u => (u.Answer != null, u.Answer?.ReviewId ?? u.Submission!.ReviewId)).Select(object (g) =>
+        // GroupBy keeps the order in which each review or uploader first appears, so items stay oldest first. A review is
+        // never both the caller's own and on a set they own, but the key keeps the kinds apart regardless.
+        var items = page.GroupBy(u => (u.Submission?.ReviewId, u.Answer?.ReviewId, u.Upload?.SetId, u.Upload?.UploaderId)).Select(object (g) =>
         {
-            if (g.Key.Item1)
+            if (g.Last().Upload is { } newest)
             {
-                var answer = g.First().Answer!;
+                return new MapUploadItemWire
+                {
+                    Kind = ActivityUpload,
+                    SetId = newest.SetId,
+                    Artist = newest.Artist,
+                    Title = newest.Title,
+                    UploaderId = newest.UploaderId,
+                    UploaderUsername = newest.UploaderUsername,
+                    At = new DateTimeOffset(utc(newest.StampedAt)),
+                };
+            }
 
+            if (g.First().Answer is { } answer)
+            {
                 return new MapReviewAnswerItemWire
                 {
                     Kind = ActivityAnswers,
@@ -1235,8 +1315,19 @@ public static class MapReviews
         public string OwnerUsername { get; set; } = string.Empty;
     }
 
-    /// <summary>A submission or an answered flag, the feed's unit of paging (<see cref="ActivityAsync"/>).</summary>
-    private sealed record ActivityUnit(DateTime StampedAt, ActivitySubmissionRow? Submission, ActivityAnswerRow? Answer);
+    /// <summary>One version somebody else uploaded in the activity window (<see cref="ActivityAsync"/>).</summary>
+    private sealed class ActivityUploadRow
+    {
+        public DateTime StampedAt { get; set; }
+        public long SetId { get; set; }
+        public string Artist { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public long UploaderId { get; set; }
+        public string UploaderUsername { get; set; } = string.Empty;
+    }
+
+    /// <summary>A submission, an answered flag or an uploaded version, the feed's unit of paging (<see cref="ActivityAsync"/>).</summary>
+    private sealed record ActivityUnit(DateTime StampedAt, ActivitySubmissionRow? Submission, ActivityAnswerRow? Answer, ActivityUploadRow? Upload = null);
 
     private sealed class ReviewRow
     {
@@ -1281,6 +1372,7 @@ public static class MapReviews
         public string? SettingScreen { get; set; }
         public string? SettingKey { get; set; }
         public string? SettingLabel { get; set; }
+        public bool Outdated { get; set; }
     }
 }
 

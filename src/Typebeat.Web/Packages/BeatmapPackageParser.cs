@@ -99,6 +99,9 @@ public static class BeatmapPackageParser
     /// <summary>Characters in one line of a [Lyrics] section, its timing included. Real maps reach 7,732.</summary>
     public const int MaxLyricLineLength = 64 << 10;
 
+    /// <summary>The game's BeatmapMetadata.MAX_AUDIO_GAIN.</summary>
+    private const double max_audio_gain = 4;
+
     /// <param name="zipStream">The package bytes; must be seekable (buffer uploads to a temp file first).</param>
     public static ParsedPackage Parse(Stream zipStream)
     {
@@ -303,7 +306,9 @@ public static class BeatmapPackageParser
         string source = string.Empty, tags = string.Empty, language = string.Empty, languages = string.Empty;
         string lyricFont = string.Empty, lyricFontFile = string.Empty;
         long? beatmapId = null, beatmapSetId = null;
+        double audioGain = 1;
         string? background = null, video = null;
+        int videoOffset = 0;
         double? bpm = null;
         var timing = new SortedDictionary<double, double>();
 
@@ -356,6 +361,10 @@ public static class BeatmapPackageParser
                         // commas, written by the game only when there is more than one. Authoritative over
                         // the Language line, which then carries the primary for readers that predate it.
                         case "Languages": languages = value; break;
+                        case "AudioGain":
+                            if (parseDouble(value) is double gain && !double.IsNaN(gain))
+                                audioGain = Math.Clamp(gain, 0, max_audio_gain);
+                            break;
                         // The mapper-chosen lyric font (backlog 291): [General] "LyricFont: <family>"
                         // and "LyricFontFile: <filename in the set>", both written by the game's
                         // encoders only when set, so absence means "no font chosen" and never "no
@@ -384,8 +393,11 @@ public static class BeatmapPackageParser
 
                     if (type is "0" or "Background")
                         background ??= eventFilename;
-                    else if (type is "1" or "Video")
-                        video ??= eventFilename;
+                    else if (type is "1" or "Video" && video == null)
+                    {
+                        video = eventFilename;
+                        _ = int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out videoOffset);
+                    }
 
                     break;
                 }
@@ -447,6 +459,7 @@ public static class BeatmapPackageParser
 
         return new ParsedDifficulty
         {
+            IsPlain = CollaboratorUpload.IsPlain(lines),
             Languages = languageList,
             Filename = filename,
             ChecksumMd5 = checksumMd5,
@@ -461,12 +474,14 @@ public static class BeatmapPackageParser
             Source = source,
             Tags = tags,
             Language = language,
+            AudioGain = audioGain,
             LyricFont = lyricFont,
             LyricFontFile = lyricFontFile,
             BeatmapId = beatmapId,
             BeatmapSetId = beatmapSetId,
             BackgroundFilename = background,
             VideoFilename = video,
+            VideoOffset = videoOffset,
             Bpm = bpm,
             BeatLengthAt = beatLengthAt,
             LyricSectionLines = lyricLines,

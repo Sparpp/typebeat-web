@@ -66,7 +66,7 @@ public sealed class MapReviewCopyWire
 {
     /// <summary>
     /// The set's round, the listing's <c>version_no</c>: the files are the latest version's, which is that round's upload
-    /// plus whatever an admin stem cut added since.
+    /// plus whatever collaborators uploaded and an admin stem cut added since.
     /// </summary>
     [JsonProperty("version_no")]
     public int VersionNo { get; init; }
@@ -122,6 +122,10 @@ public sealed class MapReviewBeatmapWire
     /// <summary>The md5 of the difficulty file, lowercase hex.</summary>
     [JsonProperty("checksum")]
     public string Checksum { get; init; } = string.Empty;
+
+    /// <summary>The players who accepted this difficulty from the owner; left out when there are none.</summary>
+    [JsonProperty("collaborators", NullValueHandling = NullValueHandling.Ignore)]
+    public long[]? Collaborators { get; init; }
 }
 
 /// <summary>One player's review of one round of a set, read into the game's <c>APIMapReview</c>.</summary>
@@ -245,12 +249,19 @@ public sealed class MapReviewFlagWire
     /// <summary>Setting scope: what the field is called, for display.</summary>
     [JsonProperty("setting_label")]
     public string? SettingLabel { get; init; }
+
+    /// <summary>
+    /// A collaborator's upload changed the chart since the flag. Only in the current round; left out when false.
+    /// </summary>
+    [JsonProperty("outdated", DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public bool Outdated { get; init; }
 }
 
 /// <summary>
 /// The review activity on the caller's own sets (<c>GET /api/v2/me/map-review-activity?since=</c>), read into the
 /// game's <c>APIMapReviewActivity</c>, which notifies the owner from it (backlog 556), and, when the request opts in
-/// with <c>answers=1</c>, the owners' answers to the caller's own reviews, which notify the reviewer (backlog 572).
+/// with <c>answers=1</c>, the owners' answers to the caller's own reviews, which notify the reviewer (backlog 572),
+/// and with <c>uploads=1</c> the new versions others uploaded of the maps the caller owns or collaborates on.
 /// See <see cref="Social.MapReviews.ActivityAsync"/> for what counts.
 /// </summary>
 public sealed class MapReviewActivityWire
@@ -268,8 +279,9 @@ public sealed class MapReviewActivityWire
 
     /// <summary>
     /// Oldest first, one per review: each a <see cref="MapReviewActivityItemWire"/> or, only when the request opted in,
-    /// a <see cref="MapReviewAnswerItemWire"/>. Each is written as its own type, so an answer without the opt-in is
-    /// exactly what it was before answer items existed.
+    /// a <see cref="MapReviewAnswerItemWire"/>, and with its own opt-in one <see cref="MapUploadItemWire"/> per map and
+    /// uploader. Each is written as its own type, so an answer without an opt-in is exactly what it was before those
+    /// items existed.
     /// </summary>
     [JsonProperty("items")]
     public List<object> Items { get; init; } = [];
@@ -352,6 +364,36 @@ public sealed class MapReviewAnswerItemWire
     public int Reopened { get; init; }
 
     /// <summary>When the latest of these answers was given.</summary>
+    [JsonProperty("at")]
+    public DateTimeOffset At { get; init; }
+}
+
+/// <summary>
+/// Versions somebody else uploaded of a map the caller owns or collaborates on, the game's
+/// <c>APIMapReviewActivityItem</c> with kind <c>upload</c>. Only for a request with <c>uploads=1</c>.
+/// </summary>
+public sealed class MapUploadItemWire
+{
+    /// <summary>Always <c>upload</c>.</summary>
+    [JsonProperty("kind")]
+    public string Kind { get; init; } = string.Empty;
+
+    [JsonProperty("set_id")]
+    public long SetId { get; init; }
+
+    [JsonProperty("artist")]
+    public string Artist { get; init; } = string.Empty;
+
+    [JsonProperty("title")]
+    public string Title { get; init; } = string.Empty;
+
+    [JsonProperty("uploader_id")]
+    public long UploaderId { get; init; }
+
+    [JsonProperty("uploader_username")]
+    public string UploaderUsername { get; init; } = string.Empty;
+
+    /// <summary>When that version went live.</summary>
     [JsonProperty("at")]
     public DateTimeOffset At { get; init; }
 }

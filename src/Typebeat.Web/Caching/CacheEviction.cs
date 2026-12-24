@@ -61,18 +61,14 @@ public sealed class CacheEviction(IOutputCacheStore store, IMemoryCache memo, IL
 
     /// <summary>
     /// A set's package or metadata changed (BSS upload, publish): its pages, the listing, the
-    /// landing strip, its owner's profile and every lookup row (a lookup is keyed by checksum, which
-    /// a new version replaces).
+    /// landing strip, the profiles that show it (its owner's, a collaborator's) and every lookup row (a
+    /// lookup is keyed by checksum, which a new version replaces).
     /// </summary>
-    public Task AfterSetChangedAsync(long setId, long? ownerId = null)
+    public Task AfterSetChangedAsync(long setId, params long[] userIds)
     {
         Interlocked.Increment(ref globalGeneration);
 
-        var tags = new List<string> { CacheTags.Set(setId), CacheTags.Listing, CacheTags.Landing };
-        if (ownerId is long owner)
-            tags.Add(CacheTags.User(owner));
-
-        return evictAsync(tags);
+        return evictAsync([CacheTags.Set(setId), CacheTags.Listing, CacheTags.Landing, .. userIds.Select(CacheTags.User)]);
     }
 
     /// <summary>A set was ranked or unranked: everything a set change evicts, plus the rankings and every board (each one re-reads the status).</summary>

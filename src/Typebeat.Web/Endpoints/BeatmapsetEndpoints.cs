@@ -217,6 +217,9 @@ public static class BeatmapsetEndpoints
             """,
             new { setId })).ToList();
 
+        var credited = (await Social.Collaborators.ListAsync(conn, setId, ctx.RequestAborted)).Where(c => c.Credited).ToList();
+        var owners = credited.ToLookup(c => c.BeatmapId, c => new BeatmapOwnerWire(c.UserId, c.Username));
+
         bool hasFavourited = requester != null && await conn.ExecuteScalarAsync<bool>(
             "SELECT EXISTS (SELECT 1 FROM favourites WHERE user_id = @userId AND set_id = @setId)",
             new { userId = requester!.Id, setId });
@@ -238,7 +241,7 @@ public static class BeatmapsetEndpoints
         // read off the same list: the same set-level values the lookup emits. The client's offer reads
         // the manifest; the submission wizard's update flow and older clients read the flag. Computed
         // once on the single set this route serves.
-        string fileManifest = await SetFileManifest.CurrentVersionAsync(db, setId, ctx.RequestAborted);
+        string fileManifest = (await SetFileManifest.CurrentVersionAsync(db, setId, ctx.RequestAborted)).Manifest;
         bool hasVocalsStem = SetFileManifest.Names(fileManifest, SetFileManifest.VocalsStem);
 
         string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
@@ -279,6 +282,7 @@ public static class BeatmapsetEndpoints
             Description = set.Description,
             DownloadCount = set.DownloadCount,
             HasPackage = set.HasPackage,
+            RelatedUsers = credited.Count == 0 ? null : credited.Select(c => new BeatmapOwnerWire(c.UserId, c.Username)).Distinct().ToList(),
             Beatmaps = beatmaps.Select(b => new APIBeatmapResponse
             {
                 Id = (int)b.Id,
@@ -304,6 +308,7 @@ public static class BeatmapsetEndpoints
                 LyricFont = b.LyricFont,
                 Lyrics = b.Lyrics,
                 LyricsOriginal = b.LyricsOriginal,
+                Owners = owners.Contains(b.Id) ? owners[b.Id].ToList() : null,
                 Beatmapset = null, // the outer object is the set; no back-reference.
             }).ToList(),
         });

@@ -113,6 +113,9 @@
     --space-6: 32px;
     --space-7: 48px;
     --space-8: 64px;
+
+    /* one line of the sticky header (.site-nav) */
+    --nav-line: 56px;
 }
 
 /* ---- Reset-lite + base ---- */
@@ -212,7 +215,7 @@ img { max-width: 100%; }
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-5);
-    min-height: 56px;
+    min-height: var(--nav-line);
     padding-block: var(--space-2);
 }
 
@@ -1879,6 +1882,17 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 .description-box__error { margin-top: var(--space-3); color: var(--bad); }
 
+/* Keeps the anchor below the header, which wraps to two lines, or four on a phone. */
+#collaborators {
+    margin-bottom: var(--space-3);
+    scroll-margin-top: calc(2 * var(--nav-line));
+}
+
+@media (max-width: 560px) {
+    #collaborators { scroll-margin-top: calc(4 * var(--nav-line)); }
+    #collaborators .review-controls { flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+}
+
 /* ---- Set page: comments (below the lyrics) ---- */
 
 .set-comments { margin-top: var(--space-6); }
@@ -2323,6 +2337,8 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 .profile-empty { margin: 0; }
 
 .profile-section .show-more { margin-top: var(--space-4); }
+
+.profile-section .card-title { margin-top: var(--space-5); }
 
 /* ---- Bar chart (shared partial: Pages/Shared/_BarChart.cshtml) ----
    One series, so the bars wear the site accent and nothing needs a legend; every piece of TEXT

@@ -68,20 +68,10 @@ public sealed class PackageIngest(
     private readonly PackageCache packages = packages ?? new PackageCache(db, fileStore);
 
     /// <summary>
-    /// The weighted search-vector expression. MUST stay in sync with the backfill UPDATE in
-    /// Data/Migrations/002_website_uploads.sql. Parameters: none beyond the row aliases
-    /// (beatmapsets s, users u).
+    /// The set's search text, for an UPDATE of beatmapsets aliased s. The expression is
+    /// beatmapset_search_vector in Data/Migrations/091_map_collaborators.sql.
     /// </summary>
-    public const string SearchVectorSql =
-        """
-        setweight(to_tsvector('simple', coalesce(s.title, '')), 'A')
-        || setweight(to_tsvector('simple', coalesce(s.title_unicode, '')), 'A')
-        || setweight(to_tsvector('simple', coalesce(s.artist, '')), 'B')
-        || setweight(to_tsvector('simple', coalesce(s.artist_unicode, '')), 'B')
-        || setweight(to_tsvector('simple', coalesce(u.username::text, '')), 'C')
-        || setweight(to_tsvector('simple', coalesce(s.tags, '')), 'D')
-        || setweight(to_tsvector('simple', coalesce(s.source, '')), 'D')
-        """;
+    public const string SearchVectorSql = "beatmapset_search_vector(s.id)";
 
     public sealed record IngestResult(
         long SetId,
@@ -158,13 +148,18 @@ public sealed class PackageIngest(
     /// caller must have run <see cref="PackageValidator.Validate"/> first (this method trusts
     /// embedded ids) and must pass the same seekable zip stream that was parsed.
     /// </summary>
+    /// <param name="onlyDifficulties">
+    /// The difficulties a collaborator's upload changed (<see cref="CollaboratorUpload.Changed"/>): only their rows are
+    /// written, and the set keeps its metadata, covers and preview. Null for the owner's upload.
+    /// </param>
     public async Task<IngestResult> IngestAsync(
         SetScope scope,
         Stream packageStream,
         ParsedPackage package,
         long setId,
         long uploaderId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlySet<long>? onlyDifficulties = null)
     {
         var conn = scope.Connection;
 
@@ -309,70 +304,72 @@ public sealed class PackageIngest(
                 new { versionId, sha256 = file.Sha256, filename = file.Filename });
         }
 
-        // ---- set metadata (package-driven; recon result.bss.metadata_rules) + search vector. ----
+        // ---- set metadata (package-driven; recon result.bss.metadata_rules). ----
 
-        var primary = package.Difficulties[0];
+        // Only difficulties the owner has not given away speak for the set. With all given away, the first still
+        // supplies the details and the preview, and the cover stays.
+        long[] given = onlyDifficulties == null ? await Collaborators.GivenOrRestingAsync(conn, setId, scope.Transaction, ct) : [];
+        var own = package.Difficulties.Where(d => !given.Contains(d.BeatmapId!.Value)).ToList();
+        var primary = own.FirstOrDefault() ?? package.Difficulties[0];
 
-        await conn.ExecuteAsync(
-            """
-            UPDATE beatmapsets
-            SET title = @title,
-                title_unicode = @titleUnicode,
-                artist = @artist,
-                artist_unicode = @artistUnicode,
-                source = @source,
-                tags = @tags,
-                -- Song language (019_language.sql). A package that reports NO language (every
-                -- pre-task-58 client, which never wrote the [Metadata] Language: line) must LEAVE
-                -- the stored value alone rather than clearing it: an old client re-submitting a
-                -- map would otherwise wipe whatever the mapper or the backfill had established.
-                -- SET expressions read the row's pre-update value, so this reads the old language.
-                language = coalesce(nullif(@language, ''), language),
-                -- The whole list (057_languages.sql), on the same "a package that states none leaves it
-                -- alone" terms, so language and languages always move together. An old client's upload
-                -- states only its single Language: line, which arrives here as a one-entry list: the
-                -- set then holds exactly what that client's own file says, the one language it knows.
-                languages = CASE WHEN cardinality(@languages::text[]) > 0 THEN @languages::text[] ELSE languages END,
-                has_video = @hasVideo,
-                bpm = @bpm,
-                current_version = @versionNo,
-                updated_at = now()
-            WHERE id = @setId
-            """,
-            new
-            {
-                setId,
-                title = primary.Title,
-                titleUnicode = primary.TitleUnicode,
-                artist = primary.Artist,
-                artistUnicode = primary.ArtistUnicode,
-                source = primary.Source,
-                tags = primary.Tags,
-                // Folded onto the canonical vocabulary here, so an unrecognised or "unspecified"
-                // value from any client lands as '' (= leave whatever is stored) rather than in
-                // the column. The primary difficulty speaks for the set, exactly as it does for
-                // title/artist/source/tags.
-                language = BeatmapLanguages.Primary(primary.Languages),
-                languages = primary.Languages.ToArray(),
-                hasVideo = package.HasVideo,
-                bpm = primary.Bpm,
-                versionNo,
-            });
-
-        // Search vector in a SECOND statement: SET expressions read the row's PRE-update values,
-        // so folding this into the UPDATE above would index the previous metadata.
-        await conn.ExecuteAsync(
-            $"""
-             UPDATE beatmapsets s
-             SET search = {SearchVectorSql}
-             FROM users u
-             WHERE u.id = s.owner_id AND s.id = @setId
-             """,
-            new { setId });
+        if (onlyDifficulties == null)
+        {
+            await conn.ExecuteAsync(
+                """
+                UPDATE beatmapsets
+                SET title = @title,
+                    title_unicode = @titleUnicode,
+                    artist = @artist,
+                    artist_unicode = @artistUnicode,
+                    source = @source,
+                    tags = @tags,
+                    -- Song language (019_language.sql). A package that reports NO language (every
+                    -- pre-task-58 client, which never wrote the [Metadata] Language: line) must LEAVE
+                    -- the stored value alone rather than clearing it: an old client re-submitting a
+                    -- map would otherwise wipe whatever the mapper or the backfill had established.
+                    -- SET expressions read the row's pre-update value, so this reads the old language.
+                    language = coalesce(nullif(@language, ''), language),
+                    -- The whole list (057_languages.sql), on the same "a package that states none leaves it
+                    -- alone" terms, so language and languages always move together. An old client's upload
+                    -- states only its single Language: line, which arrives here as a one-entry list: the
+                    -- set then holds exactly what that client's own file says, the one language it knows.
+                    languages = CASE WHEN cardinality(@languages::text[]) > 0 THEN @languages::text[] ELSE languages END,
+                    has_video = @hasVideo,
+                    bpm = @bpm,
+                    current_version = @versionNo,
+                    updated_at = now()
+                WHERE id = @setId
+                """,
+                new
+                {
+                    setId,
+                    title = primary.Title,
+                    titleUnicode = primary.TitleUnicode,
+                    artist = primary.Artist,
+                    artistUnicode = primary.ArtistUnicode,
+                    source = primary.Source,
+                    tags = primary.Tags,
+                    // Folded onto the canonical vocabulary here, so an unrecognised or "unspecified"
+                    // value from any client lands as '' (= leave whatever is stored) rather than in
+                    // the column. The primary difficulty speaks for the set, exactly as it does for
+                    // title/artist/source/tags.
+                    language = BeatmapLanguages.Primary(primary.Languages),
+                    languages = primary.Languages.ToArray(),
+                    hasVideo = package.HasVideo,
+                    bpm = primary.Bpm,
+                    versionNo,
+                });
+        }
+        else
+        {
+            await conn.ExecuteAsync(
+                "UPDATE beatmapsets SET current_version = @versionNo, updated_at = now() WHERE id = @setId",
+                new { setId, versionNo });
+        }
 
         // ---- upsert beatmap rows by their allocated ids. ----
 
-        foreach (var diff in package.Difficulties)
+        foreach (var diff in package.Difficulties.Where(d => onlyDifficulties?.Contains(d.BeatmapId!.Value) ?? true))
         {
             var judged = JudgedCells.ForMap(diff.LyricSectionLines, diff.Lines);
 
@@ -573,13 +570,21 @@ public sealed class PackageIngest(
 
         await PackageAssembler.StoreAsync(fileStore, packageKey, package.Files, ct);
 
-        string coverStatus = await generateCoversAsync(conn, package, primary, setId, versionNo, ct);
-        string previewStatus = await generatePreviewAsync(conn, package, primary, setId, ct);
+        string coverStatus = onlyDifficulties == null ? await generateCoversAsync(conn, package, own, setId, versionNo, ct) : "unchanged";
+        string previewStatus = onlyDifficulties == null ? await generatePreviewAsync(conn, package, primary, setId, ct) : "unchanged";
 
         // ---- the owner's answers to this map's reviews: the reviewers are told now that the version
         //      carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
 
-        await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct);
+        await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct, onlyDifficulties?.ToArray());
+
+        // ---- everyone else on the map is told (091_map_collaborators.sql). published_at comes last: the
+        //      game's feed allows only a short time from it to the commit (MapReviews.ActivitySettle). ----
+
+        await Notifications.FanOutCollaboratorUploadAsync(conn, setId, uploaderId, ct);
+
+        await conn.ExecuteAsync(
+            "UPDATE set_versions SET published_at = clock_timestamp() WHERE id = @versionId", new { versionId });
 
         // ---- the change feed (backlog 560), the last statement before the commit (it takes the
         //      feed's lock, held to the commit): players holding the set look it up again. ----
@@ -936,6 +941,11 @@ public sealed class PackageIngest(
             "UPDATE beatmaps SET filename = NULL, gameplay_fingerprint = NULL WHERE set_id = @setId AND id <> ALL(@liveIds)",
             new { setId, liveIds });
 
+        // After the metadata and the liveness above: the search text reads both.
+        await conn.ExecuteAsync(
+            $"UPDATE beatmapsets s SET search = {SearchVectorSql} WHERE s.id = @setId",
+            new { setId });
+
         // Publication is never ranked: leaderboards stay locked until a map reviewer (or admin)
         // promotes the set from the website (migration 005). The published status is the creator's
         // wizard choice: 'wip' (still being worked on, migration 059), 'pending' (awaiting review)
@@ -987,13 +997,12 @@ public sealed class PackageIngest(
     }
 
     private async Task<string> generateCoversAsync(
-        NpgsqlConnection conn, ParsedPackage package, ParsedDifficulty primary, long setId, int versionNo, CancellationToken ct)
+        NpgsqlConnection conn, ParsedPackage package, IReadOnlyList<ParsedDifficulty> own, long setId, int versionNo, CancellationToken ct)
     {
-        var background = findFile(package, primary.BackgroundFilename)
-                         ?? package.Difficulties.Select(d => findFile(package, d.BackgroundFilename)).FirstOrDefault(f => f != null);
+        var background = own.Select(d => findFile(package, d.BackgroundFilename)).FirstOrDefault(f => f != null);
 
         if (background == null)
-            return "no_background";
+            return own.Count < package.Difficulties.Count ? "kept" : "no_background";
 
         try
         {

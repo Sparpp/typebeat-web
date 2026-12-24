@@ -54,7 +54,7 @@ public class GuestReadsTest
         "GET /api/v2/beatmapsets/{setId:long}/reviews/copy",
         "GET /api/v2/beatmapsets/{setId:long}/reviews/copy/files/{sha256}",
 
-        // Version history: a set's old versions, for its owner and map reviewers alone.
+        // Version history: a set's old versions, for its owner, its collaborators and map reviewers alone.
         "GET /api/v2/beatmapsets/{setId:long}/versions",
         "GET /api/v2/beatmapsets/{setId:long}/versions/{versionNo:int}/files/{sha256}",
     ];

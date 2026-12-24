@@ -89,7 +89,7 @@ public static class BeatmapLookupEndpoints
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
 
         string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
-        return WireJson.Ok(responseFor(row, urlBase, await manifestAsync(db, row.BeatmapSetId, ctx.RequestAborted)));
+        return WireJson.Ok(responseFor(row, urlBase, await currentVersionAsync(db, row.BeatmapSetId, ctx.RequestAborted)));
 
         async Task<LookupRow?> resolveAsync()
         {
@@ -173,14 +173,14 @@ public static class BeatmapLookupEndpoints
             string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
 
             // Read once per set, however many of its difficulties the batch names.
-            var manifests = new Dictionary<long, string>();
+            var versions = new Dictionary<long, (string Manifest, int? VersionNo, string? FilesDigest)>();
 
             foreach (var row in rows)
             {
-                if (!manifests.TryGetValue(row.BeatmapSetId, out string? manifest))
-                    manifests[row.BeatmapSetId] = manifest = await manifestAsync(db, row.BeatmapSetId, ctx.RequestAborted);
+                if (!versions.TryGetValue(row.BeatmapSetId, out var version))
+                    versions[row.BeatmapSetId] = version = await currentVersionAsync(db, row.BeatmapSetId, ctx.RequestAborted);
 
-                beatmaps.Add(responseFor(row, urlBase, manifest));
+                beatmaps.Add(responseFor(row, urlBase, version));
             }
         }
 
@@ -189,12 +189,13 @@ public static class BeatmapLookupEndpoints
 
     /// <summary>
     /// The one APIBeatmap shape both routes answer, for a row <see cref="baseQuery"/> found, with its
-    /// set's <see cref="manifestAsync"/>. <paramref name="urlBase"/> is this host: real covers when the
+    /// set's <see cref="currentVersionAsync"/>. <paramref name="urlBase"/> is this host: real covers when the
     /// set has them (cover_key is the covers/{setId}/{ver} prefix), the generated
     /// /img/default-cover.jpg otherwise, never a ppy CDN.
     /// </summary>
-    private static APIBeatmapResponse responseFor(LookupRow row, string urlBase, string fileManifest)
+    private static APIBeatmapResponse responseFor(LookupRow row, string urlBase, (string Manifest, int? VersionNo, string? FilesDigest) version)
     {
+        var (fileManifest, versionNo, filesDigest) = version;
         string status = BeatmapsetEndpoints.StatusString(row.Status);
         bool hasVocalsStem = SetFileManifest.Names(fileManifest, SetFileManifest.VocalsStem);
 
@@ -233,11 +234,14 @@ public static class BeatmapLookupEndpoints
                 // it against its local copy's own. The stem flag is what clients before it read.
                 FileManifest = fileManifest,
                 HasVocalsStem = hasVocalsStem,
+                // Which online version the game's local copy is: it compares the digest, then keeps the number.
+                PackageRevision = versionNo,
+                FilesDigest = filesDigest,
             },
         };
     }
 
-    private static Task<string> manifestAsync(Db db, long setId, CancellationToken ct)
+    private static Task<(string Manifest, int? VersionNo, string? FilesDigest)> currentVersionAsync(Db db, long setId, CancellationToken ct)
     {
         // The tracked files the set's current version carries (backlog 396, see SetFileManifest), and
         // the vocals stem flag older clients read off the same list. Computed once per lookup, on the

@@ -130,12 +130,13 @@ public static class UserWire
         replays_watched_counts = p.ReplaysWatchedCounts,
 
         // The Beatmaps section's headings (Scoring.ProfileBeatmapsets, the same predicates its list
-        // endpoint pages over). guest/nominated have no data here and stay absent (0).
+        // endpoint pages over). nominated has no data here and stays absent (0).
         favourite_beatmapset_count = p.Beatmapsets.Favourite,
         ranked_beatmapset_count = p.Beatmapsets.Ranked,
         loved_beatmapset_count = p.Beatmapsets.Loved,
         pending_beatmapset_count = p.Beatmapsets.Pending,
         graveyard_beatmapset_count = p.Beatmapsets.Graveyard,
+        guest_beatmapset_count = p.Beatmapsets.Guest,
 
         // user_follows: 'user' follows are the header's followers button, 'mapper' follows its
         // mapping subscribers button. Restricted followers are not counted, as on the website.
