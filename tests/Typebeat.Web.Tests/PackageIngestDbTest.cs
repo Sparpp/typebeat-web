@@ -1195,8 +1195,72 @@ public class PackageIngestDbTest
         Assert.That(await statusOfAsync(setId), Is.EqualTo("pending"));
     }
 
-    /// <summary>The real store, with one thing done before the first file is written.</summary>
-    private sealed class RankedMidUploadStore(IFileStore inner, Func<Task> once) : IFileStore
+    /// <summary>
+    /// The package, covers and preview take seconds to make. A play, a download or a favourite of the map
+    /// writes to the set's row, and must not wait for them.
+    /// </summary>
+    [Test]
+    [Order(61)]
+    public async Task PlayedWhileItsUploadIsPrepared_DoesNotWaitForIt()
+    {
+        var (setId, diffA, _) = await newRankedSetAsync();
+        var made = new List<string>();
+        var kept = new List<string>();
+
+        async Task countPlayAsync(string during)
+        {
+            made.Add(during);
+            await using var conn = await db.OpenAsync();
+            await conn.ExecuteAsync("SET lock_timeout = '500ms'");
+
+            try
+            {
+                await conn.ExecuteAsync("UPDATE beatmapsets SET play_count = play_count + 1 WHERE id = @setId", new { setId });
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.LockNotAvailable)
+            {
+                kept.Add(during);
+            }
+            finally
+            {
+                await conn.ExecuteAsync("RESET lock_timeout");
+            }
+        }
+
+        var uploads = ingest;
+        ingest = new PackageIngest(db, new RankedMidUploadStore(fileStore, () => Task.CompletedTask, countPlayAsync),
+            new CoverGenerator(), new PreviewGenerator(), NullLogger<PackageIngest>.Instance);
+
+        try
+        {
+            await ingestRankedAsync(
+                ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: diffA, beatmapSetId: setId, lyrics: retimed_lyrics))),
+                ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+                ("bg.jpg", SyntheticPackage.TinyPng()));
+        }
+        finally
+        {
+            ingest = uploads;
+        }
+
+        await using var check = await db.OpenAsync();
+        var row = await check.QuerySingleAsync<(int Plays, string CoverKey)>(
+            "SELECT play_count, cover_key FROM beatmapsets WHERE id = @setId", new { setId });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(made, Does.Contain(StoreKeys.Package(setId, 2)).And.Contains(StoreKeys.Cover(setId, 2, "card")).And.Contains("a stored file"));
+            Assert.That(kept, Is.Empty, "plays that waited");
+            Assert.That(row.Plays, Is.EqualTo(made.Count));
+            Assert.That(row.CoverKey, Is.EqualTo(StoreKeys.CoverPrefix(setId, 2)));
+        });
+    }
+
+    /// <summary>
+    /// The real store, with one thing done before the first file is written, and optionally another before each
+    /// object is written or stored file is read.
+    /// </summary>
+    private sealed class RankedMidUploadStore(IFileStore inner, Func<Task> once, Func<string, Task>? each = null) : IFileStore
     {
         private Func<Task>? once = once;
 
@@ -1212,8 +1276,19 @@ public class PackageIngestDbTest
         }
 
         public Task<bool> BlobExistsAsync(byte[] sha256, CancellationToken ct = default) => inner.BlobExistsAsync(sha256, ct);
-        public Task<Stream> OpenBlobReadAsync(byte[] sha256, CancellationToken ct = default) => inner.OpenBlobReadAsync(sha256, ct);
-        public Task WriteObjectAsync(string key, Stream content, CancellationToken ct = default) => inner.WriteObjectAsync(key, content, ct);
+
+        public async Task<Stream> OpenBlobReadAsync(byte[] sha256, CancellationToken ct = default)
+        {
+            await (each?.Invoke("a stored file") ?? Task.CompletedTask);
+            return await inner.OpenBlobReadAsync(sha256, ct);
+        }
+
+        public async Task WriteObjectAsync(string key, Stream content, CancellationToken ct = default)
+        {
+            await (each?.Invoke(key) ?? Task.CompletedTask);
+            await inner.WriteObjectAsync(key, content, ct);
+        }
+
         public Task<bool> ObjectExistsAsync(string key, CancellationToken ct = default) => inner.ObjectExistsAsync(key, ct);
         public Task<Stream?> OpenObjectReadAsync(string key, CancellationToken ct = default) => inner.OpenObjectReadAsync(key, ct);
         public Task DeleteObjectAsync(string key, CancellationToken ct = default) => inner.DeleteObjectAsync(key, ct);

@@ -332,6 +332,25 @@ public sealed class PackageIngest(
         var languagesFrom = setValues.SourceOf((d, _) => string.Join(',', d.Languages));
         var bpmFrom = setValues.SourceOf((d, _) => d.Bpm);
 
+        // ---- artifacts: download package, covers, preview, BEFORE the commit, so a version
+        //      row is only ever durable with its package object already in the store (a crash
+        //      or client abort here rolls the version back; orphaned blobs/objects are harmless
+        //      and overwritten by the next attempt at this version number). Also before the first
+        //      update of the set's row: from there on a play of this map, its downloads and its
+        //      favourites wait for the commit, and this is the slowest part. ----
+
+        await PackageAssembler.StoreAsync(fileStore, packageKey, package.Files, ct);
+
+        // A set without a cover or a clip yet has nothing to keep.
+        var coverFrom = setValues.SourceOf((d, files) => findFile(files, d.BackgroundFilename)?.Sha256Hex) ?? (set.Value.CoverKey == null ? primary : null);
+        // A new song is new in every difficulty, a point that was moved with it only in some: the point goes first.
+        var previewFrom = setValues.ChangedIn((d, _) => d.PreviewTime)
+                          ?? setValues.SourceOf((d, files) => (findFile(files, d.AudioFilename)?.Sha256Hex, d.PreviewTime, d.AudioGain))
+                          ?? (set.Value.PreviewKey == null ? primary : null);
+
+        (string coverStatus, string? coverKey) = coverFrom == null ? ("unchanged", null) : await generateCoversAsync(package, coverFrom, setId, versionNo, ct);
+        (string previewStatus, string? previewKey) = previewFrom == null ? ("unchanged", null) : await generatePreviewAsync(package, previewFrom, setId, ct);
+
         // The status is read here and not at the start: this update waits for a review being saved and
         // holds back the next one, so a map ranked while its upload was stored is still demoted below.
         string status = await conn.QuerySingleAsync<string>(
@@ -587,25 +606,17 @@ public sealed class PackageIngest(
 
         await refreshLivenessAndPublishAsync(conn, package, setId, ownerId, ct);
 
-        // ---- artifacts: download package, covers, preview, BEFORE the commit, so a version
-        //      row is only ever durable with its package object already in the store (a crash
-        //      or client abort here rolls the version back; orphaned blobs/objects are harmless
-        //      and overwritten by the next attempt at this version number). Cover/preview
-        //      failures are caught and degrade the result; their key updates join this
-        //      transaction, so cover_key/preview_key can never point at artifacts of a version
-        //      that did not commit. ----
+        // ---- the keys of the cover and the preview made above. A failure to make one was caught and only
+        //      degrades the result, leaving the old key. In this transaction, so cover_key/preview_key
+        //      can never point at artifacts of a version that did not commit. ----
 
-        await PackageAssembler.StoreAsync(fileStore, packageKey, package.Files, ct);
-
-        // A set without a cover or a clip yet has nothing to keep.
-        var coverFrom = setValues.SourceOf((d, files) => findFile(files, d.BackgroundFilename)?.Sha256Hex) ?? (set.Value.CoverKey == null ? primary : null);
-        // A new song is new in every difficulty, a point that was moved with it only in some: the point goes first.
-        var previewFrom = setValues.ChangedIn((d, _) => d.PreviewTime)
-                          ?? setValues.SourceOf((d, files) => (findFile(files, d.AudioFilename)?.Sha256Hex, d.PreviewTime, d.AudioGain))
-                          ?? (set.Value.PreviewKey == null ? primary : null);
-
-        string coverStatus = coverFrom == null ? "unchanged" : await generateCoversAsync(conn, package, coverFrom, setId, versionNo, ct);
-        string previewStatus = previewFrom == null ? "unchanged" : await generatePreviewAsync(conn, package, previewFrom, setId, ct);
+        await conn.ExecuteAsync(
+            """
+            UPDATE beatmapsets
+            SET cover_key = coalesce(@coverKey, cover_key), preview_key = coalesce(@previewKey, preview_key)
+            WHERE id = @setId
+            """,
+            new { coverKey, previewKey, setId });
 
         // ---- the owner's answers to this map's reviews: the reviewers are told now that the version
         //      carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
@@ -1095,40 +1106,36 @@ public sealed class PackageIngest(
         return previous;
     }
 
-    private async Task<string> generateCoversAsync(
-        NpgsqlConnection conn, ParsedPackage package, ParsedDifficulty primary, long setId, int versionNo, CancellationToken ct)
+    /// <summary>The key is null when no cover was made.</summary>
+    private async Task<(string Status, string? Key)> generateCoversAsync(
+        ParsedPackage package, ParsedDifficulty primary, long setId, int versionNo, CancellationToken ct)
     {
         var background = findFile(package.Files, primary.BackgroundFilename)
                          ?? package.Difficulties.Select(d => findFile(package.Files, d.BackgroundFilename)).FirstOrDefault(f => f != null);
 
         if (background == null)
-            return "no_background";
+            return ("no_background", null);
 
         try
         {
             await using var blob = await fileStore.OpenBlobReadAsync(background.Sha256, ct);
-            string coverKey = await coverGenerator.GenerateAsync(blob, setId, versionNo, fileStore, ct);
-
-            await conn.ExecuteAsync(
-                "UPDATE beatmapsets SET cover_key = @coverKey WHERE id = @setId",
-                new { coverKey, setId });
-
-            return "generated";
+            return ("generated", await coverGenerator.GenerateAsync(blob, setId, versionNo, fileStore, ct));
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             logger.LogWarning(e, "Cover generation failed for set {SetId} v{VersionNo}.", setId, versionNo);
-            return "failed";
+            return ("failed", null);
         }
     }
 
-    private async Task<string> generatePreviewAsync(
-        NpgsqlConnection conn, ParsedPackage package, ParsedDifficulty primary, long setId, CancellationToken ct)
+    /// <summary>The key is null when no clip was made.</summary>
+    private async Task<(string Status, string? Key)> generatePreviewAsync(
+        ParsedPackage package, ParsedDifficulty primary, long setId, CancellationToken ct)
     {
         var audio = findFile(package.Files, primary.AudioFilename);
 
         if (audio == null)
-            return "no_audio"; // Unreachable after validation; kept for PATCH-era safety.
+            return ("no_audio", null); // Unreachable after validation; kept for PATCH-era safety.
 
         try
         {
@@ -1136,23 +1143,17 @@ public sealed class PackageIngest(
             var status = await previewGenerator.GenerateAsync(blob, primary.PreviewTime, primary.AudioGain, setId, fileStore, ct);
 
             if (status == PreviewGenerator.Status.Generated)
-            {
-                await conn.ExecuteAsync(
-                    "UPDATE beatmapsets SET preview_key = @previewKey WHERE id = @setId",
-                    new { previewKey = StoreKeys.Preview(setId), setId });
-
-                return "generated";
-            }
+                return ("generated", StoreKeys.Preview(setId));
 
             if (status == PreviewGenerator.Status.FfmpegMissing)
                 logger.LogWarning("ffmpeg not available; no preview for set {SetId}.", setId);
 
-            return status == PreviewGenerator.Status.FfmpegMissing ? "ffmpeg_missing" : "failed";
+            return (status == PreviewGenerator.Status.FfmpegMissing ? "ffmpeg_missing" : "failed", null);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             logger.LogWarning(e, "Preview generation failed for set {SetId}.", setId);
-            return "failed";
+            return ("failed", null);
         }
     }
 
