@@ -1516,14 +1516,15 @@ a.pager-item:hover {
 
 .set-header__scrim {
     display: grid;
-    grid-template-columns: 1fr 280px;
+    /* minmax(0, ...): a bare 1fr is never narrower than its longest word, which would push the stats out of the header. */
+    grid-template-columns: minmax(0, 1fr) 280px;
     gap: var(--space-5);
     padding: var(--space-6);
     background: linear-gradient(180deg, rgba(20, 21, 25, 0.62) 0%, rgba(20, 21, 25, 0.90) 100%);
 }
 
 @media (max-width: 760px) {
-    .set-header__scrim { grid-template-columns: 1fr; padding: var(--space-5); }
+    .set-header__scrim { grid-template-columns: minmax(0, 1fr); padding: var(--space-5); }
 }
 
 .set-header__badges {
@@ -1539,7 +1540,7 @@ a.pager-item:hover {
     font-size: var(--text-sm);
 }
 
-.set-header__title { margin: 0 0 var(--space-1); }
+.set-header__title { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 
 .set-header__artist {
     color: var(--text-muted);
