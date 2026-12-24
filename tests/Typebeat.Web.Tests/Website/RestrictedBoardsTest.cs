@@ -160,10 +160,10 @@ public class RestrictedBoardsTest
         Assert.Multiple(() =>
         {
             Assert.That(restricted.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(listed.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently),
+            Assert.That(listed.StatusCode, Is.EqualTo(HttpStatusCode.Found),
                 "a listed player's score on the same map still lands");
-            Assert.That(restored.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently));
-            Assert.That(restored.Headers.Location!.OriginalString, Is.EqualTo($"/beatmapsets/{rankedSetId}"));
+            Assert.That(restored.StatusCode, Is.EqualTo(HttpStatusCode.Found));
+            Assert.That(restored.Headers.Location!.OriginalString, Is.EqualTo($"/beatmapsets/{rankedSetId}?diff={board.BeatmapId}"));
         });
     }
 

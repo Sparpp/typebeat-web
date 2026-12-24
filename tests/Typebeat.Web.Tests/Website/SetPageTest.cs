@@ -573,7 +573,7 @@ public class SetPageTest
         => Regex.Match(html, "class=\"diff-pill is-on\".*?title=\"([^\"]*)\"", RegexOptions.Singleline).Groups[1].Value;
 
     [Test]
-    public async Task ScoreId_RedirectsPermanentlyToItsSet()
+    public async Task ScoreId_RedirectsToItsSet()
     {
         // The game's leaderboard "Copy Link" copies {WebsiteUrl}/scores/{id}; it must land.
         long scoreId;
@@ -614,13 +614,58 @@ public class SetPageTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently));
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Found));
             Assert.That(response.Headers.Location!.OriginalString,
-                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}"));
+                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}?diff={PublicSiteSeed.LeaderboardBeatmapId}"));
             Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(hidden.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         });
     }
+
+    /// <summary>A shared play lands on the board that lists it: its own difficulty, ranked or unranked.</summary>
+    [Test]
+    public async Task ScoreId_OpensTheDifficultyAndTheBoardThatListIt()
+    {
+        // A pending set has no unranked board to name: its page shows no leaderboard at all.
+        var (_, pendingMap) = await seedPendingCarrySetAsync("Linked Pending Song");
+        long ranked, unranked, pending;
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            ranked = await insertPlayAsync(conn, "link typist one", PublicSiteSeed.MultiDiffEasyId, ranked: true);
+            unranked = await insertPlayAsync(conn, "link typist two", PublicSiteSeed.MultiDiffEasyId, ranked: false);
+            pending = await insertPlayAsync(conn, "link typist three", pendingMap, ranked: false);
+        }
+
+        using var client = WebsiteFixture.CreateNoRedirectClient();
+        using var toPending = await client.GetAsync($"/scores/{pending}");
+        string rankedPage = await WebsiteFixture.Client.GetStringAsync($"/scores/{ranked}");
+        string unrankedPage = await WebsiteFixture.Client.GetStringAsync($"/scores/{unranked}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(selectedPillOf(rankedPage), Is.EqualTo("twin easy"));
+            Assert.That(rankedPage, Does.Contain("link typist one").And.Not.Contain("link typist two"));
+            Assert.That(selectedPillOf(unrankedPage), Is.EqualTo("twin easy"));
+            Assert.That(unrankedPage, Does.Contain("link typist two").And.Not.Contain("link typist one"));
+            Assert.That(toPending.Headers.Location!.OriginalString, Does.EndWith($"?diff={pendingMap}"));
+        });
+    }
+
+    private static async Task<long> insertPlayAsync(NpgsqlConnection conn, string username, long beatmapId, bool ranked)
+        => await conn.ExecuteScalarAsync<long>(
+            """
+            WITH player AS (
+                INSERT INTO users (username, email, password_hash, country_code)
+                VALUES (@username, @email, 'x', 'US')
+                RETURNING id)
+            INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, max_combo, rank, passed, ranked,
+                                mods, statistics, maximum_statistics)
+            SELECT id, @beatmapId, 100000, 0.9, 10, 'B', true, @ranked, '[]'::jsonb, '{}'::jsonb, '{}'::jsonb FROM player
+            RETURNING id
+            """,
+            new { username, email = username.Replace(' ', '.') + "@example.com", beatmapId, ranked });
 
     // ---- the rank button carries the set's pending-era plays (backlog 352) ----
     //
