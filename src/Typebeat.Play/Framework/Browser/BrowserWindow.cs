@@ -11,6 +11,7 @@ using osu.Framework.Configuration;
 using osu.Framework.Extensions.EnumExtensions;
 using osu.Framework.Graphics;
 using osu.Framework.Input;
+using osu.Framework.Input.Bindings;
 using osuTK;
 using osuTK.Input;
 using RectangleF = osu.Framework.Graphics.Primitives.RectangleF;
@@ -154,6 +155,18 @@ namespace osu.Framework.Platform.Browser
             if (Current != null) Current.capsLock = on;
         }
 
+        /// <summary>What the player's keyboard types with the keys that type something else than on a US one.</summary>
+        internal static readonly Dictionary<InputKey, string> KeyTexts = new Dictionary<InputKey, string>();
+
+        [JSExport]
+        internal static void Keymap([JSMarshalAs<JSType.Array<JSType.Number>>] int[] keys, [JSMarshalAs<JSType.Array<JSType.String>>] string[] texts)
+        {
+            for (int i = 0; i < keys.Length; i++)
+                KeyTexts[KeyCombination.FromKey((Key)keys[i])] = texts[i];
+
+            Current?.KeymapChanged?.Invoke();
+        }
+
         [JSExport]
         internal static void Text(string text) => Current?.TextInput?.Invoke(text);
 
@@ -272,8 +285,6 @@ namespace osu.Framework.Platform.Browser
         public event Action? Resized;
         public event Action? KeymapChanged;
         public event Action<string>? DragDrop;
-
-        internal void RaiseKeymapChanged() => KeymapChanged?.Invoke();
 
         private readonly BindableBool cursorInWindow = new BindableBool();
         public IBindable<bool> CursorInWindow => cursorInWindow;

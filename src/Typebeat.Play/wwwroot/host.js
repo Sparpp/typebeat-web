@@ -20,15 +20,36 @@ const keys = (() => {
     return map;
 })();
 
+const isMac = navigator.platform.startsWith('Mac');
+
+// The letter of a key: the one it types where that is a Latin one, else the one at its place on a US keyboard.
+function letterOf(event) {
+    return /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.startsWith('Key') ? event.code[3].toLowerCase() : '';
+}
+
 // Keys the browser keeps: reloading, developer tools, fullscreen and the clipboard shortcuts (whose
 // paste event carries the text the game reads).
 function browserKeeps(event) {
     if (['F5', 'F11', 'F12'].includes(event.code)) return true;
     const command = event.ctrlKey || event.metaKey;
     if (!command) return false;
-    if (['KeyR', 'KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyL', 'KeyV', 'KeyC', 'KeyX'].includes(event.code)) return true;
-    return event.shiftKey && ['KeyI', 'KeyJ', 'KeyC'].includes(event.code);
+    const letter = letterOf(event);
+    if (['r', 'w', 't', 'n', 'q', 'l', 'v', 'c', 'x'].includes(letter)) return true;
+    return event.shiftKey && ['i', 'j', 'c'].includes(letter);
 }
+
+// What a US keyboard types, which is what the game takes every keyboard for until the page says otherwise.
+const usKeys = (() => {
+    const map = new Map(Object.entries({
+        Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', IntlBackslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+    }));
+    for (let i = 0; i <= 9; i++) map.set('Digit' + i, String(i));
+    for (let i = 0; i < 26; i++) map.set('Key' + String.fromCharCode(65 + i), String.fromCharCode(97 + i));
+    return map;
+})();
+
+// The letters which a French and a German keyboard have in other places. One of them tells the others.
+const movedLetters = [{ KeyQ: 'a', KeyA: 'q', KeyW: 'z', KeyZ: 'w' }, { KeyY: 'z', KeyZ: 'y' }];
 
 export function createHost(canvas, { window: win, clipboard, files }) {
     let textActive = false;
@@ -66,14 +87,34 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         for (const code of held) win.KeyEvent(code, false);
         held.clear();
     };
+
+    // Tells the game what the player's keys type, for its shortcuts, which go by the letters on the keys.
+    const typed = new Map(usKeys);
+    const learn = entries => {
+        const news = entries.filter(([code, text]) => keys[code] && typed.get(code) !== text);
+        if (!news.length) return;
+        for (const [code, text] of news) typed.set(code, text);
+        win.Keymap(news.map(([code]) => keys[code]), news.map(([, text]) => text));
+    };
+    // Only Chromium says it at once. Elsewhere, and when the player changes the layout, a key tells it by what it types.
+    navigator.keyboard?.getLayoutMap?.().then(map => learn([...map])).catch(() => { });
+
     function key(event, down) {
         if (down && !ownsInput()) return;
         const code = keys[event.code];
         if (code) {
+            if (down && usKeys.has(event.code) && /^[a-z]$/i.test(event.key) && !event.altKey && !event.metaKey && !event.getModifierState('AltGraph')) {
+                const letter = event.key.toLowerCase();
+                learn(Object.entries(movedLetters.find(letters => letters[event.code] === letter) ?? { [event.code]: letter }));
+            }
             if (down) held.add(code);
             else held.delete(code);
             win.KeyEvent(code, down);
-            // macOS sends no keyup for a key let go while Command is down.
+            // macOS sends no keyup for a key let go while Command is down, so the game sees it let go at once.
+            if (isMac && down && event.metaKey && !['Meta', 'Shift', 'Control', 'Alt'].includes(event.key)) {
+                held.delete(code);
+                win.KeyEvent(code, false);
+            }
             if (!down && event.key === 'Meta') releaseKeys();
         }
         if (event.getModifierState) win.CapsLock(event.getModifierState('CapsLock'));
@@ -218,6 +259,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     document.body.append(picker);
 
     const imports = {
+        isMac: () => isMac,
         setTitle: title => { document.title = title; },
         setCursor: visible => { canvas.style.cursor = visible ? 'default' : 'none'; },
         startTextInput: (type, allowIme) => {

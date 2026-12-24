@@ -4,11 +4,13 @@ using System.Runtime.InteropServices.JavaScript;
 using osu.Framework.Configuration;
 using osu.Framework.Graphics.OpenGL;
 using osu.Framework.Input;
+using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Handlers;
 using osu.Framework.Input.Handlers.Keyboard;
 using osu.Framework.Input.Handlers.Mouse;
 using osu.Framework.Input.Handlers.Touch;
 using osu.Framework.Logging;
+using osu.Framework.Platform.MacOS;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -47,6 +49,9 @@ namespace osu.Framework.Platform.Browser
 
         [JSImport("openUrl", module)]
         private static partial void openUrl(string url);
+
+        [JSImport("isMac", module)]
+        private static partial bool isMac();
 
         [JSImport("download", module)]
         private static partial void download(string name, [JSMarshalAs<JSType.MemoryView>] Span<byte> data);
@@ -90,6 +95,11 @@ namespace osu.Framework.Platform.Browser
 
         protected override TextInputSource CreateTextInput() => Window is ISDLWindow window ? new SDLWindowTextInput(window) : base.CreateTextInput();
 
+        protected override ReadableKeyCombinationProvider CreateReadableKeyCombinationProvider() => new BrowserReadableKeyCombinationProvider();
+
+        /// <summary>The shortcuts for text and lists that the player's system has: a Mac's are on Command.</summary>
+        public override IEnumerable<KeyBinding> PlatformKeyBindings => isMac() ? MacOSGameHost.KeyBindings : base.PlatformKeyBindings;
+
         protected override IEnumerable<InputHandler> CreateAvailableInputHandlers() => new InputHandler[]
         {
             new KeyboardHandler(),
@@ -111,6 +121,22 @@ namespace osu.Framework.Platform.Browser
             executionMode.Value = ExecutionMode.SingleThread;
             executionMode.Disabled = true;
         }
+    }
+
+    /// <summary>
+    /// Names keys by what the player's keyboard types with them, as the desktop hosts do. The game reads from it which
+    /// letters a French or a German keyboard has moved.
+    /// </summary>
+    internal sealed class BrowserReadableKeyCombinationProvider : ReadableKeyCombinationProvider
+    {
+        protected override string GetReadableKey(InputKey key) => BrowserWindow.KeyTexts.TryGetValue(key, out string? text)
+            ? text switch
+            {
+                "-" => "Minus",
+                "+" => "Plus",
+                _ => text.ToUpperInvariant(),
+            }
+            : base.GetReadableKey(key);
     }
 
     internal sealed partial class BrowserClipboard : Clipboard
