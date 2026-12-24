@@ -1,7 +1,7 @@
 // Keep only small, non-sensitive preferences in the Play cookie. The complete
 // configuration, key bindings, credentials and library never go in the cookie.
 const keys = {
-    '/data/typebeat/game.ini': ['ShowFirstRunSetup', 'VolumeInactive', 'HitsoundVolume', 'AudioOffset',
+    '/data/typebeat/game.ini': ['ShowFirstRunSetup', 'VolumeInactive', 'HitsoundVolume', 'HitsoundVolumeSeeded', 'AudioOffset',
         'DimLevel', 'ShowStoryboard', 'PreferNoVideo', 'MenuCursorSize', 'CursorRotation',
         'GameplayLeaderboard', 'ShowFpsDisplay', 'AutomaticallyAdjustBeatmapOffset'],
     '/data/typebeat/framework.ini': ['VolumeUniversal', 'VolumeMusic', 'VolumeEffect', 'Locale'],
@@ -17,6 +17,8 @@ export function preferences() {
             const parsed = JSON.parse(decodeURIComponent(cookie.slice(name.length)));
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) values = parsed;
         }
+        // Written by the game before the cookie kept this too. Without it the game sets the volume anew.
+        if (values.HitsoundVolume) values.HitsoundVolumeSeeded ??= 'True';
     } catch { /* A malformed or blocked cookie should not prevent startup. */ }
 
     return {
