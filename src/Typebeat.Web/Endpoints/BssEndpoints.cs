@@ -713,8 +713,9 @@ public static class BssEndpoints
     /// <summary>
     /// POST /bss/upload-sessions/{id}/complete: assemble, verify, then run the real upload. The
     /// session survives everything that a retry could still fix (missing chunks, a rate limit, a
-    /// verification or ownership problem) and is dropped once the payload is either proven corrupt
-    /// or actually handed to the ingest, success or failure.
+    /// verification or ownership problem, a connection lost before the answer) and is dropped once the
+    /// payload is either proven corrupt or refused. After a success only its chunks go: the same request
+    /// sent again gets the same answer.
     /// </summary>
     private static async Task<IResult> CompleteUploadSessionAsync(
         string sessionId, HttpContext ctx, Db db, PackageIngest ingest, IFileStore fileStore,
@@ -735,6 +736,9 @@ public static class BssEndpoints
 
         if (session == null || session.UserId != user.Id)
             return unknownUploadSession();
+
+        if (sessions.IsCompleted(session))
+            return Results.NoContent();
 
         int received = sessions.ReceivedIndexes(session).Count;
 
@@ -784,21 +788,21 @@ public static class BssEndpoints
         ctx.Request.ContentLength = buffer.Length;
         ctx.Features.Set<IFormFeature>(new FormFeature(ctx.Request, ctx.RequestServices.GetRequiredService<IOptions<FormOptions>>().Value));
 
-        try
-        {
-            logger.LogInformation("Set {SetId}: session {SessionId} ({Kind}) completing for user {UserId}, {TotalBytes} bytes assembled.",
-                session.SetId, session.SessionId, session.Kind, user.Id, session.TotalBytes);
+        logger.LogInformation("Set {SetId}: session {SessionId} ({Kind}) completing for user {UserId}, {TotalBytes} bytes assembled.",
+            session.SetId, session.SessionId, session.Kind, user.Id, session.TotalBytes);
 
-            return session.Kind == "full"
-                ? await uploadFullPackageCoreAsync(session.SetId, ctx, user, ingest, logger)
-                : await patchPackageCoreAsync(session.SetId, ctx, user, ingest, fileStore, logger);
-        }
-        finally
-        {
-            // The core ran, so the payload has been consumed: whatever it answered, re-completing
-            // the same session would re-submit the same package. Dropped either way.
+        // Without an answer (the connection dropped, the ingest failed) this throws and the session stays:
+        // completing it again is safe, content that is already the latest version cuts no other.
+        var result = session.Kind == "full"
+            ? await uploadFullPackageCoreAsync(session.SetId, ctx, user, ingest, logger)
+            : await patchPackageCoreAsync(session.SetId, ctx, user, ingest, fileStore, logger);
+
+        if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status204NoContent })
+            sessions.MarkCompleted(session);
+        else
             sessions.Delete(session);
-        }
+
+        return result;
     }
 
     /// <summary>
