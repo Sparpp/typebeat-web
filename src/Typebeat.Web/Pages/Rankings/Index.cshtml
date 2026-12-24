@@ -32,10 +32,10 @@
        A plain GET form, no JS: the board rides along as a hidden field (omitted on the main
        board, like every other rankings link), and the tabs keep the search when switching. *@
     <div class="rankings-bar">
-        <div class="lb-tabs" role="tablist">
-            <a class="lb-tab @(performance ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PerformanceBoard)">Performance</a>
-            <a class="lb-tab @(score ? "is-active" : "")" href="@Model.TabUrl(IndexModel.ScoreBoard)">Score</a>
-            <a class="lb-tab @(plays ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PlaysBoard)">Top plays</a>
+        <div class="lb-tabs">
+            <a class="lb-tab @(performance ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PerformanceBoard)" aria-current="@(performance ? "true" : null)">Performance</a>
+            <a class="lb-tab @(score ? "is-active" : "")" href="@Model.TabUrl(IndexModel.ScoreBoard)" aria-current="@(score ? "true" : null)">Score</a>
+            <a class="lb-tab @(plays ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PlaysBoard)" aria-current="@(plays ? "true" : null)">Top plays</a>
         </div>
 
         <form method="get" action="/rankings" class="rankings-search" role="search">

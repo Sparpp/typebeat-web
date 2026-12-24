@@ -60,24 +60,24 @@
 <div class="listing-filters">
     <div class="filter-row">
         <span class="filter-label">Status</span>
-        <a class="filter-pill @(Model.StatusFilter == "any" ? "is-active" : "")" href="@Model.BuildUrl(status: "any")">Any</a>
-        <a class="filter-pill @(Model.StatusFilter == "ranked" ? "is-active" : "")" href="@Model.BuildUrl(status: "ranked")">Ranked</a>
-        <a class="filter-pill @(Model.StatusFilter == "pending" ? "is-active" : "")" href="@Model.BuildUrl(status: "pending")">Pending</a>
-        <a class="filter-pill @(Model.StatusFilter == "wip" ? "is-active" : "")" href="@Model.BuildUrl(status: "wip")">WIP</a>
-        <a class="filter-pill @(Model.StatusFilter == "unranked" ? "is-active" : "")" href="@Model.BuildUrl(status: "unranked")">Unranked</a>
-        <a class="filter-pill @(Model.StatusFilter == "loved" ? "is-active" : "")" href="@Model.BuildUrl(status: "loved")">Respected</a>
+        <a class="filter-pill @(Model.StatusFilter == "any" ? "is-active" : "")" href="@Model.BuildUrl(status: "any")" aria-current="@(Model.StatusFilter == "any" ? "true" : null)">Any</a>
+        <a class="filter-pill @(Model.StatusFilter == "ranked" ? "is-active" : "")" href="@Model.BuildUrl(status: "ranked")" aria-current="@(Model.StatusFilter == "ranked" ? "true" : null)">Ranked</a>
+        <a class="filter-pill @(Model.StatusFilter == "pending" ? "is-active" : "")" href="@Model.BuildUrl(status: "pending")" aria-current="@(Model.StatusFilter == "pending" ? "true" : null)">Pending</a>
+        <a class="filter-pill @(Model.StatusFilter == "wip" ? "is-active" : "")" href="@Model.BuildUrl(status: "wip")" aria-current="@(Model.StatusFilter == "wip" ? "true" : null)">WIP</a>
+        <a class="filter-pill @(Model.StatusFilter == "unranked" ? "is-active" : "")" href="@Model.BuildUrl(status: "unranked")" aria-current="@(Model.StatusFilter == "unranked" ? "true" : null)">Unranked</a>
+        <a class="filter-pill @(Model.StatusFilter == "loved" ? "is-active" : "")" href="@Model.BuildUrl(status: "loved")" aria-current="@(Model.StatusFilter == "loved" ? "true" : null)">Respected</a>
     </div>
     <div class="filter-row">
         <span class="filter-label">Sort</span>
-        <a class="filter-pill @(Model.Sort == "newest" ? "is-active" : "")" href="@Model.BuildUrl(sort: "newest")">Newest</a>
-        <a class="filter-pill @(Model.Sort == "plays" ? "is-active" : "")" href="@Model.BuildUrl(sort: "plays")">Most played</a>
-        <a class="filter-pill @(Model.Sort == "favs" ? "is-active" : "")" href="@Model.BuildUrl(sort: "favs")">Most favourited</a>
+        <a class="filter-pill @(Model.Sort == "newest" ? "is-active" : "")" href="@Model.BuildUrl(sort: "newest")" aria-current="@(Model.Sort == "newest" ? "true" : null)">Newest</a>
+        <a class="filter-pill @(Model.Sort == "plays" ? "is-active" : "")" href="@Model.BuildUrl(sort: "plays")" aria-current="@(Model.Sort == "plays" ? "true" : null)">Most played</a>
+        <a class="filter-pill @(Model.Sort == "favs" ? "is-active" : "")" href="@Model.BuildUrl(sort: "favs")" aria-current="@(Model.Sort == "favs" ? "true" : null)">Most favourited</a>
     </div>
     @if (Model.CanFilterUnplayed)
     {
         <div class="filter-row">
             <span class="filter-label">Show</span>
-            <a class="filter-pill @(Model.Unplayed ? "is-active" : "")" href="@Model.BuildUrl(unplayed: !Model.Unplayed)">Unplayed only</a>
+            <a class="filter-pill @(Model.Unplayed ? "is-active" : "")" href="@Model.BuildUrl(unplayed: !Model.Unplayed)" aria-current="@(Model.Unplayed ? "true" : null)">Unplayed only</a>
         </div>
     }
     <p class="listing-count" id="listing-count">@ListingModel.FormatResultCount(Model.TotalCount)</p>

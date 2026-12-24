@@ -229,7 +229,7 @@
                     @foreach (var d in Model.Diffs)
                     {
                         <a class="diff-pill @(d.Id == Model.Diff?.Id ? "is-on" : "")"
-                           href="@Model.DiffUrl(d.Id)"
+                           href="@Model.DiffUrl(d.Id)" aria-current="@(d.Id == Model.Diff?.Id ? "true" : null)"
                            style="--diff-colour:@Typebeat.Web.DifficultyColour.ForStars(d.Stars)"
                            title="@d.Name">
                             <span class="diff-pill__star">&#9733; @d.Stars.ToString("0.0#", CultureInfo.InvariantCulture)</span>
