@@ -113,6 +113,8 @@
             if (html === null || mine !== latest) return;
             panel.innerHTML = html;
             root.dataset.loaded = '1';
+            // Read in another tab since this page was opened.
+            if (!panel.querySelector('.js-notif-readall')) clearBadge();
         }).catch(function (err) {
             console.error(err);
             // Closed meanwhile, or still showing the list of an earlier opening.
@@ -124,6 +126,17 @@
         }).then(function () {
             if (mine === latest) loading = false;
         });
+    }
+
+    function clearBadge() {
+        var badge = document.querySelector('[data-notif-badge]');
+        if (badge) badge.remove();
+
+        var bell = document.querySelector('.notif-bell__btn');
+        if (bell) {
+            bell.classList.remove('is-on');
+            bell.setAttribute('aria-label', 'Notifications');
+        }
     }
 
     // ---- mark all read ----
@@ -163,11 +176,7 @@
 
     function clearUnread() {
         // The badge is absent at zero rather than styled away, so clearing it is a removal.
-        var badge = document.querySelector('[data-notif-badge]');
-        if (badge) badge.remove();
-
-        var bell = document.querySelector('.notif-bell__btn');
-        if (bell) bell.classList.remove('is-on');
+        clearBadge();
 
         var rows = document.querySelectorAll('.notif-row.is-unread');
         for (var i = 0; i < rows.length; i++) {
