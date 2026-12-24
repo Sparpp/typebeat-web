@@ -732,8 +732,13 @@ hourly, under a Postgres advisory lock. Each pass deletes, in batches of 5000:
 - cover jpegs of set versions below latest - 1, except the version `cover_key` names. The ingest now
   also prunes the version that just left the window, so after the first pass this is a catch-up only.
 
-The first pass of each UTC day also takes two snapshots: every player's rank (`rank_history`, the last 90
-days) and the WPM their profile shows (`wpm_history`, a row per change, kept for good; nothing reads it yet).
+The first pass of each UTC day also takes two snapshots, both kept for good: every player's rank
+(`rank_history`) and the WPM their profile shows (`wpm_history`, a row per change; nothing reads it yet).
+
+The database itself records two more things, whoever makes the change (triggers, migration 090): username
+changes (`username_history`) and restrictions made and lifted (`restriction_history`). The admin tool's
+`restrict-user <username> [reason]` and `unrestrict-user <username> [reason]` store the reason. For a change
+made by hand, run `SET typebeat.reason = '...';` first in the same psql session.
 
 Housekeeping never deletes content-addressed blobs under `/data/files/`. The pass never runs VACUUM:
 after the FIRST pass on the box, run `VACUUM (ANALYZE) oauth_tokens, score_tokens, email_tokens;`

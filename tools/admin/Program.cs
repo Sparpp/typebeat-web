@@ -42,8 +42,8 @@ try
         "unrank-build"    => await UnrankBuild(conn, args),
         "unrank-score"    => await SetScoreRanked(conn, args, ranked: false),
         "rerank-score"    => await SetScoreRanked(conn, args, ranked: true),
-        "restrict-user"   => await SetUserRestricted(conn, args, restricted: true),
-        "unrestrict-user" => await SetUserRestricted(conn, args, restricted: false),
+        "restrict-user"   => await Restrictions.SetAsync(conn, args, restricted: true, Console.Out, Console.Error),
+        "unrestrict-user" => await Restrictions.SetAsync(conn, args, restricted: false, Console.Out, Console.Error),
         "issue-token"     => await IssueToken(conn, args),
         "revoke-token"    => await RevokeToken(conn, args),
         "recommend-set"    => await RecommendedSets.RecommendAsync(conn, args, Console.Out, Console.Error),
@@ -202,53 +202,6 @@ static async Task<int> SetScoreRanked(NpgsqlConnection conn, string[] args, bool
         new { ranked, scoreId });
 
     Console.WriteLine($"score {scoreId}: ranked {before.ToString().ToLowerInvariant()} -> {ranked.ToString().ToLowerInvariant()}.");
-    return 0;
-}
-
-static async Task<int> SetUserRestricted(NpgsqlConnection conn, string[] args, bool restricted)
-{
-    if (args.Length < 2)
-    {
-        Console.Error.WriteLine($"usage: {args[0]} <username>");
-        return 1;
-    }
-
-    string username = args[1];
-
-    var user = await conn.QuerySingleOrDefaultAsync(
-        "SELECT id AS id, restricted AS restricted FROM users WHERE username = @username",
-        new { username });
-
-    if (user is null)
-    {
-        Console.Error.WriteLine($"error: no user with username '{username}'.");
-        return 1;
-    }
-
-    long userId = (long)user.id;
-
-    await conn.ExecuteAsync(
-        "UPDATE users SET restricted = @restricted WHERE id = @userId",
-        new { restricted, userId });
-
-    if (restricted)
-    {
-        int unranked = await conn.ExecuteAsync(
-            "UPDATE scores SET ranked = false WHERE user_id = @userId AND ranked",
-            new { userId });
-
-        int revoked = await conn.ExecuteAsync(
-            "UPDATE oauth_tokens SET revoked_at = now() WHERE user_id = @userId AND revoked_at IS NULL",
-            new { userId });
-
-        Console.WriteLine($"restricted user '{username}' (id {userId}); unranked {unranked} score(s), revoked {revoked} token(s).");
-    }
-    else
-    {
-        Console.WriteLine($"unrestricted user '{username}' (id {userId}).");
-        Console.WriteLine("note: previously-unranked scores are NOT automatically re-ranked.");
-    }
-
     return 0;
 }
 
@@ -490,8 +443,8 @@ static void Usage()
           unrank-build <version_hash>     unrank all ranked scores from a build
           unrank-score <score_id>         mark a score unranked
           rerank-score <score_id>         mark a score ranked
-          restrict-user <username>        restrict a user (unranks scores, revokes tokens)
-          unrestrict-user <username>      lift a user's restriction
+          restrict-user <username> [reason]    restrict a user (unranks scores, revokes tokens)
+          unrestrict-user <username> [reason]  lift a user's restriction
           discord-links <username>        the Discord accounts a user has linked, and which is current
           free-discord <discord_id>       let a Discord account be linked to another user
           discord-exempt <username> <on|off>  let a user off needing a linked Discord account

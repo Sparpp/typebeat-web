@@ -7,7 +7,7 @@ namespace Typebeat.Web.Scoring;
 /// <summary>
 /// Rank history (backlog 520, <c>062_rank_history.sql</c>): a daily record of every player's pp
 /// global rank, the same rank <c>statistics.global_rank</c> serves, plus the best rank each player
-/// has ever held. Backend only: the client already deserializes both fields off the user payload
+/// has ever held. Every day is kept, though only the last <see cref="WindowDays"/> are served. Backend only: the client already deserializes both fields off the user payload
 /// (<c>APIUser.RankHighest</c>, <c>Statistics.RankHistory</c>), and nothing draws them yet.
 ///
 /// <para>
@@ -46,21 +46,19 @@ public static class RankHistory
     /// <param name="Taken">False when this UTC day had already been snapshotted, so nothing was written.</param>
     /// <param name="Day">The UTC day the step claimed (or found already claimed).</param>
     /// <param name="Players">Ranked players recorded for the day; 0 when not taken.</param>
-    /// <param name="Pruned">Rows deleted for falling outside the window.</param>
-    public readonly record struct SnapshotResult(bool Taken, DateOnly Day, int Players, int Pruned);
+    public readonly record struct SnapshotResult(bool Taken, DateOnly Day, int Players);
 
     /// <summary>
     /// Takes the snapshot for <paramref name="now"/>'s UTC day unless that day already has one.
     /// <paramref name="now"/> is bound as a parameter (never the database's now()), so a test names
-    /// the day it means. Updates <c>rank_highest</c> from the new rows and prunes rows the served
-    /// window can no longer reach. One transaction: a failure leaves the day unclaimed, so the next
-    /// hourly pass retries it.
+    /// the day it means. Updates <c>rank_highest</c> from the new rows. One transaction: a failure
+    /// leaves the day unclaimed, so the next hourly pass retries it.
     /// </summary>
     public static async Task<SnapshotResult> SnapshotAsync(NpgsqlConnection conn, DateTimeOffset now, CancellationToken ct = default)
     {
         var utcNow = now.ToUniversalTime();
         var day = DateOnly.FromDateTime(utcNow.UtcDateTime);
-        var parameters = new { day = dayParameter(day), now = utcNow, oldest = dayParameter(day.AddDays(-(WindowDays - 1))) };
+        var parameters = new { day = dayParameter(day), now = utcNow };
 
         await using var tx = await conn.BeginTransactionAsync(ct);
 
@@ -71,7 +69,7 @@ public static class RankHistory
         if (claimed == 0)
         {
             await tx.RollbackAsync(ct);
-            return new SnapshotResult(false, day, 0, 0);
+            return new SnapshotResult(false, day, 0);
         }
 
         int players = await conn.ExecuteAsync(new CommandDefinition(
@@ -96,12 +94,9 @@ public static class RankHistory
             "UPDATE rank_history_days SET players = @players WHERE day = @day::date",
             new { parameters.day, players }, tx, cancellationToken: ct));
 
-        int pruned = await conn.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM rank_history WHERE day < @oldest::date", parameters, tx, cancellationToken: ct));
-
         await tx.CommitAsync(ct);
 
-        return new SnapshotResult(true, day, players, pruned);
+        return new SnapshotResult(true, day, players);
     }
 
     /// <summary>

@@ -153,11 +153,10 @@ public sealed class HousekeepingStatus
 /// until S1-038): see <see cref="sweepReplaysAsync"/>.</item>
 /// </list>
 ///
-/// <para>It also WRITES two things: the daily rank history snapshot (backlog 520,
-/// <see cref="RankHistory.SnapshotAsync"/>), taken by the first pass of each UTC day and a no-op on
-/// every later one, which also prunes the history rows the served 90-day window no longer reaches,
-/// and the daily record of the profiles' WPM (<see cref="WpmHistory.SnapshotAsync"/>), which is kept
-/// for good. They are the pass's first steps, so no sweep failing after them can skip a day.</para>
+/// <para>It also WRITES two things, each taken by the first pass of a UTC day, a no-op on every later one,
+/// and kept for good: the daily rank history snapshot (backlog 520, <see cref="RankHistory.SnapshotAsync"/>)
+/// and the daily record of the profiles' WPM (<see cref="WpmHistory.SnapshotAsync"/>). They are the pass's
+/// first steps, so no sweep failing after them can skip a day.</para>
 ///
 /// <para>Content-addressed blobs are left alone (they are shared across versions and sets). No
 /// VACUUM FULL here: that takes an exclusive lock and belongs in a maintenance window.</para>
@@ -263,8 +262,8 @@ public sealed class Housekeeping(
 
             if (rankSnapshot.Taken)
             {
-                logger?.LogInformation("Housekeeping: rank history snapshot for {Day}, {Players} ranked players, {Pruned} rows past the window pruned.",
-                    rankSnapshot.Day, rankSnapshot.Players, rankSnapshot.Pruned);
+                logger?.LogInformation("Housekeeping: rank history snapshot for {Day}, {Players} ranked players.",
+                    rankSnapshot.Day, rankSnapshot.Players);
             }
 
             var wpmSnapshot = await WpmHistory.SnapshotAsync(conn, utcNow, ct);

@@ -118,6 +118,8 @@ public static class SettingsQueries
         -- review queued about it (moved to the anticheat schema by 061_anticheat_schema.sql).
         DELETE FROM anticheat.sign_in_reviews WHERE user_id = @id OR other_user_id = @id;
         DELETE FROM sign_ins              WHERE user_id = @id;
+        -- The names it went by before (090_account_history.sql). The rename below adds none.
+        DELETE FROM username_history      WHERE user_id = @id;
 
         UPDATE reports SET reporter_id = NULL WHERE reporter_id = @id;
 

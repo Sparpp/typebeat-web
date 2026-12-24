@@ -279,7 +279,7 @@ public class RankHistoryTest
     }
 
     [Test]
-    public async Task Window_IsTheLastNinetyDays_AndTheSnapshotPrunesWhatItCannotReach()
+    public async Task Window_IsTheLastNinetyDays_AndOlderDaysAreKept()
     {
         await using var conn = await dataSource.OpenConnectionAsync();
         long userId = await rankedPlayerAsync(conn, "rh window", 200);
@@ -307,7 +307,7 @@ public class RankHistoryTest
             Assert.That(data.Where(r => r is 15 or 16), Is.Empty, "90 or more days ago is outside it");
         });
 
-        // The snapshot for this day prunes the two rows the window can no longer reach.
+        // The snapshot for this day keeps the rows the window can no longer reach.
         await conn.ExecuteAsync("DELETE FROM rank_history WHERE user_id = @userId AND day = '2004-06-30'", new { userId });
         var result = await RankHistory.SnapshotAsync(conn, now);
 
@@ -317,9 +317,7 @@ public class RankHistoryTest
         Assert.Multiple(() =>
         {
             Assert.That(result.Taken, Is.True);
-            Assert.That(result.Pruned, Is.GreaterThanOrEqualTo(2));
-            Assert.That(left.Select(r => r.Rank), Is.EqualTo(new[] { 14, 13, 12, (int)liveRank }));
-            Assert.That(left[0].Day, Is.EqualTo(new DateOnly(2004, 4, 2)), "89 days before June 30 survives");
+            Assert.That(left.Select(r => r.Rank), Is.EqualTo(new[] { 16, 15, 14, 13, 12, (int)liveRank }));
         });
     }
 
