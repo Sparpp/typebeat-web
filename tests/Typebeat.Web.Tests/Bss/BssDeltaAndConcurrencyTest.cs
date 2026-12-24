@@ -340,6 +340,69 @@ public class BssDeltaAndConcurrencyTest
     }
 
     // ---------------------------------------------------------------------------------------------
+    // The work after the commit (finding: the site showed the old version until it was over, or for longer
+    // when the mapper's connection had dropped).
+    // ---------------------------------------------------------------------------------------------
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task AnUpdate_ShowsAtOnce_AndIsFinishedWithoutTheMapper(bool mapperLeaves)
+    {
+        string username = mapperLeaves ? "leaving mapper" : "waiting mapper";
+        var (bearer, setId, ids) = await CreateUploadedSetAsync(username, diffCount: 1);
+        Task<string> cachedAsync() => BssFixture.Client.GetStringAsync($"/api/v2/beatmapsets/{setId}");
+
+        Assert.That(await cachedAsync(), Does.Contain("Neon Nights"));
+
+        using var leaving = new CancellationTokenSource();
+        string during = "";
+
+        // The public copy, the first thing done after the commit.
+        BssFixture.PublicStore.Enabled = true;
+        BssFixture.PublicStore.OnPut = async _ =>
+        {
+            during = await cachedAsync();
+
+            if (mapperLeaves)
+            {
+                leaving.Cancel();
+                await Task.Delay(300); // for the server to notice
+            }
+        };
+
+        try
+        {
+            byte[] osu = SyntheticPackage.Utf8(SyntheticPackage.OsuText(title: "Day Break", titleUnicode: "Day Break",
+                creator: username, version: "diff 1", beatmapId: ids[0], beatmapSetId: setId));
+            var updating = patchAsync(bearer, setId, [("map1.osu", osu)], leaving.Token);
+
+            if (mapperLeaves)
+                Assert.CatchAsync<OperationCanceledException>(() => updating);
+            else
+                await updating;
+
+            await using var conn = await BssFixture.OpenDbAsync();
+            string? copy = null;
+
+            for (int i = 0; i < 100 && copy == null; i++, await Task.Delay(50))
+                copy = await conn.ExecuteScalarAsync<string?>("SELECT public_key FROM set_versions WHERE set_id = @setId AND version_no = 2", new { setId });
+
+            string after = await cachedAsync();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(during, Does.Contain("Day Break"), "while the copy is on its way");
+                Assert.That(copy, Is.Not.Null, "the copy is made");
+                Assert.That(after, Does.Contain("Day Break"));
+            });
+        }
+        finally
+        {
+            BssFixture.PublicStore.Reset();
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Concurrent full uploads to one set (finding: post-commit refresh/covers raced; lost diffs).
     // ---------------------------------------------------------------------------------------------
 
@@ -568,14 +631,20 @@ public class BssDeltaAndConcurrencyTest
     }
 
     /// <summary>PATCHes the changed files in, as the game does.</summary>
-    private static async Task patchAsync(string bearer, long setId, params (string Name, byte[] Content)[] changed)
+    private static Task patchAsync(string bearer, long setId, params (string Name, byte[] Content)[] changed)
+        => patchAsync(bearer, setId, changed, CancellationToken.None);
+
+    private static async Task patchAsync(string bearer, long setId, (string Name, byte[] Content)[] changed, CancellationToken ct)
     {
         using var body = new MultipartFormDataContent();
 
         foreach (var (name, content) in changed)
             body.Add(new ByteArrayContent(content), "filesChanged", name);
 
-        using var response = await BssSubmissionFlowTest.SendAsync(HttpMethod.Patch, $"/bss/beatmapsets/{setId}", bearer, body);
+        using var request = new HttpRequestMessage(HttpMethod.Patch, $"/bss/beatmapsets/{setId}") { Content = body };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+
+        using var response = await BssFixture.Client.SendAsync(request, ct);
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await response.Content.ReadAsStringAsync());
     }
 

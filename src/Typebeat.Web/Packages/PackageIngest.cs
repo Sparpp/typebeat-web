@@ -157,6 +157,8 @@ public sealed class PackageIngest(
     /// Ingests a parsed + validated package inside <paramref name="scope"/> and commits it. The
     /// caller must have run <see cref="PackageValidator.Validate"/> first (this method trusts
     /// embedded ids) and must pass the same seekable zip stream that was parsed.
+    /// <paramref name="onCommitted"/> runs right after the commit, before the work that follows it. That
+    /// work goes on when <paramref name="ct"/> is cancelled: the version is out, whoever is still listening.
     /// </summary>
     public async Task<IngestResult> IngestAsync(
         SetScope scope,
@@ -164,7 +166,8 @@ public sealed class PackageIngest(
         ParsedPackage package,
         long setId,
         long uploaderId,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<Task>? onCommitted = null)
     {
         var conn = scope.Connection;
 
@@ -230,7 +233,7 @@ public sealed class PackageIngest(
                 {
                 }
 
-                await scope.CommitAsync(ct);
+                await commitAsync();
 
                 // The same repair for the public copy: a version whose upload to the bucket failed
                 // (or predates the bucket) gets one on the mapper's identical resubmission.
@@ -614,7 +617,7 @@ public sealed class PackageIngest(
 
         await BeatmapChangeFeed.RecordAsync(conn, scope.Transaction, setId, ct);
 
-        await scope.CommitAsync(ct);
+        await commitAsync();
 
         // ---- the public bucket copy (backlog 364), after the commit by design: see the class
         //      remarks. Before the prune, so the prune's bucket pass never races this upload. ----
@@ -639,6 +642,15 @@ public sealed class PackageIngest(
         packages.RequestSweep();
 
         return new IngestResult(setId, versionNo, true, package.Files, coverStatus, previewStatus);
+
+        async Task commitAsync()
+        {
+            await scope.CommitAsync(ct);
+            ct = CancellationToken.None;
+
+            if (onCommitted != null)
+                await onCommitted();
+        }
     }
 
     /// <summary>

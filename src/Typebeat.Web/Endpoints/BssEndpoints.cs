@@ -904,8 +904,8 @@ public static class BssEndpoints
     /// The tail both upload routes share, running entirely inside the caller's per-set ingest
     /// scope: Parse → Validate (422 on invariant violations) → IngestAsync with the SAME
     /// seekable stream. Diff-liveness refresh, the publish flip and all artifact publication
-    /// happen inside <see cref="PackageIngest.IngestAsync"/>'s transaction; nothing runs after
-    /// the commit, so a crash at any point leaves either the whole new version or none of it.
+    /// happen inside <see cref="PackageIngest.IngestAsync"/>'s transaction; nothing a version needs runs
+    /// after the commit, so a crash at any point leaves either the whole new version or none of it.
     /// </summary>
     private static async Task<IResult> parseValidateIngestAsync(
         Stream package, long setId, AuthedUser user, PackageIngest ingest, PackageIngest.SetScope scope,
@@ -929,12 +929,10 @@ public static class BssEndpoints
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, e.Message);
         }
 
-        await ingest.IngestAsync(scope, package, parsed, setId, user.Id, ct);
-
-        // The version is committed (IngestAsync commits the scope, publish flip included): every
-        // cached read of the set, the listing, the landing strip, the owner's profile and the
-        // lookup memo goes (backlog 366).
-        await eviction.AfterSetChangedAsync(setId, user.Id);
+        // As soon as the version is committed (publish flip included) every cached read of the set, the
+        // listing, the landing strip, the owner's profile and the lookup memo goes (backlog 366): the
+        // change feed already sends players to look the set up, and the bucket copy can take a while.
+        await ingest.IngestAsync(scope, package, parsed, setId, user.Id, ct, () => eviction.AfterSetChangedAsync(setId, user.Id));
 
         return Results.NoContent();
     }
