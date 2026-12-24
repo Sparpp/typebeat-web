@@ -108,12 +108,14 @@
                     @if (Model.Set.Status == "pending")
                     {
                         <form method="post" asp-page-handler="Rank" asp-route-id="@Model.Set.Id">
+                            <input type="hidden" name="packageRevision" value="@Model.PackageRevision" />
                             <button type="submit" class="btn btn-ghost btn-small">Rank this map</button>
                         </form>
                     }
                     @if (Model.Set.Status is "pending" or "wip" or "unranked")
                     {
                         <form method="post" asp-page-handler="Love" asp-route-id="@Model.Set.Id">
+                            <input type="hidden" name="packageRevision" value="@Model.PackageRevision" />
                             <button type="submit" class="btn btn-ghost btn-small">Mark as Respected</button>
                         </form>
                     }

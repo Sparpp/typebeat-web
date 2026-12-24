@@ -706,6 +706,50 @@ public class SetPageTest
     private static long carryBuildId;
 
     /// <summary>
+    /// The button ranks the version its page showed. When the mapper has uploaded since, nothing is
+    /// ranked until the reviewer has opened the page again.
+    /// </summary>
+    [TestCase("Rank", "ranked")]
+    [TestCase("Love", "loved")]
+    public async Task ReviewButton_OnAPageOlderThanTheNewestUpload_ChangesNothing(string handler, string status)
+    {
+        var (setId, _) = await seedPendingCarrySetAsync($"Reuploaded Before {handler}");
+        var reviewer = await carryReviewerAsync();
+        string opened = await reviewer.GetStringAsync($"/beatmapsets/{setId}");
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync("UPDATE beatmapsets SET current_version = current_version + 1 WHERE id = @setId", new { setId });
+
+        using var stale = await pressAsync(opened);
+        string afterStale = await statusAsync();
+        string reason = await stale.Content.ReadAsStringAsync();
+
+        using var fresh = await pressAsync(await reviewer.GetStringAsync($"/beatmapsets/{setId}"));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(afterStale, Is.EqualTo("pending"));
+            Assert.That(stale.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(reason, Is.EqualTo("please reload the page"), "the metadata form's own answer to the same thing");
+            Assert.That(fresh.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await statusAsync(), Is.EqualTo(status));
+        });
+
+        // Presses the button of the page as it was served: its form's fields, to its form's address.
+        Task<HttpResponseMessage> pressAsync(string page)
+        {
+            var form = Regex.Match(page, $"<form method=\"post\" action=\"([^\"]*handler={handler})\".*?</form>", RegexOptions.Singleline);
+            var fields = Regex.Matches(form.Value, "<input[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"")
+                              .Select(m => KeyValuePair.Create(m.Groups[1].Value, WebUtility.HtmlDecode(m.Groups[2].Value)));
+            return reviewer.PostAsync(WebUtility.HtmlDecode(form.Groups[1].Value), new FormUrlEncodedContent(fields));
+        }
+
+        async Task<string> statusAsync()
+            => (await conn.ExecuteScalarAsync<string>("SELECT status FROM beatmapsets WHERE id = @setId", new { setId }))!;
+    }
+
+    /// <summary>
     /// Ranking a pending set flips its honest unranked plays AND prices them inside the POST, so
     /// the page the reviewer is redirected to already has them on its ranked board, before any
     /// server boot. A Puppeteer play on the same set stays off it.

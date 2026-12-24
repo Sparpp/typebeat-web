@@ -406,11 +406,11 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
     // ---- reviewer controls (map_reviewer or admin only) ----
 
-    public Task<IActionResult> OnPostRankAsync(long id) => reviewAsync(id, BeatmapsetReview.Rank);
+    public Task<IActionResult> OnPostRankAsync(long id, int? packageRevision) => reviewAsync(id, BeatmapsetReview.Rank, packageRevision);
 
     public Task<IActionResult> OnPostUnrankAsync(long id) => reviewAsync(id, BeatmapsetReview.Unrank);
 
-    public Task<IActionResult> OnPostLoveAsync(long id) => reviewAsync(id, BeatmapsetReview.Love);
+    public Task<IActionResult> OnPostLoveAsync(long id, int? packageRevision) => reviewAsync(id, BeatmapsetReview.Love, packageRevision);
 
     public Task<IActionResult> OnPostUnloveAsync(long id) => reviewAsync(id, BeatmapsetReview.Unlove);
 
@@ -418,14 +418,20 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     /// The four levers, each a <see cref="BeatmapsetReview.Transition"/>; <see cref="BeatmapsetReview"/>
     /// owns who may pull them, the status change, its audit row and what a rank carries. 404 for
     /// non-reviewers, and for a reviewer acting on their OWN set (the site's custom cookie auth has
-    /// no ASP.NET authentication scheme for Forbid()).
+    /// no ASP.NET authentication scheme for Forbid()). Rank and Love post the version their page showed,
+    /// <paramref name="seenVersion"/>.
     /// </summary>
-    private async Task<IActionResult> reviewAsync(long id, BeatmapsetReview.Transition transition)
+    private async Task<IActionResult> reviewAsync(long id, BeatmapsetReview.Transition transition, int? seenVersion = null)
     {
-        var outcome = await review.ApplyAsync(CurrentUser, id, transition, HttpContext.RequestAborted);
+        var outcome = await review.ApplyAsync(CurrentUser, id, transition, HttpContext.RequestAborted, seenVersion);
 
         if (outcome == BeatmapsetReview.Outcome.NotFound)
             return NotFound();
+
+        // Refused as the metadata form refuses it: a plain redirect would show the same button again, and
+        // the second press would rank the version nobody looked at.
+        if (outcome == BeatmapsetReview.Outcome.NewerVersion)
+            return new ContentResult { StatusCode = StatusCodes.Status409Conflict, Content = "please reload the page" };
 
         // A rank refused while the startup sweeps run: nothing changed, the reviewer presses again.
         if (outcome == BeatmapsetReview.Outcome.SweepsRunning)
