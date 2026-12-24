@@ -11,6 +11,38 @@
 
     var audio = null;
     var current = null;
+    var context = null; // only while a clip plays on a phone that does not let the page set its level
+
+    // An iPhone leaves the level of an <audio> element to its buttons and plays every clip at full level. It takes the
+    // value at first and puts it back to 1 a moment later, so an element of its own is set here, ahead of any click.
+    var probe = new Audio();
+    probe.volume = PREVIEW_VOLUME;
+
+    function volumeLocked() {
+        if (probe.volume === 1) return true;
+        try { return probe.matches(':volume-locked'); } catch (e) { return false; }
+    }
+
+    // As typebeat-player.js does: without this an iPhone set to silent could mute what goes through Web Audio.
+    function setAudioSession(type) {
+        try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {}
+    }
+
+    // Web Audio can turn the clip down where the element cannot. Called inside the click, which is what lets the context start.
+    function playThroughGain(clip) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+
+        try {
+            setAudioSession('playback');
+            context = new AC();
+            var gain = context.createGain();
+            gain.gain.value = PREVIEW_VOLUME;
+            gain.connect(context.destination);
+            context.createMediaElementSource(clip).connect(gain);
+            context.resume().catch(function () {});
+        } catch (e) { console.error(e); }
+    }
 
     function stop() {
         if (audio) {
@@ -20,6 +52,12 @@
             audio.removeAttribute('src');
             audio.load();
             audio = null;
+        }
+
+        if (context) {
+            context.close().catch(function () {});
+            context = null;
+            setAudioSession('auto');
         }
 
         if (current) {
@@ -51,7 +89,10 @@
         var clip = new Audio(btn.dataset.preview);
         current = btn;
         audio = clip;
-        audio.volume = PREVIEW_VOLUME;
+        if (volumeLocked())
+            playThroughGain(clip);
+        else
+            audio.volume = PREVIEW_VOLUME;
 
         // Every handler is bound to its own element and button and does nothing once another
         // preview has replaced it, so a late event from an old clip never stops the new one.
