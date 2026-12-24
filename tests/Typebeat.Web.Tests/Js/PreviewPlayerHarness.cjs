@@ -1,15 +1,15 @@
 // Drives the served wwwroot/js/preview-player.js with a stand-in page and prints how loud a clip is played: in a browser that
 // keeps the level it is given, on an iPhone (which puts it back to 1 a moment later, or says that it is locked), and where
-// there is no Web Audio to turn the clip down with.
+// there is no Web Audio to turn the clip down with. Also what a button shows when its clip is paused by something else.
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
 function page(phone, webAudio = true) {
     const elements = [], contexts = [], listeners = [], session = { type: 'auto' };
     class Audio {
-        constructor(src) { this.src = src; this.volume = 1; this.playing = false; this.level = null; elements.push(this); }
+        constructor(src) { this.src = src; this.volume = 1; this.playing = false; this.level = null; this.heard = {}; elements.push(this); }
         matches() { if (phone !== 'locked') throw new Error('unknown selector'); return true; }
-        addEventListener() {}
+        addEventListener(type, listener) { this.heard[type] = listener; }
         removeAttribute() { this.src = ''; }
         load() {}
         pause() { this.playing = false; }
@@ -29,12 +29,14 @@ function page(phone, webAudio = true) {
     if (phone === 'reverts') for (const element of elements) element.volume = 1; // a moment after the page has loaded
 
     const button = () => {
-        const b = { dataset: { preview: '/previews/1.mp3' }, classList: { add() {}, remove() {} }, style: { removeProperty() {} },
-            getAttribute: () => null, setAttribute() {}, closest: () => b };
+        const classes = new Set();
+        const b = { dataset: { preview: '/previews/1.mp3' }, classList: { add: c => classes.add(c), remove: c => classes.delete(c) },
+            style: { removeProperty() {} }, label: 'Play preview of a song', getAttribute: () => b.label, setAttribute(_, label) { b.label = label; },
+            closest: () => b, looks: () => (classes.has('is-playing') ? 'playing' : 'idle') + ', ' + b.label };
         return b;
     };
     return {
-        button,
+        button, elements,
         click(b) { for (const listener of listeners) listener({ target: b, preventDefault() {} }); },
         stop: () => window.TypebeatPreview.stop(),
         state() {
@@ -64,7 +66,23 @@ function play(phone, webAudio) {
     return { started, another, stopped: p.state() };
 }
 
+function pausedFromOutside() {
+    const p = page(null), first = p.button(), second = p.button();
+    p.click(first);
+    p.elements[1].playing = false;
+    p.elements[1].heard.pause?.();
+    const paused = first.looks();
+    p.click(first);
+    const again = { looks: first.looks(), playing: p.state().playing };
+
+    // The page's own pause is told late as well, when the next clip is playing already.
+    p.click(second);
+    p.elements[2].heard.pause?.();
+    return { paused, again, next: { looks: second.looks(), playing: p.state().playing } };
+}
+
 process.stdout.write(JSON.stringify({
+    pausedFromOutside: pausedFromOutside(),
     computer: play(null),
     iphone: play('reverts'),
     iphoneLocked: play('locked'),

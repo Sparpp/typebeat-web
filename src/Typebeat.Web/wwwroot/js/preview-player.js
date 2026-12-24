@@ -109,6 +109,8 @@
         // The preview object is already a 30 s clip, so natural end == clip end.
         clip.addEventListener('ended', stopIfCurrent);
         clip.addEventListener('error', stopIfCurrent);
+        // A media key, the browser's own control, unplugged headphones, or another app that takes the sound.
+        clip.addEventListener('pause', stopIfCurrent);
 
         btn.classList.add('is-playing');
         // The card names its button by title; keep that name to restore when the preview stops.
