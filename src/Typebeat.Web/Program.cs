@@ -333,7 +333,7 @@ app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/client"), branch =>
     branch.UseStaticFiles(new StaticFileOptions
     {
         ContentTypeProvider = clientTypes,
-        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = StaticAssetCaching.ForBrowserGame(ctx.Context.Request.Path),
+        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = StaticAssetCaching.ForBrowserGame(ctx.Context),
     }));
 
 // Website assets (css/fonts/favicon) from wwwroot, with browser caching (backlog 417):

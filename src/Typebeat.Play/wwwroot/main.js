@@ -46,28 +46,23 @@ function report(key, done, total) {
     bar.value = d;
 }
 
-async function fetchBytes(path, key) {
-    const response = await fetch(new URL(path, base));
+// Packs are compressed and asked for by the version of their content (stage.py), so the browser keeps them until they change.
+let packVersions;
+async function fetchPack(name) {
+    const path = `packs/${name}.pack`;
+    const response = await fetch(new URL(`${path}?v=${packVersions[name]}`, base));
     if (!response.ok) throw new Error(`Could not download ${path} (${response.status}).`);
     const total = Number(response.headers.get('content-length')) || 0;
-    if (!response.body) return new Uint8Array(await response.arrayBuffer());
-
-    // content-length is the compressed size when the server compresses, so collect chunks.
-    const chunks = [];
-    const reader = response.body.getReader();
-    let size = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        size += value.length;
-        report(key, Math.min(size, total || size), total || size);
-    }
-    const data = new Uint8Array(size);
-    let at = 0;
-    for (const chunk of chunks) { data.set(chunk, at); at += chunk.length; }
-    report(key, size, size);
-    return data;
+    let received = 0;
+    const counted = new TransformStream({
+        transform(chunk, controller) {
+            received += chunk.length;
+            report(name, received, Math.max(received, total));
+            controller.enqueue(chunk);
+        },
+    });
+    const unpacked = response.body.pipeThrough(counted).pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(unpacked).arrayBuffer());
 }
 
 const message = document.getElementById('song-status');
@@ -117,19 +112,16 @@ async function loadSongs(client, songs) {
 
 try {
     status.textContent = 'Loading type!beat';
-    const { dotnet } = await import(new URL('_framework/dotnet.js', base).href);
+    let dotnet;
+    [{ dotnet }, { default: packVersions }] = await Promise.all(['_framework/dotnet.js', 'packs.js'].map(file => import(new URL(file, base).href)));
     const storage = openStorage();
     const session = createSession(canvas);
     const signedIn = session.start();
     const songs = fetchSongs();
     songs.catch(() => { }); // told once the game is up
-    const gamePacks = ['core', 'fonts', 'samples'].map(name => fetchBytes(`packs/${name}.pack`, name));
-    const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => {
-        const compressed = await fetchBytes('packs/' + name + '.pack', name);
-        const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
-        return [name, new Uint8Array(await new Response(stream).arrayBuffer())];
-    }));
-    const shaderPack = fetchBytes('packs/shaders.pack', 'shaders');
+    const gamePacks = ['core', 'fonts', 'samples'].map(fetchPack);
+    const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => [name, await fetchPack(name)]));
+    const shaderPack = fetchPack('shaders');
 
     const runtimeTask = dotnet
         .withConfig({ onDownloadResourceProgress: (done, total) => report('runtime', done, total) })
@@ -198,7 +190,7 @@ try {
     canvas.focus({ preventScroll: true });
 
     // What only some screens use arrives in the background.
-    fetchBytes('packs/extra.pack', 'extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
+    fetchPack('extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
 
     const listed = loadSongs(Typebeat.Play.Program, songs).catch(error => {
         console.warn(error);

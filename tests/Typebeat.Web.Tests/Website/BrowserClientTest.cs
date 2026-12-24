@@ -1,6 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Dapper;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Typebeat.Web.Caching;
 
@@ -99,6 +103,17 @@ public class BrowserClientTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), name);
             Assert.That(response.Content.Headers.ContentLength, Is.GreaterThan(0), name);
         }
+
+        // The packs go by the versions the build wrote down, so a release that leaves them alone sends none of them again.
+        string versions = await WebsiteFixture.Client.GetStringAsync("/client/packs.js");
+        var packs = JsonSerializer.Deserialize<Dictionary<string, string>>(versions[versions.IndexOf('{')..].TrimEnd(';', '\n'))!;
+        Assert.That(packs.Keys, Is.SupersetOf(new[] { "core", "fonts", "samples", "shaders", "extra", "sys.dic" }));
+
+        foreach (var (name, version) in packs)
+        {
+            using var response = await WebsiteFixture.Client.GetAsync($"/client/packs/{name}.pack?v={version}", HttpCompletionOption.ResponseHeadersRead);
+            Assert.That(response.Headers.CacheControl?.ToString(), Is.EqualTo(StaticAssetCaching.VERSIONED), name);
+        }
     }
 
     /// <summary>A kept <c>dotnet.js</c> would name the files of the release it came with (see <see cref="StaticAssetCaching.ForBrowserGame"/>).</summary>
@@ -108,8 +123,23 @@ public class BrowserClientTest
     [TestCase("/client/_framework/dotnet.runtime.l54crp4aof.js", "public,max-age=604800,immutable")]
     [TestCase("/client/_framework/typebeat.Game.ktzmub3w40.wasm", "public,max-age=604800,immutable")]
     [TestCase("/client/packs/core.pack", "no-cache")]
-    public void OnlyFilesNamedAfterTheirContent_AreKeptWithoutAsking(string path, string expected)
-        => Assert.That(StaticAssetCaching.ForBrowserGame(path), Is.EqualTo(expected));
+    [TestCase("/client/packs/core.pack?v=now", StaticAssetCaching.VERSIONED)]
+    [TestCase("/client/packs/core.pack?v=before", "no-cache")]
+    public void OnlyFilesNamedAfterTheirContent_AreKeptWithoutAsking(string url, string expected)
+    {
+        var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddSingleton<IFileVersionProvider, Now>().BuildServiceProvider() };
+        string[] parts = url.Split('?');
+        context.Request.Path = parts[0];
+        context.Request.QueryString = parts.Length > 1 ? new QueryString("?" + parts[1]) : QueryString.Empty;
+
+        Assert.That(StaticAssetCaching.ForBrowserGame(context), Is.EqualTo(expected));
+    }
+
+    /// <summary>Every file's version is "now".</summary>
+    private class Now : IFileVersionProvider
+    {
+        public string AddFileVersionToPath(PathString requestPathBase, string path) => path + "?v=now";
+    }
 
     private record Difficulty(long Id);
     private record Song(long Id, Difficulty[] Difficulties);

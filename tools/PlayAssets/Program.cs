@@ -59,10 +59,20 @@ foreach (string name in new[] { "char.bin", "matrix.bin", "sys.dic", "unk.dic" }
 string[] extraPrefixes =
 {
     "Samples.Multiplayer.",
-    "Samples.DailyChallenge.",
-    "Tracks.rankedplay_bgm",
     "Skins.Legacy.",
 };
+
+// Sounds of osu!'s other modes and of screens this game does not have. No code can ask for them, so they are in no pack.
+string[] unplayedPrefixes =
+{
+    "Samples.DailyChallenge.",
+    "Samples.Multiplayer.Matchmaking.",
+    "Samples.Menu.button-daily-select.",
+    "Samples.UI.ruleset-select-",
+    "Tracks.rankedplay_bgm",
+};
+string[] unplayedHitsounds = { "slider", "spinner", "taiko-" };
+int unplayed = 0;
 
 var core = new List<(string Name, byte[] Data)>();
 var fonts = new List<(string Name, byte[] Data)>();
@@ -76,8 +86,12 @@ foreach (var item in resources.OfType<EmbeddedResource>().ToArray())
 
     string name = item.Name[prefix.Length..];
     bool starts(string with) => name.StartsWith(with, StringComparison.Ordinal);
-    (extraPrefixes.Any(starts) ? extra : starts("Fonts.") ? fonts : starts("Samples.") ? samples : core).Add((name, item.GetResourceData()));
     resources.Remove(item);
+
+    if (unplayedPrefixes.Any(starts) || (starts("Samples.Gameplay.") && unplayedHitsounds.Any(name.Contains)))
+        unplayed++;
+    else
+        (extraPrefixes.Any(starts) ? extra : starts("Fonts.") ? fonts : starts("Samples.") ? samples : core).Add((name, item.GetResourceData()));
 }
 
 // The launch screen is visible before the runtime can read its in-memory packs.
@@ -90,7 +104,7 @@ writePack(Path.Combine(output.FullName, "samples.pack"), samples);
 writePack(Path.Combine(output.FullName, "extra.pack"), extra);
 assembly.Write(Path.Combine(output.FullName, file));
 
-Console.WriteLine($"Packed {core.Count + fonts.Count + samples.Count} core and {extra.Count} extra resources ({new[] { core, fonts, samples }.Sum(p => p.Sum(c => c.Data.LongLength)) / 1048576.0:F1} MB + {extra.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB); {resources.Count} stay in the assembly.");
+Console.WriteLine($"Packed {core.Count + fonts.Count + samples.Count} core and {extra.Count} extra resources ({new[] { core, fonts, samples }.Sum(p => p.Sum(c => c.Data.LongLength)) / 1048576.0:F1} MB + {extra.Sum(c => c.Data.LongLength) / 1048576.0:F1} MB); {unplayed} sounds nothing plays left out; {resources.Count} stay in the assembly.");
 
 // Rebuilding the private package changes the PE metadata. Check the actual release
 // payload, including localisation tables, in a stable order on every platform.
@@ -119,8 +133,11 @@ static Stream openResources(string? path)
     return data;
 }
 
+// In the order of the names, so that the same files give the same pack wherever it is built: a browser keeps a pack by its content.
 static void writePack(string path, List<(string Name, byte[] Data)> items)
 {
+    items.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+
     using var stream = File.Create(path);
     using var writer = new BinaryWriter(stream, Encoding.UTF8);
 
