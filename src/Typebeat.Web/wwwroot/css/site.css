@@ -2234,6 +2234,12 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 .profile-header__name {
     margin: 0;
     font-size: var(--text-2xl);
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+    /* Up to the header's edge, so the longest names still take one line from 390px on. */
+    .profile-header__nameline { margin-right: calc(-1 * var(--space-5) - 1px); }
 }
 
 /* ---- Layout: sections + stats sidebar ---- */
