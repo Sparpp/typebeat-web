@@ -14,6 +14,9 @@ backups/
 .score-recalc-cache/
 recalc*.json
 supersede*.json
+# tools/reprice-report does the same with its own cache and report.
+.reprice-report-cache/
+reprice*.json
 # The Caddy maintenance switch (deploy/maintenance.caddy): the flag's presence on the box IS the
 # state, so it must never be tracked (the deploy tar would then create or overwrite it).
 deploy/maintenance.on

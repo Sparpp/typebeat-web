@@ -622,22 +622,22 @@ internal static class Cli
             Supersede only:
               --unreplayable <case>=<keep|unrank>
                                  what to do with rows that have no usable replay. Repeatable, and
-                                 a bare <keep|unrank> sets every case at once. Cases:
+                                 a bare <keep|unrank> sets every case not marked (*). Cases:
                                    no-replay        no replay was ever stored
                                    unreadable       stored bytes do not decode
-                                   replay-not-served
+                                   replay-not-served (*)
                                                     the site answers 404 for a stored replay
                                    replay-not-fetched
                                                     the replay could not be downloaded (a FETCH failure)
                                    empty-replay     decodes but holds no typing frames
                                    beatmap-missing  the .osu could not be fetched (a FETCH failure)
                                    beatmap-changed  the set was re-uploaded; that .osu is gone
-                                   beatmap-withdrawn
+                                   beatmap-withdrawn (*)
                                                     the set was taken down, or the difficulty dropped
                                                     from it, so the site hands out no .osu for it
                                    failed-run       passed = false, so health is not re-derivable
-                                   pruned           the server's retention sweep deleted the replay
-                                                    (never set by a bare keep|unrank: name it)
+                                   pruned (*)       the server's retention sweep deleted the replay
+                                 (*) never set by a bare keep|unrank: name it.
                                  There is no default. supersede-apply refuses to run until every
                                  case the sweep ACTUALLY HIT has a policy, and never asks about one
                                  it did not hit.

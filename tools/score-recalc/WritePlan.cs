@@ -29,7 +29,8 @@ public enum UnreplayableCase
     /// The row names a stored replay and the site answers 404 for it: the player is restricted (whose
     /// replays are "not found" like their profile), or the file is gone from the store. RECOMMENDED
     /// POLICY: keep. A restricted player's rows are on no board meanwhile, and have to be what they were
-    /// if the restriction is lifted.
+    /// if the restriction is lifted. Not covered by a bare policy (see
+    /// <see cref="WritePlan.CoveredByABarePolicy"/>): it needs <c>replay-not-served=...</c>.
     /// </summary>
     ReplayNotServed,
 
@@ -67,7 +68,9 @@ public enum UnreplayableCase
     /// <summary>
     /// The site hands the map out to nobody: its set was deleted, removed or hidden, or the difficulty
     /// was dropped from it. RECOMMENDED POLICY: keep. Such a play is on no board while its map is gone,
-    /// and a set that comes back can be swept then.
+    /// and a set that comes back can be swept then, as long as its plays were not unranked. Not covered
+    /// by a bare policy (see <see cref="WritePlan.CoveredByABarePolicy"/>): it needs
+    /// <c>beatmap-withdrawn=...</c>.
     /// </summary>
     BeatmapWithdrawn,
 
@@ -281,11 +284,14 @@ public sealed class WritePlan
     };
 
     /// <summary>
-    /// The cases a bare <c>--unreplayable keep|unrank</c> sets at once: every case except
-    /// <see cref="UnreplayableCase.Pruned"/>, which always needs its own explicit policy.
+    /// The cases a bare <c>--unreplayable keep|unrank</c> sets at once: every case except these, which
+    /// always need their own explicit policy. <see cref="UnreplayableCase.Pruned"/> for the reason given
+    /// there. <see cref="UnreplayableCase.ReplayNotServed"/> and
+    /// <see cref="UnreplayableCase.BeatmapWithdrawn"/> because what keeps the row from being judged may
+    /// be lifted later, and the tool never gives a rank back.
     /// </summary>
     public static IReadOnlyList<UnreplayableCase> CoveredByABarePolicy { get; } =
-        Enum.GetValues<UnreplayableCase>().Where(c => c != UnreplayableCase.Pruned).ToList();
+        Enum.GetValues<UnreplayableCase>().Where(c => c is not (UnreplayableCase.Pruned or UnreplayableCase.ReplayNotServed or UnreplayableCase.BeatmapWithdrawn)).ToList();
 
     public static bool TryParseCase(string name, out UnreplayableCase value)
     {

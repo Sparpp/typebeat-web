@@ -233,6 +233,10 @@ public class ScoreRecalcOperationTest
             Assert.That(confirms(results), Is.False, "a failed download stops the apply");
             Assert.That(confirms(results, "--allow-unavailable-beatmaps"), Is.True);
             Assert.That(confirms(results.Skip(2).ToList()), Is.True, "the other two are the policy's to decide");
+
+            var bare = planUnder("unrank", results.Skip(2).ToList());
+            Assert.That(bare.Undecided, Is.EqualTo(new[] { UnreplayableCase.ReplayNotServed }), "a bare policy does not decide on a replay that may be served again");
+            Assert.That(bare.Unranked.Select(r => r.Stored.ScoreId), Is.EqualTo(new[] { 4L }));
         });
     }
 
@@ -325,16 +329,28 @@ public class ScoreRecalcOperationTest
             Assert.That(results.Select(r => r.Skip), Is.EqualTo(new[] { SkipReason.BeatmapWithdrawn, SkipReason.BeatmapWithdrawn, SkipReason.BeatmapUnavailable }));
             Assert.That(confirms(results), Is.False, "a published map that did not arrive is still a failed fetch");
             Assert.That(confirms(results.Take(2).ToList()), Is.True);
+
+            var bare = planUnder("unrank", results.Take(2).ToList());
+            Assert.That(bare.Undecided, Is.EqualTo(new[] { UnreplayableCase.BeatmapWithdrawn }), "a bare policy does not decide on a map that may come back");
+            Assert.That(bare.Unranked, Is.Empty);
         });
     }
 
     /// <summary>Whether an apply of these results, with "keep" for every case, would get past its last refusals.</summary>
     private static bool confirms(IReadOnlyList<RecalcResult> results, params string[] more)
     {
-        string[] args = ["supersede-apply", "--unreplayable", "keep", "--expect-superseded", "0", "--expect-unreproducible", results.Count.ToString(), .. more];
+        string[] args = ["supersede-apply", "--unreplayable", "keep", "--unreplayable", "replay-not-served=keep", "--unreplayable", "beatmap-withdrawn=keep", "--expect-superseded", "0", "--expect-unreproducible", results.Count.ToString(), .. more];
         Assert.That(Cli.Options.TryParse(args, out var options, out string error), Is.True, error);
 
         return Cli.ConfirmSupersede(options, WritePlan.Build(results, RecalcMode.Supersede, options.Unreplayable, filtered: false), results);
+    }
+
+    /// <summary>The plan an operator gets who gives one policy and names no case.</summary>
+    private static WritePlan planUnder(string policy, IReadOnlyList<RecalcResult> results)
+    {
+        Assert.That(Cli.Options.TryParse(["supersede-report", "--unreplayable", policy], out var options, out string error), Is.True, error);
+
+        return WritePlan.Build(results, RecalcMode.Supersede, options.Unreplayable, filtered: false);
     }
 
     /// <summary>A <see cref="ReplayArchive"/> on a cache of its own, answered by <paramref name="site"/>, that notes its pauses instead of taking them.</summary>

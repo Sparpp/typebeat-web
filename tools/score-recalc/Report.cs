@@ -453,7 +453,8 @@ public static class Report
             + "play, so investigate rather than rewrite. Ids listed below.",
         UnreplayableCase.ReplayNotServed =>
             "the site answers 404 for a replay the row says is stored: the player is restricted (their "
-            + "rows are on no board meanwhile), or the file is gone. Recommended keep.",
+            + "rows are on no board meanwhile), or the file is gone. Recommended keep. A bare keep|unrank does "
+            + "not cover this case: pass replay-not-served=keep or replay-not-served=unrank.",
         UnreplayableCase.ReplayNotFetched =>
             "the replay could not be downloaded, after several attempts: a FETCH failure, fixable by re-running. "
             + "What was fetched is kept in the cache. supersede-apply refuses while any remain.",
@@ -467,7 +468,8 @@ public static class Report
             + "and judging the run against the map's current cells would score a different map.",
         UnreplayableCase.BeatmapWithdrawn =>
             "the set was taken down, or the difficulty dropped from it, so the site hands out no .osu for it. "
-            + "Not a fetch failure: re-running cannot fix it. Recommended keep.",
+            + "Not a fetch failure: re-running cannot fix it. Recommended keep. A bare keep|unrank does not cover "
+            + "this case: pass beatmap-withdrawn=keep or beatmap-withdrawn=unrank.",
         UnreplayableCase.FailedRun =>
             "passed = false. Health is not simulated and both 109 and 133 moved when a cell costs it, so where this "
             + "run would have ended today is not derivable. It is also not competing for a board place.",
