@@ -10,8 +10,8 @@ namespace Typebeat.Web.Tests;
 /// The refresh contract <see cref="TokenService"/> documents (the client logs the user out on any
 /// non-5xx auth failure, so every case here is one a live client can hit): a refresh token rotates
 /// on use, stays exchangeable for <see cref="TokenService.ROTATION_GRACE_SECONDS"/> after its first
-/// use and no longer, is refused once revoked or expired, and a rotation never invalidates an access
-/// token already handed out.
+/// use and after that only while no pair it gave has been used, is refused once revoked or expired,
+/// and a rotation never invalidates an access token already handed out.
 ///
 /// The service compares against the database's now(), so the clock moves by shifting the token
 /// row's own timestamps back. Own database, drop+recreated, matching every other DB-backed fixture
@@ -123,16 +123,77 @@ public class TokenRefreshContractTest
         var first = await tokens.RefreshAsync(issued.RefreshToken);
         await shiftConsumedAtAsync(issued.RefreshToken, seconds: TokenService.ROTATION_GRACE_SECONDS + 1);
 
-        var late = await tokens.RefreshAsync(issued.RefreshToken);
-
         Assert.That(first, Is.Not.Null);
-        var stillLive = await tokens.RefreshAsync(first!.RefreshToken);
+        await tokens.ResolveAsync(first!.AccessToken);
+
+        var late = await tokens.RefreshAsync(issued.RefreshToken);
+        var stillLive = await tokens.RefreshAsync(first.RefreshToken);
 
         Assert.Multiple(() =>
         {
             Assert.That(late, Is.Null);
             Assert.That(stillLive, Is.Not.Null, "the pair the first use minted is unaffected");
         });
+    }
+
+    /// <summary>
+    /// The answer to a refresh never arrived, so the token it used is all the client has. It works until one of the pairs it gave
+    /// is used, by its access token or by its refresh token.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ALostAnswer_CanBeAskedForAgain_UntilOneArrives(bool refreshesInTurn)
+    {
+        long userId = await insertUserAsync();
+        var issued = await tokens.IssueAsync(userId);
+
+        var lost = await tokens.RefreshAsync(issued.RefreshToken);
+        await shiftConsumedAtAsync(issued.RefreshToken, seconds: 3600);
+        var arrived = await tokens.RefreshAsync(issued.RefreshToken);
+
+        Assert.That(lost, Is.Not.Null);
+        Assert.That(arrived, Is.Not.Null, "an hour later, with nothing it gave in use");
+
+        if (refreshesInTurn)
+            Assert.That(await tokens.RefreshAsync(arrived!.RefreshToken), Is.Not.Null);
+        else
+            Assert.That((await tokens.ResolveAsync(arrived!.AccessToken))?.Id, Is.EqualTo(userId));
+
+        Assert.That(await tokens.RefreshAsync(issued.RefreshToken), Is.Null);
+    }
+
+    /// <summary>A retry whose own pair nobody needed does not keep the token alive.</summary>
+    [Test]
+    public async Task AReuseAfterAPairArrived_DoesNotOutliveTheGraceWindow()
+    {
+        var issued = await tokens.IssueAsync(await insertUserAsync());
+
+        var first = await tokens.RefreshAsync(issued.RefreshToken);
+        await tokens.ResolveAsync(first!.AccessToken);
+        var second = await tokens.RefreshAsync(issued.RefreshToken);
+        await shiftConsumedAtAsync(issued.RefreshToken, seconds: TokenService.ROTATION_GRACE_SECONDS + 1);
+
+        Assert.That(second, Is.Not.Null);
+        Assert.That(await tokens.RefreshAsync(issued.RefreshToken), Is.Null);
+    }
+
+    [Test]
+    public async Task ARefreshThatFailsHalfway_LeavesItsTokenUnused()
+    {
+        long userId = await insertUserAsync();
+        var issued = await tokens.IssueAsync(userId);
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync(
+            $"""
+            CREATE FUNCTION refuse_token() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''the site stops here''; END';
+            CREATE TRIGGER refuse_token BEFORE INSERT ON oauth_tokens FOR EACH ROW WHEN (NEW.user_id = {userId}) EXECUTE FUNCTION refuse_token();
+            """);
+
+        Assert.ThrowsAsync<PostgresException>(() => tokens.RefreshAsync(issued.RefreshToken));
+
+        Assert.That(await conn.ExecuteScalarAsync<bool>(
+            "SELECT consumed_at IS NULL FROM oauth_tokens WHERE refresh_hash = @hash", new { hash = TokenService.Hash(issued.RefreshToken) }), Is.True);
     }
 
     [Test]

@@ -220,6 +220,7 @@ public class Migration004BackfillTest
             "091_pp_index_has_id.sql",
             "092_ranked_score_index.sql",
             "093_score_tokens_score_index.sql",
+            "095_refresh_token_replaces.sql",
         }));
     }
 
