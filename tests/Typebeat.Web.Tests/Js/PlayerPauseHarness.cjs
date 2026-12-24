@@ -912,6 +912,21 @@ const afkOsu = OSU_HEADER +
     FakeAudioContext.prototype.decodeAudioData = decode;
 })();
 
+// Under the iPhone's silent switch (navigator.audioSession, which only Safari has): what the page says it plays when the song
+// starts, and once the player is gone. Every other scenario here ran without one.
+(function () {
+    const session = { type: 'auto' };
+    Object.defineProperty(global, 'navigator', { value: { audioSession: session }, configurable: true });
+    const create = FakeAudioContext.prototype.createBufferSource;
+    let atStart = null;
+    FakeAudioContext.prototype.createBufferSource = function () { atStart = session.type; return create.call(this); };
+    const run = mountFull(abcdOsu);
+    run.api.destroy();
+    out.audioSession = { atStart, afterDestroy: session.type };
+    FakeAudioContext.prototype.createBufferSource = create;
+    Object.defineProperty(global, 'navigator', { value: {}, configurable: true });
+})();
+
 out.endOfPlayConstants = {
     resultsDelayMs: E.RESULTS_DISPLAY_DELAY_MS,
     linesFadeMs: E.LINES_FADE_OUT_MS,

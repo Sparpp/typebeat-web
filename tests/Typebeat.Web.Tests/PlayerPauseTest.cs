@@ -400,6 +400,17 @@ public class PlayerPauseTest
         });
     }
 
+    /// <summary>An iPhone set to silent mutes a page that plays through Web Audio alone, unless it says it plays music.</summary>
+    [Test]
+    public void TheSong_IsPlayedAsMusic_AndTheSettingIsGivenBack()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(at("audioSession", "atStart").GetString(), Is.EqualTo("playback"));
+            Assert.That(at("audioSession", "afterDestroy").GetString(), Is.EqualTo("auto"));
+        });
+    }
+
     [Test]
     public void ClosedWhileTheSongIsDecoded_LeavesNothingListening()
         => Assert.Multiple(() => assertNothingLive(at("closedWhileDecoding")));

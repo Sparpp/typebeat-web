@@ -2278,6 +2278,12 @@
         return !(e.ctrlKey || e.altKey || e.metaKey);
     }
 
+    // An iPhone set to silent mutes a page that plays through Web Audio alone, unless the page says that it plays music
+    // ('playback', Safari 17 and later). 'auto' leaves it to the browser again. Other browsers have no such setting.
+    function setAudioSession(type) {
+        try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {}
+    }
+
     function mountPlayer(container, opts) {
         const beatmap = Core.buildBeatmap(Core.parseLyricOsu(opts.osuText));
         const title = opts.title || beatmap.title || 'untitled';
@@ -2471,7 +2477,7 @@
             removeStartKey();
             stopSoftInput();
             cleanupAudio();
-            if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+            if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; setAudioSession('auto'); }
         }
 
         // --- input -----------------------------------------------------------
@@ -4302,6 +4308,7 @@
             overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">unsupported browser</div><div class="tb-card-hint">this browser has no Web Audio support</div>'));
             return publicApi;
         }
+        setAudioSession('playback');
         audioCtx = new AC();
         // decodeAudioData needs a fresh copy (some browsers detach the buffer).
         const bytes = opts.audioArrayBuffer.slice(0);
