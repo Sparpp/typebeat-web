@@ -650,7 +650,9 @@
         <form class="comment-compose" method="post" asp-page-handler="Comment" asp-route-id="@Model.Set.Id">
             <div class="field">
                 <label for="comment-body">Add a comment</label>
-                <textarea class="input" id="comment-body" name="body" rows="3" required maxlength="2000"></textarea>
+                @* Refused: kept-text.js puts the text back. *@
+                <textarea class="input" id="comment-body" name="body" rows="3" required maxlength="2000"
+                          @(Model.CommentFlag is null ? null : "data-refused")></textarea>
             </div>
             <button type="submit" class="btn btn-ghost btn-small">Post comment</button>
         </form>

@@ -4,7 +4,7 @@
  * A comment sent after the sign-in ran out was answered with the sign-in page, and what had been written was gone: a signed-in page
  * is not stored, so the browser's back button brings an empty box. A sent text is noted here for this tab. If the answer is the
  * sign-in page, the note stays until its writer has the box in front of them again. If it is the form's own page, the site has the
- * text, and the note goes.
+ * text, and the note goes, unless the page marks the box with data-refused.
  */
 (function () {
     'use strict';
@@ -49,6 +49,8 @@
         write(note);
     } else if (note && new URL(note.form).pathname === location.pathname) {
         const box = Array.from(document.querySelectorAll('textarea')).find(function (b) { return b.form && b.form.action === note.form; });
+
+        if (box && box.hasAttribute('data-refused')) note.refused = true;
 
         if (!note.refused || (writer() && writer() !== note.by)) write(null);
         else if (box) putBack(note, box);
