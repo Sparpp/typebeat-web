@@ -349,10 +349,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
                 || !Collaborators.MayInvite(config, set.OwnerId, set.Status, CurrentUser.Id))
                 return NotFound();
 
-            // After the check, so a 404 never burns invite budget.
-            InviteError = Collaborators.InviteLimiter.Allow(CurrentUser.Id.ToString(CultureInfo.InvariantCulture))
-                ? await Collaborators.InviteAsync(conn, id, beatmapId, CurrentUser.Id, username ?? string.Empty, HttpContext.RequestAborted)
-                : "Too many invites, try again in an hour";
+            InviteError = await Collaborators.InviteAsync(conn, id, beatmapId, CurrentUser.Id, username ?? string.Empty, HttpContext.RequestAborted);
         }
 
         if (InviteError is null)

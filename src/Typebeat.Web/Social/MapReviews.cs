@@ -155,6 +155,12 @@ public static class MapReviews
     public const string ActivityUpload = "upload";
 
     /// <summary>
+    /// An activity item for an invite to a difficulty, sent to the caller after the cursor and still open. Only sent when
+    /// the request opts in with <see cref="ActivityInvitesParameter"/>.
+    /// </summary>
+    public const string ActivityInvite = "invite";
+
+    /// <summary>
     /// The query parameter a request sets to <c>1</c> to be sent <see cref="ActivityAnswers"/> items too. A game
     /// from before them reads every item as a review or flags item, so without it the answer is exactly what it was
     /// before they existed.
@@ -163,6 +169,9 @@ public static class MapReviews
 
     /// <summary>The same for <see cref="ActivityUpload"/> items.</summary>
     public const string ActivityUploadsParameter = "uploads";
+
+    /// <summary>The same for <see cref="ActivityInvite"/> items.</summary>
+    public const string ActivityInvitesParameter = "invites";
 
     /// <summary>
     /// Submissions, and with <see cref="ActivityAnswersParameter"/> answers to single flags and with
@@ -1102,17 +1111,22 @@ public static class MapReviews
     /// </para>
     ///
     /// <para>
+    /// With <paramref name="invites"/>, also one <see cref="ActivityInvite"/> item per invite of the caller's that can still
+    /// be accepted, on published maps whose owner is not restricted.
+    /// </para>
+    ///
+    /// <para>
     /// The window ends <see cref="ActivitySettle"/> before the database clock and the answer carries the cursor for
     /// the next ask: the window's end, or, when more than <see cref="MaxActivitySubmissions"/> submissions (and
     /// answers to flags and uploaded versions, counted alike) fall in it, the time of the last one sent, with
     /// <c>more</c> set so the game asks again from there. Without a cursor (or with one that cannot be read, or that lies
     /// in the future) there are no items, only a cursor from now, so a game's first ask never floods its player with old
-    /// reviews unless it chooses to send an early cursor. Without <paramref name="answers"/> and
-    /// <paramref name="uploads"/> the answer is exactly what it was before their items existed.
+    /// reviews unless it chooses to send an early cursor. Without <paramref name="answers"/>,
+    /// <paramref name="uploads"/> and <paramref name="invites"/> the answer is exactly what it was before their items existed.
     /// </para>
     /// </summary>
     public static async Task<MapReviewActivityWire> ActivityAsync(
-        NpgsqlConnection conn, long userId, DateTime? since, bool answers, bool uploads, CancellationToken ct)
+        NpgsqlConnection conn, long userId, DateTime? since, bool answers, bool uploads, bool invites, CancellationToken ct)
     {
         DateTime now = DateTime.SpecifyKind(
             await conn.ExecuteScalarAsync<DateTime>(new CommandDefinition("SELECT now()", cancellationToken: ct)), DateTimeKind.Utc);
@@ -1197,11 +1211,29 @@ public static class MapReviews
                  """,
                 new { userId, after, until, take = MaxActivitySubmissions + 1 }, cancellationToken: ct))).ToList();
 
+        List<ActivityInviteRow> invited = !invites
+            ? []
+            : (await conn.QueryAsync<ActivityInviteRow>(new CommandDefinition(
+                $"""
+                 SELECT c.invited_at AS StampedAt, b.set_id AS SetId, s.artist AS Artist, s.title AS Title,
+                        b.id AS BeatmapId, b.version_name AS Difficulty, s.owner_id AS OwnerId, o.username::text AS OwnerUsername
+                 FROM beatmap_collaborators c
+                 JOIN beatmaps b ON b.id = c.beatmap_id
+                 JOIN beatmapsets s ON s.id = b.set_id
+                 JOIN users o ON o.id = s.owner_id
+                 WHERE c.user_id = @userId AND c.accepted_at IS NULL AND c.invited_at > @after AND c.invited_at <= @until
+                   AND b.filename IS NOT NULL AND s.status IN {BeatmapsetEndpoints.PublishedSql} AND NOT o.restricted
+                 ORDER BY StampedAt, c.id
+                 LIMIT @take
+                 """,
+                new { userId, after, until, take = MaxActivitySubmissions + 1 }, cancellationToken: ct))).ToList();
+
         // All of them, oldest first, as one stream: the top of each list holds the top of all. The sort is stable, so
         // without an opt-in this is the submissions exactly as the query ordered them.
         var units = submissions.Select(s => new ActivityUnit(s.StampedAt, s, null))
                                .Concat(answered.Select(a => new ActivityUnit(a.StampedAt, null, a)))
                                .Concat(uploaded.Select(v => new ActivityUnit(v.StampedAt, null, null, v)))
+                               .Concat(invited.Select(i => new ActivityUnit(i.StampedAt, null, null, null, i)))
                                .OrderBy(u => u.StampedAt)
                                .Take(MaxActivitySubmissions + 1)
                                .ToList();
@@ -1224,8 +1256,24 @@ public static class MapReviews
 
         // GroupBy keeps the order in which each review or uploader first appears, so items stay oldest first. A review is
         // never both the caller's own and on a set they own, but the key keeps the kinds apart regardless.
-        var items = page.GroupBy(u => (u.Submission?.ReviewId, u.Answer?.ReviewId, u.Upload?.SetId, u.Upload?.UploaderId)).Select(object (g) =>
+        var items = page.GroupBy(u => (u.Submission?.ReviewId, u.Answer?.ReviewId, u.Upload?.SetId, u.Upload?.UploaderId, u.Invite?.BeatmapId)).Select(object (g) =>
         {
+            if (g.First().Invite is { } invite)
+            {
+                return new MapInviteItemWire
+                {
+                    Kind = ActivityInvite,
+                    SetId = invite.SetId,
+                    Artist = invite.Artist,
+                    Title = invite.Title,
+                    BeatmapId = invite.BeatmapId,
+                    Difficulty = invite.Difficulty,
+                    OwnerId = invite.OwnerId,
+                    OwnerUsername = invite.OwnerUsername,
+                    At = new DateTimeOffset(utc(invite.StampedAt)),
+                };
+            }
+
             if (g.Last().Upload is { } newest)
             {
                 return new MapUploadItemWire
@@ -1326,8 +1374,21 @@ public static class MapReviews
         public string UploaderUsername { get; set; } = string.Empty;
     }
 
-    /// <summary>A submission, an answered flag or an uploaded version, the feed's unit of paging (<see cref="ActivityAsync"/>).</summary>
-    private sealed record ActivityUnit(DateTime StampedAt, ActivitySubmissionRow? Submission, ActivityAnswerRow? Answer, ActivityUploadRow? Upload = null);
+    /// <summary>One open invite of the caller's in the activity window (<see cref="ActivityAsync"/>).</summary>
+    private sealed class ActivityInviteRow
+    {
+        public DateTime StampedAt { get; set; }
+        public long SetId { get; set; }
+        public string Artist { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public long BeatmapId { get; set; }
+        public string Difficulty { get; set; } = string.Empty;
+        public long OwnerId { get; set; }
+        public string OwnerUsername { get; set; } = string.Empty;
+    }
+
+    /// <summary>A submission, an answered flag, an uploaded version or an invite, the feed's unit of paging (<see cref="ActivityAsync"/>).</summary>
+    private sealed record ActivityUnit(DateTime StampedAt, ActivitySubmissionRow? Submission, ActivityAnswerRow? Answer, ActivityUploadRow? Upload = null, ActivityInviteRow? Invite = null);
 
     private sealed class ReviewRow
     {

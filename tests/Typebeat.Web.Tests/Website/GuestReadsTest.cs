@@ -57,6 +57,9 @@ public class GuestReadsTest
         // Version history: a set's old versions, for its owner, its collaborators and map reviewers alone.
         "GET /api/v2/beatmapsets/{setId:long}/versions",
         "GET /api/v2/beatmapsets/{setId:long}/versions/{versionNo:int}/files/{sha256}",
+
+        // Collaborators: everyone on the set for its owner, their own rows for anybody else.
+        "GET /api/v2/beatmapsets/{setId:long}/collaborators/",
     ];
 
     /// <summary>

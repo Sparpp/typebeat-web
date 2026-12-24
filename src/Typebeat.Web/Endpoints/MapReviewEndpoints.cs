@@ -25,7 +25,8 @@ namespace Typebeat.Web.Endpoints;
 ///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/{reviewId}</c> (DeleteMapReviewRequest): the author or a moderator;
 ///  - <c>GET /api/v2/me/map-review-activity?since=</c> (GetMapReviewActivityRequest): new reviews and flags on the
 ///    caller's own sets, which the game turns into notifications for the owner (backlog 556), and with
-///    <c>&amp;answers=1</c> the owners' answers to the caller's own reviews, notifications for the reviewer (572);
+///    <c>&amp;answers=1</c> the owners' answers to the caller's own reviews, notifications for the reviewer (572), with
+///    <c>&amp;uploads=1</c> others' uploads and with <c>&amp;invites=1</c> open invites;
 ///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy</c> (GetMapReviewCopyRequest): what the game builds its hidden
 ///    review copy from, the latest version's file list with every .osu inline (backlog 557);
 ///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy/files/{sha256}</c> (DownloadMapReviewFileRequest): one file of
@@ -233,7 +234,7 @@ public static class MapReviewEndpoints
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewSubmitBody>(ctx);
+        var body = await ReadAsync<MapReviewSubmitBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
 
@@ -378,7 +379,7 @@ public static class MapReviewEndpoints
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewEditBody>(ctx);
+        var body = await ReadAsync<MapReviewEditBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -438,7 +439,7 @@ public static class MapReviewEndpoints
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewResolveBody>(ctx);
+        var body = await ReadAsync<MapReviewResolveBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
 
@@ -501,7 +502,7 @@ public static class MapReviewEndpoints
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewHideBody>(ctx);
+        var body = await ReadAsync<MapReviewHideBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -574,12 +575,11 @@ public static class MapReviewEndpoints
     }
 
     /// <summary>
-    /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>), and
-    /// with <c>answers=1</c> the owners' answers to the caller's own reviews too (backlog 572), and with <c>uploads=1</c>
-    /// what others uploaded to the maps the caller owns or collaborates on. Every signed-in caller gets an answer, one
-    /// with nothing of theirs in it an empty one, and a missing or unreadable <c>since</c> is "start from now", never a
-    /// refusal: the game asks in the background and keeps whatever cursor it is given. Any value but <c>1</c> is no
-    /// opt-in, so a game from before answer or upload items exist never gets one.
+    /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>). Opt-ins
+    /// add more: <c>answers=1</c> the owners' answers to the caller's own reviews (backlog 572), <c>uploads=1</c> what others
+    /// uploaded to the maps the caller works on, <c>invites=1</c> the caller's own open invites. Every signed-in caller
+    /// gets an answer, if an empty one, and a missing or unreadable <c>since</c> is "start from now", never a refusal: the
+    /// game asks in the background and keeps whatever cursor it is given.
     /// </summary>
     private static async Task<IResult> ActivityAsync(HttpContext ctx, Db db)
     {
@@ -592,9 +592,10 @@ public static class MapReviewEndpoints
         DateTime? since = MapReviews.ParseActivityCursor(ctx.Request.Query["since"].ToString());
         bool answers = ctx.Request.Query[MapReviews.ActivityAnswersParameter].ToString() == "1";
         bool uploads = ctx.Request.Query[MapReviews.ActivityUploadsParameter].ToString() == "1";
+        bool invites = ctx.Request.Query[MapReviews.ActivityInvitesParameter].ToString() == "1";
 
         await using var conn = await db.OpenAsync(ct);
-        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, answers, uploads, ct));
+        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, answers, uploads, invites, ct));
     }
 
     /// <summary>
@@ -660,7 +661,7 @@ public static class MapReviewEndpoints
     /// The JSON body, read with Newtonsoft as every wire route reads one; null when it is missing, unreadable, or over
     /// the route's body limit.
     /// </summary>
-    private static async Task<T?> readAsync<T>(HttpContext ctx) where T : class
+    internal static async Task<T?> ReadAsync<T>(HttpContext ctx) where T : class
     {
         try
         {

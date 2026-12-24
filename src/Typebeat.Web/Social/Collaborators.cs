@@ -1,3 +1,4 @@
+using System.Globalization;
 using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
@@ -47,12 +48,15 @@ public static class Collaborators
 
     /// <summary>
     /// Invites a player to a difficulty and notifies them, in one statement. The caller has checked that
-    /// <paramref name="ownerId"/> owns the set.
+    /// <paramref name="ownerId"/> may invite, so a refused caller never burns invite budget.
     /// </summary>
     /// <returns>Null when done, else why not, for the owner to read.</returns>
     public static async Task<string?> InviteAsync(
         NpgsqlConnection conn, long setId, long beatmapId, long ownerId, string username, CancellationToken ct)
     {
+        if (!InviteLimiter.Allow(ownerId.ToString(CultureInfo.InvariantCulture)))
+            return "Too many invites, try again in an hour";
+
         bool? live = await conn.ExecuteScalarAsync<bool?>(new CommandDefinition(
             "SELECT filename IS NOT NULL FROM beatmaps WHERE id = @beatmapId AND set_id = @setId",
             new { beatmapId, setId }, cancellationToken: ct));
