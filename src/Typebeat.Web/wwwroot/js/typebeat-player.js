@@ -412,9 +412,10 @@
     }
 
     // FormatUtils.FormatAccuracy: floored to four decimal digits so 89.99999% never reads as 90%
-    // (the rank cutoffs sit on whole numbers), then shown to two decimals of a percent.
+    // (the rank cutoffs sit on whole numbers), then shown to two decimals of a percent. The epsilon is its
+    // FLOOR_EPSILON: 0.69 * 10000 is 6899.999999999999, which would read 68.99%.
     function fmtAccuracy(accuracy) {
-        return (Math.floor(accuracy * 10000) / 100).toFixed(2) + '%';
+        return (Math.floor(accuracy * 10000 + 1e-9) / 100).toFixed(2) + '%';
     }
 
     // SONG PROGRESS (backlog 319), SongProgress over the playable bounds rather than the decoded
@@ -2017,7 +2018,6 @@
     }
 
     function fmtInt(n) { return Math.round(n).toLocaleString('en-US'); }
-    function fmtPct(x) { return (x * 100).toFixed(2) + '%'; }
 
     // ---------------------------------------------------------------------------
     // The first-clear Discord nudge (backlog 289), render half.
@@ -2096,8 +2096,8 @@
         return {
             stats: [
                 { key: 'score', label: 'score', value: fmtInt(results.totalScore) },
-                { key: 'typed', label: 'typed', value: fmtPct(results.completion) },
-                { key: 'accuracy', label: 'accuracy', value: fmtPct(judgedOnly ? results.accuracyJudged : results.accuracy) },
+                { key: 'typed', label: 'typed', value: fmtAccuracy(results.completion) },
+                { key: 'accuracy', label: 'accuracy', value: fmtAccuracy(judgedOnly ? results.accuracyJudged : results.accuracy) },
                 { key: 'combo', label: 'max combo', value: comboMax > 0 ? results.maxCombo + ' / ' + comboMax : results.maxCombo + 'x', perfect: perfect },
                 { key: 'typos', label: 'typos', value: String(counts.mistypes) }
             ],

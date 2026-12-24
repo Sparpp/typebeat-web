@@ -694,7 +694,7 @@ public class WebplayDisplayTest
             Assert.That(root.GetProperty("songTimeFormat").EnumerateArray().Select(e => e.GetString()),
                 Is.EqualTo(new[] { "0:00", "0:00", "0:01", "0:59", "1:00", "1:01", "60:00", "-0:00", "-0:01", "-0:01", "-1:01" }));
             Assert.That(root.GetProperty("accuracyFormat").EnumerateArray().Select(e => e.GetString()),
-                Is.EqualTo(new[] { "100.00%", "99.99%", "89.99%", "33.33%", "50.00%", "0.00%" }));
+                Is.EqualTo(new[] { "100.00%", "99.99%", "89.99%", "33.33%", "50.00%", "0.00%", "69.00%" }));
         });
     }
 
@@ -2035,6 +2035,19 @@ public class WebplayDisplayTest
             // A passed run judges every cell, so there the two accuracies agree and the card is unchanged.
             var typo = Card(Harness(), "typo").GetProperty("results");
             Assert.That(Num(typo, "accuracyJudged"), Is.EqualTo(Num(typo, "accuracy")).Within(1e-12));
+        });
+    }
+
+    /// <summary>The card's percentages are floored as the HUD's and the desktop's are, so none reads as a cutoff that was missed.</summary>
+    [Test]
+    public void TheResultCardFloorsItsPercentages()
+    {
+        var nearly = Card(Harness(), "nearly");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(CellValue(nearly, "stats", "accuracy"), Is.EqualTo("97.99%"));
+            Assert.That(CellValue(nearly, "stats", "typed"), Is.EqualTo("99.99%"));
         });
     }
 
