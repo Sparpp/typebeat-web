@@ -38,6 +38,23 @@ public class PreviewGeneratorTest
         Assert.That(await store.ObjectExistsAsync(StoreKeys.Preview(1)), Is.True);
     }
 
+    [TestCase(2000)]
+    [TestCase(5000)]
+    public async Task PointPastTheEnd_CountsAsUnset(double previewTimeMs)
+    {
+        var generator = new PreviewGenerator();
+        await generator.GenerateAsync(new MemoryStream(silence()), -1, 3, store);
+        await generator.GenerateAsync(new MemoryStream(silence()), previewTimeMs, 4, store);
+
+        Assert.That(await sizeAsync(4), Is.EqualTo(await sizeAsync(3)));
+
+        async Task<long> sizeAsync(long setId)
+        {
+            await using var clip = await store.OpenObjectReadAsync(StoreKeys.Preview(setId));
+            return clip!.Length;
+        }
+    }
+
     [TestCase(-1)]
     [TestCase(500)]
     public async Task PlaylistGetsNoPreview(double previewTimeMs)
