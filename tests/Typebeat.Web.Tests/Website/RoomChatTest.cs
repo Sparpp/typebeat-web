@@ -5,6 +5,9 @@ using System.Text;
 using Dapper;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Newtonsoft.Json.Linq;
@@ -459,6 +462,29 @@ public class RoomChatTest
     }
 
     /// <summary>
+    /// The proxy in front of the site cuts a socket off after 100 seconds of silence, and a browser sends no keep-alive.
+    /// The test server's sockets have none either, so this reads what the route asks a real server for.
+    /// </summary>
+    [Test]
+    public async Task AQuietSocket_IsKeptAlive_BeforeTheProxyCutsItOff()
+    {
+        var user = await createUserAsync();
+        var route = WebsiteFixture.Services.GetRequiredService<EndpointDataSource>().Endpoints
+                                  .OfType<RouteEndpoint>().Single(e => e.RoutePattern.RawText == "/ws/notifications");
+
+        await using var scope = WebsiteFixture.Services.CreateAsyncScope();
+        var accepting = new RecordingWebSocketFeature();
+        var ctx = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        ctx.Request.Method = HttpMethods.Get;
+        ctx.Request.Headers.Authorization = "Bearer " + user.Token;
+        ctx.Features.Set<IHttpWebSocketFeature>(accepting);
+
+        await route.RequestDelegate!(ctx).WaitAsync(wait);
+
+        Assert.That(accepting.Accepted?.KeepAliveInterval, Is.GreaterThan(TimeSpan.Zero).And.LessThan(TimeSpan.FromSeconds(60)));
+    }
+
+    /// <summary>
     /// On a real server, which waits for its open connections before it exits: a signed-in game's idle socket must not
     /// hold it up for the shutdown timeout (30 seconds), during which the site answers nobody.
     /// </summary>
@@ -487,6 +513,20 @@ public class RoomChatTest
     // ---- helpers ----
 
     private sealed record TestUser(long Id, string Token);
+
+    /// <summary>Accepts a socket that has already ended, and keeps what it was accepted with.</summary>
+    private sealed class RecordingWebSocketFeature : IHttpWebSocketFeature
+    {
+        public WebSocketAcceptContext? Accepted;
+
+        public bool IsWebSocketRequest => true;
+
+        public Task<WebSocket> AcceptAsync(WebSocketAcceptContext context)
+        {
+            Accepted = context;
+            return Task.FromResult(WebSocket.CreateFromStream(Stream.Null, new WebSocketCreationOptions { IsServer = true }));
+        }
+    }
 
     private static async Task<NpgsqlConnection> openAsync()
     {

@@ -23,6 +23,13 @@ public static class NotificationsSocket
     /// <summary>The largest client frame read; the client only ever sends <c>chat.start</c> and <c>chat.end</c>.</summary>
     private const int max_inbound_bytes = 4096;
 
+    /// <summary>
+    /// How often a keep-alive goes down a socket. It is quiet unless somebody chats, the proxy in front of the site cuts
+    /// off a socket that has been silent for 100 seconds, and a browser cannot send one (the installed game does, every
+    /// 30 seconds). It has to be asked for here: AddSignalR turns it off for the whole app, its hubs having their own.
+    /// </summary>
+    private static readonly TimeSpan keep_alive_interval = TimeSpan.FromSeconds(30);
+
     public static void Map(IEndpointRouteBuilder app)
     {
         app.MapGet("/ws/notifications", async (HttpContext ctx, NotificationSockets sockets, IHostApplicationLifetime lifetime) =>
@@ -44,7 +51,7 @@ public static class NotificationsSocket
                 return;
             }
 
-            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { KeepAliveInterval = keep_alive_interval });
             var connection = sockets.Open(user.Id);
 
             using var ending = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, lifetime.ApplicationStopping);
