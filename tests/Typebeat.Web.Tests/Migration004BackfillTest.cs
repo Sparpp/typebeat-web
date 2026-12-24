@@ -219,6 +219,7 @@ public class Migration004BackfillTest
             "090_account_history.sql",
             "091_pp_index_has_id.sql",
             "092_ranked_score_index.sql",
+            "093_score_tokens_score_index.sql",
         }));
     }
 

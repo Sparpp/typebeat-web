@@ -204,10 +204,11 @@ public static class SetRankClassicMark
                 FROM scores s
                 JOIN beatmaps b ON b.id = s.beatmap_id
                 JOIN beatmapsets bs ON bs.id = b.set_id
-                LEFT JOIN (SELECT DISTINCT ON (score_id) score_id, beatmap_hash
-                           FROM score_tokens
-                           WHERE score_id IS NOT NULL
-                           ORDER BY score_id, id) t ON t.score_id = s.id
+                LEFT JOIN LATERAL (SELECT beatmap_hash
+                                   FROM score_tokens
+                                   WHERE score_id = s.id
+                                   ORDER BY id
+                                   LIMIT 1) t ON true
                 WHERE NOT EXISTS (
                           SELECT 1 FROM jsonb_array_elements(COALESCE(s.mods, '[]'::jsonb)) e
                           WHERE upper(e->>'acronym') = @classic)

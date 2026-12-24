@@ -196,10 +196,9 @@ public static class GateRefund
         // plus whatever the plan narrows to (and, for a scoped run, on the one set). Everything
         // else is decided per row below.
         //
-        // The token's beatmap_hash rides along for the version rule. It is joined as ONE
-        // pre-grouped scan rather than a correlated lookup per row, because score_tokens has no
-        // index on score_id; a score has at most one token (the PUT stamps score_id once), and
-        // DISTINCT ON keeps that true even for a hand-edited table.
+        // The token's beatmap_hash rides along for the version rule. A score has at most one token
+        // (the PUT stamps score_id once), and the LIMIT keeps that true even for a hand-edited table.
+        // ix_score_tokens_score (093_score_tokens_score_index.sql) serves the lookup.
         var candidates = (await conn.QueryAsync<CandidateRow>(
             $"""
             SELECT s.id                                              AS scoreId,
@@ -226,10 +225,11 @@ public static class GateRefund
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
             LEFT JOIN builds bd ON bd.id = s.build_id
-            LEFT JOIN (SELECT DISTINCT ON (score_id) score_id, beatmap_hash
-                       FROM score_tokens
-                       WHERE score_id IS NOT NULL
-                       ORDER BY score_id, id) t ON t.score_id = s.id
+            LEFT JOIN LATERAL (SELECT beatmap_hash
+                               FROM score_tokens
+                               WHERE score_id = s.id
+                               ORDER BY id
+                               LIMIT 1) t ON true
             WHERE NOT s.ranked
               AND NOT s.discord_held
               AND s.passed
