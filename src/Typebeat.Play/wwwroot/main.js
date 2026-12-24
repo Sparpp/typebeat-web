@@ -1,5 +1,6 @@
 // Loads the type!beat client in the page: the .NET runtime with the game's own assemblies, the game's
 // resources, then the game itself on the browser host (Framework/Browser), driven by animation frames.
+import './sockets.js';
 import { createGL } from './gl.js';
 import { createAudio } from './audio.js';
 import { createHost } from './host.js';
