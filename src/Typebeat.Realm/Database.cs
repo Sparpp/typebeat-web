@@ -47,6 +47,9 @@ namespace Realms
     {
         public readonly List<RealmObjectBase> Added = new List<RealmObjectBase>();
         public readonly List<(RealmObjectBase Item, int Index)> Removed = new List<(RealmObjectBase, int)>();
+
+        /// <summary>The links and lists that removing an object changed, with what they were.</summary>
+        public readonly List<(object Item, ModelProperty Property, object? Value)> Unlinked = new List<(object, ModelProperty, object?)>();
     }
 
     /// <summary>
@@ -154,9 +157,14 @@ namespace Realms
             {
                 if (tx.Added.Contains(item)) continue;
 
-                item.Removed = false;
-                TableFor(item.GetType()).Insert(item, index);
+                markRemoved(item, false);
+
+                if (!ModelInfo.For(item.GetType()).Embedded)
+                    TableFor(item.GetType()).Insert(item, index);
             }
+
+            foreach (var (item, property, value) in Enumerable.Reverse(tx.Unlinked))
+                property.Set(item, value);
         }
 
         private void requireWrite()
@@ -216,10 +224,15 @@ namespace Realms
                 if (p.Kind is not (PropertyKind.ValueList or PropertyKind.ObjectList or PropertyKind.EmbeddedList) || p.GetList(item) is not IList list)
                     continue;
 
-                var own = (IList)Activator.CreateInstance(list.GetType())!;
-                foreach (var element in list) own.Add(element);
-                p.Set(item, own);
+                p.Set(item, copyOf(list));
             }
+        }
+
+        private static IList copyOf(IList list)
+        {
+            var copy = (IList)Activator.CreateInstance(list.GetType())!;
+            foreach (var element in list) copy.Add(element);
+            return copy;
         }
 
         private void copyInto(RealmObjectBase target, RealmObjectBase source, bool update)
@@ -332,28 +345,29 @@ namespace Realms
 
             if (ModelInfo.For(item.GetType()).Embedded)
             {
+                Current!.Removed.Add((item, -1));
                 detachEmbedded(item);
-                markRemoved(item);
+                markRemoved(item, true);
                 return;
             }
 
             int index = TableFor(item.GetType()).Delete(item);
             Current!.Removed.Add((item, index));
-            markRemoved(item);
+            markRemoved(item, true);
             unlink(item);
         }
 
-        private static void markRemoved(RealmObjectBase item)
+        private static void markRemoved(RealmObjectBase item, bool removed)
         {
-            item.Removed = true;
+            item.Removed = removed;
 
             foreach (var p in ModelInfo.For(item.GetType()).Properties)
             {
                 if (p.Kind == PropertyKind.Embedded && p.Get(item) is RealmObjectBase embedded)
-                    markRemoved(embedded);
+                    markRemoved(embedded, removed);
                 else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
                     foreach (var e in list.OfType<RealmObjectBase>())
-                        markRemoved(e);
+                        markRemoved(e, removed);
             }
         }
 
@@ -374,7 +388,24 @@ namespace Realms
             }
         }
 
-        private static void unlinkFrom(object item, RealmObjectBase removed, Type removedType)
+        /// <summary>
+        /// Takes an object out of a list, which is another one from then on: whoever is going through it goes through all of
+        /// it, as Realm lets them while it is written to.
+        /// </summary>
+        private void takeOut(object item, ModelProperty property, IList list, RealmObjectBase removed)
+        {
+            var rest = copyOf(list);
+            while (rest.Contains(removed)) rest.Remove(removed);
+            setLink(item, property, rest);
+        }
+
+        private void setLink(object item, ModelProperty property, object? value)
+        {
+            Current!.Unlinked.Add((item, property, property.Get(item)));
+            property.Set(item, value);
+        }
+
+        private void unlinkFrom(object item, RealmObjectBase removed, Type removedType)
         {
             foreach (var p in ModelInfo.For(item.GetType()).Properties)
             {
@@ -382,12 +413,12 @@ namespace Realms
                 {
                     case PropertyKind.Object:
                         if (p.ValueType.IsAssignableFrom(removedType) && ReferenceEquals(p.Get(item), removed))
-                            p.Set(item, null);
+                            setLink(item, p, null);
                         break;
 
                     case PropertyKind.ObjectList:
-                        if (p.ElementType!.IsAssignableFrom(removedType) && p.GetList(item) is IList list)
-                            while (list.Contains(removed)) list.Remove(removed);
+                        if (p.ElementType!.IsAssignableFrom(removedType) && p.GetList(item) is IList list && list.Contains(removed))
+                            takeOut(item, p, list, removed);
                         break;
 
                     case PropertyKind.Embedded:
@@ -413,7 +444,7 @@ namespace Realms
             }
         }
 
-        private static bool detachEmbeddedFrom(object item, RealmObjectBase embedded)
+        private bool detachEmbeddedFrom(object item, RealmObjectBase embedded)
         {
             foreach (var p in ModelInfo.For(item.GetType()).Properties)
             {
@@ -422,7 +453,7 @@ namespace Realms
                     var value = p.Get(item);
                     if (ReferenceEquals(value, embedded))
                     {
-                        p.Set(item, null);
+                        setLink(item, p, null);
                         return true;
                     }
 
@@ -432,7 +463,7 @@ namespace Realms
                 {
                     if (list.Contains(embedded))
                     {
-                        list.Remove(embedded);
+                        takeOut(item, p, list, embedded);
                         return true;
                     }
 

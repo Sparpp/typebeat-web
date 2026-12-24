@@ -898,6 +898,13 @@ patch(importer, '                    existingSetWithSameOnlineID.DeletePending =
                     existingSetWithSameOnlineID.DeletePending = true;''')
 patch(importer, 'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id));',
       f'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id && !{library}.IsLibrary(b.ID)));')
+# Until a deleted set was cleaned up in one go, each visit took one difficulty off it and kept the difficulty's row, which
+# then stands in the way of the same map from a file.
+patch(client / 'Database/RealmAccess.cs', '                    var pendingDeleteSets = realm.All<BeatmapSetInfo>().Where(s => s.DeletePending);\n', '''                    foreach (var lost in realm.All<BeatmapInfo>().Where(b => b.BeatmapSet == null || !b.BeatmapSet.Beatmaps.Contains(b)))
+                        realm.Remove(lost);
+
+                    var pendingDeleteSets = realm.All<BeatmapSetInfo>().Where(s => s.DeletePending);
+''')
 # The site says when a set changed.
 patch(client / 'Beatmaps/BeatmapOnlineChangeIngest.cs', '                    var matchingSet = r.All<BeatmapSetInfo>().FirstOrDefault(s => s.OnlineID == id);',
       f'''                    {library}.MarkStale(id);

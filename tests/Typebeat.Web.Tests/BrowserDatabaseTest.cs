@@ -80,6 +80,54 @@ public class BrowserDatabaseTest
         Assert.That(realm.All<MapSet>().Single().Files.Select(f => f.Name), Is.EqualTo(new[] { "blank-a.png", "blank-b.png" }));
     }
 
+    // The game's start-up cleanup (RealmAccess.cleanupPendingDeletions).
+    [TestCase("only")]
+    [TestCase("easy", "hard", "insane")]
+    public void ASetCanBeRemovedWhileGoingThroughItsMaps(params string[] maps)
+    {
+        addSet("kept", "other");
+        var set = addSet("deleted", maps);
+
+        realm.Write(() =>
+        {
+            foreach (var map in set.Maps)
+            {
+                realm.Remove(map.Title!);
+                realm.Remove(map);
+            }
+
+            realm.Remove(set);
+        });
+
+        Assert.That(realm.All<MapSet>().Single().Name, Is.EqualTo("kept"));
+        Assert.That(realm.All<Map>().Single().Name, Is.EqualTo("other"));
+        Assert.That(realm.All<Title>().Count(), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void AWriteThatFailsLeavesTheLinksOfWhatItRemoved()
+    {
+        var set = addSet("set", "easy", "hard");
+        var (easy, title) = (set.Maps[0], set.Maps[0].Title);
+        realm.Write(() => set.Files.Add(new NamedFile { Name = "a", File = new StoredFile { Hash = "a" } }));
+        var file = set.Files.Single();
+
+        Assert.Throws<InvalidOperationException>(() => realm.Write(() =>
+        {
+            realm.Remove(file);
+            realm.Remove(title!);
+            realm.Remove(easy);
+            realm.Remove(set);
+            throw new InvalidOperationException();
+        }));
+
+        Assert.That(set.Maps.Select(m => m.Name), Is.EqualTo(new[] { "easy", "hard" }));
+        Assert.That(set.Maps.Select(m => m.Set), Is.All.SameAs(set));
+        Assert.That(easy.Title, Is.SameAs(title));
+        Assert.That(set.Files.Single(), Is.SameAs(file));
+        Assert.That(file.IsValid && title!.IsValid && easy.IsValid && set.IsValid);
+    }
+
     public class StoredFile : RealmObject
     {
         [PrimaryKey]
