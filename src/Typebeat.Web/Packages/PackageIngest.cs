@@ -168,13 +168,9 @@ public sealed class PackageIngest(
     {
         var conn = scope.Connection;
 
-        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
-            "SELECT owner_id AS OwnerId, status AS Status FROM beatmapsets WHERE id = @setId", new { setId });
-
-        if (set == null)
-            throw new InvalidOperationException($"Beatmap set {setId} does not exist.");
-
-        long ownerId = set.Value.OwnerId;
+        long ownerId = await conn.ExecuteScalarAsync<long?>(
+                           "SELECT owner_id FROM beatmapsets WHERE id = @setId", new { setId })
+                       ?? throw new InvalidOperationException($"Beatmap set {setId} does not exist.");
 
         var latest = await conn.QuerySingleOrDefaultAsync<(long VersionId, int VersionNo)?>(
             """
@@ -320,7 +316,9 @@ public sealed class PackageIngest(
 
         var primary = package.Difficulties[0];
 
-        await conn.ExecuteAsync(
+        // The status is read here and not at the start: this update waits for a review being saved and
+        // holds back the next one, so a map ranked while its upload was stored is still demoted below.
+        string status = await conn.QuerySingleAsync<string>(
             """
             UPDATE beatmapsets
             SET title = @title,
@@ -345,6 +343,7 @@ public sealed class PackageIngest(
                 current_version = @versionNo,
                 updated_at = now()
             WHERE id = @setId
+            RETURNING status
             """,
             new
             {
@@ -563,7 +562,7 @@ public sealed class PackageIngest(
         //      taken above, so the order of these two is not load-bearing. ----
 
         await demoteIfGameplayChangedAsync(
-            conn, setId, set.Value.Status, uploaderId, versionNo, previousFingerprints, incomingFingerprints);
+            conn, setId, status, uploaderId, versionNo, previousFingerprints, incomingFingerprints);
 
         // ---- diff liveness + publish, still inside the transaction (crossing submissions must
         //      never NULL a diff the newer current version contains). ----

@@ -1163,6 +1163,63 @@ public class PackageIngestDbTest
     }
 
     /// <summary>
+    /// A reviewer ranks the map while a retimed version of it is being stored. The upload finishes last,
+    /// so it is the version players get, and the map goes back to review as for any other such upload.
+    /// </summary>
+    [Test]
+    [Order(60)]
+    public async Task RankedWhileItsUploadIsStored_IsStillDemoted()
+    {
+        var (setId, diffA, _) = await newRankedSetAsync(status: "pending");
+        var reviewed = new RankedMidUploadStore(fileStore, async () =>
+        {
+            await using var conn = await db.OpenAsync();
+            await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'ranked' WHERE id = @setId", new { setId });
+        });
+
+        var uploads = ingest;
+        ingest = new PackageIngest(db, reviewed, new CoverGenerator(), new PreviewGenerator(), NullLogger<PackageIngest>.Instance);
+
+        try
+        {
+            await ingestRankedAsync(
+                ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: diffA, beatmapSetId: setId, lyrics: retimed_lyrics))),
+                ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+                ("bg.jpg", SyntheticPackage.TinyPng()));
+        }
+        finally
+        {
+            ingest = uploads;
+        }
+
+        Assert.That(await statusOfAsync(setId), Is.EqualTo("pending"));
+    }
+
+    /// <summary>The real store, with one thing done before the first file is written.</summary>
+    private sealed class RankedMidUploadStore(IFileStore inner, Func<Task> once) : IFileStore
+    {
+        private Func<Task>? once = once;
+
+        public async Task<bool> WriteBlobIfAbsentAsync(byte[] sha256, Stream content, CancellationToken ct = default)
+        {
+            if (once is { } act)
+            {
+                once = null;
+                await act();
+            }
+
+            return await inner.WriteBlobIfAbsentAsync(sha256, content, ct);
+        }
+
+        public Task<bool> BlobExistsAsync(byte[] sha256, CancellationToken ct = default) => inner.BlobExistsAsync(sha256, ct);
+        public Task<Stream> OpenBlobReadAsync(byte[] sha256, CancellationToken ct = default) => inner.OpenBlobReadAsync(sha256, ct);
+        public Task WriteObjectAsync(string key, Stream content, CancellationToken ct = default) => inner.WriteObjectAsync(key, content, ct);
+        public Task<bool> ObjectExistsAsync(string key, CancellationToken ct = default) => inner.ObjectExistsAsync(key, ct);
+        public Task<Stream?> OpenObjectReadAsync(string key, CancellationToken ct = default) => inner.OpenObjectReadAsync(key, ct);
+        public Task DeleteObjectAsync(string key, CancellationToken ct = default) => inner.DeleteObjectAsync(key, ct);
+    }
+
+    /// <summary>
     /// The cover prune's exception (backlog 365): a version whose covers cover_key still names is
     /// never pruned, however far behind latest it falls, because those ARE the covers the site
     /// shows. The ingest only ever prunes the one version that just left the window, so a version
