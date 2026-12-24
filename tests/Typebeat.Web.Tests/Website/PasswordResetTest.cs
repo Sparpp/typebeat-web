@@ -213,6 +213,44 @@ public class PasswordResetTest
     }
 
     [Test]
+    public async Task Reset_PasswordEqualToTheUsername_DoesNotBurnTheCode()
+    {
+        const string email = "reset.samename@example.com";
+        await WebsiteFixture.SeedUserAsync("reset samename", email, "oldpassword1", verified: true);
+        string refusal = AccountValidation.ValidatePassword("Reset Samename", "reset samename").Single();
+
+        var (client, cookies) = WebsiteFixture.CreateBrowser();
+        using var _ = client;
+
+        using (await postForgotAsync(client, email)) { }
+        string code = WebsiteFixture.Emails.LastCodeFor(email)!;
+        string wrong = code == "000000" ? "111111" : "000000";
+
+        // Said only to whoever has the code, and guessing at it this way counts as always.
+        string withoutTheCode = await answerAsync(wrong, "Reset Samename");
+        string withTheCode = await answerAsync(code, "Reset Samename");
+        int attempts;
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+            attempts = await conn.ExecuteScalarAsync<int>("SELECT attempts FROM email_tokens t JOIN users u ON u.id = t.user_id WHERE u.email = @email::citext", new { email });
+        string corrected = await answerAsync(code, "brandnewpass2");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(withoutTheCode, Does.Contain(ResetPasswordModel.GENERIC_CODE_ERROR).And.Not.Contain(refusal));
+            Assert.That(attempts, Is.EqualTo(1));
+            Assert.That(withTheCode, Does.Contain(refusal));
+            Assert.That(corrected, Does.Contain("user-chip"), "the code survived the refused password");
+            Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Not.Null);
+        });
+
+        async Task<string> answerAsync(string typedCode, string password)
+        {
+            using var response = await postResetAsync(client, typedCode, password, password);
+            return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Test]
     public async Task Resend_OnceTheTimeIsUp_LeadsBackToTheEmailForm()
     {
         const string email = "reset.late@example.com";

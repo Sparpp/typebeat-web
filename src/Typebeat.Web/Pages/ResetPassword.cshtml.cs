@@ -80,8 +80,10 @@ public sealed class ResetPasswordModel(
             return Page();
         }
 
-        // 3) Verify (and consume) the code. Burned and incorrect share one message on purpose.
-        var result = await codes.VerifyAsync(user.Id, "reset", Code.Trim(), HttpContext.RequestAborted);
+        // 3) Verify the code, and consume it unless step 4 will refuse the password: it is needed
+        //    again then. Burned and incorrect share one message on purpose.
+        var policyErrors = AccountValidation.ValidatePassword(NewPassword, user.Username);
+        var result = await codes.VerifyAsync(user.Id, "reset", Code.Trim(), HttpContext.RequestAborted, consume: policyErrors.Count == 0);
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
             Error = GENERIC_CODE_ERROR;
@@ -90,7 +92,6 @@ public sealed class ResetPasswordModel(
 
         // 4) Full password policy now that we hold the username (catches new-password == username).
         //    Only reachable with a valid code, so it is not an existence oracle.
-        var policyErrors = AccountValidation.ValidatePassword(NewPassword, user.Username);
         if (policyErrors.Count > 0)
         {
             PasswordErrors = policyErrors;

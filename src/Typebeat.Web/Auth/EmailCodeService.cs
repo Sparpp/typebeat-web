@@ -162,7 +162,9 @@ public sealed class EmailCodeService(Db db)
     /// (user, purpose) has spent <see cref="MaxAttemptsPerDay"/> attempts in 24 hours, the live code
     /// is burned without being compared.
     /// </summary>
-    public async Task<VerifyResult> VerifyAsync(long userId, string purpose, string code, CancellationToken ct = default)
+    /// <param name="consume">False leaves a matching code as it was, for a caller that will refuse the
+    /// request for another reason. A wrong code counts all the same.</param>
+    public async Task<VerifyResult> VerifyAsync(long userId, string purpose, string code, CancellationToken ct = default, bool consume = true)
     {
         await using var conn = await db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -208,6 +210,9 @@ public sealed class EmailCodeService(Db db)
 
         if (matches)
         {
+            if (!consume)
+                return new VerifyResult(VerifyStatus.Success, 0);
+
             await conn.ExecuteAsync(
                 "UPDATE email_tokens SET used_at = now(), attempts = @attempts WHERE id = @id",
                 new { attempts = (short)attempts, id = token.id }, tx);
