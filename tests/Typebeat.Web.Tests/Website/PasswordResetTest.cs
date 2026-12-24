@@ -75,6 +75,42 @@ public class PasswordResetTest
     }
 
     [Test]
+    public async Task SignedIn_CanChangeThePassword()
+    {
+        const string email = "reset.signedin@example.com";
+        const string oldPassword = "oldpassword1";
+        const string newPassword = "brandnewpass2";
+        await WebsiteFixture.SeedUserAsync("reset signedin", email, oldPassword, verified: true);
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var _c = client;
+        using (await WebsiteFixture.LoginAndVerifyAsync(client, "reset signedin", oldPassword)) { }
+
+        using (var page = await client.GetAsync("/forgot-password"))
+        {
+            string html = await page.Content.ReadAsStringAsync();
+            Assert.Multiple(() =>
+            {
+                Assert.That(html, Does.Contain("user-chip"), "still signed in");
+                Assert.That(page.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/forgot-password"));
+                Assert.That(html, Does.Contain("name=\"Email\""));
+            });
+        }
+
+        using (await postForgotAsync(client, email)) { }
+        using (var reset = await postResetAsync(client, WebsiteFixture.Emails.LastCodeFor(email)!, newPassword, newPassword))
+            Assert.That(await reset.Content.ReadAsStringAsync(), Does.Contain("user-chip"));
+
+        var (fresh, _) = WebsiteFixture.CreateBrowser();
+        using var _f = fresh;
+
+        using (var oldLogin = await postLoginAsync(fresh, "reset signedin", oldPassword))
+            Assert.That(oldLogin.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
+        using (var newLogin = await postLoginAsync(fresh, "reset signedin", newPassword))
+            Assert.That(newLogin.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/verify"));
+    }
+
+    [Test]
     public async Task UnknownEmail_IsIndistinguishable_SetsChallengeCookie_SendsNoCode()
     {
         const string unknown = "nobody.here@example.com";

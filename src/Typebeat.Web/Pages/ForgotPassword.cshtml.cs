@@ -37,8 +37,10 @@ public sealed class ForgotPasswordModel(
 
     public string? Error { get; private set; }
 
-    public IActionResult OnGet()
-        => CurrentUser is not null ? Redirect("/") : Page();
+    // Shown to a signed-in visitor too: Settings only sets a first password, so this is where one is changed.
+    public void OnGet()
+    {
+    }
 
     public async Task<IActionResult> OnPostAsync()
     {
