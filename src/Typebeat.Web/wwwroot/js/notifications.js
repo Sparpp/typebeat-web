@@ -154,7 +154,8 @@
             if (root && loading) loadPanel(root, root.querySelector('[data-notif-panel]'));
         }).catch(function (err) {
             console.error(err);
-            if (!inGame()) form.submit(); // plain submit so the action still happens
+            // Plain submit so the action still happens; the form of an earlier list is no longer on the page.
+            if (!inGame()) (document.querySelector('.js-notif-readall') || form).submit();
         }).then(function () {
             if (btn) delete btn.dataset.busy;
         });
