@@ -452,8 +452,12 @@ public static class BuddyEndpoints
                    -- was 'great' until backlog 133 raised the cell judgement's MaxResult to
                    -- Perfect, so both are read and summed. A row only ever carries one of them, so
                    -- the sum is the count under either era's key and no row is double counted.
+                   -- A hold's tail is stored as one of them too; its ticks take combo as well and
+                   -- have a key of their own, so the sum is the map's full combo. For Japanese typed as
+                   -- romaji or kana it is the number of keys instead.
                    COALESCE((s.maximum_statistics->>'perfect')::int, 0)
-                     + COALESCE((s.maximum_statistics->>'great')::int, 0) AS Notes,
+                     + COALESCE((s.maximum_statistics->>'great')::int, 0)
+                     + COALESCE((s.maximum_statistics->>'large_tick_hit')::int, 0) AS Notes,
                    -- Misses as the site shows them (JudgementDisplay.MissColumn): dropped cells plus
                    -- cells left holding a wrong character, which are stored under 'good'.
                    GREATEST(COALESCE((s.statistics->>'miss')::int, 0), 0)
