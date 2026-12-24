@@ -31,6 +31,7 @@ public class BrowserDatabaseTest
         subscriptions.Clear();
         frames.Run();
         BrowserStore.Flush(path);
+        realm.Dispose();
         Realm.DeleteRealm(new RealmConfiguration(path));
         File.Delete(path);
         SynchronizationContext.SetSynchronizationContext(before);
