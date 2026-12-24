@@ -445,6 +445,19 @@ public class PlayerPauseTest
         });
     }
 
+    /// <summary>Both count a held letter from its left edge (LyricLineDisplay.PositionOfCell), not from the start of its track.</summary>
+    [Test]
+    public void TheCueBarAndTheSelection_StartAtAHeldFirstLetter()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(flag("heldFirstLetter", "cueShown"), Is.True);
+            Assert.That(at("heldFirstLetter", "cueLeft").GetString(), Is.EqualTo("0.00px"));
+            Assert.That(at("heldFirstLetter", "selection")[0].GetString(), Is.EqualTo("translateX(0.00px)"));
+            Assert.That(at("heldFirstLetter", "selection")[1].GetString(), Is.EqualTo("125.00px"));
+        });
+    }
+
     [Test]
     public void ClosedWhileTheSongIsDecoded_LeavesNothingListening()
         => Assert.Multiple(() => assertNothingLive(at("closedWhileDecoding")));

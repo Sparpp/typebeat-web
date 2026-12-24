@@ -3413,6 +3413,12 @@
             return sungLocalX(fractionalIndex, rowObj.offsets, rowObj.advances || [], rowObj.gaps || []);
         }
 
+        /// Row-local x of a whole cell's left edge (LyricLineDisplay.PositionOfCell). xAt is where the
+        /// VOCAL is, which for a held cell is the letter's right edge, the start of its track.
+        function cellEdge(rowObj, index) {
+            return rowObj.offsets[Math.max(0, Math.min(index, rowObj.offsets.length - 1))];
+        }
+
         function rowFor(index) {
             if (index === lastCurIdx) return rowCur;
             if (index === lastCurIdx - 1) return rowPrev;
@@ -3522,7 +3528,7 @@
             if (!bars || (!bars.word.shown && !bars.boundary.shown)) { rowObj.cue.style.display = 'none'; return; }
 
             rowObj.cue.style.display = '';
-            rowObj.cue.style.left = xAt(rowObj, bars.firstCell).toFixed(2) + 'px';
+            rowObj.cue.style.left = cellEdge(rowObj, bars.firstCell).toFixed(2) + 'px';
             applyCueBar(rowObj.cueWord, bars.word);
             applyCueBar(rowObj.cueBoundary, bars.boundary);
         }
@@ -3640,7 +3646,7 @@
             const caretTarget = !active ? caretX
                 : held !== null && held.lineIndex === rowCur.index && engine.caretIndex > held.cellIndex
                     ? holdRideX(rowCur.offsets, rowCur.advances || [], rowCur.gaps || [], held.cellIndex, holdFillAt(time, held.startTime, held.endTime))
-                    : rowCur.offsets[Math.max(0, Math.min(engine.caretIndex, rowCur.offsets.length - 1))];
+                    : cellEdge(rowCur, engine.caretIndex);
             const sungTarget = sungRow ? xAt(sungRow, sungPositionAt(sungPoints[sungRow.index], time)) : sungX;
             const lineHeight = rowCur.row.offsetHeight || 40;
 
@@ -3686,13 +3692,13 @@
         // LyricLineDisplay.SetSelection. The wash over the half-open cell range the gesture offered,
         // in the row-local (pre-scale) coordinate space the caret already lives in, so it stays
         // registered to the glyphs through a fit or a resize. An empty (or stale, hence clamped by
-        // xAt) range paints nothing rather than a zero-width sliver, which is the desktop's
+        // cellEdge) range paints nothing rather than a zero-width sliver, which is the desktop's
         // width > 0 alpha rule.
         function paintSelection() {
             if (!selection || !rowCur.line) { selectionBox.style.display = 'none'; return; }
 
-            const x = xAt(rowCur, selection.startCell);
-            const width = xAt(rowCur, selection.endCell) - x;
+            const x = cellEdge(rowCur, selection.startCell);
+            const width = cellEdge(rowCur, selection.endCell) - x;
 
             if (!(width > 0)) { selectionBox.style.display = 'none'; return; }
 

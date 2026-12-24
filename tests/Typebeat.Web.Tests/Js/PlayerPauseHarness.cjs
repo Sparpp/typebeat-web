@@ -949,6 +949,38 @@ const afkOsu = OSU_HEADER +
     out.cardBack = { escBack, ctrlBack, noHost, afterDestroy: live() };
 })();
 
+// A line that opens with a held letter, in a row whose letters are 25 px wide: where its cue bar stands, and what Ctrl+A
+// covers once "so" is typed as "xo". The held 's' is at 0, its track of 75 px after it, and the 'o' from 100 to 125.
+(function () {
+    const holdOsu = OSU_HEADER +
+        '{"granularity":"word","version":2,"song_end_ms":8000}\n' +
+        '{"text":"so long","start_ms":4000,"end_ms":6000,"words":[' +
+        '{"text":"so","start_ms":4000,"end_ms":4800,"score":1,"holds":[{"char":0,"start_ms":4000,"end_ms":4500}]},' +
+        '{"text":"long","start_ms":5000,"end_ms":6000,"score":1}]}\n';
+    const flat = FakeElement.prototype.getBoundingClientRect;
+    FakeElement.prototype.getBoundingClientRect = function () {
+        const cells = this.parentNode && this.parentNode.classList.contains('tb-cells') ? this.parentNode.children : null;
+        if (!cells) return flat.call(this);
+        let left = 0;
+        for (const c of cells) { if (c === this) break; left += 25 + (parseFloat(c.style.marginRight) || 0); }
+        return { left, right: left + 25, top: 0, bottom: 0, width: 25, height: 0, x: left, y: 0 };
+    };
+    const run = mountFull(holdOsu);
+    advanceClockTo(run.api, 3500);
+    advance(16);
+    const cue = findByClass(findByClass(run.container, 'tb-line-cur'), 'tb-cue');
+    const cueShown = cue.style.display !== 'none', cueLeft = cue.style.left;
+    advanceClockTo(run.api, 4000);
+    keydown('x');
+    advanceClockTo(run.api, 4500);
+    keydown('o');
+    keydown('a', { ctrlKey: true });
+    const selection = findByClass(run.container, 'tb-selection').style;
+    out.heldFirstLetter = { cueShown, cueLeft, selection: [selection.transform, selection.width] };
+    run.api.destroy();
+    FakeElement.prototype.getBoundingClientRect = flat;
+})();
+
 // Closed while its song is still being decoded: the start gate would arrive afterwards and take the page's keys.
 (function () {
     const decode = FakeAudioContext.prototype.decodeAudioData;
