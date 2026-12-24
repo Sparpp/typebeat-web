@@ -168,6 +168,33 @@ public class BrowserDatabaseTest
             rename(sets.Where(_ => random.Next(3) == 0).Select(s => (s, $"{(char)random.Next('a', 'z')}{i}")).ToArray());
     }
 
+    [Test]
+    public void ASetIsReportedWhenOneOfItsMapsChanges()
+    {
+        addSet("other", "map");
+        var set = addSet("set", "easy", "hard");
+        var modified = new List<int>();
+
+        subscriptions.Add(realm.All<MapSet>().SubscribeForNotifications((_, changes) => modified.AddRange(changes?.NewModifiedIndices ?? [])));
+        frames.Run();
+
+        realm.Write(() => set.Maps[1].Hidden = true);
+        frames.Run();
+        Assert.That(modified, Is.EqualTo(new[] { 1 }));
+
+        realm.Write(() => set.Maps[0].Settings.Offset = 5);
+        frames.Run();
+        Assert.That(modified, Is.EqualTo(new[] { 1, 1 }));
+
+        realm.Write(() => set.Maps[0].Title!.Text = "new");
+        frames.Run();
+        Assert.That(modified, Is.EqualTo(new[] { 1, 1, 1 }));
+
+        realm.Write(() => { });
+        frames.Run();
+        Assert.That(modified, Has.Count.EqualTo(3));
+    }
+
     public class StoredFile : RealmObject
     {
         [PrimaryKey]

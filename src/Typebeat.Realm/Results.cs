@@ -250,6 +250,7 @@ namespace Realms
             scheduled = false;
 
             bool any = false;
+            var hashes = new ValueHashes();
 
             foreach (var subscription in all.ToArray())
             {
@@ -257,7 +258,7 @@ namespace Realms
 
                 try
                 {
-                    any |= subscription.Check();
+                    any |= subscription.Check(hashes);
                 }
                 catch (Exception e)
                 {
@@ -269,7 +270,7 @@ namespace Realms
             return any;
         }
 
-        protected abstract bool Check();
+        protected abstract bool Check(ValueHashes hashes);
 
         public void Dispose() => Disposed = true;
     }
@@ -287,10 +288,10 @@ namespace Realms
             this.callback = callback;
         }
 
-        protected override bool Check()
+        protected override bool Check(ValueHashes valueHashes)
         {
             var current = results.IsFrozen ? results.Snapshot : results.ToArray();
-            var hashes = current.Select(item => ValueHash.Of(item)).ToArray();
+            var hashes = current.Select(item => valueHashes.Of(item)).ToArray();
             results.SetSnapshot(current);
 
             if (!Initialised)
@@ -406,51 +407,68 @@ namespace Realms
     }
 
     /// <summary>
-    /// A shallow hash of an object's stored values, used to report modifications.
+    /// Hashes of objects' stored values, used to report modifications. As in Realm, an object also counts as modified when
+    /// one it links to is (see <see cref="ModelProperty.Followed"/>). One instance serves one delivery, in which each object
+    /// is read once: this goes through the whole library after every write, on the thread that draws.
     /// </summary>
-    internal static class ValueHash
+    internal sealed class ValueHashes
     {
-        public static int Of(object? item, int depth = 0)
+        private static long deliveries;
+
+        private readonly long delivery = ++deliveries;
+
+        public int Of(object? item)
         {
             if (item is not RealmObjectBase model) return item?.GetHashCode() ?? 0;
 
-            var hash = new HashCode();
-            hash.Add(model.Removed);
+            if (model.Hashed.Delivery == delivery) return model.Hashed.Value;
 
-            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            // Objects that link to each other in a circle come back here and find this.
+            model.Hashed = (delivery, 0);
+
+            int hash = model.Removed ? 1 : 0;
+
+            foreach (var p in ModelInfo.For(model.GetType()).Properties)
             {
                 switch (p.Kind)
                 {
                     case PropertyKind.Value:
-                        var value = p.Get(item);
-                        hash.Add(value is byte[] bytes ? bytes.Length : value);
+                        add(p.HashOf(model));
                         break;
 
                     case PropertyKind.Object:
-                        hash.Add(RuntimeHelpers.GetHashCode(p.Get(item) ?? 0));
-                        break;
-
                     case PropertyKind.Embedded:
-                        if (depth < 2) hash.Add(Of(p.Get(item), depth + 1));
+                        add(ofLink(p, p.Get(model)));
                         break;
 
                     case PropertyKind.ValueList:
                     case PropertyKind.ObjectList:
                     case PropertyKind.EmbeddedList:
-                        var list = p.GetList(item);
-                        hash.Add(list?.Count ?? -1);
+                        var list = p.GetList(model);
+                        add(list?.Count ?? -1);
 
-                        if (list != null && depth < 1)
-                        {
-                            foreach (var element in list)
-                                hash.Add(p.Kind == PropertyKind.ObjectList ? RuntimeHelpers.GetHashCode(element ?? 0) : Of(element, depth + 1));
-                        }
+                        if (list == null || list.Count == 0) break;
+
+                        foreach (var element in list)
+                            add(p.Kind == PropertyKind.ValueList ? element?.GetHashCode() ?? 0 : ofLink(p, element));
 
                         break;
                 }
             }
 
-            return hash.ToHashCode();
+            model.Hashed = (delivery, hash);
+            return hash;
+
+            // One value that differs always makes another hash.
+            void add(int value) => hash = unchecked((hash ^ value) * 16777619);
+        }
+
+        private int ofLink(ModelProperty property, object? linked)
+        {
+            if (linked == null) return 0;
+
+            int identity = RuntimeHelpers.GetHashCode(linked);
+            return property.Followed ? HashCode.Combine(identity, Of(linked)) : identity;
         }
     }
 
