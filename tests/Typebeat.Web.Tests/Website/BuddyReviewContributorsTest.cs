@@ -161,6 +161,38 @@ public class BuddyReviewContributorsTest
         });
     }
 
+    [Test]
+    public async Task TheFeedCountsOnlyTheDifficultiesTheSetHas()
+    {
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+
+            // One live, one an update left out, one that was never uploaded.
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, difficulty_rating, filename) VALUES
+                    (@quietSet, 'live', @a, 100, 5, 'live.osu'),
+                    (@quietSet, 'left out', @b, 300, 8, NULL),
+                    (@quietSet, '', @c, 0, 0, NULL)
+                """,
+                new { quietSet, a = Guid.NewGuid().ToString("N"), b = Guid.NewGuid().ToString("N"), c = Guid.NewGuid().ToString("N") });
+        }
+
+        using var factory = WebsiteFixture.CreateSecondaryHost(builder => builder.UseSetting("TYPEBEAT_BUDDY_KEY", key));
+        using var client = factory.CreateDefaultClient(WebsiteFixture.BaseAddress);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v2/beatmapsets/newly-ranked?after_id={laterEvent}&limit=1");
+        request.Headers.Add(BuddyEndpoints.KEY_HEADER, key);
+
+        using var response = await client.SendAsync(request);
+        var set = JObject.Parse(await response.Content.ReadAsStringAsync())["sets"]!.Single();
+
+        Assert.That(
+            ((long)set["setId"]!, (int)set["difficultyCount"]!, (double)set["minStars"]!, (double)set["maxStars"]!, (double)set["lengthSeconds"]!),
+            Is.EqualTo((quietSet, 1, 5.0, 5.0, 100.0)));
+    }
+
     // ---- helpers ----
 
     private static async Task<long> userAsync(NpgsqlConnection conn, string prefix, bool mapReviewer = false, bool admin = false)
