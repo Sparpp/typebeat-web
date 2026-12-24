@@ -179,6 +179,21 @@ public class BackingVocalParityTest
     }
 
     /// <summary>
+    /// Subdivided words ("joined" pieces) with other words sung over them, stored in the order the game keeps and out of it,
+    /// and pieces that no longer touch the one before them.
+    /// </summary>
+    private static string subdividedSave()
+    {
+        string osu = editorSave();
+        const string subdivided = ",\"backing\":[{\"text\":\"h\",\"start_ms\":1500,\"end_ms\":1700},{\"text\":\"a\",\"start_ms\":1700,\"end_ms\":1900,\"joined\":true},"
+                                  + "{\"text\":\"oh\",\"start_ms\":1600,\"end_ms\":1800},{\"text\":\"no\",\"start_ms\":2000,\"end_ms\":2100,\"joined\":true},"
+                                  + "{\"text\":\"la\",\"start_ms\":1200,\"end_ms\":1400},{\"text\":\"lo\",\"start_ms\":1400.0005,\"end_ms\":2500,\"joined\":true},{\"text\":\"kind\",\"start_ms\":2500,\"end_ms\":2600,\"joined\":1}]}";
+        int at = osu.IndexOf(",\"backing\":[", StringComparison.Ordinal);
+        int end = osu.IndexOf("]}", at, StringComparison.Ordinal) + 2;
+        return osu[..at] + subdivided + osu[end..];
+    }
+
+    /// <summary>
     /// The browser's half of the display (typebeat-player.js and buildBeatmap) against the game's:
     /// the same words read and fitted out of the same bytes, the same resting place across the line,
     /// the same tilt (the hash and its half-to-even rounding ported bit for bit) and the same pop-up
@@ -187,7 +202,7 @@ public class BackingVocalParityTest
     [Test]
     public void TheBrowserReadsPlacesTiltsAndPopsThemAsDesktopDoes()
     {
-        string[] osu = [editorSave(), lrcImport(), messySave()];
+        string[] osu = [editorSave(), lrcImport(), messySave(), subdividedSave()];
         (string Text, double Start, int Index)[] tilts =
         [
             ("down", 2600, 0), ("(down)", 3100.5, 1), ("ooh", 4200, 0), ("d\u00eda", 2500.5, 3), ("yeah yeah", 2601.5, 7), ("x", -40, 2), ("\u305a\u3063\u3068", 123456.25, 0),
@@ -240,7 +255,8 @@ public class BackingVocalParityTest
                 {
                     var words = browserLines[l].EnumerateArray().Select(w => new BackingVocal(
                         w.GetProperty("text").GetString()!, w.GetProperty("start").GetDouble(), w.GetProperty("end").GetDouble(),
-                        w.GetProperty("anchor").ValueKind == System.Text.Json.JsonValueKind.Null ? null : w.GetProperty("anchor").GetDouble())).ToArray();
+                        w.GetProperty("anchor").ValueKind == System.Text.Json.JsonValueKind.Null ? null : w.GetProperty("anchor").GetDouble(),
+                        w.GetProperty("joined").GetBoolean())).ToArray();
 
                     Assert.That(words, Is.EqualTo(client[l].BackingVocals), $"file {f} line {l}: the words read and fitted");
                 }
@@ -248,6 +264,7 @@ public class BackingVocalParityTest
 
             Assert.That(clientLines(osu[2]).SelectMany(l => l.BackingVocals).Select(w => w.Text), Is.EqualTo(new[] { "early", "a b", "left", "kind", "late", "ooh" }),
                 "the messy fixture really exercises the reader");
+            Assert.That(BackingVocals.SpellOut(clientLines(osu[3])[0].BackingVocals), Is.EqualTo("la|lo h|a oh no kind"));
 
             var browserTilts = browser.GetProperty("tilts").EnumerateArray().Select(e => e.GetDouble()).ToArray();
 

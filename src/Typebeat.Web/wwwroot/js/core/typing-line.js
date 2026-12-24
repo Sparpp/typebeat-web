@@ -1560,24 +1560,37 @@
             const start = item.start_ms;
             const end = typeof item.end_ms === 'number' && isFinite(item.end_ms) ? Math.max(start, item.end_ms) : start;
             const anchor = typeof item.anchor === 'number' && isFinite(item.anchor) ? clamp(item.anchor, 0, 1) : null;
-            words.push({ text: text, start: start, end: end, anchor: anchor });
+            words.push({ text: text, start: start, end: end, anchor: anchor, joined: item.joined === true });
         }
         return words.length > 0 ? words : EMPTY_BACKING;
     }
 
+    const BACKING_JOINED_TOLERANCE_MS = 0.001; // BackingVocals.joined_tolerance_ms
+
     /// BackingVocals.Fit: each start clamped into the window, each end into [its start, the window's
-    /// end], and the list ordered by start (Array.prototype.sort is stable, as the C# OrderBy is).
+    /// end], and the list ordered by when each WORD starts (Array.prototype.sort is stable, as the C#
+    /// OrderBy is). The pieces of a subdivided word ("joined", each starting where the one before it
+    /// ends) stay together, so a word sung over it comes after all of them.
     function fitBacking(words, start, end) {
         if (!words || words.length === 0) return EMPTY_BACKING;
         if (end < start) end = start;
-        const fitted = [];
+        const runs = [];
         for (const w of words) {
             if (!w.text) continue;
             const s = clamp(w.start, start, end);
-            fitted.push({ text: w.text, start: s, end: clamp(w.end, s, end), anchor: w.anchor });
+            const word = { text: w.text, start: s, end: clamp(w.end, s, end), anchor: w.anchor, joined: false };
+            const run = w.joined && runs.length > 0 ? runs[runs.length - 1] : null;
+            const before = run === null ? null : run[run.length - 1];
+            if (before !== null && Math.abs(before.end - s) <= BACKING_JOINED_TOLERANCE_MS) {
+                before.end = s;
+                word.joined = true;
+                run.push(word);
+            } else {
+                runs.push([word]);
+            }
         }
-        fitted.sort((a, b) => a.start - b.start);
-        return fitted;
+        runs.sort((a, b) => a[0].start - b[0].start);
+        return runs.flat();
     }
 
     // `holdLeadIn` is the hold lead-in era (TypingEngine.HoldLeadIn, backlog 494, see the HOLDS

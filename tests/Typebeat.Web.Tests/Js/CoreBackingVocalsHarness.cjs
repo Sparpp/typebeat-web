@@ -29,7 +29,7 @@ const cases = JSON.parse(require('fs').readFileSync(casesPath, 'utf8'));
 
 process.stdout.write(JSON.stringify({
     lines: cases.osu.map(osu => TB.buildBeatmap(TB.parseLyricOsu(osu), false).lines.map(l => l.backing.map(w => ({
-        text: w.text, start: w.start, end: w.end, anchor: w.anchor
+        text: w.text, start: w.start, end: w.end, anchor: w.anchor, joined: w.joined
     })))),
     tilts: cases.tilts.map(t => D.backingTiltOf({ text: t.text, start: t.start }, t.index)),
     poses: cases.elapsed.map(e => D.backingPoseAt(e)),
