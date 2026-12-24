@@ -198,9 +198,16 @@ async function main() {
         }
 
         // 1. The site's link to a map: the client boots, with every map of the site in it, and opens that one. The
-        // page runs slower meanwhile, as on a slow computer: song select then opens ahead of the game's library.
+        // page runs slower meanwhile, as on a slow computer: song select then opens ahead of the game's library. The first
+        // answer to one of its big downloads breaks off.
+        let brokeOff = false;
+        await page.route(url => url.pathname.endsWith('/packs/core.pack'), async route => {
+            brokeOff = true;
+            await route.abort('connectionreset');
+        }, { times: 1 });
         await page.goto(`${base}/play?set=${setId}`);
         await until('boot', s => s.screen, 180000);
+        if (!brokeOff) throw new Error('boot: core.pack was not asked for');
         const speed = await page.context().newCDPSession(page);
         await speed.send('Emulation.setCPUThrottlingRate', { rate: 4 });
         const opened = await until('open the linked map', s => s.screen === 'SoloSongSelect' && s.beatmapSet === setId, 180000);

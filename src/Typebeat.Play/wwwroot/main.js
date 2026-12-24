@@ -6,7 +6,7 @@ import { createAudio } from './audio.js';
 import { createHost } from './host.js';
 import { openStorage } from './storage.js';
 import { createSession } from './session.js';
-import { createLibrary, fetchSongs } from './library.js';
+import { createLibrary, fetchSongs, insist, Refused } from './library.js';
 
 // The game is typed with key presses, which the on-screen keyboard of a phone or a tablet does not send. The
 // classic player reads what it writes instead, so they get that one, with the same map.
@@ -47,22 +47,25 @@ function report(key, done, total) {
 }
 
 // Packs are compressed and asked for by the version of their content (stage.py), so the browser keeps them until they change.
+// One that breaks off is asked for again for half a minute, and the browser goes on from the part it has.
 let packVersions;
-async function fetchPack(name) {
+function fetchPack(name) {
     const path = `packs/${name}.pack`;
-    const response = await fetch(new URL(`${path}?v=${packVersions[name]}`, base));
-    if (!response.ok) throw new Error(`Could not download ${path} (${response.status}).`);
-    const total = Number(response.headers.get('content-length')) || 0;
-    let received = 0;
-    const counted = new TransformStream({
-        transform(chunk, controller) {
-            received += chunk.length;
-            report(name, received, Math.max(received, total));
-            controller.enqueue(chunk);
-        },
-    });
-    const unpacked = response.body.pipeThrough(counted).pipeThrough(new DecompressionStream('gzip'));
-    return new Uint8Array(await new Response(unpacked).arrayBuffer());
+    return insist(async () => {
+        const response = await fetch(new URL(`${path}?v=${packVersions[name]}`, base));
+        if (!response.ok) throw new Refused(path, response.status, `Could not download ${path} (${response.status}).`);
+        const total = Number(response.headers.get('content-length')) || 0;
+        let received = 0;
+        const counted = new TransformStream({
+            transform(chunk, controller) {
+                received += chunk.length;
+                report(name, received, Math.max(received, total));
+                controller.enqueue(chunk);
+            },
+        });
+        const unpacked = response.body.pipeThrough(counted).pipeThrough(new DecompressionStream('gzip'));
+        return new Uint8Array(await new Response(unpacked).arrayBuffer());
+    }, undefined, 6);
 }
 
 const message = document.getElementById('song-status');
