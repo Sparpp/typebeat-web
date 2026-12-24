@@ -109,10 +109,32 @@ namespace osu.Framework.Platform.Browser
             saved[path] = (info.Length, info.LastWriteTimeUtc.Ticks);
         }
 
+        private static bool held;
+        private static bool missed;
+
+        /// <summary>
+        /// Holds the periodic writing back while a song is being played: it goes through every stored file and writes the
+        /// whole database out, on the one thread that also draws and judges. <see cref="Sync"/> is not held back, so a
+        /// page that is hidden or closed still saves.
+        /// </summary>
+        public static bool Held
+        {
+            set
+            {
+                held = value;
+                if (!held && missed)
+                    timer?.Change(0, interval_milliseconds);
+            }
+        }
+
         /// <summary>Starts writing changes back periodically.</summary>
         public static void Start()
         {
-            timer ??= new Timer(_ => sync(false), null, interval_milliseconds, interval_milliseconds);
+            timer ??= new Timer(_ =>
+            {
+                missed = held;
+                if (!held) sync(false);
+            }, null, interval_milliseconds, interval_milliseconds);
         }
 
         /// <summary>Writes every change since the last sync back to the browser's storage now.</summary>

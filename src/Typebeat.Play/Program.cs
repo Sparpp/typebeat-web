@@ -15,6 +15,7 @@ using typebeat.Game.Online.API;
 using typebeat.Game.Overlays;
 using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.ImportLyrics;
+using typebeat.Game.Screens.Play;
 using typebeat.Game.Screens.Select;
 
 namespace Typebeat.Play;
@@ -89,7 +90,8 @@ public static partial class Program
             FriendlyGameName = OsuGameBase.GAME_NAME,
         });
 
-        // The database saves itself to its file; files are written back to the browser's storage.
+        // Files are written back to the browser's storage, and the database is saved to its file just before that, not on its own.
+        Realms.BrowserStore.SaveDelayMilliseconds = Timeout.Infinite;
         BrowserStorage.Flushing += Realms.BrowserStore.FlushAll;
         BrowserStorage.Start();
 
@@ -141,6 +143,7 @@ public partial class BrowserGame : OsuGame
                 BrowserUnavailable.Notify();
             }
         };
+        UserPlayingState.BindValueChanged(state => BrowserStorage.Held = state.NewValue == LocalUserPlayingState.Playing, true);
         BrowserLibrary.Status = Program.SongStatus;
         BrowserLibrary.Attach(Scheduler, RulesetStore.GetRuleset("typebeat")!, Dependencies.Get<RealmAccess>(), BeatmapManager,
             Dependencies.Get<BeatmapDifficultyCache>(), Environment.GetEnvironmentVariable("TYPEBEAT_API_URL") ?? string.Empty);
