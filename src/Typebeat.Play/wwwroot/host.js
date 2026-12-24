@@ -31,6 +31,7 @@ function letterOf(event) {
 // paste event carries the text the game reads).
 function browserKeeps(event) {
     if (['F5', 'F11', 'F12'].includes(event.code)) return true;
+    if (event.shiftKey && event.code === 'Insert') return true; // pastes as well
     const command = event.ctrlKey || event.metaKey;
     if (!command) return false;
     const letter = letterOf(event);

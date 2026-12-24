@@ -77,6 +77,8 @@ const assert = require('node:assert/strict');
     assert.equal(page.key('KeyC', 'c', { ctrlKey: true }).defaultPrevented, false);
     assert.equal(page.key('KeyI', 'c', { ctrlKey: true }).defaultPrevented, false);
     assert.equal(page.key('KeyQ', 'a', { ctrlKey: true }).defaultPrevented, true);
+    assert.equal(page.key('Insert', 'Insert', { shiftKey: true }).defaultPrevented, false); // the other way to paste
+    assert.equal(page.key('Insert', 'Insert').defaultPrevented, true);
     assert.equal(page.key('KeyC', 'с', { ctrlKey: true }).defaultPrevented, false); // a Russian keyboard's key for copying
 
     // A Mac says nothing of a key let go while Command is down.
