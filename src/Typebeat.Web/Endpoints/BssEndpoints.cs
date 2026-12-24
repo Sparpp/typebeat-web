@@ -92,6 +92,13 @@ public static class BssEndpoints
     /// </summary>
     public static readonly MinDataRate UploadMinBodyDataRate = new MinDataRate(bytesPerSecond: 30, gracePeriod: TimeSpan.FromSeconds(30));
 
+    /// <summary>
+    /// How the patch route reads its form: one part per changed or deleted file, where a rename is both
+    /// (the default limit is 1,024). The body is buffered as a whole, since the reader otherwise sets
+    /// 64 KB aside for every file part, however small, until the request ends.
+    /// </summary>
+    public static readonly FormOptions PatchFormOptions = new FormOptions { ValueCountLimit = 2 * PackageValidator.MaxFiles, BufferBody = true };
+
     // In-memory speed bump on the two upload routes, keyed by user id. Since backlog 189, uploads
     // arrive via the direct-origin host (not proxied through Cloudflare), so on that path this
     // limiter and the body cap above are the only layers, same doctrine as the login/register
@@ -442,8 +449,7 @@ public static class BssEndpoints
         {
             try
             {
-                // One part per changed or deleted file, and a rename is both. The default limit is 1,024.
-                form = await ctx.Request.ReadFormAsync(new FormOptions { ValueCountLimit = 2 * PackageValidator.MaxFiles }, ctx.RequestAborted);
+                form = await ctx.Request.ReadFormAsync(PatchFormOptions, ctx.RequestAborted);
             }
             catch (Exception e) when (isClientBodyError(e))
             {

@@ -1,10 +1,13 @@
+using System.IO.Pipelines;
+using Microsoft.AspNetCore.Http;
 using Typebeat.Web.Endpoints;
+using Typebeat.Web.Packages;
 
 namespace Typebeat.Web.Tests.Bss;
 
 /// <summary>
-/// Pins the per-endpoint Kestrel body policy on the two package-upload routes. Pure constant
-/// checks: the features these values are written into are Kestrel's and absent under TestServer,
+/// Pins the per-endpoint body policy on the two package-upload routes. The Kestrel half is pure
+/// constant checks: the features these values are written into are Kestrel's and absent under TestServer,
 /// so the wiring itself is only exercised in production. What CAN be pinned is the policy, so a
 /// drift in either number is a deliberate, visible edit.
 /// </summary>
@@ -35,5 +38,33 @@ public class UploadBodyPolicyTest
             Assert.That(BssEndpoints.UploadMinBodyDataRate.BytesPerSecond, Is.LessThan(240));
             Assert.That(BssEndpoints.UploadMinBodyDataRate.GracePeriod, Is.GreaterThan(TimeSpan.FromSeconds(5)));
         });
+    }
+
+    /// <summary>
+    /// Reading a patch of small files costs memory by its size, not by its number of parts: the form
+    /// reader's own buffers would be 64 KB for each, about 250 MB here.
+    /// </summary>
+    [Test]
+    public async Task ReadingAPatchOfManySmallFilesTakesLittleMemory()
+    {
+        int parts = 2 * PackageValidator.MaxFiles;
+
+        using var patch = new MultipartFormDataContent();
+
+        for (int i = 0; i < parts; i++)
+            patch.Add(new ByteArrayContent([1]), "filesChanged", $"{i}.txt");
+
+        var request = new DefaultHttpContext().Request;
+        request.ContentType = patch.Headers.ContentType!.ToString();
+
+        // Not seekable, like the body of a real request.
+        request.Body = PipeReader.Create(new MemoryStream(await patch.ReadAsByteArrayAsync())).AsStream();
+
+        long before = GC.GetTotalAllocatedBytes(precise: true);
+        var form = await request.ReadFormAsync(BssEndpoints.PatchFormOptions);
+        long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+
+        Assert.That(form.Files, Has.Count.EqualTo(parts));
+        Assert.That(allocated, Is.LessThan(64L * 1024 * 1024));
     }
 }

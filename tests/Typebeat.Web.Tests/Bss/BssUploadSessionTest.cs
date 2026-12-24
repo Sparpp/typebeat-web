@@ -188,6 +188,70 @@ public class BssUploadSessionTest
         });
     }
 
+    /// <summary>A renamed file is sent as one changed and one deleted, so this is 1,200 parts, over the form reader's default limit of 1,024.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task RenamingSixHundredFiles_IsAccepted(bool inChunks)
+    {
+        string name = inChunks ? "renames in chunks" : "renames direct";
+        var owner = await NewOwnerAsync(name);
+
+        (string Name, byte[] Content)[] kept =
+        [
+            ("easy.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+                creator: "session " + name, version: "easy", beatmapId: owner.BeatmapIds[0], beatmapSetId: owner.SetId))),
+            ("audio.mp3", BssSubmissionFlowTest.MakeWav(seconds: 1)),
+        ];
+        int[] files = Enumerable.Range(0, 600).ToArray();
+        byte[] content(int file) => SyntheticPackage.Utf8($"{name} {file}");
+
+        using (var zip = SyntheticPackage.Zip([.. kept, .. files.Select(f => ($"old/{f}.txt", content(f)))]))
+        using (var package = BssSubmissionFlowTest.PackageBody(zip.ToArray()))
+        using (var first = await BssSubmissionFlowTest.SendAsync(HttpMethod.Put, $"/bss/beatmapsets/{owner.SetId}", owner.Bearer, package))
+            Assert.That(first.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await first.Content.ReadAsStringAsync());
+
+        using var patch = new MultipartFormDataContent();
+
+        foreach (int file in files)
+        {
+            patch.Add(new ByteArrayContent(content(file)), "filesChanged", $"new/{file}.txt");
+            patch.Add(new StringContent($"old/{file}.txt"), "filesDeleted");
+        }
+
+        using (var response = inChunks
+                   ? await SendInChunksAsync(owner, patch)
+                   : await BssSubmissionFlowTest.SendAsync(HttpMethod.Patch, $"/bss/beatmapsets/{owner.SetId}", owner.Bearer, patch))
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await response.Content.ReadAsStringAsync());
+
+        await using var conn = await BssFixture.OpenDbAsync();
+
+        var manifest = await conn.QueryAsync<string>(
+            """
+            SELECT f.filename || ' ' || encode(f.sha256, 'hex') FROM version_files f
+            JOIN set_versions v ON v.id = f.version_id
+            WHERE v.set_id = @SetId AND v.version_no = 2
+            """,
+            new { owner.SetId });
+
+        Assert.That(manifest.Order(StringComparer.Ordinal), Is.EqualTo(
+            kept.Concat(files.Select(f => ($"new/{f}.txt", content(f)))).Select(f => $"{f.Item1} {Sha256Hex(f.Item2)}").Order(StringComparer.Ordinal)));
+    }
+
+    private static async Task<HttpResponseMessage> SendInChunksAsync(Owner owner, MultipartFormDataContent patch)
+    {
+        var (payload, contentType) = await MaterializeAsync(patch);
+        var created = await CreateSessionAsync(owner.Bearer, owner.SetId, "patch", payload, contentType);
+        string sessionId = (string)created["session_id"]!;
+
+        for (int i = 0; i < ChunkCount(payload.Length); i++)
+        {
+            using var stored = await PutChunkAsync(owner.Bearer, sessionId, i, ChunkOf(payload, i));
+            Assert.That(stored.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        }
+
+        return await BssSubmissionFlowTest.SendAsync(HttpMethod.Post, $"/bss/upload-sessions/{sessionId}/complete", owner.Bearer);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Resume, validation and ownership. Each of these leaks a live session on purpose, so each
     // runs as its own user: the per-user live-session cap is 3.
