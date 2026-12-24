@@ -41,7 +41,8 @@ namespace Typebeat.Web.Search;
 /// <para>SAFETY: the SQL this emits is a fixed shape; user text only ever reaches it as parameter
 /// VALUES. The tsquery is composed IN SQL from per-word parameters with <c>&amp;&amp;</c>, and a
 /// word is a run of letters, digits and combining marks only, so no tsquery operator
-/// (<c>&amp; | ! ( ) : * &lt; &gt; '</c>) can ever reach <c>to_tsquery</c>'s own grammar.</para>
+/// (<c>&amp; | ! ( ) : * &lt; &gt; '</c>) can ever reach <c>to_tsquery</c>'s own grammar. A word as it
+/// was typed only goes to <c>plainto_tsquery</c> and <c>phraseto_tsquery</c>, which have no operators.</para>
 /// </summary>
 public static class FreeTextSearch
 {
@@ -88,7 +89,8 @@ public static class FreeTextSearch
             return new FreeTextPredicate(Substring(), null, null, parameters);
         }
 
-        var (words, phrases) = Terms(text);
+        var terms = Split(text);
+        var (words, phrases) = Terms(terms);
 
         // Quotes are query syntax, not title text: the fragment reads the words the visitor typed
         // with the quote marks taken out.
@@ -102,28 +104,49 @@ public static class FreeTextSearch
         {
             var exactParts = new List<string>();
             var prefixParts = new List<string>();
+            int word = 0, phrase = 0, raw = 0;
 
-            for (int i = 0; i < words.Count; i++)
+            foreach (var term in terms)
             {
-                string name = $"{param_prefix}w{i}";
-                parameters[name] = words[i];
+                var exactRuns = new List<string>();
+                var prefixRuns = new List<string>();
 
-                // A single run is one lexeme to the 'simple' parser, so plainto_tsquery is its
-                // whole-word match and to_tsquery(run || ':*') its prefix match.
-                exactParts.Add($"plainto_tsquery('simple', @{name})");
-                prefixParts.Add(words[i].Length >= 2
-                    ? $"to_tsquery('simple', @{name} || ':*')"
-                    : $"plainto_tsquery('simple', @{name})");
-            }
+                if (term.Quoted)
+                {
+                    string name = $"{param_prefix}p{phrase}";
+                    parameters[name] = phrases[phrase++];
 
-            for (int i = 0; i < phrases.Count; i++)
-            {
-                string name = $"{param_prefix}p{i}";
-                parameters[name] = phrases[i];
+                    // A phrase stays a phrase in both layers: quoting is the visitor asking for exactly it.
+                    exactRuns.Add($"phraseto_tsquery('simple', @{name})");
+                    prefixRuns.Add($"phraseto_tsquery('simple', @{name})");
+                }
+                else
+                {
+                    foreach (string run in term.Runs)
+                    {
+                        string name = $"{param_prefix}w{word++}";
+                        parameters[name] = run;
 
-                // A phrase stays a phrase in both layers: quoting is the visitor asking for exactly it.
-                exactParts.Add($"phraseto_tsquery('simple', @{name})");
-                prefixParts.Add($"phraseto_tsquery('simple', @{name})");
+                        // A single run is one lexeme to the 'simple' parser, so plainto_tsquery is its
+                        // whole-word match and to_tsquery(run || ':*') its prefix match.
+                        exactRuns.Add($"plainto_tsquery('simple', @{name})");
+                        prefixRuns.Add(run.Length >= 2
+                            ? $"to_tsquery('simple', @{name} || ':*')"
+                            : $"plainto_tsquery('simple', @{name})");
+                    }
+                }
+
+                string? asTyped = null;
+
+                if (term.HasPunctuation)
+                {
+                    string name = $"{param_prefix}raw{raw++}";
+                    parameters[name] = term.Typed;
+                    asTyped = $"{(term.Quoted ? "phraseto" : "plainto")}_tsquery('simple', @{name})";
+                }
+
+                exactParts.Add(Either(exactRuns, asTyped));
+                prefixParts.Add(Either(prefixRuns, asTyped));
             }
 
             exact = "s.search @@ (" + string.Join(" && ", exactParts) + ")";
@@ -147,33 +170,52 @@ public static class FreeTextSearch
     /// <summary>
     /// Splits free text into bare words and quoted phrases, each reduced to its letter, digit and
     /// mark runs (lower-cased, since the vector is). A word with punctuation inside it
-    /// (<c>AC/DC</c>, <c>don't</c>) becomes its runs, which is how the 'simple' parser indexed it;
-    /// an unclosed quote runs to the end of the text; a term with no runs at all (punctuation,
-    /// operator characters) drops out.
+    /// (<c>AC/DC</c>, <c>don't</c>) becomes its runs; an unclosed quote runs to the end of
+    /// the text; a term with no runs at all (punctuation, operator characters) drops out.
     /// </summary>
-    public static (IReadOnlyList<string> Words, IReadOnlyList<string> Phrases) Terms(string text)
-    {
-        var words = new List<string>();
-        var phrases = new List<string>();
+    public static (IReadOnlyList<string> Words, IReadOnlyList<string> Phrases) Terms(string text) => Terms(Split(text));
 
+    private static (IReadOnlyList<string> Words, IReadOnlyList<string> Phrases) Terms(IReadOnlyList<Term> terms)
+        => (terms.Where(t => !t.Quoted).SelectMany(t => t.Runs).ToList(),
+            terms.Where(t => t.Quoted).Select(t => string.Join(' ', t.Runs)).ToList());
+
+    /// <summary>
+    /// One typed word, or one quoted phrase. The 'simple' parser indexes some words with punctuation inside
+    /// them by their runs (<c>don't</c>, <c>Jay-Z</c>) and others not (<c>ac/dc</c> and <c>n.w.a</c> whole,
+    /// <c>blink-182</c> as <c>blink</c> and <c>-182</c>), so such a term matches by its runs or as it was typed.
+    /// </summary>
+    private sealed record Term(string Typed, IReadOnlyList<string> Runs, bool Quoted)
+    {
+        public bool HasPunctuation => Typed.Count(c => !char.IsWhiteSpace(c)) > Runs.Sum(run => run.Length);
+    }
+
+    private static List<Term> Split(string text)
+    {
+        var terms = new List<Term>();
         string[] segments = text.Split('"');
+
         for (int i = 0; i < segments.Length; i++)
         {
-            var runs = lexeme_run.Matches(segments[i])
-                .Select(m => m.Value.ToLowerInvariant())
-                .ToList();
-
-            if (runs.Count == 0)
-                continue;
-
             // Odd segments sit between a pair of quote marks (or after an unclosed one).
-            if (i % 2 == 1)
-                phrases.Add(string.Join(' ', runs));
-            else
-                words.AddRange(runs);
+            bool quoted = i % 2 == 1;
+
+            foreach (string typed in quoted ? [segments[i]] : segments[i].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var runs = lexeme_run.Matches(typed).Select(m => m.Value.ToLowerInvariant()).ToList();
+
+                if (runs.Count > 0)
+                    terms.Add(new Term(typed, runs, quoted));
+            }
         }
 
-        return (words, phrases);
+        return terms;
+    }
+
+    /// <summary>Every run of a term, or the term as it was typed.</summary>
+    private static string Either(IReadOnlyList<string> runs, string? asTyped)
+    {
+        string all = string.Join(" && ", runs);
+        return asTyped is null ? all : $"(({all}) || {asTyped})";
     }
 
     public static string EscapeLike(string raw)

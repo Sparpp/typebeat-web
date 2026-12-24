@@ -55,6 +55,32 @@ public class BeatmapSearchOperatorTest
         });
     }
 
+    [TestCase("ac/dc", "AC/DC")]
+    [TestCase("blink-182", "blink-182")]
+    [TestCase("n.w.a", "N.W.A")]
+    [TestCase("jay-z", "Jay-Z")]
+    public async Task ANameWithPunctuation_IsFoundTogetherWithATag(string typed, string artist)
+    {
+        string mapper = "punct " + Regex.Replace(typed, "[^a-z]", "");
+        long set = await InsertSetByAsync(mapper);
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.ExecuteAsync("UPDATE beatmapsets SET artist = @artist, tags = 'punctuatedset loud' WHERE id = @set", new { set, artist });
+            await conn.ExecuteAsync(
+                $"UPDATE beatmapsets s SET search = {Typebeat.Web.Packages.PackageIngest.SearchVectorSql} FROM users u WHERE u.id = s.owner_id AND s.id = @set",
+                new { set });
+        }
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(typed + " punctuatedset"))), Is.EqualTo(new[] { set }));
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc($"\"{typed}\" punctuatedset"))), Is.EqualTo(new[] { set }));
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(typed + " punctuat"))), Is.EqualTo(new[] { set }), "the other words are still prefixes");
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(typed + " unpunctuatedset"))), Is.Empty);
+        });
+    }
+
     [Test]
     public async Task StarRange_NarrowsWithinScope()
     {

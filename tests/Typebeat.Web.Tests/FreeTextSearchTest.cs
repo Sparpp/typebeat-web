@@ -84,6 +84,21 @@ public class FreeTextSearchTest
     }
 
     [Test]
+    public void AWordWithPunctuation_AlsoMatchesAsItWasTyped()
+    {
+        var p = FreeTextSearch.Build("AC/DC rock")!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(p.Parameters["ft_raw0"], Is.EqualTo("AC/DC"));
+            Assert.That(p.Parameters.ContainsKey("ft_raw1"), Is.False);
+            Assert.That(p.TierSql, Does.Contain(
+                "((plainto_tsquery('simple', @ft_w0) && plainto_tsquery('simple', @ft_w1)) || plainto_tsquery('simple', @ft_raw0))"
+                + " && plainto_tsquery('simple', @ft_w2)"));
+        });
+    }
+
+    [Test]
     public void PunctuationOnly_KeepsTheSubstringLayerAlone()
     {
         var p = FreeTextSearch.Build("!!!&|")!;
@@ -163,6 +178,9 @@ public class FreeTextSearchTest
             // Every tsquery word is a bare run, so no tsquery operator can reach to_tsquery.
             Assert.That(p.Parameters.Where(kv => kv.Key.StartsWith("ft_w") || kv.Key.StartsWith("ft_p") || kv.Key.StartsWith("ft_t")).Select(kv => (string)kv.Value),
                 Is.All.Matches<string>(v => v.All(ch => char.IsLetterOrDigit(ch) || ch == ' ')));
+            // A word as it was typed only goes where operators mean nothing (plainto_ and phraseto_tsquery).
+            Assert.That(p.Parameters.Keys, Has.Some.StartsWith("ft_raw"));
+            Assert.That(p.TierSql, Does.Not.Match(@"(?<![a-z])to_tsquery\('simple', @ft_raw"));
         });
     }
 }
