@@ -712,6 +712,10 @@ public static class Report
             return;
         }
 
+        var unranked = plan.Unranked.Select(r => r.Stored.ScoreId).ToHashSet();
+
+        bool Ranked(RecalcResult r) => r.Recalculated ? r.NewRanked : r.Stored.Ranked && !unranked.Contains(r.Stored.ScoreId);
+
         int boards = 0, topChanged = 0, leftBoard = 0;
 
         foreach (var board in all.Where(r => r.Stored.BeatmapId != 0).GroupBy(r => r.Stored.BeatmapId))
@@ -746,11 +750,10 @@ public static class Report
         output.WriteLine($"  boards in this run         {boards}");
         output.WriteLine($"  boards whose #1 changes    {topChanged}" + (boards > 0 ? $"  ({Percent(topChanged, boards)})" : string.Empty));
         output.WriteLine($"  rows leaving the board     {leftBoard}");
-        output.WriteLine("  (rows the sweep did not touch are included on BOTH sides at their stored values, since they");
-        output.WriteLine("   stay on the board; leaving them out would invent place changes.)");
+        output.WriteLine("  (rows the sweep does not touch are included on BOTH sides at their stored values, since they");
+        output.WriteLine("   stay on the board; leaving them out would invent place changes. Rows an --unreplayable policy");
+        output.WriteLine("   unranks are taken off the board after it.)");
     }
-
-    private static bool Ranked(RecalcResult r) => r.Recalculated ? r.NewRanked : r.Stored.Ranked;
 
     private static long Total(RecalcResult r) => r.Recalculated ? r.NewTotalScore : r.Stored.TotalScore;
 

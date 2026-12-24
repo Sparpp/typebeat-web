@@ -1391,6 +1391,42 @@ public class ScoreRecalcTest
     }
 
     /// <summary>
+    /// The leaderboard section is what an unrank policy is weighed on, so it has to show the policy at
+    /// work: the rows it unranks leave their boards, and a first place it removes has changed. With the
+    /// policy at keep, or none given yet, the same rows stay where they are.
+    /// </summary>
+    [TestCase(UnreplayablePolicy.Unrank, 1)]
+    [TestCase(UnreplayablePolicy.Keep, 0)]
+    [TestCase(null, 0)]
+    public void TheLeaderboardImpactCountsTheRowsThePolicyUnranks(UnreplayablePolicy? policy, int expected)
+    {
+        var map = Beatmap();
+        var replay = CleanReplay(map);
+        var second = StoredFor(map, replay) with { ScoreId = 1, UserId = 1 };
+        var first = second with { ScoreId = 2, UserId = 2, TotalScore = second.TotalScore * 2, HasReplay = false };
+
+        var results = new[]
+        {
+            Recalculation.Run(second, Decoded(map, replay), mode: RecalcMode.Supersede),
+            Recalculation.Run(first, null, mode: RecalcMode.Supersede),
+        };
+
+        var policies = new Dictionary<UnreplayableCase, UnreplayablePolicy>();
+
+        if (policy is UnreplayablePolicy chosen)
+            policies[UnreplayableCase.NoReplay] = chosen;
+
+        var written = new StringWriter();
+        Report.Print(results, WritePlan.Build(results, RecalcMode.Supersede, policies, filtered: false), wholeTable: true, written);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(written.ToString(), Does.Contain($"rows leaving the board     {expected}"));
+            Assert.That(written.ToString(), Does.Contain($"boards whose #1 changes    {expected}"));
+        });
+    }
+
+    /// <summary>
     /// The least-privilege handover, proved end to end: a directory of real <c>.osr</c> files, real
     /// packages and a <c>scores.json</c> drives a full SUPERSEDE report with no database anywhere.
     /// That matters because it is how a sweep gets reviewed by someone who should not be handed a
