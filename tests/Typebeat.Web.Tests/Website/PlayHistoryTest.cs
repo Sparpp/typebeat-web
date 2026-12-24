@@ -88,6 +88,19 @@ public class PlayHistoryTest
 
     // ---- rendering ----
 
+    [TestCase(1, "1 play")]
+    [TestCase(2, "2 plays")]
+    public void TheChart_CountsOnePlayAsAPlay(long plays, string counted)
+    {
+        var chart = PlayHistory.Chart([new PlayHistory.MonthPlays(new DateOnly(2026, 5, 1), plays)]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(chart.Caption, Is.EqualTo($"May 2026 to May 2026 \u00b7 {counted}"));
+            Assert.That(chart.Tooltip(chart.Bars[0]), Is.EqualTo($"May 2026: {counted}"));
+        });
+    }
+
     [Test]
     public async Task Profile_RendersTheChart_WithABarPerMonthIncludingTheEmptyOnes()
     {

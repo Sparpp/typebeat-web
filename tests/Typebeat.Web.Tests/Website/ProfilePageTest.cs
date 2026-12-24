@@ -98,6 +98,7 @@ public class ProfilePageTest
     {
         using var response = await WebsiteFixture.Client.GetAsync($"/users/{starId}");
         string html = await response.Content.ReadAsStringAsync();
+        string rival = await WebsiteFixture.Client.GetStringAsync($"/users/{rivalId}");
 
         Assert.Multiple(() =>
         {
@@ -131,6 +132,7 @@ public class ProfilePageTest
             // Recent scores include the fail; most played counts every play (map A twice).
             Assert.That(html, Does.Contain("100,000"));
             Assert.That(html, Does.Contain("2 plays"));
+            Assert.That(rival, Does.Contain(">1 play<"));
 
             // Maps: own published sets as cards, the pending B-side included; the hidden set
             // never leaks to anonymous viewers.
