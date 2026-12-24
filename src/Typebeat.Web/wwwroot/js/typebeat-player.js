@@ -3629,7 +3629,8 @@
             for (const r of rows) {
                 if (!r.line) continue;
                 const pos = sweepFillFor(r.index, sweptLine, sungPoints[r.index], time);
-                const x = xAt(r, pos);
+                // Nothing is sung at 0, where xAt is already past a first letter that is held (LyricLineDisplay.SetSungPosition).
+                const x = pos > 0 ? xAt(r, pos) : 0;
                 r.sweepFill.style.width = x.toFixed(2) + 'px';
                 r.sweepGlow.style.transform = 'translateX(' + x.toFixed(2) + 'px)';
                 r.sweepGlow.style.opacity = (r === sungRow && x > 0.5) ? '0.9' : '0';
