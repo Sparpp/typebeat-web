@@ -415,14 +415,14 @@
    board at all, so no section. *@
 @if (Model.Set.Status is not ("wip" or "unranked"))
 {
-<section class="set-leaderboard">
+<section class="set-leaderboard" id="leaderboard">
     <div class="set-leaderboard__head">
         <h2>Leaderboard@(Model.Diffs.Count > 1 && Model.Diff is not null ? $": {Model.Diff.Name}" : "")</h2>
         @if (Model.Set.Status is "ranked" or "loved" && Model.Diff is not null)
         {
-            <div class="lb-tabs" role="tablist">
-                <a class="lb-tab @(Model.Board == "ranked" ? "is-active" : "")" href="/beatmapsets/@Model.Set.Id?diff=@Model.Diff.Id&board=ranked">Ranked</a>
-                <a class="lb-tab @(Model.Board == "unranked" ? "is-active" : "")" href="/beatmapsets/@Model.Set.Id?diff=@Model.Diff.Id&board=unranked">Unranked</a>
+            <div class="lb-tabs">
+                <a class="lb-tab @(Model.Board == "ranked" ? "is-active" : "")" href="/beatmapsets/@Model.Set.Id?diff=@Model.Diff.Id&board=ranked#leaderboard" aria-current="@(Model.Board == "ranked" ? "true" : null)">Ranked</a>
+                <a class="lb-tab @(Model.Board == "unranked" ? "is-active" : "")" href="/beatmapsets/@Model.Set.Id?diff=@Model.Diff.Id&board=unranked#leaderboard" aria-current="@(Model.Board == "unranked" ? "true" : null)">Unranked</a>
             </div>
         }
     </div>
