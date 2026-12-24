@@ -70,6 +70,13 @@ public class BrowserClientTest
     }
 
     [Test]
+    public void LostGraphics_BringTheGameBackOnce()
+    {
+        var result = JsHarness.Run("PlayGraphicsHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
     public async Task StagedClient_BootsFromPlayAndHasItsRuntimeAndDictionary()
     {
         string root = Path.Combine(JsHarness.RepoRoot(), "src", "Typebeat.Web", "wwwroot", "client");

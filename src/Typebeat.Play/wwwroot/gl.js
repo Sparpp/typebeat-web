@@ -166,3 +166,19 @@ export function createGL(canvas, heap) {
 
     return { gl, api };
 }
+
+// The browser takes the graphics away when the driver restarts, or as some computers wake up, and all that the game had
+// put there is gone with them: it stops with an error at the next shader it prepares. Loading the page again brings the
+// game back. Never twice within two minutes, or a driver that keeps failing would keep the page loading.
+export function reloadWhenLost(canvas, { storage = () => sessionStorage, now = Date.now, page = document, reload = () => location.reload() } = {}) {
+    const key = 'typebeat-graphics-lost';
+    canvas.addEventListener('webglcontextlost', () => {
+        try {
+            const last = Number(storage().getItem(key));
+            if (now() - last < 120000) return;
+            storage().setItem(key, now());
+        } catch { return; } // nowhere to remember the last time
+        if (page.visibilityState !== 'hidden') return reload();
+        page.addEventListener('visibilitychange', reload, { once: true });
+    });
+}

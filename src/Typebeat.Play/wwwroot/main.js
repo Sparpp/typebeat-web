@@ -1,7 +1,7 @@
 // Loads the type!beat client in the page: the .NET runtime with the game's own assemblies, the game's
 // resources, then the game itself on the browser host (Framework/Browser), driven by animation frames.
 import './sockets.js';
-import { createGL } from './gl.js';
+import { createGL, reloadWhenLost } from './gl.js';
 import { createAudio } from './audio.js';
 import { createHost } from './host.js';
 import { openStorage } from './storage.js';
@@ -138,6 +138,7 @@ try {
     const [runtime, shaders, files, ...packs] = await Promise.all([runtimeTask, shaderPack, dictionary, ...gamePacks]);
     const heap = () => runtime.localHeapViewU8();
     const { api: gl } = createGL(canvas, heap);
+    reloadWhenLost(canvas);
 
     const framework = await runtime.getAssemblyExports('osu.Framework.dll');
     const browser = framework.osu.Framework.Platform.Browser;
