@@ -29,6 +29,19 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    @if (browserClient)
+    {
+        @* The game is typed with key presses, which the on-screen keyboard of a phone or a tablet does not send. The
+           classic player reads what it writes instead, so they get that one, with the same map. Ahead of everything the
+           page loads: main.js asks the same again after all of it, and keeps the game from starting meanwhile. *@
+        <script>
+            if (matchMedia('(pointer: coarse)').matches) {
+                const classic = new URL(location.href);
+                classic.searchParams.set('classic', '1');
+                location.replace(classic);
+            }
+        </script>
+    }
     <title>@fullTitle</title>
     <meta name="description" content="@metaDescription" />
     @if (noIndex)

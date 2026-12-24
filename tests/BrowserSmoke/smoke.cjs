@@ -408,7 +408,7 @@ async function main() {
         const phone = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
         const game = [];
         phone.on('request', request => {
-            if (/\/client\/(packs|_framework)\//.test(request.url()))
+            if (/\/client\/(packs\/|_framework\/|menu-background)/.test(request.url()))
                 game.push(request.url());
         });
         await phone.goto(`${base}/play?set=${setId}`, { waitUntil: 'commit' });
