@@ -143,8 +143,9 @@ public sealed class IndexModel(
 
     public async Task<IActionResult> OnPostProfileAsync()
     {
+        // Signing in comes back here, where kept-text.js puts the text back in its box.
         if (CurrentUser is null)
-            return Redirect("/login");
+            return Redirect("/login" + ReturnAddress.QueryFor("/settings"));
 
         string description = (Description ?? string.Empty).ReplaceLineEndings("\n").Trim();
 

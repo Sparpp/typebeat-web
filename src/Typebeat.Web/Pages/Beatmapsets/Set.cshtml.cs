@@ -262,10 +262,16 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         return Redirect(Url.IsLocalUrl(returnUrl) ? returnUrl : $"/beatmapsets/{id}");
     }
 
+    /// <summary>
+    /// A text sent after the session has ended: signing in comes back to the page it was written on, where
+    /// kept-text.js puts it back in its box.
+    /// </summary>
+    private RedirectResult signInFor(string page) => Redirect("/login" + ReturnAddress.QueryFor(page));
+
     public async Task<IActionResult> OnPostReportAsync(long id, string? reason)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor($"/beatmapsets/{id}");
 
         reason = reason?.Trim() ?? string.Empty;
 
@@ -302,7 +308,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public async Task<IActionResult> OnPostDescriptionAsync(long id, string? description)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor($"/beatmapsets/{id}");
 
         description = (description ?? string.Empty).ReplaceLineEndings("\n").Trim();
 
@@ -331,7 +337,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public async Task<IActionResult> OnPostCommentAsync(long id, string? body)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor($"/beatmapsets/{id}#comments");
 
         // The page offers Settings instead of the comment box; this is for one opened before that.
         if (HttpContext.RequestServices.GetRequiredService<DiscordRequirement>().Blocks(CurrentUser))
