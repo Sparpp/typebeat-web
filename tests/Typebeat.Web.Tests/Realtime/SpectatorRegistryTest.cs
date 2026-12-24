@@ -25,13 +25,13 @@ public class SpectatorRegistryTest
     private SpectatorRegistry registry = null!;
 
     [SetUp]
-    public void SetUp()
+    public async Task SetUp()
     {
         fanout = new RecordingFanout();
         restrictions = new MemoryRestrictions();
         registry = new SpectatorRegistry(fanout, restrictions, NullLogger<SpectatorRegistry>.Instance);
-        registry.Connected(player, player_conn);
-        registry.Connected(watcher, watcher_conn);
+        await registry.ConnectedAsync(player, player_conn);
+        await registry.ConnectedAsync(watcher, watcher_conn);
     }
 
     [Test]
@@ -174,6 +174,38 @@ public class SpectatorRegistryTest
             Assert.That(fanout.To("user:" + player).Last().Args[0], Is.EqualTo(watcher));
             Assert.That(fanout.To(watcher_conn), Is.Empty);
         });
+    }
+
+    [Test]
+    public async Task APlayerWhoConnectsAgain_IsToldWhoIsStillWatching()
+    {
+        const int second = 30;
+        await registry.ConnectedAsync(second, "s1");
+        await registry.StartWatchingAsync(watcher_conn, "watcher", player);
+        await registry.StartWatchingAsync("s1", "second", player);
+
+        await registry.DisconnectedAsync(player_conn);
+        await registry.EndWatchingAsync("s1", player);
+        await registry.ConnectedAsync(player, "p2");
+
+        var told = fanout.To("p2").Single();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(told.Method, Is.EqualTo("UserStartedWatching"));
+            Assert.That(((SpectatorUser[])told.Args[0]).Select(u => (u.OnlineID, u.Username)), Is.EqualTo(new[] { (watcher, "watcher") }));
+        });
+    }
+
+    [Test]
+    public async Task APlayerWatchedBeforeTheyConnect_IsToldOnceTheyDo()
+    {
+        const int late = 30;
+        await registry.StartWatchingAsync(watcher_conn, "watcher", late);
+        await registry.ConnectedAsync(late, "l1");
+
+        Assert.That(((SpectatorUser[])fanout.To("l1").Single().Args[0]).Single().OnlineID, Is.EqualTo(watcher));
+        Assert.That(fanout.To(player_conn), Is.Empty, "a player nobody watches is told nothing");
     }
 
     [Test]
@@ -335,7 +367,7 @@ public class SpectatorRegistryTest
     {
         // Refusing it would stall the stream: the client re-sends a refused bundle until it is accepted.
         const string early_conn = "w0";
-        registry.Connected(30, early_conn);
+        await registry.ConnectedAsync(30, early_conn);
 
         await registry.BeginPlayAsync(player_conn, null, state());
         await registry.StartWatchingAsync(early_conn, "early", player);
@@ -369,7 +401,7 @@ public class SpectatorRegistryTest
     public async Task Activity_CountsTheLiveSessions_AndTheWatchedOnes()
     {
         const int other = 30;
-        registry.Connected(other, "o1");
+        await registry.ConnectedAsync(other, "o1");
 
         Assert.That(registry.Activity(), Is.EqualTo((0, 0)));
 

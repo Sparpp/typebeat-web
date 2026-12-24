@@ -46,10 +46,7 @@ public sealed class SpectatorHub(UserConnections connections, SpectatorRegistry 
         => registry.EndWatchingAsync(Context.ConnectionId, userId);
 
     protected override Task OnUserConnectedAsync(int userId, string connectionId)
-    {
-        registry.Connected(userId, connectionId);
-        return Task.CompletedTask;
-    }
+        => registry.ConnectedAsync(userId, connectionId);
 
     protected override Task CleanUpConnectionAsync(int userId, string connectionId)
         => registry.DisconnectedAsync(connectionId);
