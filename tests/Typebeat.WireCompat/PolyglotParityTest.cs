@@ -116,6 +116,11 @@ public class PolyglotParityTest
         line("nakushita kotoba", 29000, 32000, "失くした言葉",
             unit("nakushita", 29000, 30500), unit("kotoba", 30500, 31500, "言葉")),
         line("hoshi", 32000, 34000, "欲しい", unit("hoshi", 32000, 33500, "欲しい")),
+        // Readings with a small kana where an even division over the characters would cut.
+        line("kyou no kyori", 34000, 37000, "今日の距離",
+            unit("kyou", 34000, 35000, "今日", boundaries: [34600], splits: [3]), unit("no", 35000, 35300, "の"), unit("kyori", 35300, 36500, "距離")),
+        line("kachoufuugetsu sho 100nen", 37000, 41000, null,
+            unit("kachoufuugetsu", 37000, 38500, "花鳥風月"), unit("sho", 38500, 39200, "小夜"), unit("hyakunen", 39200, 40500, "100年")),
     ];
 
     private static (string Name, ClientLine[] Lines, BeatmapLanguage Language)[] fixtures() =>

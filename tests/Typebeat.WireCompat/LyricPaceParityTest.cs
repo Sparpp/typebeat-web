@@ -670,7 +670,8 @@ public class LyricPaceParityTest
             // captions and character timings of the same plays.
             // Both moved in PR 69: every map is rated again (pace 34, which also took back 31's half beats), the
             // pp dials are retuned and the memory mods read the map's unique text (pp 28).
-            Assert.That(ServerPace.VERSION, Is.EqualTo(34));
+            // Pace alone moved to 35 for the Japanese syllables a Polyglot play is typed in, as at 32.
+            Assert.That(ServerPace.VERSION, Is.EqualTo(35));
             Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(28)); // pp:version
         });
     }
