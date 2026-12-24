@@ -37,6 +37,18 @@ public class BrowserClientTest
     }
 
     [Test]
+    public void ClassicPlayer_IsOfferedWithTheMapThePageWasOpenedFor()
+    {
+        var result = JsHarness.Run("PlayClassicLinkHarness.cjs");
+        const string expected = "https://x/play?set=7&diff=9&classic=1";
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.GetProperty("offered").GetString(), Is.EqualTo(expected), "the link, when the game cannot start");
+            Assert.That(result.GetProperty("sentTo").GetString(), Is.EqualTo(expected), "a phone, at once");
+        });
+    }
+
+    [Test]
     public async Task StagedClient_BootsFromPlayAndHasItsRuntimeAndDictionary()
     {
         string root = Path.Combine(JsHarness.RepoRoot(), "src", "Typebeat.Web", "wwwroot", "client");

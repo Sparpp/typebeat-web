@@ -9,10 +9,10 @@ import { createLibrary, fetchSongs } from './library.js';
 
 // The game is typed with key presses, which the on-screen keyboard of a phone or a tablet does not send. The
 // classic player reads what it writes instead, so they get that one, with the same map.
+const classicUrl = new URL(location.href);
+classicUrl.searchParams.set('classic', '1');
 if (matchMedia('(pointer: coarse)').matches) {
-    const classic = new URL(location.href);
-    classic.searchParams.set('classic', '1');
-    location.replace(classic);
+    location.replace(classicUrl);
     await new Promise(() => { }); // nothing else is to load while the browser leaves
 }
 
@@ -27,7 +27,10 @@ function fail(error) {
     loading.hidden = false;
     loading.classList.add('failed');
     const classic = loading.querySelector('.classic-link');
-    if (classic) classic.hidden = false;
+    if (classic) {
+        classic.href = classicUrl;
+        classic.hidden = false;
+    }
     status.textContent = `type!beat could not start. ${String(error?.message ?? error).split('\n')[0]}`;
     bar.hidden = true;
 }
