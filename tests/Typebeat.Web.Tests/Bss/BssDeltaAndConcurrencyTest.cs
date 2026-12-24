@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Dapper;
 using Newtonsoft.Json.Linq;
+using SkiaSharp;
+using Typebeat.Web.Packages;
 
 namespace Typebeat.Web.Tests.Bss;
 
@@ -170,6 +172,120 @@ public class BssDeltaAndConcurrencyTest
         });
 
         Assert.That(StoredFile($"packages/{setId}/2.typb"), Does.Exist, "the new version's package was assembled before commit");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Values each difficulty has of its own (finding: the set took them from a difficulty that was not changed).
+    // ---------------------------------------------------------------------------------------------
+
+    [Test]
+    public async Task PatchingOneDifficulty_GivesTheSetTheValuesChangedInIt()
+    {
+        var (bearer, setId, ids) = await CreateUploadedSetAsync("own values user", diffCount: 2);
+
+        string osu(int diff, string name, string bpm = "0,500,4,2,0,100,1,0", string language = "", string titleUnicode = "Neon Nights", string background = "bg.jpg")
+            => SyntheticPackage.OsuText(creator: "own values user", version: name, beatmapId: ids[diff], beatmapSetId: setId,
+                timingPoints: [bpm], language: language, titleUnicode: titleUnicode, background: background);
+
+        async Task expectAsync(string when, double bpm, string language, string titleUnicode, SKColor cover)
+        {
+            await using var conn = await BssFixture.OpenDbAsync();
+            var set = await conn.QuerySingleAsync<(double Bpm, string Language, string TitleUnicode, string CoverKey)>(
+                "SELECT bpm::float8, language, title_unicode, cover_key FROM beatmapsets WHERE id = @setId", new { setId });
+
+            using var image = SKBitmap.Decode(StoredFile($"{set.CoverKey}/list.jpg"));
+            var pixel = image.GetPixel(image.Width / 2, image.Height / 2);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That((set.Bpm, set.Language, set.TitleUnicode), Is.EqualTo((bpm, language, titleUnicode)), when);
+                Assert.That(pixel.Red > 128, Is.EqualTo(cover.Red > 128), when);
+                Assert.That(pixel.Blue > 128, Is.EqualTo(cover.Blue > 128), when);
+            });
+        }
+
+        string first = osu(0, "diff 1", bpm: "0,400,4,2,0,100,1,0", language: "japanese", titleUnicode: "First", background: "red.png");
+        await patchAsync(bearer, setId, ("map1.osu", SyntheticPackage.Utf8(first)), ("red.png", flatPng(SKColors.Red)));
+        await expectAsync("changed in the first", 150, "japanese", "First", SKColors.Red);
+
+        await patchAsync(bearer, setId, ("map1.osu", SyntheticPackage.Utf8(first.Replace("Version:diff 1", "Version:renamed"))));
+        await expectAsync("another change in the first", 150, "japanese", "First", SKColors.Red);
+
+        await patchAsync(bearer, setId, ("map2.osu", SyntheticPackage.Utf8(osu(1, "renamed too"))));
+        await expectAsync("another change in the second", 150, "japanese", "First", SKColors.Red);
+
+        await patchAsync(bearer, setId, ("map2.osu", SyntheticPackage.Utf8(osu(1, "renamed too", bpm: "0,300,4,2,0,100,1,0"))));
+        await expectAsync("one value changed in the second", 200, "japanese", "First", SKColors.Red);
+
+        string second = osu(1, "renamed too", bpm: "0,300,4,2,0,100,1,0", language: "korean", titleUnicode: "Second", background: "blue.png");
+        await patchAsync(bearer, setId, ("map2.osu", SyntheticPackage.Utf8(second)), ("blue.png", flatPng(SKColors.Blue)));
+        await expectAsync("the others changed in the second", 200, "korean", "Second", SKColors.Blue);
+    }
+
+    [Test]
+    public async Task PatchingOneDifficulty_MakesTheClipFromItsPreviewPoint()
+    {
+        if (!PreviewGenerator.IsFfmpegAvailable())
+            Assert.Ignore("ffmpeg is not on PATH");
+
+        const string username = "own clip user";
+        var (bearer, setId, ids) = await CreateUploadedSetAsync(username, diffCount: 2);
+
+        byte[] osu(int diff, double previewTime, string font = "") => SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+            creator: username, version: $"diff {diff + 1}", lyricFont: font, beatmapId: ids[diff], beatmapSetId: setId, previewTime: previewTime, audioFilename: "song.wav"));
+
+        // Two seconds of sound: the later the clip starts, the smaller it is.
+        long clipSize() => new FileInfo(StoredFile($"previews/{setId}.mp3")).Length;
+
+        await patchAsync(bearer, setId, ("song.wav", BssSubmissionFlowTest.MakeWav(seconds: 2)), ("map1.osu", osu(0, 0)), ("map2.osu", osu(1, 0)));
+        long whole = clipSize();
+
+        await patchAsync(bearer, setId, ("map1.osu", osu(0, 1000)));
+        long half = clipSize();
+
+        await patchAsync(bearer, setId, ("map1.osu", osu(0, 1000, font: "Changed")));
+        long unmoved = clipSize();
+
+        // A longer song in both, and the point moved to its last second in the second one only.
+        await patchAsync(bearer, setId, ("song.wav", BssSubmissionFlowTest.MakeWav(seconds: 3)), ("map1.osu", osu(0, 1000)), ("map2.osu", osu(1, 2000)));
+        long newSong = clipSize();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(half, Is.LessThan(whole * 3 / 4), "the clip starts at the point just set");
+            Assert.That(unmoved, Is.EqualTo(half), "and stays there while no point is moved");
+            Assert.That(newSong, Is.LessThan(whole * 3 / 4), "a point set together with a new song counts too");
+        });
+    }
+
+    [Test]
+    public async Task RemovingADifficulty_TakesItsValuesOffTheSet()
+    {
+        const string username = "removed values user";
+        var (bearer, setId, ids) = await CreateUploadedSetAsync(username, diffCount: 4);
+
+        (string, byte[]) osu(int diff, int beatLength, string background) => ($"map{diff + 1}.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+            creator: username, version: $"diff {diff + 1}", beatmapId: ids[diff], beatmapSetId: setId, timingPoints: [$"0,{beatLength},4,2,0,100,1,0"], background: background)));
+
+        async Task<(double Bpm, bool Red, bool Blue)> shownAsync()
+        {
+            await using var conn = await BssFixture.OpenDbAsync();
+            var set = await conn.QuerySingleAsync<(double Bpm, string CoverKey)>("SELECT bpm::float8, cover_key FROM beatmapsets WHERE id = @setId", new { setId });
+
+            using var image = SKBitmap.Decode(StoredFile($"{set.CoverKey}/list.jpg"));
+            var pixel = image.GetPixel(image.Width / 2, image.Height / 2);
+            return (set.Bpm, pixel.Red > 128, pixel.Blue > 128);
+        }
+
+        await patchAsync(bearer, setId, osu(0, 300, "blue.png"), osu(1, 600, "black.png"), ("blue.png", flatPng(SKColors.Blue)), ("black.png", flatPng(SKColors.Black)));
+        await patchAsync(bearer, setId, osu(2, 400, "red.png"), osu(3, 400, "red.png"), ("red.png", flatPng(SKColors.Red)));
+        Assert.That(await shownAsync(), Is.EqualTo((150d, true, false)), "changed last in the third and fourth");
+
+        await deleteAsync(bearer, setId, "map4.osu");
+        Assert.That(await shownAsync(), Is.EqualTo((150d, true, false)), "the third still has them");
+
+        await deleteAsync(bearer, setId, "map3.osu", "red.png");
+        Assert.That(await shownAsync(), Is.EqualTo((200d, false, true)), "no difficulty has them any more");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -398,6 +514,37 @@ public class BssDeltaAndConcurrencyTest
         entries.Add(("bg.jpg", SyntheticPackage.TinyPng()));
 
         return entries.ToArray();
+    }
+
+    /// <summary>PATCHes the changed files in, as the game does.</summary>
+    private static async Task patchAsync(string bearer, long setId, params (string Name, byte[] Content)[] changed)
+    {
+        using var body = new MultipartFormDataContent();
+
+        foreach (var (name, content) in changed)
+            body.Add(new ByteArrayContent(content), "filesChanged", name);
+
+        using var response = await BssSubmissionFlowTest.SendAsync(HttpMethod.Patch, $"/bss/beatmapsets/{setId}", bearer, body);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await response.Content.ReadAsStringAsync());
+    }
+
+    private static async Task deleteAsync(string bearer, long setId, params string[] filenames)
+    {
+        using var body = new MultipartFormDataContent();
+
+        foreach (string name in filenames)
+            body.Add(new StringContent(name), "filesDeleted");
+
+        using var response = await BssSubmissionFlowTest.SendAsync(HttpMethod.Patch, $"/bss/beatmapsets/{setId}", bearer, body);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), await response.Content.ReadAsStringAsync());
+    }
+
+    private static byte[] flatPng(SKColor colour)
+    {
+        using var image = new SKBitmap(64, 48);
+        image.Erase(colour);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
     }
 
     private static string Sha256Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

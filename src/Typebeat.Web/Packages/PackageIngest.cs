@@ -168,9 +168,13 @@ public sealed class PackageIngest(
     {
         var conn = scope.Connection;
 
-        long ownerId = await conn.ExecuteScalarAsync<long?>(
-                           "SELECT owner_id FROM beatmapsets WHERE id = @setId", new { setId })
-                       ?? throw new InvalidOperationException($"Beatmap set {setId} does not exist.");
+        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string? CoverKey, string? PreviewKey)?>(
+            "SELECT owner_id AS OwnerId, cover_key AS CoverKey, preview_key AS PreviewKey FROM beatmapsets WHERE id = @setId", new { setId });
+
+        if (set == null)
+            throw new InvalidOperationException($"Beatmap set {setId} does not exist.");
+
+        long ownerId = set.Value.OwnerId;
 
         var latest = await conn.QuerySingleOrDefaultAsync<(long VersionId, int VersionNo)?>(
             """
@@ -188,9 +192,11 @@ public sealed class PackageIngest(
                               .Select(f => (f.Sha256Hex, f.Size, f.Filename))
                               .ToHashSet();
 
+        List<PackageFileEntry> currentFiles = [];
+
         if (latest is { } latestVersion)
         {
-            var currentFiles = (await conn.QueryAsync<(byte[] Sha256, long Size, string Filename)>(
+            currentFiles = (await conn.QueryAsync<(byte[] Sha256, long Size, string Filename)>(
                     """
                     SELECT vf.sha256 AS Sha256, f.size AS Size, vf.filename AS Filename
                     FROM version_files vf
@@ -314,7 +320,14 @@ public sealed class PackageIngest(
 
         // ---- set metadata (package-driven; recon result.bss.metadata_rules) + search vector. ----
 
+        // The validator holds these alike in every difficulty; the rest are up to each one (SetValues).
         var primary = package.Difficulties[0];
+
+        var setValues = new SetValues(package, latest != null, await readPreviousDifficultiesAsync(package, currentFiles, ct), currentFiles);
+        var titleUnicodeFrom = setValues.SourceOf((d, _) => d.TitleUnicode);
+        var artistUnicodeFrom = setValues.SourceOf((d, _) => d.ArtistUnicode);
+        var languagesFrom = setValues.SourceOf((d, _) => string.Join(',', d.Languages));
+        var bpmFrom = setValues.SourceOf((d, _) => d.Bpm);
 
         // The status is read here and not at the start: this update waits for a review being saved and
         // holds back the next one, so a map ranked while its upload was stored is still demoted below.
@@ -322,9 +335,9 @@ public sealed class PackageIngest(
             """
             UPDATE beatmapsets
             SET title = @title,
-                title_unicode = @titleUnicode,
+                title_unicode = CASE WHEN @keepTitleUnicode THEN title_unicode ELSE @titleUnicode END,
                 artist = @artist,
-                artist_unicode = @artistUnicode,
+                artist_unicode = CASE WHEN @keepArtistUnicode THEN artist_unicode ELSE @artistUnicode END,
                 source = @source,
                 tags = @tags,
                 -- Song language (019_language.sql). A package that reports NO language (every
@@ -339,7 +352,7 @@ public sealed class PackageIngest(
                 -- set then holds exactly what that client's own file says, the one language it knows.
                 languages = CASE WHEN cardinality(@languages::text[]) > 0 THEN @languages::text[] ELSE languages END,
                 has_video = @hasVideo,
-                bpm = @bpm,
+                bpm = CASE WHEN @keepBpm THEN bpm ELSE @bpm::numeric END,
                 current_version = @versionNo,
                 updated_at = now()
             WHERE id = @setId
@@ -349,19 +362,21 @@ public sealed class PackageIngest(
             {
                 setId,
                 title = primary.Title,
-                titleUnicode = primary.TitleUnicode,
+                titleUnicode = titleUnicodeFrom?.TitleUnicode,
+                keepTitleUnicode = titleUnicodeFrom == null,
                 artist = primary.Artist,
-                artistUnicode = primary.ArtistUnicode,
+                artistUnicode = artistUnicodeFrom?.ArtistUnicode,
+                keepArtistUnicode = artistUnicodeFrom == null,
                 source = primary.Source,
                 tags = primary.Tags,
                 // Folded onto the canonical vocabulary here, so an unrecognised or "unspecified"
                 // value from any client lands as '' (= leave whatever is stored) rather than in
-                // the column. The primary difficulty speaks for the set, exactly as it does for
-                // title/artist/source/tags.
-                language = BeatmapLanguages.Primary(primary.Languages),
-                languages = primary.Languages.ToArray(),
+                // the column.
+                language = BeatmapLanguages.Primary(languagesFrom?.Languages ?? []),
+                languages = languagesFrom?.Languages.ToArray() ?? [],
                 hasVideo = package.HasVideo,
-                bpm = primary.Bpm,
+                bpm = bpmFrom?.Bpm,
+                keepBpm = bpmFrom == null,
                 versionNo,
             });
 
@@ -579,8 +594,15 @@ public sealed class PackageIngest(
 
         await PackageAssembler.StoreAsync(fileStore, packageKey, package.Files, ct);
 
-        string coverStatus = await generateCoversAsync(conn, package, primary, setId, versionNo, ct);
-        string previewStatus = await generatePreviewAsync(conn, package, primary, setId, ct);
+        // A set without a cover or a clip yet has nothing to keep.
+        var coverFrom = setValues.SourceOf((d, files) => findFile(files, d.BackgroundFilename)?.Sha256Hex) ?? (set.Value.CoverKey == null ? primary : null);
+        // A new song is new in every difficulty, a point that was moved with it only in some: the point goes first.
+        var previewFrom = setValues.ChangedIn((d, _) => d.PreviewTime)
+                          ?? setValues.SourceOf((d, files) => (findFile(files, d.AudioFilename)?.Sha256Hex, d.PreviewTime))
+                          ?? (set.Value.PreviewKey == null ? primary : null);
+
+        string coverStatus = coverFrom == null ? "unchanged" : await generateCoversAsync(conn, package, coverFrom, setId, versionNo, ct);
+        string previewStatus = previewFrom == null ? "unchanged" : await generatePreviewAsync(conn, package, previewFrom, setId, ct);
 
         // ---- the owner's answers to this map's reviews: the reviewers are told now that the version
         //      carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
@@ -992,11 +1014,74 @@ public sealed class PackageIngest(
         return rows.Select(r => new PackageFileEntry(r.Sha256, r.Size, r.Filename)).ToList();
     }
 
+    /// <summary>
+    /// Which difficulty the set takes a value from that each difficulty has of its own: the original title
+    /// and artist, the languages, the BPM, the cover and the preview clip. Where they differ, the one this
+    /// upload changed that value in counts. The order of the archive says nothing: a patch lists the changed
+    /// files last.
+    /// </summary>
+    private sealed class SetValues(ParsedPackage package, bool isUpdate, IReadOnlyDictionary<long, ParsedDifficulty> previous, IReadOnlyList<PackageFileEntry> previousFiles)
+    {
+        /// <summary>
+        /// Null when the difficulties differ and this upload changed the value in none of them: the set keeps the
+        /// one it has. Unless a value went away with a difficulty this upload removed: it may be the set's.
+        /// </summary>
+        public ParsedDifficulty? SourceOf<T>(Func<ParsedDifficulty, IReadOnlyList<PackageFileEntry>, T> valueIn)
+        {
+            var first = package.Difficulties[0];
+
+            if (!isUpdate || package.Difficulties.All(d => Equals(valueIn(d, package.Files), valueIn(first, package.Files))))
+                return first;
+
+            bool valueWentAway = previous.Any(p => package.Difficulties.All(d =>
+                d.BeatmapId != p.Key && !Equals(valueIn(p.Value, previousFiles), valueIn(d, package.Files))));
+
+            return ChangedIn(valueIn) ?? (valueWentAway ? first : null);
+        }
+
+        /// <summary>The first difficulty this upload changed the value in, if any.</summary>
+        public ParsedDifficulty? ChangedIn<T>(Func<ParsedDifficulty, IReadOnlyList<PackageFileEntry>, T> valueIn)
+            => package.Difficulties.FirstOrDefault(d =>
+                previous.TryGetValue(d.BeatmapId!.Value, out var before)
+                && !Equals(valueIn(before, previousFiles), valueIn(d, package.Files)));
+    }
+
+    /// <summary>
+    /// The difficulties of the version being replaced, by beatmap id, for <see cref="SetValues"/>. A set of one
+    /// has nothing to compare; a file that cannot be read is left out.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<long, ParsedDifficulty>> readPreviousDifficultiesAsync(
+        ParsedPackage package, IReadOnlyList<PackageFileEntry> previousFiles, CancellationToken ct)
+    {
+        var previous = new Dictionary<long, ParsedDifficulty>();
+
+        if (package.Difficulties.Count < 2)
+            return previous;
+
+        foreach (var file in previousFiles.Where(f => f.Filename.EndsWith(".osu", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                await using var blob = await fileStore.OpenBlobReadAsync(file.Sha256, ct);
+                var difficulty = BeatmapPackageParser.ParseDifficulty(file.Filename, BeatmapPackageParser.ReadBounded(blob, BeatmapPackageParser.MaxDifficultyBytes));
+
+                if (difficulty.BeatmapId is long id)
+                    previous[id] = difficulty;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                logger.LogWarning(e, "\"{Filename}\" of the previous version could not be read.", file.Filename);
+            }
+        }
+
+        return previous;
+    }
+
     private async Task<string> generateCoversAsync(
         NpgsqlConnection conn, ParsedPackage package, ParsedDifficulty primary, long setId, int versionNo, CancellationToken ct)
     {
-        var background = findFile(package, primary.BackgroundFilename)
-                         ?? package.Difficulties.Select(d => findFile(package, d.BackgroundFilename)).FirstOrDefault(f => f != null);
+        var background = findFile(package.Files, primary.BackgroundFilename)
+                         ?? package.Difficulties.Select(d => findFile(package.Files, d.BackgroundFilename)).FirstOrDefault(f => f != null);
 
         if (background == null)
             return "no_background";
@@ -1022,7 +1107,7 @@ public sealed class PackageIngest(
     private async Task<string> generatePreviewAsync(
         NpgsqlConnection conn, ParsedPackage package, ParsedDifficulty primary, long setId, CancellationToken ct)
     {
-        var audio = findFile(package, primary.AudioFilename);
+        var audio = findFile(package.Files, primary.AudioFilename);
 
         if (audio == null)
             return "no_audio"; // Unreachable after validation; kept for PATCH-era safety.
@@ -1053,13 +1138,13 @@ public sealed class PackageIngest(
         }
     }
 
-    private static PackageFileEntry? findFile(ParsedPackage package, string? filename)
+    private static PackageFileEntry? findFile(IReadOnlyList<PackageFileEntry> files, string? filename)
     {
         if (string.IsNullOrEmpty(filename))
             return null;
 
         string normalized = BeatmapPackageParser.NormalizeFilename(filename);
-        return package.Files.FirstOrDefault(f => string.Equals(f.Filename, normalized, StringComparison.OrdinalIgnoreCase));
+        return files.FirstOrDefault(f => string.Equals(f.Filename, normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     private static ZipArchive openArchive(Stream packageStream)
