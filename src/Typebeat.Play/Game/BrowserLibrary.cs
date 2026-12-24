@@ -789,6 +789,19 @@ namespace typebeat.Game.Screens.Select
             return arrived;
         }
 
+        /// <summary>
+        /// Whether a difficulty with a row has the same song as a map, so that both share an offset. The rows of the site's
+        /// maps have no files to tell it by, so for those it is what the site's record says.
+        /// </summary>
+        public static bool SharesSong(BeatmapInfo row, BeatmapInfo map)
+        {
+            if (!IsLibrary(row.ID))
+                return row.AudioEquals(map);
+
+            return row.ID == map.ID
+                   || (SongOf(map) is string song && Find(row.OnlineID) is BeatmapInfo record && namedIn(record).Any(name => pathOf(record, name) == song));
+        }
+
         // The song and the picture a chart names, both of which stand near its top.
         private static IEnumerable<string> namedIn(BeatmapInfo map)
         {

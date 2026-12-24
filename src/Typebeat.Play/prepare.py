@@ -688,6 +688,7 @@ patch(loader, '            CurrentPlayer = createPlayer();', '''            if (
 patch(loader, '            muteWarningShownOnce = sessionStatics.GetBindable<bool>(', f'''            {library}.Install(Beatmap.Value.BeatmapInfo);
 
             muteWarningShownOnce = sessionStatics.GetBindable<bool>(''')
+patch(play / 'PlayerSettings/BeatmapOffsetControl.cs', 'b.AudioEquals(beatmap.Value.BeatmapInfo)', f'{library}.SharesSong(b, beatmap.Value.BeatmapInfo)')
 display = play / 'BeatmapMetadataDisplay.cs'
 patch(display, '''                                new Sprite
                                 {
