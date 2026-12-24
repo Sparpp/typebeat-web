@@ -117,6 +117,18 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         if (text != null) clipboard.Pasted(text);
     });
 
+    // The first button pressed comes as a pointerdown and the last one let go as a pointerup, those in between as moves.
+    // The browser is told that each was used here: otherwise it takes the mouse's back button too and leaves the page.
+    const buttonMasks = [1, 4, 2, 8, 16]; // in the order of MouseEvent.button
+    let pressed = 0;
+    const setButtons = event => {
+        const changed = pressed ^ event.buttons;
+        pressed = event.buttons;
+        for (const [button, mask] of buttonMasks.entries())
+            if (changed & mask) win.Button(button, !!(pressed & mask));
+        if (changed) event.preventDefault();
+    };
+
     // Pointer: the mouse as a mouse, fingers as touches.
     const touches = new Map();
     canvas.addEventListener('pointermove', event => {
@@ -127,6 +139,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         }
         if (locked) win.MouseMoveBy(event.movementX * scale(), event.movementY * scale());
         else win.MouseMoveTo(...point(event));
+        if (pressed) setButtons(event);
     });
     canvas.addEventListener('pointerdown', event => {
         try { canvas.setPointerCapture?.(event.pointerId); } catch { }
@@ -142,7 +155,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             return;
         }
         win.MouseMoveTo(...point(event));
-        win.Button(event.button, true);
+        setButtons(event);
         event.preventDefault();
     });
     const release = event => {
@@ -153,7 +166,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             win.TouchEvent(index, ...point(event), false);
             return;
         }
-        win.Button(event.button, false);
+        setButtons(event);
     };
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
