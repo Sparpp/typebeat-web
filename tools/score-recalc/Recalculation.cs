@@ -63,7 +63,11 @@ public sealed record StoredScore(
     // scores.replay_pruned_at IS NOT NULL (042_replay_retention.sql): the server's housekeeping
     // deleted this row's replay under its retention rule, so HasReplay is false for a reason that
     // is NOT "never uploaded". APPENDED for the same positional-mapping reason as Ratings.
-    bool ReplayPruned = false)
+    bool ReplayPruned = false,
+    // scores.discord_held and scores.pp_version, read only so an apply can tell whether the row is
+    // still the one the sweep read. Appended, like the two above.
+    bool DiscordHeld = false,
+    int PpVersion = 0)
 {
     /// <summary>
     /// Whether this row was judged on a LADDER THIS CODE NO LONGER HAS, i.e. whether reproducing it

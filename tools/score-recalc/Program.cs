@@ -260,8 +260,17 @@ internal static class Cli
         if (mode == RecalcMode.Supersede && !ConfirmSupersede(options, plan, results))
             return 1;
 
-        int written = await ApplyAsync(conn, plan, cts.Token);
+        var (written, changed) = await ApplyAsync(conn, plan, cts.Token);
         Console.WriteLine($"\napplied: {written} score row(s) updated.");
+
+        if (changed.Count > 0)
+        {
+            Console.WriteLine($"\n{changed.Count} row(s) of the plan were NOT written: they changed on the site after this run read them.");
+            Console.WriteLine("Run the report and the apply again to reach them:");
+
+            foreach (long id in changed)
+                Console.WriteLine($"  score {id}");
+        }
 
         conn?.Dispose();
         return 0;
@@ -271,7 +280,7 @@ internal static class Cli
     // Reading
     // -----------------------------------------------------------------------------------------
 
-    private static async Task<List<StoredScore>> LoadScoresAsync(NpgsqlConnection conn, Options options, CancellationToken ct)
+    internal static async Task<List<StoredScore>> LoadScoresAsync(NpgsqlConnection conn, Options options, CancellationToken ct)
     {
         string filter = options.ScoreIds.Count > 0 ? "AND s.id = ANY(@ids)" : string.Empty;
         string ceiling = options.MaxScoreId is not null ? "AND s.id <= @maxScoreId" : string.Empty;
@@ -304,7 +313,9 @@ internal static class Cli
                     b.checksum_md5               AS CurrentChecksumMd5,
                     s.user_id                    AS UserId,
                     b.ratings::text              AS Ratings,
-                    s.replay_pruned_at IS NOT NULL AS ReplayPruned
+                    s.replay_pruned_at IS NOT NULL AS ReplayPruned,
+                    s.discord_held               AS DiscordHeld,
+                    s.pp_version::int            AS PpVersion
              FROM scores s
              JOIN beatmaps b ON b.id = s.beatmap_id
              WHERE s.ruleset_id = 0 {filter} {ceiling}
@@ -392,17 +403,48 @@ internal static class Cli
     }
 
     /// <summary>
-    /// Writes the plan, one transaction for the lot so a partial sweep can never leave half the
-    /// leaderboard on one rule and half on the other. Rows the plan does not name are not touched.
+    /// What a row has to look like still for an apply to write it: every column the site can change on
+    /// a finished score and this tool writes or prices from. A sweep reads the table once and then
+    /// replays for hours on a live game, where a score is unranked, released, marked or priced again
+    /// at any moment, and none of that may be written over with what the row held before.
+    /// </summary>
+    private const string still_as_read = """
+                WHERE id = @id
+                  AND ranked = @readRanked
+                  AND discord_held = @readHeld
+                  AND total_score = @readTotalScore
+                  AND mods = CAST(@readMods AS jsonb)
+                  AND pp = @readPp
+                  AND pp_version = @readPpVersion
+                """;
+
+    private static DynamicParameters AsRead(StoredScore stored) => new(new
+    {
+        id = stored.ScoreId,
+        readRanked = stored.Ranked,
+        readHeld = stored.DiscordHeld,
+        readTotalScore = stored.TotalScore,
+        readMods = stored.ModsJson,
+        readPp = stored.Pp,
+        readPpVersion = stored.PpVersion,
+    });
+
+    /// <summary>
+    /// Writes the plan, one transaction for the lot so a sweep that breaks off can never leave half the
+    /// leaderboard on one rule and half on the other. Rows the plan does not name are not touched, and
+    /// neither is a row that changed since the sweep read it (<see cref="still_as_read"/>): those come
+    /// back as <c>Changed</c>, for the operator to run again.
     ///
     /// <para><c>pp_version</c> is stamped only when the price is settled, exactly as
     /// <c>PpBackfill</c> does: an unsettled row keeps version 0 so the next boot reprices it once
     /// its map has a rate star rating.</para>
     /// </summary>
-    private static async Task<int> ApplyAsync(NpgsqlConnection conn, WritePlan plan, CancellationToken ct)
+    internal static async Task<(int Written, IReadOnlyList<long> Changed)> ApplyAsync(NpgsqlConnection conn, WritePlan plan, CancellationToken ct)
     {
+        var changed = new List<long>();
+
         if (plan.RowsWritten == 0)
-            return 0;
+            return (0, changed);
 
         await using var tx = await conn.BeginTransactionAsync(ct);
 
@@ -413,22 +455,43 @@ internal static class Cli
         // null/0 whatever its map's ratings do.
         foreach (var r in plan.Unranked)
         {
-            await conn.ExecuteAsync(
-                """
+            var parameters = AsRead(r.Stored);
+            parameters.Add("ppVersion", Typebeat.Web.Scoring.PerformancePoints.VERSION);
+
+            int rows = await conn.ExecuteAsync(
+                $"""
                 UPDATE scores
                 SET ranked     = false,
                     pp         = 0,
                     pp_version = @ppVersion
-                WHERE id = @id
+                {still_as_read}
                 """,
-                new { id = r.Stored.ScoreId, ppVersion = Typebeat.Web.Scoring.PerformancePoints.VERSION },
+                parameters,
                 tx);
+
+            if (rows == 0)
+                changed.Add(r.Stored.ScoreId);
         }
 
         foreach (var r in plan.Rejudged)
         {
-            await conn.ExecuteAsync(
-                """
+            var parameters = AsRead(r.Stored);
+            parameters.AddDynamicParams(new
+            {
+                statistics = WireCounts.Serialize(r.NewStatistics!),
+                maximumStatistics = WireCounts.Serialize(r.NewMaximumStatistics!),
+                maxCombo = r.NewMaxCombo,
+                totalScore = r.NewTotalScore,
+                accuracy = r.NewAccuracy,
+                completion = r.NewCompletion,
+                rank = r.NewRank,
+                ranked = r.NewRanked,
+                pp = r.NewPp ?? 0,
+                ppVersion = r.PpSettled ? Typebeat.Web.Scoring.PerformancePoints.VERSION : 0,
+            });
+
+            int rows = await conn.ExecuteAsync(
+                $"""
                 UPDATE scores
                 SET statistics         = CAST(@statistics AS jsonb),
                     maximum_statistics = CAST(@maximumStatistics AS jsonb),
@@ -440,27 +503,17 @@ internal static class Cli
                     ranked             = @ranked,
                     pp                 = @pp,
                     pp_version         = @ppVersion
-                WHERE id = @id
+                {still_as_read}
                 """,
-                new
-                {
-                    id = r.Stored.ScoreId,
-                    statistics = WireCounts.Serialize(r.NewStatistics!),
-                    maximumStatistics = WireCounts.Serialize(r.NewMaximumStatistics!),
-                    maxCombo = r.NewMaxCombo,
-                    totalScore = r.NewTotalScore,
-                    accuracy = r.NewAccuracy,
-                    completion = r.NewCompletion,
-                    rank = r.NewRank,
-                    ranked = r.NewRanked,
-                    pp = r.NewPp ?? 0,
-                    ppVersion = r.PpSettled ? Typebeat.Web.Scoring.PerformancePoints.VERSION : 0,
-                },
+                parameters,
                 tx);
+
+            if (rows == 0)
+                changed.Add(r.Stored.ScoreId);
         }
 
         await tx.CommitAsync(ct);
-        return plan.RowsWritten;
+        return (plan.RowsWritten - changed.Count, changed);
     }
 
     // -----------------------------------------------------------------------------------------
@@ -572,7 +625,7 @@ internal static class Cli
             """);
     }
 
-    private sealed class Options
+    internal sealed class Options
     {
         public string ConnectionString { get; private init; } = string.Empty;
         public string Site { get; private init; } = default_site;

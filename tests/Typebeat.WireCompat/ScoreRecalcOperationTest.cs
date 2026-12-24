@@ -1,0 +1,163 @@
+using Dapper;
+using Npgsql;
+using Typebeat.Tools.ScoreRecalc;
+
+namespace Typebeat.WireCompat;
+
+/// <summary>
+/// The parts of tools/score-recalc around the recalculation itself: reading the table, fetching from
+/// the site, writing the detail file and applying a plan. What a replay is worth is
+/// <see cref="ScoreRecalcTest"/>'s.
+/// </summary>
+[TestFixture]
+public class ScoreRecalcOperationTest
+{
+    /// <summary>The rows this fixture made, so it can take them out of the shared database again.</summary>
+    private readonly List<long> sets = new();
+
+    private long userId;
+
+    [OneTimeSetUp]
+    public async Task OneTimeSetUp()
+    {
+        await using var conn = await openAsync();
+
+        userId = await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO users (username, email, password_hash, verified_at) VALUES ('wc_recalc', 'wc_recalc@example.com', 'x', now()) RETURNING id");
+    }
+
+    [OneTimeTearDown]
+    public async Task OneTimeTearDown()
+    {
+        await using var conn = await openAsync();
+        await conn.ExecuteAsync(
+            """
+            DELETE FROM scores WHERE user_id = @userId;
+            DELETE FROM beatmaps WHERE set_id = ANY(@sets);
+            DELETE FROM beatmapsets WHERE id = ANY(@sets);
+            DELETE FROM users WHERE id = @userId;
+            """,
+            new { userId, sets = sets.ToArray() });
+    }
+
+    /// <summary>
+    /// The site is live during a sweep that takes hours, and the plan is worked out from rows read at
+    /// its start. A row somebody changed in between is left as they changed it, and named.
+    /// </summary>
+    [Test]
+    public async Task AnApplyLeavesARowAloneThatChangedAfterItWasRead()
+    {
+        long map = await addMapAsync("ranked");
+
+        long untouched = await addScoreAsync(map, ranked: true);
+        long unrankedByHand = await addScoreAsync(map, ranked: true);
+        long marked = await addScoreAsync(map, ranked: true);
+        long repriced = await addScoreAsync(map, ranked: true);
+        long released = await addScoreAsync(map, ranked: false, held: true);
+        long unrankedByPolicy = await addScoreAsync(map, ranked: true);
+        long markedBeforePolicy = await addScoreAsync(map, ranked: true);
+
+        await using var conn = await openAsync();
+
+        var read = await loadAsync(conn, untouched, unrankedByHand, marked, repriced, released, unrankedByPolicy, markedBeforePolicy);
+        Assert.That(read, Has.Count.EqualTo(7));
+
+        var results = read.Select(stored => stored.ScoreId == unrankedByPolicy || stored.ScoreId == markedBeforePolicy
+            ? Recalculation.Run(stored, null, mode: RecalcMode.Supersede)
+            : rejudged(stored)).ToList();
+
+        var plan = WritePlan.Build(
+            results,
+            RecalcMode.Supersede,
+            new Dictionary<UnreplayableCase, UnreplayablePolicy> { [UnreplayableCase.NoReplay] = UnreplayablePolicy.Unrank },
+            filtered: true);
+
+        Assert.That(plan.RowsWritten, Is.EqualTo(7));
+
+        // What the site and the admin tool do to a finished score, with the statements they do it with.
+        await conn.ExecuteAsync("UPDATE scores SET ranked = false, discord_held = false WHERE id = @unrankedByHand", new { unrankedByHand });
+        await conn.ExecuteAsync("UPDATE scores SET discord_held = false, ranked = true, pp_version = 0 WHERE id = @released", new { released });
+        await conn.ExecuteAsync("UPDATE scores SET pp_version = 0 WHERE id = @repriced", new { repriced });
+        await conn.ExecuteAsync(
+            """UPDATE scores SET mods = '[{"acronym":"CL"}]'::jsonb, total_score = 960, pp_version = 0 WHERE id = ANY(@ids)""",
+            new { ids = new[] { marked, markedBeforePolicy } });
+
+        var (written, changed) = await Cli.ApplyAsync(conn, plan, CancellationToken.None);
+
+        var now = (await loadAsync(conn, untouched, unrankedByHand, marked, repriced, released, unrankedByPolicy, markedBeforePolicy)).ToDictionary(s => s.ScoreId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(written, Is.EqualTo(2));
+            Assert.That(changed, Is.EquivalentTo(new[] { unrankedByHand, marked, repriced, released, markedBeforePolicy }));
+
+            Assert.That(now[untouched].TotalScore, Is.EqualTo(2000), "a row nobody touched is written");
+            Assert.That(now[untouched].Ranked, Is.True);
+            Assert.That(now[unrankedByPolicy].Ranked, Is.False);
+
+            Assert.That(now[unrankedByHand].Ranked, Is.False, "an unrank stands");
+            Assert.That(now[released].Ranked, Is.True, "a released play keeps the place it was given");
+            Assert.That(now[marked].TotalScore, Is.EqualTo(960), "a marked play keeps its reduced total");
+            Assert.That(now[repriced].PpVersion, Is.Zero, "a play waiting for its price still waits");
+            Assert.That(now[markedBeforePolicy].Ranked, Is.True);
+        });
+    }
+
+    /// <summary>The row re-derived to twice its total, which is all an apply needs to have something to write.</summary>
+    private static RecalcResult rejudged(StoredScore stored) => new(
+        stored, SkipReason.None, null,
+        new Dictionary<string, int>(), 0, 0, null, 1,
+        new Dictionary<string, int> { ["great"] = 10 }, new Dictionary<string, int> { ["great"] = 10 },
+        10, 2000, 1, 1, "X", true, true, stored.Ranked, 7, true, RecalcMode.Supersede);
+
+    private static async Task<List<StoredScore>> loadAsync(NpgsqlConnection conn, params long[] ids)
+    {
+        string[] args = ["supersede-report", .. ids.SelectMany(id => new[] { "--score", id.ToString() })];
+        Assert.That(Cli.Options.TryParse(args, out var options, out string error), Is.True, error);
+
+        return await Cli.LoadScoresAsync(conn, options, CancellationToken.None);
+    }
+
+    private static async Task<NpgsqlConnection> openAsync()
+    {
+        var conn = new NpgsqlConnection(ServerFixture.ConnectionString);
+        await conn.OpenAsync();
+        return conn;
+    }
+
+    private async Task<long> addMapAsync(string status, string? ratings = null)
+    {
+        await using var conn = await openAsync();
+
+        long setId = await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO beatmapsets (owner_id, title, artist, status) VALUES (@userId, 'Recalc', 'Harness', @status) RETURNING id",
+            new { userId, status });
+
+        sets.Add(setId);
+
+        return await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, ratings)
+            VALUES (@setId, 'type!beat', 0, md5('recalc' || @setId), 60, 30, 1.5, CAST(@ratings AS jsonb))
+            RETURNING id
+            """,
+            new { setId, ratings });
+    }
+
+    private async Task<long> addScoreAsync(long beatmapId, bool ranked, bool held = false)
+    {
+        await using var conn = await openAsync();
+
+        return await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO scores
+                (user_id, beatmap_id, total_score, accuracy, completion, max_combo, rank, passed, ranked, discord_held,
+                 mods, statistics, maximum_statistics, pp, pp_version)
+            VALUES
+                (@userId, @beatmapId, 1000, 0.9, 1, 9, 'S', true, @ranked, @held,
+                 '[]'::jsonb, '{"great":9,"miss":1}'::jsonb, '{"great":10}'::jsonb, 5.25, 1)
+            RETURNING id
+            """,
+            new { userId, beatmapId, ranked, held });
+    }
+}
