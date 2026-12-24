@@ -260,11 +260,11 @@ public static class MediaEndpoints
         await using (var conn = await db.OpenAsync(ctx.RequestAborted))
         {
             row = await conn.QuerySingleOrDefaultAsync<DownloadRow>(
-                """
+                $"""
                 SELECT s.status     AS status,
                        s.owner_id   AS ownerId,
-                       s.artist     AS artist,
-                       s.title      AS title,
+                       {MetadataDisplay.RomanizedSql("s", "artist")} AS artist,
+                       {MetadataDisplay.RomanizedSql("s", "title")} AS title,
                        v.package_key AS packageKey,
                        v.public_key  AS publicKey,
                        v.id          AS versionId

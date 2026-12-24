@@ -69,11 +69,11 @@ public static class BuddyEndpoints
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
         var list = (await conn.QueryAsync<ReportRow>(
-            """
+            $"""
             SELECT r.id              AS Id,
                    bs.id             AS SetId,
-                   bs.artist         AS Artist,
-                   bs.title          AS Title,
+                   {MetadataDisplay.RomanizedSql("bs", "artist")} AS Artist,
+                   {MetadataDisplay.RomanizedSql("bs", "title")} AS Title,
                    owner.username    AS Creator,
                    reporter.username AS Reporter,
                    r.reason          AS Reason
@@ -124,11 +124,11 @@ public static class BuddyEndpoints
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
         var rows = await conn.QueryAsync<RankedSetRow>(
-            """
+            $"""
             SELECT ma.id                                        AS EventId,
                    bs.id                                        AS SetId,
-                   bs.artist                                    AS Artist,
-                   bs.title                                     AS Title,
+                   {MetadataDisplay.RomanizedSql("bs", "artist")} AS Artist,
+                   {MetadataDisplay.RomanizedSql("bs", "title")} AS Title,
                    bs.language                                  AS Language,
                    array_to_string(bs.languages, ',')           AS LanguagesStored,
                    bs.explicit                                  AS Explicit,
@@ -434,8 +434,8 @@ public static class BuddyEndpoints
                    u.avatar_key                                     AS AvatarKey,
                    s.beatmap_id                                     AS BeatmapId,
                    bs.id                                            AS SetId,
-                   bs.artist                                        AS Artist,
-                   bs.title                                         AS Title,
+                   {MetadataDisplay.RomanizedSql("bs", "artist")} AS Artist,
+                   {MetadataDisplay.RomanizedSql("bs", "title")} AS Title,
                    b.version_name                                   AS VersionName,
                    bs.status                                        AS SetStatus,
                    b.difficulty_rating                              AS StarRating,

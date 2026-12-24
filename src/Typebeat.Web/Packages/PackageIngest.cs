@@ -751,13 +751,13 @@ public sealed class PackageIngest(
             await using var conn = await db.OpenAsync(ct);
 
             var version = await conn.QuerySingleOrDefaultAsync<PublishRow>(
-                """
+                $"""
                 SELECT v.set_id      AS SetId,
                        v.version_no  AS VersionNo,
                        v.package_key AS PackageKey,
                        v.public_key  AS PublicKey,
-                       s.artist      AS Artist,
-                       s.title       AS Title
+                       {MetadataDisplay.RomanizedSql("s", "artist")} AS Artist,
+                       {MetadataDisplay.RomanizedSql("s", "title")} AS Title
                 FROM set_versions v
                 JOIN beatmapsets s ON s.id = v.set_id
                 WHERE v.id = @versionId

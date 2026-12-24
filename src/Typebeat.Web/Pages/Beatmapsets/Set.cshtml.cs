@@ -217,17 +217,17 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         Comments = comments;
 
         // Backlog 418: the stats are the selected difficulty's, the one the stats box shows.
-        string shortArtist = Seo.ShortArtist(Set.Artist);
-        ViewData["Title"] = $"{shortArtist} - {Set.Title}";
+        string title = Set.DisplayTitle(preferOriginal: false), artist = Set.DisplayArtist(preferOriginal: false);
+        ViewData["Title"] = $"{Seo.ShortArtist(artist)} - {title}";
         ViewData["MetaDescription"] = Seo.SetDescription(
-            Set.Title, Set.Artist, Set.Creator, Diff?.Stars, Diff?.TotalLengthS, Diff?.TargetWpm);
+            title, artist, Set.Creator, Diff?.Stars, Diff?.TotalLengthS, Diff?.TargetWpm);
         // On the canonical origin, like the canonical itself, rather than whatever host served
         // the request (backlog 417).
         if (Set.CoverKey is not null)
             ViewData["OgImage"] = $"{Seo.CANONICAL_ORIGIN}/{Set.CoverKey}/cover.jpg";
         // The length is the selected difficulty's, the one the stats box shows.
         ViewData["JsonLd"] = Seo.MusicRecordingJsonLd(
-            Seo.CanonicalUrl($"/beatmapsets/{id}"), Set.Title, Set.Artist, ViewData["OgImage"] as string,
+            Seo.CanonicalUrl($"/beatmapsets/{id}"), title, artist, ViewData["OgImage"] as string,
             Diff?.TotalLengthS, Set.LangTag, Set.Creator, Set.OwnerId);
 
         return Page();

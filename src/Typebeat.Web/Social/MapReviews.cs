@@ -1144,7 +1144,8 @@ public static class MapReviews
         var submissions = (await conn.QueryAsync<ActivitySubmissionRow>(new CommandDefinition(
             $"""
              SELECT r.id AS ReviewId, f.batch AS Batch, max(f.created_at) AS StampedAt, count(*)::int AS Flags,
-                    r.created_at AS ReviewCreatedAt, r.set_id AS SetId, s.artist AS Artist, s.title AS Title,
+                    r.created_at AS ReviewCreatedAt, r.set_id AS SetId,
+                    {MetadataDisplay.RomanizedSql("s", "artist")} AS Artist, {MetadataDisplay.RomanizedSql("s", "title")} AS Title,
                     r.reviewer_id AS ReviewerId, u.username::text AS Username
              FROM map_review_flags f
              JOIN map_reviews r ON r.id = f.review_id
@@ -1166,7 +1167,8 @@ public static class MapReviews
             : (await conn.QueryAsync<ActivityAnswerRow>(new CommandDefinition(
                 $"""
                  SELECT r.id AS ReviewId, f.id AS FlagId, f.announced_at AS StampedAt, f.status AS Status,
-                        r.set_id AS SetId, s.artist AS Artist, s.title AS Title,
+                        r.set_id AS SetId,
+                        {MetadataDisplay.RomanizedSql("s", "artist")} AS Artist, {MetadataDisplay.RomanizedSql("s", "title")} AS Title,
                         s.owner_id AS OwnerId, o.username::text AS OwnerUsername
                  FROM map_review_flags f
                  JOIN map_reviews r ON r.id = f.review_id
