@@ -14,10 +14,14 @@
  * a way for it to fail.
  *
  * Every failure path falls back to the no-JS behaviour (navigate to /watching, or let the form
- * submit normally). Vanilla JS, same shape as favourite.js / follow.js; no framework anywhere.
+ * submit normally), except on the browser game's page: the game runs in it, and leaving would close
+ * the game. There the bell can be clicked again. Vanilla JS, same shape as favourite.js /
+ * follow.js; no framework anywhere.
  */
 (function () {
     'use strict';
+
+    function inGame() { return document.body.classList.contains('game-page'); }
 
     // ---- open / close the dropdown ----
 
@@ -115,7 +119,8 @@
             if (mine !== latest || root.dataset.loaded) return;
 
             // Fall back to the page the bell links to, which renders the same list.
-            window.location.href = '/watching';
+            if (inGame()) closePanel(root);
+            else window.location.href = '/watching';
         }).then(function () {
             if (mine === latest) loading = false;
         });
@@ -149,7 +154,7 @@
             if (root && loading) loadPanel(root, root.querySelector('[data-notif-panel]'));
         }).catch(function (err) {
             console.error(err);
-            form.submit(); // plain submit so the action still happens
+            if (!inGame()) form.submit(); // plain submit so the action still happens
         }).then(function () {
             if (btn) delete btn.dataset.busy;
         });

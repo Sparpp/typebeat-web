@@ -27,6 +27,16 @@ public class NotificationsScriptTest
             Assert.That(result(scenario, where), Is.EqualTo((requests, shows, open, "")), where);
     }
 
+    [TestCase("firstLoadFails", "site", "/watching", true)]
+    [TestCase("firstLoadFails", "game", "", false)]
+    [TestCase("markAllReadFails", "site", "submit", true)]
+    [TestCase("markAllReadFails", "game", "", true)]
+    public void AFailure_NeverLeavesTheGame(string scenario, string where, string left, bool open)
+    {
+        var (_, _, stillOpen, wentTo) = result(scenario, where);
+        Assert.That((wentTo, stillOpen), Is.EqualTo((left, open)));
+    }
+
     private static (string?, string?, bool, string?) result(string scenario, string where)
     {
         var result = root.GetProperty($"{scenario}-{where}");
