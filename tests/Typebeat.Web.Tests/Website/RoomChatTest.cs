@@ -3,7 +3,10 @@ using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text;
 using Dapper;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Newtonsoft.Json.Linq;
 using Npgsql;
 using Typebeat.Web.Auth;
@@ -453,6 +456,32 @@ public class RoomChatTest
         Assert.That((long)part["data"]!["channel_id"]!, Is.EqualTo(room.ChannelID));
 
         await leaveAsync(host);
+    }
+
+    /// <summary>
+    /// On a real server, which waits for its open connections before it exits: a signed-in game's idle socket must not
+    /// hold it up for the shutdown timeout (30 seconds), during which the site answers nobody.
+    /// </summary>
+    [Test]
+    public async Task TheSiteStopping_DropsTheSockets_AtOnce()
+    {
+        var user = await createUserAsync();
+
+        using var factory = WebsiteFixture.CreateSecondaryHost(_ => { });
+        factory.UseKestrel(0);
+        factory.StartServer();
+
+        var address = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+
+        using var timeout = new CancellationTokenSource(wait);
+        using var socket = new ClientWebSocket();
+        socket.Options.Proxy = null;
+        socket.Options.SetRequestHeader("Authorization", "Bearer " + user.Token);
+        await socket.ConnectAsync(new UriBuilder(address) { Scheme = "ws", Host = "127.0.0.1", Path = "/ws/notifications" }.Uri, timeout.Token);
+
+        Assert.DoesNotThrowAsync(() => factory.Services.GetRequiredService<IHost>().StopAsync().WaitAsync(wait));
+        Assert.CatchAsync<Exception>(() => socket.ReceiveAsync(new byte[1024], timeout.Token), "the game sees the connection drop, and reconnects");
+        Assert.That(timeout.IsCancellationRequested, Is.False);
     }
 
     // ---- helpers ----

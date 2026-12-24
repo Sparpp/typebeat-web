@@ -14,7 +14,9 @@ namespace Typebeat.Web.Endpoints;
 /// future force-logout channel (a <c>{"event":"logout"}</c> frame signs the user out client-side).
 ///
 /// Crucially we never initiate a close: the client's read loop treats a server Close frame as an
-/// error and reconnects with backoff. We only complete the handshake once the client closes.
+/// error and reconnects with backoff. We only complete the handshake once the client closes. The one
+/// exception is the site stopping, which drops the socket: the server waits for every open connection
+/// before it exits, so an idle one would hold a deploy up for the whole shutdown timeout.
 /// </summary>
 public static class NotificationsSocket
 {
@@ -23,7 +25,7 @@ public static class NotificationsSocket
 
     public static void Map(IEndpointRouteBuilder app)
     {
-        app.MapGet("/ws/notifications", async (HttpContext ctx, NotificationSockets sockets) =>
+        app.MapGet("/ws/notifications", async (HttpContext ctx, NotificationSockets sockets, IHostApplicationLifetime lifetime) =>
         {
             if (!ctx.WebSockets.IsWebSocketRequest)
             {
@@ -45,14 +47,15 @@ public static class NotificationsSocket
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
             var connection = sockets.Open(user.Id);
 
-            using var sending = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+            using var ending = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, lifetime.ApplicationStopping);
+            using var sending = CancellationTokenSource.CreateLinkedTokenSource(ending.Token);
             var pump = connection.PumpAsync(
                 (json, ct) => socket.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct),
                 sending.Token);
 
             try
             {
-                await readUntilClosed(socket, connection, ctx.RequestAborted);
+                await readUntilClosed(socket, connection, ending.Token);
             }
             finally
             {
@@ -66,7 +69,7 @@ public static class NotificationsSocket
         });
     }
 
-    /// <summary>Reads frames until the client closes or the request is aborted, handing each text message to the connection.</summary>
+    /// <summary>Reads frames until the client closes or <paramref name="ct"/> fires, handing each text message to the connection.</summary>
     private static async Task readUntilClosed(WebSocket socket, NotificationSockets.Connection connection, CancellationToken ct)
     {
         byte[] buffer = new byte[max_inbound_bytes];
