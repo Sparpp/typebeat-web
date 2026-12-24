@@ -442,7 +442,8 @@ public static class BssEndpoints
         {
             try
             {
-                form = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+                // One part per changed or deleted file, and a rename is both. The default limit is 1,024.
+                form = await ctx.Request.ReadFormAsync(new FormOptions { ValueCountLimit = 2 * PackageValidator.MaxFiles }, ctx.RequestAborted);
             }
             catch (Exception e) when (isClientBodyError(e))
             {
