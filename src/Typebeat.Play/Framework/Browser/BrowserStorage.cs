@@ -24,11 +24,11 @@ namespace osu.Framework.Platform.Browser
         private static readonly Dictionary<string, (long Length, long Modified)> saved = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
         private static Timer? timer;
 
-        // A file the browser did not take, for lack of space as a rule. It stays unsaved and is offered again, but not every
-        // few seconds: each time copies the whole file.
+        // A file the browser did not take, for lack of space as a rule. It stays unsaved and is offered again, once it has
+        // changed or after some minutes, not every few seconds: each time copies the whole file.
         private const int retry_milliseconds = 300000;
         private static readonly (long, long) not_stored = (-1, -1);
-        private static readonly Dictionary<string, long> retries = new Dictionary<string, long>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, ((long, long) State, long Until)> refused = new Dictionary<string, ((long, long), long)>(StringComparer.Ordinal);
 
         /// <summary>Raised before files are written back, so in-memory state can be saved to files first.</summary>
         public static event Action? Flushing;
@@ -81,9 +81,9 @@ namespace osu.Framework.Platform.Browser
         [JSExport]
         internal static void NotStored(string path)
         {
-            if (!saved.ContainsKey(path)) return;
+            if (!saved.TryGetValue(path, out var state) || state == not_stored) return;
             saved[path] = not_stored;
-            retries[path] = Environment.TickCount64 + retry_milliseconds;
+            refused[path] = (state, Environment.TickCount64 + retry_milliseconds);
         }
 
         // The game has removed the last reference to a content-addressed file.
@@ -169,17 +169,17 @@ namespace osu.Framework.Platform.Browser
                     var info = new FileInfo(path);
                     var state = (info.Length, info.LastWriteTimeUtc.Ticks);
 
-                    if (saved.TryGetValue(path, out var known) && (known == state || (!retry && known == not_stored && Environment.TickCount64 < retries[path])))
+                    if (saved.TryGetValue(path, out var known) && (known == state || (!retry && known == not_stored && refused[path].State == state && Environment.TickCount64 < refused[path].Until)))
                         continue;
 
-                    storeFile(path, File.ReadAllBytes(path));
+                    byte[] data = File.ReadAllBytes(path);
                     saved[path] = state;
+                    storeFile(path, data);
                 }
                 catch (JSException e)
                 {
                     Console.Error.WriteLine($"Could not save {path}: {e}");
-                    saved[path] = not_stored;
-                    retries[path] = Environment.TickCount64 + retry_milliseconds;
+                    NotStored(path);
                 }
                 catch (IOException)
                 {
