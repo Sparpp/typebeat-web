@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using Dapper;
+using Npgsql;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -35,6 +37,21 @@ public class BeatmapSearchOperatorTest
         {
             Assert.That(ids, Does.Contain(PublicSiteSeed.OpBravoId));
             Assert.That(ids, Does.Not.Contain(PublicSiteSeed.OpAlphaId));
+        });
+    }
+
+    [Test]
+    public async Task Creator_InFull_LeavesOutTheMapperWhoseNameContainsIt()
+    {
+        long shorter = await InsertSetByAsync("opann"), longer = await InsertSetByAsync("opannika");
+
+        var part = Ids(await GetHtml("/beatmapsets?q=" + Enc("creator:\"opann\"")));
+        var whole = Ids(await GetHtml("/beatmapsets?q=" + Enc("creator:\"OpAnn\"!")));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(part, Is.EquivalentTo(new[] { shorter, longer }));
+            Assert.That(whole, Is.EqualTo(new[] { shorter }));
         });
     }
 
@@ -319,6 +336,24 @@ public class BeatmapSearchOperatorTest
         // Regression: a plain query behaves exactly as before.
         var ids = Ids(await GetHtml("/beatmapsets?q=Rhapsody"));
         Assert.That(ids, Does.Contain(PublicSiteSeed.SearchSetId));
+    }
+
+    /// <summary>A set of a new mapper's, dated far back so that it reaches no listing's first page.</summary>
+    private static async Task<long> InsertSetByAsync(string mapper)
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        return await conn.ExecuteScalarAsync<long>(
+            """
+            WITH mapper AS (
+                INSERT INTO users (username, email, password_hash, country_code, verified_at)
+                VALUES (@mapper, @mapper || '@example.com', 'not-a-real-hash', 'US', now()) RETURNING id
+            ), listed AS (
+                INSERT INTO beatmapsets (owner_id, title, artist, status, submitted_at, updated_at)
+                SELECT id, 'Whole Name', 'The Name Test', 'ranked', '2021-01-01', '2021-01-01' FROM mapper RETURNING id
+            )
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            SELECT id, 'easy', md5(@mapper), 90, 90, 2, 'map.osu' FROM listed RETURNING set_id
+            """, new { mapper });
     }
 
     private static string Enc(string q) => Uri.EscapeDataString(q);

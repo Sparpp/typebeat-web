@@ -588,6 +588,20 @@ public class BeatmapSearchQueryTest
     }
 
     [Test]
+    public void QuotedTextWithAnExclamationMark_IsTheWholeValue()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(BeatmapSearchQuery.Parse("creator:\"Ann\"!").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Creator, "Ann", Exact: true)));
+            Assert.That(BeatmapSearchQuery.Parse("title!=\"two words\"!").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "two words", Exclude: true, Exact: true)));
+
+            // An exclamation mark of the value's own stays in it.
+            Assert.That(BeatmapSearchQuery.Parse("creator:Ann!").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Creator, "Ann!")));
+            Assert.That(BeatmapSearchQuery.Parse("title:\"Go!\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "Go!")));
+        });
+    }
+
+    [Test]
     public void BoolAndDate_TakeTheGameSpellings()
     {
         Assert.Multiple(() =>

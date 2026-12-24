@@ -59,9 +59,14 @@ public sealed class BeatmapSearchQuery
             // A token is an operator only when it opens with a recognised KEY followed directly by
             // one of the operator spellings; a bare "ratio:2", "ratio>2" or "http://x" (unknown
             // key) falls through to free text untouched, and so does a token opening with a quote.
-            if (TrySplitOperator(token, out var field, out var op, out string value)
+            if (TrySplitOperator(token, out var field, out var op, out string value, out bool exact)
                 && TryAddOperator(field, op, value, text, numeric, date, boolean))
+            {
+                if (exact)
+                    text[^1] = text[^1] with { Exact = true };
+
                 continue;
+            }
 
             freeTokens.Add(token);
         }
@@ -76,12 +81,15 @@ public sealed class BeatmapSearchQuery
     /// <c>&gt;:</c>. The key is the leading run of ASCII letters and must be on the
     /// <see cref="Fields"/> whitelist. The bare colon keeps its osu-web meaning (a comparator may
     /// PREFIX the value: <c>star:&gt;4</c>), so every saved search and shared URL reads as before.
+    /// <c>"..."!</c> is the game's spelling for the whole of a title, artist, creator or source and
+    /// nothing around it (<c>FilterCriteria.OptionalTextFilter</c>).
     /// </summary>
-    private static bool TrySplitOperator(string token, out FilterField field, out SearchOperator op, out string value)
+    private static bool TrySplitOperator(string token, out FilterField field, out SearchOperator op, out string value, out bool exact)
     {
         field = default;
         op = default;
         value = string.Empty;
+        exact = false;
 
         int keyEnd = 0;
         while (keyEnd < token.Length && char.IsAsciiLetter(token[keyEnd]))
@@ -125,7 +133,10 @@ public sealed class BeatmapSearchQuery
         }
 
         field = found;
-        value = Unquote(token[(keyEnd + width)..]);
+        value = token[(keyEnd + width)..];
+        exact = found is FilterField.Title or FilterField.Artist or FilterField.Creator or FilterField.Source
+                && value.Length > 3 && value[0] == '"' && value.EndsWith("\"!", StringComparison.Ordinal);
+        value = Unquote(exact ? value[..^1] : value);
         return value.Length > 0;
     }
 
@@ -404,8 +415,9 @@ public enum Comparator { Eq, Lt, Lte, Gt, Gte, Range, Neq }
 /// exception is <see cref="FilterField.Language"/>, whose <see cref="Value"/> is already folded to
 /// a canonical language name at parse time and is compared for EQUALITY by the SQL builder.
 /// <see cref="Exclude"/> is the game's <c>title!=foo</c>: the set must NOT match the substring.
+/// <see cref="Exact"/> is the game's <c>title="foo"!</c>: the value is all of it, in any case.
 /// </summary>
-public sealed record TextFilter(FilterField Field, string Value, bool Exclude = false);
+public sealed record TextFilter(FilterField Field, string Value, bool Exclude = false, bool Exact = false);
 
 /// <summary>
 /// An equality filter on a boolean column (<c>explicit:</c>). Anything that is not a recognised

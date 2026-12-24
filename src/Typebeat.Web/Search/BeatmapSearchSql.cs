@@ -84,7 +84,7 @@ public static class BeatmapSearchSql
         // EXISTS below rather than the set-scoped clauses here.
         foreach (var f in query.TextFilters.Where(f => f.Field is not (FilterField.Lyrics or FilterField.Language)))
         {
-            string p = Next("%" + EscapeLike(f.Value) + "%");
+            string p = Next(f.Exact ? EscapeLike(f.Value) : "%" + EscapeLike(f.Value) + "%");
             string clause = f.Field switch
             {
                 FilterField.Title => $"(s.title ILIKE @{p} OR s.title_unicode ILIKE @{p})",
