@@ -34,15 +34,14 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
     /// rail on every other listing would disagree about what is playable.
     /// </summary>
     private const string playable_filter =
-        $"card.status IN {Endpoints.BeatmapsetEndpoints.PublishedSql} AND card.haspackage AND card.hasplayablediff";
+        $"s.status IN {Endpoints.BeatmapsetEndpoints.PublishedSql} AND {BeatmapsetCardSql.HasPackage} AND {BeatmapsetCardSql.HasPlayableDiff}";
 
     /// <summary>
-    /// The listing's and the landing page's visibility rule, applied inside the card SQL where its
-    /// <c>s</c> and <c>u</c> aliases are in scope: restricted mappers' sets are delisted site-wide
+    /// The listing's and the landing page's visibility rule: restricted mappers' sets are delisted site-wide
     /// (their profiles 404), so they are neither offered nor opened by a deep link; the owner
     /// still finds their own.
     /// </summary>
-    private const string visible_filter = "NOT u.restricted OR s.owner_id = @viewerId";
+    private const string visible_filter = "(NOT u.restricted OR s.owner_id = @viewerId)";
 
     public IReadOnlyList<BeatmapsetCardModel> Maps { get; private set; } = [];
     public string CsrfToken { get; private set; } = string.Empty;
@@ -72,15 +71,8 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
         // Reuse the canonical card SQL, then keep only published sets that are actually playable in
         // the browser: a live .osu difficulty (for /play/map/{id}/osu) and an assembled package.
         Maps = (await conn.QueryAsync<BeatmapsetCardModel>(
-            $"""
-            SELECT card.* FROM (
-                {BeatmapsetCardSql.Select}
-                WHERE {visible_filter}
-            ) card
-            WHERE {playable_filter}
-            ORDER BY card.playcount DESC, card.id DESC
-            LIMIT 60
-            """,
+            BeatmapsetCardSql.Page(BeatmapsetCardSql.Select, $"WHERE {visible_filter} AND {playable_filter}",
+                "ORDER BY s.play_count DESC, s.id DESC", limit: 60),
             new { viewerId })).ToList();
 
         if (set <= 0)
@@ -90,11 +82,8 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
         // long-tail set's deep link must still open.
         AutoPlay = await conn.QuerySingleOrDefaultAsync<BeatmapsetCardModel>(
             $"""
-            SELECT card.* FROM (
-                {BeatmapsetCardSql.Select}
-                WHERE {visible_filter}
-            ) card
-            WHERE card.id = @set AND {playable_filter}
+            {BeatmapsetCardSql.Select}
+            WHERE s.id = @set AND {visible_filter} AND {playable_filter}
             """,
             new { viewerId, set });
 
