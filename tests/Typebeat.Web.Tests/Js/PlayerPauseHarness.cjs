@@ -587,6 +587,29 @@ out.constants = {
     const guard = { handlers, prevented: ev.defaultPrevented, returnValue: ev.returnValue };
     api.destroy();
     out.skipAndUnload = { skipWhilePaused, skipAfterResume, skipTarget: g.skipTarget, guard, afterDestroy: winListeners.count('beforeunload') };
+
+    // The skip button in the same gap: on the finished line, and with the caret already handed on to the next one.
+    function chip(newline) {
+        const r = mount(gapOsu);
+        advanceClockTo(r.api, 1000);
+        keydown('a');
+        advanceClockTo(r.api, 1500);
+        keydown('b');
+        if (newline) keydown(newline);
+        const button = findByClass(r.container, 'tb-gap');
+        advanceClockTo(r.api, g.gapStartTime - 100);
+        advance(16);
+        const before = !button.disabled;
+        advanceClockTo(r.api, g.gapStartTime + 1000);
+        advance(16);
+        const offered = !button.disabled && button.classList.contains('tb-gap-ready');
+        const sources = r.ctx.sourcesCreated;
+        button.click();
+        const result = { line: r.api.engine.activeLineIndex, before, offered, skipped: r.ctx.sourcesCreated - sources, clock: r.api.now() };
+        r.api.destroy();
+        return result;
+    }
+    out.skipButton = { finishedLine: chip(null), space: chip(' '), enter: chip('Enter') };
 })();
 
 // =============================================================================================

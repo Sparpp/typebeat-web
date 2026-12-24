@@ -217,6 +217,22 @@ public class PlayerPauseTest
         });
     }
 
+    /// <summary>The button skips wherever Space does: from the finished line, and once a newline has put the caret on the next one.</summary>
+    [TestCase("finishedLine", 0)]
+    [TestCase("space", 1)]
+    [TestCase("enter", 1)]
+    public void TheSkipButton_IsOfferedThroughTheInstrumental(string how, int line)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(num("skipButton", how, "line"), Is.EqualTo(line));
+            Assert.That(flag("skipButton", how, "before"), Is.False, "not ahead of the gap");
+            Assert.That(flag("skipButton", how, "offered"), Is.True);
+            Assert.That(num("skipButton", how, "skipped"), Is.EqualTo(1));
+            Assert.That(real("skipButton", how, "clock"), Is.EqualTo(real("skipAndUnload", "skipTarget") - 60).Within(1));
+        });
+    }
+
     // ---- the end of play (backlog 314) ----------------------------------------------------------
 
     /// <summary>

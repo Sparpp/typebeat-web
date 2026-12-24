@@ -3771,8 +3771,9 @@
 
             // Live only where the key would be: a chip whose gap does not qualify, or one the
             // player is watching from a state the desktop would still be taking characters in,
-            // stays the plain countdown it was.
-            setSkipAffordance(skipAllowedNow(time) ? skipTargetAt(gaps, introTarget, upcoming, time) : null);
+            // stays the plain countdown it was. The key has two ways to skip (routeKeyDown): from a
+            // finished line, and from the head of the next one, where the newline has put the caret.
+            setSkipAffordance(skipAllowedNow(time) || spaceIsDropped(engine) ? skipTargetAt(gaps, introTarget, upcoming, time) : null);
         }
 
         // The chip's half of the skip-or-character predicate (skipAllowedFor), over the live
