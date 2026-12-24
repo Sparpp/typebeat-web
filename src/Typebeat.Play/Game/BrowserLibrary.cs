@@ -894,6 +894,15 @@ namespace typebeat.Game.Screens.Select
                 song.IsStale = true;
         }
 
+        /// <summary>Asks for the newest version of a set, which need not be in the list yet.</summary>
+        /// <param name="setId">The set's online ID.</param>
+        /// <param name="done">Hears, on the update thread, whether the site answered.</param>
+        public static void Renew(int setId, Action<bool>? done = null)
+        {
+            MarkStale(setId);
+            fetch(setId, done ?? (_ => { }));
+        }
+
         /// <summary>Takes over what a look at a set's page learned about it.</summary>
         public static void Refresh(APIBeatmapSet online)
         {

@@ -881,6 +881,24 @@ patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == 
       'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && (b.LastOnlineUpdate == null || b.MD5Hash == b.OnlineMD5Hash))')
 patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == $0 AND {nameof(BeatmapInfo.MD5Hash)} == $1", beatmapId, onlineChecksum);''',
       'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && b.MD5Hash == onlineChecksum);')
+# A map that was uploaded or updated since the page was opened is asked for, and the play starts once it is here.
+patch(spectating, '''                if (resolvedBeatmap == null)
+                {
+''', f'''                if (resolvedBeatmap == null && !string.IsNullOrEmpty(onlineChecksum))
+                {{
+                    int setId = lookup.Response!.Beatmaps.First(b => b.OnlineID == beatmapId).OnlineBeatmapSetID;
+
+                    {library}.Renew(setId, _ => Scheduler.AddDelayed(() =>
+                    {{
+                        if (isCurrentState(userId, spectatorState))
+                            startGameplay(userId);
+                    }}, {library}.Find(beatmapId)?.MD5Hash == onlineChecksum ? 0 : 5000));
+                    return;
+                }}
+
+                if (resolvedBeatmap == null)
+                {{
+''')
 patch(spectating, '                pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);',
       f'''                if ({library}.NeedsFiles(resolvedBeatmap))
                 {{
@@ -895,7 +913,8 @@ patch(spectating, '                pendingStarts[userId] = new PendingStart(spec
                 pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);''')
 
 # Nothing is downloaded: every map counts as installed, so nothing offers it. "Update" on a copy that was put here from a
-# file takes the site's version, which is there once the copy is gone.
+# file takes the site's version, which is there once the copy is gone. One of the site's own is asked for again: its row
+# holds what the player did with it.
 patch(client / 'Online/BeatmapDownloadTracker.cs', '            Downloader.DownloadBegan += downloadBegan;', '''            if (TrackedItem.OnlineID > 0)
             {
                 UpdateState(DownloadState.LocallyAvailable);
@@ -913,7 +932,9 @@ patch(downloads, 'public virtual void Download(IBeatmapSetInfo model, bool isAut
 patch(downloads, 'public void DownloadAsUpdate(BeatmapSetInfo originalModel) => Download(new DownloadBeatmapSetRequest(originalModel, PreferNoVideo.Value), originalModel);',
       f'''public void DownloadAsUpdate(BeatmapSetInfo originalModel)
         {{
-            if ({library}.Has(originalModel.OnlineID))
+            if ({library}.IsLibrary(originalModel.ID))
+                {library}.Renew(originalModel.OnlineID);
+            else if ({library}.Has(originalModel.OnlineID))
             {{
                 beatmapManager?.Delete(originalModel);
                 {library}.FollowCollections();
