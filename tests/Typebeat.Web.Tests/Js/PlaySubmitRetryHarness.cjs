@@ -10,12 +10,12 @@ const token = id => ({ status: 200, data: { id } });
 const stored = { status: 200, data: { ranked: false, position: 4, board: 'unranked' } };
 
 // `answers` are what /play/token and /play/submit give, in turn; the last one is given for good.
-async function play(tokens, submits, { again = false, holdPauses = false } = {}) {
+async function play(tokens, submits, { again = false, holdPauses = false, signedIn = true } = {}) {
     const elements = { 'tb-picker': element(), 'tb-stage': element(), 'tb-stage-mount': element() };
     const online = new Set(), sent = [], pauses = [], told = [];
     let options;
     const window = {
-        TYPEBEAT_PLAY: { signedIn: true, csrf: 'x', autoPlay: { setId: 7, diffId: 1, status: 'ranked' } },
+        TYPEBEAT_PLAY: { signedIn, csrf: 'x', autoPlay: { setId: 7, diffId: 1, status: 'ranked' } },
         TypeBeatCore: { mountPlayer: (_, o) => { options = o; return { destroy() {} }; } },
         addEventListener(type, f) { if (type === 'online') online.add(f); },
         removeEventListener(type, f) { online.delete(f); }
@@ -39,7 +39,7 @@ async function play(tokens, submits, { again = false, holdPauses = false } = {})
     });
     await settle();
 
-    const api = { setSubmitStatus: status => told.push(status.text) };
+    const api = { setSubmitStatus: status => told.push(status.text + (status.linkText || '') + (status.textAfter || '')) };
     const results = { passed: true, totalScore: 5, maxCombo: 1, counts: { great: 1, ok: 0, meh: 0 }, statistics: {}, maximumStatistics: {} };
     options.onPlayStart();
     const finished = options.onFinish(results, api);
@@ -53,14 +53,17 @@ async function play(tokens, submits, { again = false, holdPauses = false } = {})
 }
 
 (async () => {
-    const down = { status: 502 };
+    const down = { status: 502 }, signedOut = { status: 401, data: { error: 'authentication required' } };
     process.stdout.write(JSON.stringify({
         answered: await play([token(5)], [stored]),
         lostOnce: await play([token(5)], [lost, stored]),
         siteRestarting: await play([token(5)], [down, { status: 503 }, stored]),
         answerLost: await play([token(5)], [lost, used]),
         usedAtOnce: await play([token(5)], [used]),
-        refused: await play([token(5)], [{ status: 401, data: { error: 'authentication required' } }]),
+        guest: await play([], [], { signedIn: false }),
+        signedOutBefore: await play([signedOut], [stored]),
+        signedOutMeanwhile: await play([token(5)], [signedOut]),
+        refused: await play([token(5)], [{ status: 403, data: { error: 'refused' } }]),
         neverBack: await play([token(5)], [lost]),
         siteStaysDown: await play([token(5)], [down]),
         backOnline: await play([token(5)], [lost, stored], { holdPauses: true }),

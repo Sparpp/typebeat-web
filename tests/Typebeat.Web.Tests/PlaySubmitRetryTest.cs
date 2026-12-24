@@ -57,6 +57,19 @@ public class PlaySubmitRetryTest
         });
     }
 
+    /// <summary>The page was opened signed in, and the session has ended since: the card offers the sign-in a guest is offered.</summary>
+    [TestCase("signedOutBefore", 0)]
+    [TestCase("signedOutMeanwhile", 1)]
+    public void ASessionThatEnded_IsToldAsItIsToAGuest(string name, int submitted)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(sent(name), Has.Length.EqualTo(submitted));
+            Assert.That(pauses(name), Is.Empty);
+            Assert.That(told(name), Is.Not.Empty.And.EqualTo(told("guest")));
+        });
+    }
+
     [Test]
     public void BackOnline_SendsAtOnce_AndLeavesTheNextPlaysCardAlone()
     {

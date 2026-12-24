@@ -134,10 +134,14 @@
         return body;
     }
 
+    // Nobody is signed in: when the page was opened, or by now (a session ends, or is ended in another tab).
+    const SIGNED_OUT_STATUS = { text: '', linkText: 'sign in', linkHref: '/login', textAfter: ' to save your score', cls: 'tb-status-muted' };
+
     // What the player is told when no token could be minted, keyed off the server's error wording
     // (the desktop's two refusals, ScoreEndpoints.CreateToken). Both are fixed by a RELOAD: the
     // page then carries the current scripts and fetches the current map.
     function tokenFailureStatus(error) {
+        if (error === 'authentication required') return SIGNED_OUT_STATUS;
         if (error === 'outdated client')
             return { text: 'score not submitted: page is out of date, ', linkText: 'reload', linkHref: '', cls: 'tb-status-bad' };
         if (error === 'invalid or missing beatmap_hash')
@@ -386,7 +390,7 @@
                 discordNudge: (results) => takeDiscordNudge(nudgeStorage(), results.passed, discordUrl),
                 onFinish: async (results, api) => {
                     if (!CFG.signedIn) {
-                        api.setSubmitStatus({ text: '', linkText: 'sign in', linkHref: '/login', textAfter: ' to save your score', cls: 'tb-status-muted' });
+                        api.setSubmitStatus(SIGNED_OUT_STATUS);
                         return;
                     }
                     // Cells TYPED, which deliberately excludes uncorrected typos: those are cells
@@ -416,7 +420,7 @@
                     try {
                         const r = await submitScore(token, results);
                         if (!r.ok) {
-                            tell({ text: 'submit failed: ' + ((r.data && r.data.error) || r.status), cls: 'tb-status-bad' });
+                            tell(r.status === 401 ? SIGNED_OUT_STATUS : { text: 'submit failed: ' + ((r.data && r.data.error) || r.status), cls: 'tb-status-bad' });
                             return;
                         }
                         const status = submitStatus(r.data || {}, map, results);
