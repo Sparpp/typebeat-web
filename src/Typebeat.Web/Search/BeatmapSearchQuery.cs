@@ -53,25 +53,39 @@ public sealed class BeatmapSearchQuery
         var date = new List<DateFilter>();
         var boolean = new List<BoolFilter>();
         var freeTokens = new List<string>();
+        var tokens = Tokenize(ExactLinks(StraightQuotes(Truncate(raw ?? string.Empty)))).ToList();
 
-        foreach (string token in Tokenize(StraightQuotes(Truncate(raw ?? string.Empty))))
+        for (int i = 0; i < tokens.Count; i++)
         {
-            // A token is an operator only when it opens with a recognised KEY followed directly by
-            // one of the operator spellings; a bare "ratio:2", "ratio>2" or "http://x" (unknown
-            // key) falls through to free text untouched, and so does a token opening with a quote.
-            if (TrySplitOperator(token, out var field, out var op, out string value, out bool exact)
-                && TryAddOperator(field, op, value, text, numeric, date, boolean))
-            {
-                if (exact)
-                    text[^1] = text[^1] with { Exact = true };
+            if (TryRead(tokens[i]))
+                continue;
 
+            // A value may stand after a space ("artist: ado"), as the game reads it too, unless the text after the space is a filter itself.
+            if (i + 1 < tokens.Count && filter_without_value.IsMatch(tokens[i]) && !filter_start.IsMatch(tokens[i + 1]) && TryRead(tokens[i] + tokens[i + 1]))
+            {
+                i++;
                 continue;
             }
 
-            freeTokens.Add(token);
+            freeTokens.Add(tokens[i]);
         }
 
         return new BeatmapSearchQuery(string.Join(' ', freeTokens).Trim(), text, numeric, date, boolean);
+
+        // A token is an operator only when it opens with a recognised KEY followed directly by
+        // one of the operator spellings; a bare "ratio:2", "ratio>2" or "http://x" (unknown
+        // key) falls through to free text untouched, and so does a token opening with a quote.
+        bool TryRead(string token)
+        {
+            if (!TrySplitOperator(token, out var field, out var op, out string value, out bool exact)
+                || !TryAddOperator(field, op, value, text, numeric, date, boolean))
+                return false;
+
+            if (exact)
+                text[^1] = text[^1] with { Exact = true };
+
+            return true;
+        }
     }
 
     /// <summary>
@@ -333,6 +347,18 @@ public sealed class BeatmapSearchQuery
         if (sb.Length > 0)
             yield return sb.ToString();
     }
+
+    private static readonly Regex filter_without_value = new(@"^\w+(!?[:=]|[<>][:=]?)$", RegexOptions.CultureInvariant);
+    private static readonly Regex filter_start = new(@"^\w+(!?[:=]|[<>])", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The game's links to a title, an artist or a source write the whole name between doubled quotes, <c>artist=""IVE""</c>. Read as the
+    /// exact spelling, <c>artist="IVE"!</c>. Quotes of the name's own go: <see cref="BeatmapSearchSql"/> leaves them out of the column too.
+    /// </summary>
+    private static string ExactLinks(string input)
+        => exact_link.Replace(input, m => $"\"{Unquote(m.Groups["name"].Value)}\"!");
+
+    private static readonly Regex exact_link = new("(?<=(^|\\s)[A-Za-z]+[:=])\"\"(?<name>[^\\s\"].*?)\"\"(?=\\s|$)", RegexOptions.CultureInvariant);
 
     private static string Unquote(string value) => value.Replace("\"", string.Empty);
 

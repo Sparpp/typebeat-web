@@ -104,6 +104,40 @@ public class BeatmapSearchQueryTest
         });
     }
 
+    /// <summary>
+    /// A value after a space, as the game's song select reads it too (its SongSelectSearchFilterTest has the same cases), and the whole name
+    /// in doubled quotes, which is how the game links to a title, an artist or a source.
+    /// </summary>
+    [TestCase("artist: ado", "artist:ado")]
+    [TestCase("tags: \"two words\" x", "tags:\"two words\" x")]
+    [TestCase("x star:  >4", "x star:>4")]
+    [TestCase("bpm> 120", "bpm>120")]
+    [TestCase("artist=\"\"IVE\"\"", "artist=\"IVE\"!")]
+    [TestCase("title=\"\"Neon Night\"\" x", "title=\"Neon Night\"! x")]
+    [TestCase("title=\"\"Say \"yes\"\"\"", "title=\"Say yes\"!")]
+    [TestCase("title=\"\"", "title=\"\"")]
+    public void OtherSpellings_ReadAsTheUsualOnes(string typed, string usual)
+    {
+        var other = BeatmapSearchQuery.Parse(typed);
+        var plain = BeatmapSearchQuery.Parse(usual);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(other.FreeText, Is.EqualTo(plain.FreeText));
+            Assert.That(other.TextFilters, Is.EqualTo(plain.TextFilters));
+            Assert.That(other.NumericFilters, Is.EqualTo(plain.NumericFilters));
+        });
+    }
+
+    [TestCase("wpm: fast", "wpm: fast")]
+    [TestCase("Re: zero", "Re: zero")]
+    [TestCase("title: star:>4", "title:")]
+    [TestCase("artist: re:zero", "artist: re:zero")]
+    [TestCase("star:> 4", "star:> 4")]
+    [TestCase("artist:", "artist:")]
+    public void WhatIsNoValueAfterASpace_StaysFreeText(string typed, string freeText)
+        => Assert.That(BeatmapSearchQuery.Parse(typed).FreeText, Is.EqualTo(freeText));
+
     [Test]
     public void QuotedValue_KeepsSpaces()
     {

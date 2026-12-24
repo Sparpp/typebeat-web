@@ -85,7 +85,7 @@ public static class BeatmapSearchSql
         foreach (var f in query.TextFilters.Where(f => f.Field is not (FilterField.Lyrics or FilterField.Language)))
         {
             string p = Next(f.Exact ? EscapeLike(f.Value) : "%" + EscapeLike(f.Value) + "%");
-            string In(string column) => Haystack(column, f.Value);
+            string In(string column) => Haystack(f.Exact ? $"translate({column}, '\"\u201C\u201D\u201E', '')" : column, f.Value);
             string clause = f.Field switch
             {
                 FilterField.Title => $"({In("s.title")} ILIKE @{p} OR {In("s.title_unicode")} ILIKE @{p})",
