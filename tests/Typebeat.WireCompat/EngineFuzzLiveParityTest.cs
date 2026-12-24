@@ -233,6 +233,13 @@ public class EngineFuzzLiveParityTest
                     Line("cdefghij", 14000, 18000, 15000, Unit("cdefghij", 14000, 15000)),
                 ];
 
+            case "freestyleLineEnd":
+                return
+                [
+                    Line("go &&&&", 1000, 3000, 3000, Unit("go", 1000, 2000), Unit("&&&&", 2000, 3000)),
+                    Line("last words here", 3000, 9000, 6000, Unit("last", 3000, 4000), Unit("words", 4000, 5000), Unit("here", 5000, 6000)),
+                ];
+
             // Backlog 347's RUSH CAP Meh fixture, CoreFuzzHarness.cjs's rushSyllable: one nine-letter
             // syllable, so a press seven characters ahead of the point-target playhead is still 0 by
             // the span clock and the cap's award is the only thing that makes it a Meh.

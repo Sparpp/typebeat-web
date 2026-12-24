@@ -228,6 +228,19 @@ const FIXTURES = {
                 { text: 'aaaaa', start_ms: 5000, end_ms: 17000, score: 1, syllables: [{ start_ms: 9000 }] }]
     }], 30000),
 
+    // A line that ENDS in any-key slots with the next line right behind it. The slots' late window is twice the ordinary one,
+    // so it runs past the line's own end (TypingEngine.EffectiveSealTime) and a slot filled late still counts.
+    freestyleLineEnd: osu([{
+        text: 'go &&&&', start_ms: 1000, end_ms: 3000, freestyle: true,
+        words: [{ text: 'go', start_ms: 1000, end_ms: 2000, score: 1 },
+                { text: '&&&&', start_ms: 2000, end_ms: 3000, score: 1 }]
+    }, {
+        text: 'last words here', start_ms: 3000, end_ms: 6000,
+        words: [{ text: 'last', start_ms: 3000, end_ms: 4000, score: 1 },
+                { text: 'words', start_ms: 4000, end_ms: 5000, score: 1 },
+                { text: 'here', start_ms: 5000, end_ms: 6000, score: 1 }]
+    }], 30000),
+
     // Backlog 208's LINE-START SNAP fixture, mirroring the game's own FletcherEngineTest
     // .parkedLineMap. See withParkedMiddleLine below for the two lines this text carries and the
     // third one the harness has to splice in by hand.
@@ -1525,13 +1538,33 @@ const SCRIPTED = [
         name: 'scripted/mashUnderNoFail', fixture: 'freestyleStretch', spaceSkipsWord: false, skipPresses: 0,
         keys: Array.from({ length: 15 }, (_, i) => [1000 + i, ' '])
             .concat([[1100, 'q'], [2000, 'q'], [3000, 'q'], [4000, 'q'], [5000, ' '], [5000, 'a'], [6000, 'a']])
+    },
+    {
+        // ANY-KEY SLOTS AT A LINE'S END, FILLED 1.8 SECONDS LATE and with no Enter: the last of them lands at 4550, past the
+        // line's end at 3000 and its drag grace at 4500, but inside the slots' own late window. The line has to stay open for it.
+        name: 'scripted/slotsAtTheLineEndLate', fixture: 'freestyleLineEnd', spaceSkipsWord: false, skipPresses: 0,
+        keys: [[1000, 'g'], [1500, 'o'], [2000, ' '], [3800, 'k'], [4050, 'k'], [4300, 'k'], [4550, 'k']]
+            .concat(Array.from('last words here', (c, i) => [4650 + i * 100, c]))
+    },
+    {
+        // The same slots 600 ms late, with the Enter 1.3 seconds after the last of them: the line is still open for that Enter.
+        name: 'scripted/slotsAtTheLineEndLateEnter', fixture: 'freestyleLineEnd', spaceSkipsWord: false, skipPresses: 0,
+        keys: [[1000, 'g'], [1500, 'o'], [2000, ' '], [2600, 'k'], [2850, 'k'], [3100, 'k'], [3350, 'k'], [4650, ENTER]]
+            .concat(Array.from('last words here', (c, i) => [4750 + i * 100, c]))
+    },
+    {
+        // Three keys too many at the end of the stretch: they stay off the ordinary line behind it, whose own first letter
+        // then moves on to it (TypingEngine.typedNewlineMatchesAfterFreestyle).
+        name: 'scripted/mashedPastTheSlots', fixture: 'freestyleLineEnd', spaceSkipsWord: true, skipPresses: 0,
+        keys: [[1000, 'g'], [1500, 'o'], [2000, ' '], [2000, 'k'], [2250, 'j'], [2500, 'k'], [2750, 'j'], [2800, 'k'], [2850, 'j'], [2900, 'k']]
+            .concat(Array.from('last words here', (c, i) => [3000 + i * 200, c]))
     }
 ];
 
 // ---------------------------------------------------------------------------------------------
 const names = ['catDog', 'abCd', 'catDogThenHi', 'quickBrownFox', 'mixedTiers', 'syllabic',
                'syllableWords', 'stylised', 'subtimed', 'authoredSplit', 'freestyleStretch',
-               'parkedLine', 'instrumentalGap', 'pausedWords'];
+               'parkedLine', 'instrumentalGap', 'pausedWords', 'freestyleLineEnd'];
 const cases = [];
 
 for (const scripted of SCRIPTED) {

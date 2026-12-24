@@ -45,6 +45,16 @@
     // being sung. A FLOOR, not a fixed window: a line whose own activation is earlier keeps it.
     const FIRST_LINE_LEAD_MS = 300;
 
+    // TypingEngine.EffectiveSealTime: a line's hard deadline. Its own end and seal grace, or the end of the late window of its
+    // last any-key slot where that is later. No window changes during a play here, so the constructor asks once per line.
+    function effectiveSealTime(line) {
+        let deadline = line.endTime + line.sealGraceMs;
+        for (const cell of line.cells) {
+            if (cell.freestyle) deadline = Math.max(deadline, cell.target + windowsFor(cell).ml + 1);
+        }
+        return deadline;
+    }
+
     // TypingCell.IsCountable: the currency the drift readout measures in (and the rush cap did
     // until PR 3 removed it). A space spends no budget, so pressing one never moves the lead.
     function isCountable(cell) { return cell.typeable && cell.expected !== ' '; }
@@ -63,6 +73,7 @@
             // Cells carry play state on the (shared) beatmap, so a fresh engine, e.g.
             // "play again" reusing the same beatmap, must clear it first.
             for (const line of this.lines) {
+                line.sealTime = effectiveSealTime(line);
                 for (const c of line.cells) {
                     c.state = 'untyped';
                     c.judgeType = null;
@@ -441,7 +452,7 @@
         // blocks the early arm: a line with a hold still down seals only at its hard deadline, so a
         // held last letter is not cut off by the line it has just finished.
         canSeal(line, time) {
-            const deadline = line.endTime + line.sealGraceMs;
+            const deadline = line.sealTime;
             return time >= line.endTime && (time >= deadline || this.noTypeableUntyped(line))
                 && (!this.holdOpenOn(line.index) || time >= deadline);
         }
@@ -505,7 +516,7 @@
             // back (see processBackspace) all land on that one instant.
             if (this.manualNewlineHoldsLineOpen(index)) {
                 const held = this.lines[index];
-                return time >= held.endTime + held.sealGraceMs + FLETCHER_DRAG_GRACE_MS;
+                return time >= held.sealTime + FLETCHER_DRAG_GRACE_MS;
             }
 
             if (!this.fletcherEnabled || (this.activeLineIndex !== index && !this.lineAbandoned[index])) return true;
@@ -517,7 +528,7 @@
             // to, finish the run on time once it is fully typed.)
             if (this.noTypeableUntyped(line)) return true;
 
-            return time >= line.endTime + line.sealGraceMs + FLETCHER_DRAG_GRACE_MS;
+            return time >= line.sealTime + FLETCHER_DRAG_GRACE_MS;
         }
 
         // TypingEngine.manualNewlineHoldsLineOpen. Whether manualNewlines is holding `index` open:
@@ -707,6 +718,17 @@
             return true;
         }
 
+        // TypingEngine.typedNewlineMatchesAfterFreestyle. A line that ends in any-key slots is handed on by a letter only when
+        // that letter is the next line's own first one (or that is a slot too), so keys mashed past the end of a stretch do not
+        // spill onto an ordinary line. Space and Enter hand it on as ever.
+        typedNewlineMatchesAfterFreestyle(finishedLine, c) {
+            const required = finishedLine.cells.filter(cell => cell.typeable);
+            if (required.length === 0 || !required[required.length - 1].freestyle) return true;
+
+            const next = this.lines[this.activeLineIndex + 1].cells.find(cell => cell.typeable);
+            return !next || next.freestyle || (this.caseSensitive ? c === next.expected : fold(c) === fold(next.expected));
+        }
+
         // TypingEngine.PlayheadCountablePosition. How many COUNTABLE characters the song has
         // reached by `time`: the count of countable cells across the whole map whose target time is
         // at or before it. The playhead's position in the countable stream, and the reference the
@@ -783,7 +805,7 @@
             const first = this.lines[0];
 
             return time >= Math.min(first.activationTime, first.firstVocalTime - FIRST_LINE_LEAD_MS)
-                && time < first.endTime + first.sealGraceMs;
+                && time < first.sealTime;
         }
 
         get songWindowOpen() {
@@ -791,7 +813,7 @@
 
             const line = this.lines[this.nextSealIndex];
 
-            return this.lastUpdateTime >= line.activationTime && this.lastUpdateTime < line.endTime + line.sealGraceMs;
+            return this.lastUpdateTime >= line.activationTime && this.lastUpdateTime < line.sealTime;
         }
 
         // TypingEngine.SongIsOnTheCaretsLine. Whether the SONG is asking for characters on the very
@@ -863,7 +885,7 @@
 
             if (this.noTypeableUntyped(line) && !this.manualNewlineHoldsLineOpen(this.activeLineIndex)) return null;
 
-            return line.endTime + line.sealGraceMs + FLETCHER_DRAG_GRACE_MS;
+            return line.sealTime + FLETCHER_DRAG_GRACE_MS;
         }
 
         // DrawableTypeBeatCharObject.ApplyEngineResult: a cell hands the score processor its ONE
@@ -1596,7 +1618,7 @@
             }
             if (this.activeLineIndex < 0) {
                 const cand = this.lines[this.nextSealIndex];
-                if (time >= cand.activationTime && time < cand.endTime + cand.sealGraceMs) {
+                if (time >= cand.activationTime && time < cand.sealTime) {
                     this.activeLineIndex = this.nextSealIndex;
                     this.caretIndex = 0;
                     this.autoSkipForward();
@@ -2069,6 +2091,7 @@
                 // move is reported (true) and the player types the letter again when it does.
                 if (this.newlineOnTypedLetter && this.manualNewlines && this.fletcherEnabled
                     && this.activeLineIndex + 1 < this.lines.length
+                    && this.typedNewlineMatchesAfterFreestyle(line, c)
                     && this.rollForwardManually(time)) {
                     line = this.lines[this.activeLineIndex];
 
