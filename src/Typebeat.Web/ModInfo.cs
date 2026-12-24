@@ -73,6 +73,10 @@ public static class ModInfo
         "SH" => "Shorthand",
         // Spaceless (backlog 470) mirrors the game's TypeBeatModSpaceless.Name.
         "SL" => "Spaceless",
+        // The game's TypeBeatModPolyglot, ModWindUp and ModWindDown, by their names there.
+        "PG" => "Polyglot",
+        "WU" => "Wind Up",
+        "WD" => "Wind Down",
         // The synthetic Classic mark (backlog 398): the score was played on a version of the map
         // that is not the one that was ranked. Mirrors the game's base ModClassic.Name ("Classic"),
         // so a marked board row reads the same in both places.

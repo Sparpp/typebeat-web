@@ -24,7 +24,7 @@ public class ModInfoTest
     /// <summary>
     /// Dyslexia (backlog 231), Puppeteer (backlog 256) and the older Conductor rate-follower
     /// (backlog 226) that backlog 257 retired and moved off its own name, plus Spaceless (backlog
-    /// 470). All are NAMED, because an unnamed acronym renders as the bare acronym and a leaderboard
+    /// 470), Polyglot and Wind Up and Wind Down. All are NAMED, because an unnamed acronym renders as the bare acronym and a leaderboard
     /// row would say "CT" with no tooltip at all.
     /// </summary>
     [Test]
@@ -32,7 +32,7 @@ public class ModInfoTest
     {
         Assert.Multiple(() =>
         {
-            foreach (string acronym in new[] { "CT", "PT", "DX", "SL" })
+            foreach (string acronym in new[] { "CT", "PT", "DX", "SL", "PG", "WU", "WD" })
                 Assert.That(ModInfo.Name(acronym), Is.Not.EqualTo(acronym), $"{acronym} has a name, not the bare acronym");
 
             // Backlog 257: "PT" (still TypeBeatModPuppeteer) is now the live mod named Conductor,
