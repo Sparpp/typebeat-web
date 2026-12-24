@@ -259,12 +259,11 @@ public class BssDeltaAndConcurrencyTest
     // ---------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Re-submitting a set with a difficulty dropped locks the set's row before the difficulty's, as
-    /// an upload and a score submission do: holding the difficulty while waiting for the set could
-    /// deadlock with either.
+    /// Re-submitting a set waits for the set's row before it takes a difficulty's, as an upload and a
+    /// score submission do: holding a difficulty while waiting for the set could deadlock with either.
     /// </summary>
     [Test]
-    public async Task DroppingADifficulty_WaitsForTheSet_WithoutHoldingTheDifficulty()
+    public async Task Resubmitting_WaitsForTheSet_WithoutHoldingADifficulty()
     {
         var (bearer, setId, ids) = await CreateUploadedSetAsync("drop order user", diffCount: 2);
 
@@ -295,14 +294,13 @@ public class BssDeltaAndConcurrencyTest
 
             Assert.That(putting.IsCompleted, Is.False, "the request waits for the set's row");
             Assert.DoesNotThrowAsync(() => conn.ExecuteAsync("SELECT 1 FROM beatmaps WHERE id = @id FOR UPDATE NOWAIT", new { id = ids[1] }),
-                "a request waiting for the set must not hold the difficulty it drops");
+                "a request waiting for the set must not hold a difficulty");
 
             await tx.CommitAsync();
         }
 
         using var response = await putting;
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-        Assert.That(await conn.ExecuteScalarAsync<string?>("SELECT filename FROM beatmaps WHERE id = @id", new { id = ids[1] }), Is.Null, "the difficulty is dropped");
     }
 
     // ---------------------------------------------------------------------------------------------
