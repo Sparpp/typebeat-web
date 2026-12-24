@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 using SkiaSharp;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
@@ -125,7 +126,7 @@ public static class MediaEndpoints
         if (!file.EndsWith(".jpg", StringComparison.Ordinal) || !cover_names.Contains(file[..^4]))
             return Results.NotFound();
 
-        if (!await canSeeSetMediaAsync(ctx, db, setId))
+        if (await visibleVersionAsync(ctx, db, setId) is null)
             return Results.NotFound();
 
         var stream = await store.OpenObjectReadAsync(StoreKeys.Cover(setId, version, file[..^4]), ctx.RequestAborted);
@@ -139,7 +140,7 @@ public static class MediaEndpoints
 
     private static async Task<IResult> GetPreviewAsync(long setId, HttpContext ctx, Db db, IFileStore store)
     {
-        if (!await canSeeSetMediaAsync(ctx, db, setId))
+        if (await visibleVersionAsync(ctx, db, setId) is not { } version)
             return Results.NotFound();
 
         var stream = await store.OpenObjectReadAsync(StoreKeys.Preview(setId), ctx.RequestAborted);
@@ -150,7 +151,8 @@ public static class MediaEndpoints
         ctx.Response.Headers.CacheControl = ctx.Request.Query.ContainsKey("v") ? previews_cache_control : unversioned_previews_cache_control;
 
         // Range processing lets <audio> seek without re-downloading the whole clip.
-        return Results.Stream(stream, "audio/mpeg", enableRangeProcessing: true);
+        return Results.Stream(stream, "audio/mpeg",
+            entityTag: new EntityTagHeaderValue($"\"{version}-{stream.Length}\""), enableRangeProcessing: true);
     }
 
     /// <summary>Serves a version-stamped profile image. The key changes on every upload, so the
@@ -467,7 +469,7 @@ public static class MediaEndpoints
     /// </summary>
     private static async Task<IResult> DownloadSizesAsync(long setId, HttpContext ctx, Db db, IFileStore store, PackageIngest ingest)
     {
-        if (!await canSeeSetMediaAsync(ctx, db, setId))
+        if (await visibleVersionAsync(ctx, db, setId) is null)
             return Results.NotFound();
 
         var manifest = await ingest.GetLatestVersionFilesAsync(setId, ctx.RequestAborted);
@@ -528,23 +530,26 @@ public static class MediaEndpoints
         return Results.Redirect(publicStore.PublicUrl(key), permanent: false);
     }
 
-    /// <summary>Published sets (BeatmapsetEndpoints.IsPublished) are world-readable; hidden/removed media only for the owner.</summary>
-    private static async Task<bool> canSeeSetMediaAsync(HttpContext ctx, Db db, long setId)
+    /// <summary>
+    /// The set's version when the requester may have its media, else null: published sets
+    /// (BeatmapsetEndpoints.IsPublished) are world-readable, hidden/removed media only for the owner.
+    /// </summary>
+    private static async Task<int?> visibleVersionAsync(HttpContext ctx, Db db, long setId)
     {
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
-        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
-            "SELECT owner_id AS OwnerId, status AS Status FROM beatmapsets WHERE id = @setId",
+        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status, int Version)?>(
+            "SELECT owner_id AS OwnerId, status AS Status, current_version AS Version FROM beatmapsets WHERE id = @setId",
             new { setId });
 
         if (set is not { } row)
-            return false;
+            return null;
 
         if (BeatmapsetEndpoints.IsPublished(row.Status))
-            return true;
+            return row.Version;
 
         var requester = ctx.SessionUser() ?? await ctx.ResolveBearerAsync();
-        return BeatmapsetEndpoints.IsVisibleTo(row.Status, row.OwnerId, requester?.Id);
+        return BeatmapsetEndpoints.IsVisibleTo(row.Status, row.OwnerId, requester?.Id) ? row.Version : null;
     }
 
     /// <summary>Strips characters that are invalid in filenames (and CR/LF for header safety).</summary>

@@ -342,6 +342,47 @@ public class BssDeltaAndConcurrencyTest
             Assert.That(versioned.Headers.CacheControl!.MaxAge, Is.EqualTo(TimeSpan.FromDays(1)));
             Assert.That(plain.Headers.CacheControl!.MaxAge, Is.LessThanOrEqualTo(TimeSpan.FromMinutes(5)));
         });
+
+        // Asked again, it is only sent when it is another version's, of the same size or not.
+        Assert.That(await askAgainAsync($"/previews/{setId}.mp3", plain), Is.EqualTo(HttpStatusCode.NotModified));
+
+        await using (var conn = await BssFixture.OpenDbAsync())
+            await conn.ExecuteAsync("UPDATE beatmapsets SET current_version = current_version + 1 WHERE id = @setId", new { setId });
+
+        Assert.That(await askAgainAsync($"/previews/{setId}.mp3", plain), Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    /// <summary>
+    /// The player's addresses name the set and the difficulty, not the version. A copy the browser uses without asking
+    /// plays the old song under the updated map's lyrics.
+    /// </summary>
+    [TestCase("osu")]
+    [TestCase("audio")]
+    public async Task AnUpdatedMap_ReachesAPlayerWhoHadTheOldOne(string file)
+    {
+        string username = $"old {file} user";
+        var (bearer, setId, ids) = await CreateUploadedSetAsync(username, diffCount: 1);
+        string address = $"/play/map/{setId}/{file}?diff={ids[0]}";
+
+        using var before = await BssFixture.Client.GetAsync(address);
+        Assert.That(before.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(before.Headers.CacheControl!.NoCache, Is.True, "a copy is asked after each time");
+        Assert.That(await askAgainAsync(address, before), Is.EqualTo(HttpStatusCode.NotModified));
+
+        await patchAsync(bearer, setId, ("song.wav", BssSubmissionFlowTest.MakeWav(seconds: 3)), ("map1.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+            creator: username, version: "diff 1", beatmapId: ids[0], beatmapSetId: setId, audioFilename: "song.wav"))));
+
+        Assert.That(await askAgainAsync(address, before), Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    /// <summary>What a browser that kept <paramref name="kept"/> is told when it asks whether it may still use it.</summary>
+    private static async Task<HttpStatusCode> askAgainAsync(string address, HttpResponseMessage kept)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.IfNoneMatch.Add(kept.Headers.ETag ?? throw new AssertionException($"{address} names no version of its answer"));
+
+        using var response = await BssFixture.Client.SendAsync(request);
+        return response.StatusCode;
     }
 
     // ---------------------------------------------------------------------------------------------
