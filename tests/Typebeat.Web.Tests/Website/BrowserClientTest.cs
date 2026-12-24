@@ -49,6 +49,13 @@ public class BrowserClientTest
     }
 
     [Test]
+    public void Host_HandsTheGameKeysButtonsAndTextAsThePlayerMeansThem()
+    {
+        var result = JsHarness.Run("PlayHostHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
     public void Sockets_WriteNothingForAReceiveThatDotnetGaveUp()
     {
         var result = JsHarness.Run("PlaySocketsHarness.cjs");

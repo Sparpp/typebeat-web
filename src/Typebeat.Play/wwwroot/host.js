@@ -55,6 +55,9 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     let textActive = false;
     let composing = false;
     let locked = false;
+    let inputMethods = true; // whether the game wants what an input method makes of the keys, or the keys as they are
+    let inputMethodSeen = false;
+    let composedKey = null;
 
     // A hidden text field receives typed text and IME compositions, so the OS keyboard layout,
     // dead keys, input methods and on-screen keyboards all work as they do for any web page.
@@ -117,6 +120,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             }
             if (!down && event.key === 'Meta') releaseKeys();
         }
+        composedKey = down ? event : null;
         if (event.getModifierState) win.CapsLock(event.getModifierState('CapsLock'));
 
         if (!down || browserKeeps(event)) return;
@@ -137,12 +141,45 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             win.Text(event.data);
         field.value = '';
     });
-    field.addEventListener('compositionstart', () => { composing = true; });
+    // A play is typed as the keys are, so an input method that takes them is to be switched off, as on desktop. Browsers do
+    // that for a password field only, which the field becomes once there is one. An accent waiting for its letter is none.
+    function switchInputMethodOff() {
+        inputMethodSeen = true;
+        composing = false;
+        const taken = composedKey;
+        setFieldType();
+        if (taken && usKeys.has(taken.code) && taken.code.startsWith('Key'))
+            win.Text(taken.getModifierState('CapsLock') !== taken.shiftKey ? typed.get(taken.code).toUpperCase() : typed.get(taken.code));
+    }
+    function setFieldType() {
+        const type = inputMethodSeen && !inputMethods ? 'password' : 'text';
+        if (field.type === type) return;
+        field.blur();
+        field.value = '';
+        field.type = type;
+        // The one kind of password that password managers leave alone.
+        field.setAttribute('autocomplete', type === 'password' ? 'one-time-code' : 'off');
+        focusField();
+    }
+
+    let compositionStarted = false;
+    field.addEventListener('compositionstart', () => {
+        composing = true;
+        compositionStarted = false;
+    });
     field.addEventListener('compositionupdate', event => {
+        if (!composing) return;
         const text = event.data ?? '';
+        // The signs of accents from U+02B0 on (a caron, a Mac's circumflex) are letters to Unicode.
+        if (!inputMethods && !compositionStarted && /^(?![\u02B0-\u02FF])\p{L}/u.test(text)) {
+            switchInputMethodOff();
+            return;
+        }
+        compositionStarted ||= text !== '';
         win.Composition(text, text.length, 0);
     });
     field.addEventListener('compositionend', event => {
+        if (!composing) return;
         composing = false;
         win.Composition('', 0, 0);
         if (event.data) win.Text(event.data);
@@ -262,11 +299,11 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         isMac: () => isMac,
         setTitle: title => { document.title = title; },
         setCursor: visible => { canvas.style.cursor = visible ? 'default' : 'none'; },
-        startTextInput: (type, allowIme) => {
+        startTextInput: (allowIme, numerical) => {
             textActive = true;
-            // TextInputType.Password and NumericalPassword.
-            field.type = type === 5 || type === 6 ? 'password' : 'text';
-            field.inputMode = type === 4 || type === 6 ? 'numeric' : 'text';
+            inputMethods = allowIme;
+            field.inputMode = numerical ? 'numeric' : 'text';
+            setFieldType();
             focusField();
         },
         stopTextInput: () => {

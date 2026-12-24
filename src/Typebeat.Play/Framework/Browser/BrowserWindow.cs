@@ -43,7 +43,7 @@ namespace osu.Framework.Platform.Browser
         private static partial void setCursor(bool visible);
 
         [JSImport("startTextInput", module)]
-        private static partial void startTextInput(int type, bool allowIme);
+        private static partial void startTextInput(bool allowIme, bool numerical);
 
         [JSImport("stopTextInput", module)]
         private static partial void stopTextInput();
@@ -424,7 +424,7 @@ namespace osu.Framework.Platform.Browser
         {
         }
 
-        public void StartTextInput(TextInputProperties properties) => startTextInput((int)properties.Type, properties.AllowIme);
+        public void StartTextInput(TextInputProperties properties) => startTextInput(properties.AllowIme && properties.Type.SupportsIme(), properties.Type.IsNumerical());
 
         public void StopTextInput() => stopTextInput();
 
