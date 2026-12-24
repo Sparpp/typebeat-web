@@ -36,6 +36,28 @@ public class SocialButtonsScriptTest
         });
     }
 
+    // One more try that names the same state, then nothing: the page is never left, and the button can be clicked again.
+    [TestCase("lostAnswer", true, "false")]
+    [TestCase("offline", false, "true")]
+    public void ALostAnswer_KeepsThePageAndTheState(string name, bool on, string offers)
+    {
+        var heart = root.GetProperty(name).GetProperty("heart");
+        var follow = root.GetProperty(name).GetProperty("follow");
+
+        Assert.Multiple(() =>
+        {
+            foreach (var result in new[] { heart, follow })
+            {
+                Assert.That(JsHarness.Strings(result, "sent"), Is.EqualTo(new[] { "true", "true" }));
+                Assert.That(JsHarness.Strings(result, "left"), Is.Empty);
+                Assert.That(result.GetProperty("busy").GetBoolean(), Is.False);
+            }
+
+            Assert.That(state(heart.GetProperty("cards")[0]), Is.EqualTo((on, offers)));
+            Assert.That(state(follow.GetProperty("follow")), Is.EqualTo((on, offers)));
+        });
+    }
+
     private static (bool on, string? offers) state(JsonElement button)
         => (button.GetProperty("on").GetBoolean(), button.GetProperty("offers").GetString());
 

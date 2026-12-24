@@ -21,26 +21,30 @@
         const body = new FormData(form); // carries the antiforgery token + returnUrl
         if (btn) body.append(btn.name, btn.value); // the state the button offers
 
+        const send = function () {
+            return fetch(form.action, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'fetch' },
+                body: body
+            });
+        };
+
         try {
+            // Without an answer the request may still have arrived. It names the state it wants, so sending it again is safe.
+            // After that the heart stays as it was: a normal submit would leave the page, and its place in the list, for an error page.
             let res;
             try {
-                res = await fetch(form.action, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { 'X-Requested-With': 'fetch' },
-                    body: body
-                });
+                res = await send().catch(send);
             } catch (err) {
                 console.error(err);
-                form.submit(); // no response at all: fall back to a normal submit so the action still happens
                 return;
             }
 
             // Not signed in (server redirects to /login); honour it.
             if (res.redirected) { window.location.href = res.url; return; }
 
-            // The server answered, so the action may have committed and the handler toggles: a
-            // second POST would undo it. Reload to show the real state instead.
+            // The server answered, so the action may have committed: reload to show the real state.
             try {
                 if (!res.ok) throw new Error('favourite failed: ' + res.status);
 

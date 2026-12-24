@@ -81,5 +81,18 @@ const json = data => () => Promise.resolve({ ok: true, json: () => Promise.resol
     const followed = JSON.parse(JSON.stringify(follow.result()));
     await follow.submit(follow.follow.form);
 
-    process.stdout.write(JSON.stringify({ added, removed: hearts.result(), followed, unfollowed: follow.result() }));
+    // The connection drops before the answer: once, and for good.
+    const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+    const dropped = {};
+    for (const [name, answers] of Object.entries({
+        lostAnswer: [lost, json({ favourited: true, on: true, kind: 'user', count: 5, followers: 1 })],
+        offline: [lost, lost],
+    })) {
+        const heart = page(answers), follow = page(answers);
+        await heart.submit(heart.cards[0].form);
+        await follow.submit(follow.follow.form);
+        dropped[name] = { heart: heart.result(), follow: follow.result() };
+    }
+
+    process.stdout.write(JSON.stringify(Object.assign({ added, removed: hearts.result(), followed, unfollowed: follow.result() }, dropped)));
 })();
