@@ -872,8 +872,8 @@ patch(client / 'Screens/OnlinePlay/OnlinePlayBeatmapAvailabilityTracker.cs', '  
 
                         bool available = map != null;''')
 # Its entry in the room's list looks for the map once, which can be before that. There is nothing for its button to do.
-patch(client / 'Screens/OnlinePlay/DrawableRoomPlaylistItem.cs', 'if (beatmapManager.QueryBeatmap(b => b.MD5Hash == beatmap.MD5Hash) == null)',
-      f'if (!{browser_anywhere} && beatmapManager.QueryBeatmap(b => b.MD5Hash == beatmap.MD5Hash) == null)')
+patch(client / 'Screens/OnlinePlay/DrawableRoomPlaylistItem.cs', 'if (beatmapManager.QueryBeatmap(b => b.MD5Hash == ',
+      f'if (!{browser_anywhere} && beatmapManager.QueryBeatmap(b => b.MD5Hash == ')
 patch(client / 'Screens/OnlinePlay/OnlinePlayFreestyleSelect.cs', 'r.All<BeatmapInfo>().FirstOrDefault(b => b.OnlineID == beatmapId);',
       f'{library}.Find(r.All<BeatmapInfo>().Where(b => b.OnlineID == beatmapId).AsEnumerable().MinBy(b => {library}.IsReplaced(b.BeatmapSet)), beatmapId);')
 spectating = client / 'Screens/Spectate/SpectatorScreen.cs'
