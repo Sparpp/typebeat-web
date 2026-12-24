@@ -27,7 +27,7 @@ namespace Typebeat.Web.Pages.Rankings;
 /// All three share the same eligibility rules, because each metric is defined by one SQL constant:
 /// pending/hidden/removed sets contribute nothing, unranked and failed scores never count, and
 /// restricted or deleted accounts are delisted like everywhere else. The plays board reuses
-/// <see cref="PpRanking.BestPerSetSql"/> outright, which is literally the row set the performance
+/// <see cref="PpRanking.BestPerSongSql"/> outright, which is literally the row set the performance
 /// board's total is summed over, so a play can never appear on one and be invisible to the other.
 ///
 /// <para>
@@ -78,7 +78,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
     public static readonly string ScoreCountSql = $"SELECT count(*) FROM ({GlobalRanking.PerUserCumulativeSql}) totals";
 
     /// <inheritdoc cref="PerformanceCountSql"/>
-    public static readonly string PlaysCountSql = $"SELECT count(*) FROM ({PpRanking.BestPerSetSql}) plays";
+    public static readonly string PlaysCountSql = $"SELECT count(*) FROM ({PpRanking.BestPerSongSql}) plays";
 
     /// <summary>
     /// The longest search the page honours, in characters. Comfortably past the 15-character
@@ -104,7 +104,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
 
     /// <summary><see cref="PlaysCountSql"/> narrowed to the plays whose PLAYER's name matches the search.</summary>
     public static readonly string PlaysSearchCountSql =
-        $"SELECT count(*) FROM ({PpRanking.BestPerSetSql}) plays JOIN users u ON u.id = plays.user_id WHERE {usernameMatches("u")}";
+        $"SELECT count(*) FROM ({PpRanking.BestPerSongSql}) plays JOIN users u ON u.id = plays.user_id WHERE {usernameMatches("u")}";
 
     /// <summary>
     /// The search as the page uses it: trimmed, clamped to <see cref="MaxQueryLength"/>, and null
@@ -456,19 +456,19 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
             // "top plays" board (the Performance tab is already the one-row-per-player view).
             //
             // There IS a per-(user, SONG) fold, and it is not a hand-rolled one: PpRanking.
-            // BestPerSetSql is the exact row set the pp total is summed over, so this board shows
+            // BestPerSongSql is the exact row set the pp total is summed over, so this board shows
             // the plays that actually count, and twenty near-identical retries of one map by one
-            // player (or one clear each of a song's Easy, Normal and Insane) collapse to the single
-            // best of them instead of filling the page.
+            // player (or one clear each of a song's Easy, Normal and Insane, or of its mapsets)
+            // collapse to the single best of them instead of filling the page.
             //
             // The rank is numbered over every eligible play and the search (by the PLAY's player)
             // filters the numbered rows, so a searched play keeps its true position on the board.
             //
             // The LIMIT and OFFSET land BEFORE the display joins: the inner select reads only four
-            // of the five columns the pp fragments carry (id / user_id / beatmap_id / pp; set_id
+            // of the five columns the pp fragments carry (id / user_id / beatmap_id / pp; song
             // has done its job in the fold), and just the page's survivors are hydrated by primary
             // key. The
-            // per-map stage underneath the set
+            // per-map stage underneath the song
             // fold is served by ix_scores_pp (020_performance_points.sql); this board's global pp
             // ordering is NOT, since that index leads with user_id, so the folded set is sorted. It
             // is a sort over the eligible plays, the same set the Performance board already folds
@@ -508,7 +508,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                          FROM (
                              SELECT best.id, best.user_id, best.beatmap_id, best.pp,
                                     ROW_NUMBER() OVER (ORDER BY {PpRanking.TopPlaysOrder("best")}) AS board_rank
-                             FROM ({PpRanking.BestPerSetSql}) best
+                             FROM ({PpRanking.BestPerSongSql}) best
                          ) ranked
                          {(pattern is null ? "" : "JOIN users fu ON fu.id = ranked.user_id WHERE " + usernameMatches("fu"))}
                          ORDER BY ranked.board_rank

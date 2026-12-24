@@ -130,6 +130,51 @@
                     }
                 </div>
             }
+            @if (Model.Song is { } song)
+            {
+                @* Reviewers only: the song the map is of, which a player's pp counts once (docs/pp.md). It is in the
+                   summary, so that whoever ranks the map has seen it. *@
+                <details class="report-box" id="song" @(song.Search is not null || Request.Query["saved"] == "song" ? "open" : null)>
+                    <summary>Song: @(song.Current.Name ?? "New song")@if (song.Similar > 0) {<span class="song-box__similar"> (@song.Similar similar)</span>}</summary>
+                    @if (Request.Query["saved"] == "song")
+                    {
+                        <p class="report-box__thanks" role="status">Song saved</p>
+                    }
+                    <form method="get" action="/beatmapsets/@Model.Set.Id#song">
+                        <div class="field">
+                            <label for="song-search">Find song</label>
+                            <div class="song-box__search">
+                                <input class="input" type="search" id="song-search" name="song" value="@song.Search" maxlength="512" required />
+                                <button type="submit" class="btn btn-ghost btn-small">Search</button>
+                            </div>
+                        </div>
+                    </form>
+                    <form method="post" asp-page-handler="Song" asp-route-id="@Model.Set.Id">
+                        <div class="song-box__songs">
+                            @foreach (var row in song.Songs)
+                            {
+                                <input type="radio" name="pick" id="song-@row.Key" value="@row.Key" checked="@row.IsCurrent" />
+                                <div>
+                                    <label for="song-@row.Key">@(row.Name ?? "New song")</label>
+                                    @if (row.Maps.Count > 0)
+                                    {
+                                        <span>
+                                            mapped by
+                                            @for (int i = 0; i < row.Maps.Count; i++)
+                                            {<text>@(i > 0 ? ", " : "")</text><a href="/beatmapsets/@row.Maps[i].SetId">@row.Maps[i].Mapper</a>}
+                                        </span>
+                                    }
+                                    @if (row.IsSimilar)
+                                    {
+                                        <span class="song-box__similar">similar</span>
+                                    }
+                                </div>
+                            }
+                        </div>
+                        <button type="submit" class="btn btn-ghost btn-small">Save song</button>
+                    </form>
+                </details>
+            }
             @if (Model.CanEditMetadata)
             {
                 <details class="report-box" id="metadata-editor" @(Request.Query["saved"] == "metadata" ? "open" : null)>

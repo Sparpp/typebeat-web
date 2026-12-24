@@ -495,7 +495,7 @@ public class RankingsPageTest
         => (await conn.QueryAsync<(long ScoreId, long UserId, double Pp)>(
             $"""
              SELECT best.id AS ScoreId, best.user_id AS UserId, best.pp AS Pp
-             FROM ({PpRanking.BestPerSetSql}) best
+             FROM ({PpRanking.BestPerSongSql}) best
              ORDER BY {PpRanking.TopPlaysOrder("best")}
              """)).ToList();
 

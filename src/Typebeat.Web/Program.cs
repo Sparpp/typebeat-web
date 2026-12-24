@@ -15,6 +15,7 @@ using Typebeat.Web.Packages;
 using Typebeat.Web.Realtime;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Social;
+using Typebeat.Web.Songs;
 using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
 
@@ -146,6 +147,14 @@ builder.Services.AddSingleton<BeatmapsetReview>();
 
 // A mapper deleting their own map and an administrator restoring it (Social/BeatmapsetDeletion.cs).
 builder.Services.AddSingleton<BeatmapsetDeletion>();
+
+// Which song each mapset is of (Songs/SongStore.cs): finding it for the submission wizard and the reviewers, and the
+// outside song list it is looked up in (TYPEBEAT_SONG_LIST_URL; without one, only songs the game has maps of).
+builder.Services.AddSingleton(_ => SongCatalogueOptions.FromConfiguration(builder.Configuration));
+builder.Services.AddSingleton<SongCatalogueService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<SongCatalogueService>());
+builder.Services.AddSingleton<SongFinder>();
+builder.Services.AddSingleton<SongReview>();
 
 // The website (M3): server-rendered Razor Pages under Pages/, HTML only; every APIv2/BSS JSON
 // response keeps going through WireJson (Newtonsoft), untouched by this. AddRazorPages also
@@ -437,6 +446,7 @@ ReplayEndpoints.Map(app);
 // BSS upload routes raise their own Kestrel body cap (~100 MB) via endpoint metadata; every
 // other route keeps the default.
 BssEndpoints.Map(app);
+SongEndpoints.Map(app);
 MediaEndpoints.Map(app);
 
 // The first server aligner route (backlog 287): one 410 tombstone, kept because pre-287 clients

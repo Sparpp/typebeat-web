@@ -281,18 +281,26 @@ modMult = (FL ? FL(notes)              : 1)
 
 ## Aggregation
 
-DECIDED: osu semantics, per-SET dedup with a weighted sum over **all** deduped plays (not a
+DECIDED: osu semantics, per-SONG dedup with a weighted sum over **all** deduped plays (not a
 hard top-10 cutoff):
 
-1. For each ranked **set** (the song, not the single difficulty), keep only the player's
-   **best-pp play** anywhere in it (without this, replays of one hard map, or a clear of the
-   Easy, Normal and Insane of one song, could fill the entire top list).
+1. For each **song**, keep only the player's **best-pp play** anywhere in it: on any difficulty
+   of any of its ranked mapsets (without this, replays of one hard map, a clear of the Easy,
+   Normal and Insane of one song, or the same song by two mappers, could fill the entire top
+   list). There is far less room than in osu! to map one song two ways: its words and its
+   rhythm are given.
 2. Sort those by pp descending and sum with decay:
 
 ```
 total_pp = Σ pp_i · decay^i     (best play i = 0, over ALL deduped plays)
 decay = 0.92, raised from the opening 0.85 (backlog 293), toward osu's 0.95 as the pool grows
 ```
+
+Which mapsets are of one song is stored (`beatmapsets.song_id`, `Songs/SongStore.cs`): the
+mapper picks it when submitting, and a reviewer can change it on the map's page. The full song,
+its cuts, sped-up, slowed, live and acoustic versions, and covers with the same words are one
+song. A remix, mashup, medley, translation or parody is a song of its own. The profile's WPM
+counts the same way.
 
 With decay 0.92 the tail fades without ever hitting a cliff (the 10th play carries ~43% weight,
 the 20th ~19%, the 50th ~1.5%), so a deep pool of clears counts while the best plays stay
@@ -314,7 +322,7 @@ signal worth a flat 0.12 stars per decade of cells rather than a multiplier on t
 Accuracy is a gentle secondary signal, because in a
 typing game raw accuracy is already hard to push and largely tracks the misses. Combo is not a
 signal at all since backlog 270: it is a BONUS added to the finished play rather than a factor
-of it, so holding a long run adds pp and breaking one never takes any away. The per-set
+of it, so holding a long run adds pp and breaking one never takes any away. The per-song
 dedup plus weighted top-N then makes your rank the sum of your best performances, not a reward
 for volume, so grinding easy maps (or one hard map, or every difficulty of one song) stops
 mattering once there are enough songs.
@@ -329,10 +337,12 @@ the opposite of what cumulative score rewards today.
   2026-09-06 one deleted it; this line is the rule again, without an exception.)
 * Custom DT/HT rates are **pp-ineligible only**; score-leaderboard ranking at every rate is
   preserved, nothing retroactively unranked.
-* Aggregation: **best play per set, weighted sum over all** with decay 0.92; no hard top-10
+* Aggregation: **best play per song, weighted sum over all** with decay 0.92; no hard top-10
   truncation. (Amended by backlog 162: the dedup unit was the beatmap until then, so clearing
   three difficulties of one song banked three weighted entries. Amended by backlog 293: decay
-  raised 0.85 to 0.92 as the ranked pool grew, moving totals only; per-play pp untouched.)
+  raised 0.85 to 0.92 as the ranked pool grew, moving totals only; per-play pp untouched.
+  Amended by backlog 649: the unit was the mapset until then, so one song mapped by two mappers
+  banked two entries.)
 * **NF priced at × 0.90** for pp (osu's value); omission would have made it a free mod.
 * `notes` excludes `ignore_hit`; the FL factor carries a floor clamp (so did the length factor,
   until the backlog-152 amendment deleted it).

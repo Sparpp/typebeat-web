@@ -82,9 +82,9 @@ public static class ProfileQueries
 
     /// <summary>The plays the stats card's WPM chooses from (<see cref="ProfileWpm.PlaysSql"/>).</summary>
     public static async Task<List<ProfileWpm.Play>> WpmPlaysAsync(NpgsqlConnection conn, long id)
-        => (await conn.QueryAsync<(long UserId, long SetId, double? MapWpm, double Accuracy, string? ModsJson)>(
+        => (await conn.QueryAsync<(long UserId, long Song, double? MapWpm, double Accuracy, string? ModsJson)>(
             ProfileWpm.PlaysSql("sc.user_id = @id"),
-            new { id })).Select(r => new ProfileWpm.Play(r.SetId, r.MapWpm, r.Accuracy, r.ModsJson)).ToList();
+            new { id })).Select(r => new ProfileWpm.Play(r.Song, r.MapWpm, r.Accuracy, r.ModsJson)).ToList();
 
     /// <summary>Per-grade counts and accuracy sums over the user's per-map bests (the leaderboard fold, any board status).</summary>
     public static async Task<List<(string Rank, long Count, double AccuracySum)>> GradeRowsAsync(NpgsqlConnection conn, long id)

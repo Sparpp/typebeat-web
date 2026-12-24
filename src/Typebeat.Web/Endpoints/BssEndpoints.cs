@@ -16,6 +16,7 @@ using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Realtime.Metadata;
+using Typebeat.Web.Songs;
 using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
 
@@ -49,6 +50,7 @@ namespace Typebeat.Web.Endpoints;
 ///  - the same PUT carries the optional <c>explicit</c> boolean (the wizard's explicit-content
 ///    toggle, absent = false). It is a display flag only, applied immediately on create and on
 ///    every re-submission, and surfaces as the site's EXPLICIT badge;
+///  - and the optional <c>song</c>, the mapper's pick of the song the map is of (SongEndpoints, SongStore);
 ///  - beatmap rows are NEVER deleted (scores FK); a diff dropped from beatmaps_to_keep, or
 ///    absent from an uploaded package, gets <c>filename = NULL</c>, which is the repo-wide
 ///    "not part of the current version" marker (live diffs have <c>filename IS NOT NULL</c>);
@@ -140,7 +142,7 @@ public static class BssEndpoints
     // ---------------------------------------------------------------------------------------------
     // PUT /bss/beatmapsets: create or re-target a set, allocate ids, return the latest manifest.
     // ---------------------------------------------------------------------------------------------
-    private static async Task<IResult> PutBeatmapSetAsync(HttpContext ctx, Db db, PackageIngest ingest)
+    private static async Task<IResult> PutBeatmapSetAsync(HttpContext ctx, Db db, PackageIngest ingest, SongCatalogueService songs)
     {
         var user = ctx.AuthedUser();
 
@@ -227,6 +229,8 @@ public static class BssEndpoints
 
         await using (var tx = await conn.BeginTransactionAsync(ctx.RequestAborted))
         {
+            string? statusBefore = null;
+
             if (request.BeatmapsetId == null)
             {
                 // Hidden until the first successful package upload publishes it (see class doc);
@@ -253,7 +257,7 @@ public static class BssEndpoints
                 // A 'loved' set keeps its recorded intent too: the wizard prefills Pending for it, and
                 // overwriting would put a creator-opted-out ('unranked') map in the review queue on Unlove.
                 // A 'ranked' set is never self-demoted here (reviewer-only); 'removed' is unreachable.
-                string? statusBefore = await conn.ExecuteScalarAsync<string?>(
+                statusBefore = await conn.ExecuteScalarAsync<string?>(
                     "SELECT status FROM beatmapsets WHERE id = @setId FOR UPDATE", new { setId });
 
                 string? statusAfter = await conn.ExecuteScalarAsync<string?>(
@@ -270,6 +274,10 @@ public static class BssEndpoints
 
                 statusMoved = statusBefore != statusAfter;
             }
+
+            // The song the mapper picked. A ranked map's song was reviewed with it, so only a reviewer changes that one.
+            if (!string.IsNullOrEmpty(request.Song) && statusBefore != "ranked")
+                await SongStore.PickAsync(conn, songs.Current, setId, request.Song, ctx.RequestAborted);
 
             var newIds = new List<long>(request.BeatmapsToCreate);
 

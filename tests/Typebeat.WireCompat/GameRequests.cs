@@ -12,7 +12,7 @@ namespace Typebeat.WireCompat;
 /// <summary>
 /// Sends one of the GAME's own API requests to the in-process server as the game puts it on the wire:
 /// the <see cref="WebRequest"/> that request's own <c>CreateWebRequest</c> builds, so its URL (the
-/// request's <c>Target</c> under <c>/api/v2/</c>), its method, its query and form parameters, its raw
+/// request's <c>Target</c> under <c>/api/v2/</c>, or a submission's under <c>/bss/</c>), its method, its query and form parameters, its raw
 /// body and its content type are all the game's, plus the bearer the game adds; and the answer is read
 /// through the request's own response type with the deserialiser the game's <c>OsuJsonWebRequest</c>
 /// uses (<see cref="JsonConvert"/>, default settings).
@@ -26,8 +26,11 @@ namespace Typebeat.WireCompat;
 /// </summary>
 internal static class GameRequests
 {
-    /// <summary>Only its endpoint root is read, while the request builds its URL.</summary>
+    /// <summary>Only its endpoint roots are read, while the request builds its URL.</summary>
     private static readonly DummyAPIAccess api = new DummyAPIAccess();
+
+    // As the game's TypebeatEndpointConfiguration derives it from the root of any server but production.
+    static GameRequests() => api.Endpoints.BeatmapSubmissionServiceUrl = $"{api.Endpoints.APIUrl}/bss";
 
     private const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
@@ -64,7 +67,7 @@ internal static class GameRequests
         var headers = field<IDictionary<string, string>>(web, "headers");
 
         string root = api.Endpoints.APIUrl;
-        Assert.That(web.Url, Does.StartWith(root + "/api/v2/"), "the request builds its URL on the API root");
+        Assert.That(web.Url, Does.StartWith(root + "/api/v2/").Or.StartWith(api.Endpoints.BeatmapSubmissionServiceUrl + "/"), "the request builds its URL on the API root");
 
         string url = web.Url[root.Length..];
 

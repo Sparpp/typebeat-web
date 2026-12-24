@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Builds the outside song list (src/Typebeat.Web/Songs/SongCatalogue.cs) from MusicBrainz's core
+    data. It uses the site's own code to fold the names and write the file, so the list and the
+    server that reads it cannot disagree. .github/workflows/song-catalogue.yml runs it every week.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Typebeat.Tools.SongCatalogue</RootNamespace>
+    <AssemblyName>Typebeat.Tools.SongCatalogue</AssemblyName>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Typebeat.Web\Typebeat.Web.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Typebeat.Web.Tests" />
+  </ItemGroup>
+
+</Project>

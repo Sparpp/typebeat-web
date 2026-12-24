@@ -10,6 +10,7 @@ using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Social;
+using Typebeat.Web.Songs;
 
 namespace Typebeat.Web.Pages.Beatmapsets;
 
@@ -26,6 +27,7 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// pending-era plays onto its board and prices its loved-era ones in the same request, backlog 352)
 /// and Love/Unlove pair (pending|wip|unranked → loved → intended_status). A 'wip' set cannot be
 /// ranked until its mapper re-submits it as Pending, but it can be loved, as on osu-web (backlog 476).
+/// Song, reviewer-only too, changes the song the map is of (<see cref="SongReview"/>).
 /// Hidden sets are visible to their owner only. Removed sets 404 for the public but stay
 /// viewable by their owner and by admins (the owner's profile deliberately lists them, and a
 /// DMCA'd mapper deserves to see the Removed pill instead of a dead link; the download
@@ -38,7 +40,7 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// policy itself counts only the Report POST.</para>
 /// </summary>
 [EnableRateLimiting(RateLimits.Report)]
-public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion deletion) : TypebeatPageModel
+public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion deletion, SongReview songs) : TypebeatPageModel
 {
     public long MetadataRevision { get; private set; }
     public int PackageRevision { get; private set; }
@@ -142,7 +144,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     }
 
     public async Task<IActionResult> OnGetAsync(long id, bool reported = false, long diff = 0, string board = "ranked",
-        long comments_after = 0, string? saved = null, string? description = null, string? comment = null)
+        long comments_after = 0, string? saved = null, string? description = null, string? comment = null, string? song = null)
     {
         Reported = reported;
         DescriptionSaved = saved == "description";
@@ -194,6 +196,9 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         bool wantRanked = Board == "ranked";
         if (Set.Status is "ranked" or "loved" && Diff is not null)
             Scores = await SetQueries.BoardAsync(conn, Diff.Id, wantRanked);
+
+        if (SongReview.MayChange(CurrentUser, Set.OwnerId) && Endpoints.BeatmapsetEndpoints.IsPublished(Set.Status))
+            Song = await songs.LoadAsync(conn, id, song, HttpContext.RequestAborted);
 
         // The comments section (below the lyrics): live rows by non-delisted authors, oldest
         // first, keyset-paged. PageSize + 1 sentinel tells us whether a show-more link renders.
@@ -404,6 +409,14 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public Task<IActionResult> OnPostLoveAsync(long id) => reviewAsync(id, BeatmapsetReview.Love);
 
     public Task<IActionResult> OnPostUnloveAsync(long id) => reviewAsync(id, BeatmapsetReview.Unlove);
+
+    /// <summary>For whoever may change it (<see cref="SongReview"/>): the song the map is of. Null for everyone else.</summary>
+    public SongChoice? Song { get; private set; }
+
+    public async Task<IActionResult> OnPostSongAsync(long id, string? pick)
+        => await songs.PickAsync(CurrentUser, id, pick ?? "", HttpContext.RequestAborted)
+            ? Redirect($"/beatmapsets/{id}?saved=song#song")
+            : NotFound();
 
     /// <summary>
     /// The four levers, each a <see cref="BeatmapsetReview.Transition"/>; <see cref="BeatmapsetReview"/>

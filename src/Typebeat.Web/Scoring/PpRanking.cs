@@ -11,9 +11,10 @@ namespace Typebeat.Web.Scoring;
 ///
 /// <para>
 /// A player's total is osu's shape, per <c>docs/pp.md</c>: keep only the BEST-pp play per ranked
-/// SONG, the <c>beatmapsets</c> row rather than the single difficulty (without the dedup, replays
-/// of one hard map, or a clear of every difficulty of one song, would fill the whole list), sort
-/// those descending and sum them with a decay, <c>Σ pp_i · DECAY^i</c>, over ALL of them. There is
+/// SONG (<see cref="SongOf"/>), whichever of its mapsets and difficulties that play is on (without
+/// the dedup, replays of one hard map, or a clear of every difficulty of one song, would fill the
+/// whole list: they are the same words at the same rhythm), sort those descending and sum them
+/// with a decay, <c>Σ pp_i · DECAY^i</c>, over ALL of them. There is
 /// no hard top-N truncation, so there is no cliff where the 11th-best play contributes exactly
 /// nothing; <see cref="PerformancePoints.DECAY"/> makes the tail vanish on its own.
 /// </para>
@@ -41,6 +42,13 @@ public static class PpRanking
         PerformancePoints.DECAY.ToString("0.############", CultureInfo.InvariantCulture);
 
     /// <summary>
+    /// The song a mapset is of, as SQL over its <c>beatmapsets</c> row: the number everything that
+    /// counts a song once groups by. A mapset nobody has given a song yet is one of its own (its id,
+    /// negative, so it is never taken for a song's).
+    /// </summary>
+    public static string SongOf(string set) => $"coalesce({set}.song_id, -{set}.id)";
+
+    /// <summary>
     /// EVERY PLAY THAT EARNS pp, one row per play. The single definition of pp eligibility, so a
     /// set an admin un-ranks, a score an admin un-ranks, a fail, a custom-rate (unpriced) play and
     /// a restricted or deleted account all drop out of every pp surface at once:
@@ -62,9 +70,9 @@ public static class PpRanking
     /// </list>
     ///
     /// <para>
-    /// Columns: <c>id</c>, <c>user_id</c>, <c>beatmap_id</c>, <c>set_id</c> (the song the map is a
-    /// difficulty of, which <see cref="BestPerSetSql"/> folds on), <c>pp</c> (double precision), and
-    /// nothing else. <c>set_id</c> is free: the set is already joined for its status. Embed as a
+    /// Columns: <c>id</c>, <c>user_id</c>, <c>beatmap_id</c>, <c>song</c> (<see cref="SongOf"/>,
+    /// which <see cref="BestPerSongSql"/> folds on), <c>pp</c> (double precision), and nothing
+    /// else. <c>song</c> is free: the set is already joined for its status. Embed as a
     /// subquery and join <c>scores</c> back on <c>id</c> for display columns AFTER the caller's
     /// <c>LIMIT</c>, never before: the partial index
     /// <c>ix_scores_pp (user_id, beatmap_id, pp DESC) WHERE ranked AND passed AND pp &gt; 0</c>
@@ -73,7 +81,7 @@ public static class PpRanking
     /// </summary>
     public static readonly string EligiblePlaysSql =
         $"""
-         SELECT s.id, s.user_id, s.beatmap_id, b.set_id, s.pp
+         SELECT s.id, s.user_id, s.beatmap_id, {SongOf("bs")} AS song, s.pp
          FROM scores s
          JOIN beatmaps b ON b.id = s.beatmap_id
          JOIN beatmapsets bs ON bs.id = b.set_id
@@ -91,7 +99,7 @@ public static class PpRanking
     ///
     /// <para>
     /// AN INTERMEDIATE STAGE, not the unit any pp surface counts in: that is
-    /// <see cref="BestPerSetSql"/>, which folds this again onto the song. This stage exists because
+    /// <see cref="BestPerSongSql"/>, which folds this again onto the song. This stage exists because
     /// it is the one the partial index <c>ix_scores_pp (user_id, beatmap_id, pp DESC)</c> can serve,
     /// its leading columns being exactly this fold's key.
     /// </para>
@@ -100,20 +108,20 @@ public static class PpRanking
     /// </summary>
     public static readonly string BestPerMapSql =
         $"""
-         SELECT DISTINCT ON (e.user_id, e.beatmap_id) e.id, e.user_id, e.beatmap_id, e.set_id, e.pp
+         SELECT DISTINCT ON (e.user_id, e.beatmap_id) e.id, e.user_id, e.beatmap_id, e.song, e.pp
          FROM ({EligiblePlaysSql}) e
          ORDER BY e.user_id, e.beatmap_id, e.pp DESC, e.id ASC
          """;
 
     /// <summary>
     /// <see cref="BestPerMapSql"/> folded again to ONE play per (user, SONG): the player's best-pp
-    /// play anywhere in a ranked set, whichever difficulty of it they set that play on. This is the
-    /// unit every pp surface counts in, per docs/pp.md: without it, replays of one hard map, or a
-    /// clear of the Easy, Normal and Insane of one song, would fill a player's whole list.
+    /// play on any ranked map of the song, whichever mapset and difficulty they set it on. This is
+    /// the unit every pp surface counts in, per docs/pp.md: without it, replays of one hard map, or
+    /// a clear of the Easy, Normal and Insane of one song, would fill a player's whole list.
     ///
     /// <para>
-    /// LAYERED over the per-map fold rather than keyed on <c>set_id</c> directly, which would give
-    /// the identical answer: <c>DISTINCT ON (user_id, set_id)</c> straight over
+    /// LAYERED over the per-map fold rather than keyed on <c>song</c> directly, which would give
+    /// the identical answer: <c>DISTINCT ON (user_id, song)</c> straight over
     /// <see cref="EligiblePlaysSql"/> could not use <c>ix_scores_pp</c>, whose leading columns are
     /// <c>(user_id, beatmap_id)</c>. Folding twice keeps the expensive stage indexed and leaves the
     /// second one a sort over an already tiny row set.
@@ -127,15 +135,15 @@ public static class PpRanking
     /// cannot disagree about which play represents a player on a song.
     /// </para>
     /// </summary>
-    public static readonly string BestPerSetSql =
+    public static readonly string BestPerSongSql =
         $"""
-         SELECT DISTINCT ON (best.user_id, best.set_id) best.id, best.user_id, best.beatmap_id, best.set_id, best.pp
+         SELECT DISTINCT ON (best.user_id, best.song) best.id, best.user_id, best.beatmap_id, best.song, best.pp
          FROM ({BestPerMapSql}) best
-         ORDER BY best.user_id, best.set_id, best.pp DESC, best.id ASC
+         ORDER BY best.user_id, best.song, best.pp DESC, best.id ASC
          """;
 
     /// <summary>
-    /// The TOP-PLAYS board's ordering over <see cref="BestPerSetSql"/>: biggest pp first, a tie
+    /// The TOP-PLAYS board's ordering over <see cref="BestPerSongSql"/>: biggest pp first, a tie
     /// broken by the EARLIER submission (lower score id), the same tie-break
     /// <see cref="BeatmapLeaderboard.Order"/> uses. Score ids are unique, so this order is TOTAL:
     /// the board reads the same on every render and a <c>LIMIT</c> always cuts in the same place.
@@ -157,7 +165,7 @@ public static class PpRanking
              SELECT best.user_id,
                     best.pp,
                     row_number() OVER (PARTITION BY best.user_id ORDER BY best.pp DESC, best.id ASC) AS rn
-             FROM ({BestPerSetSql}) best
+             FROM ({BestPerSongSql}) best
          ) weighted
          GROUP BY weighted.user_id
          """;

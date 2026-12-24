@@ -27,8 +27,8 @@ namespace Typebeat.Web.Scoring;
 /// WHICH PLAYS. The fastest, not the best-pp ones: pp rewards a map's difficulty as a whole, so the
 /// Best list holds slow, hard maps that say little about pace. A play under <see cref="AccuracyFloor"/>
 /// does not count at all, or a run that raced a fast map and missed a third of it would lead the
-/// figure. Each song counts once (its fastest qualifying play), so a player cannot raise the figure
-/// by playing one fast map ten times.
+/// figure. Each song counts once, as it does for pp (<see cref="PpRanking.SongOf"/>): its fastest
+/// qualifying play on any of its mapsets, so a player cannot raise the figure by playing one fast song ten times.
 /// </para>
 ///
 /// <para>
@@ -46,11 +46,11 @@ public static class ProfileWpm
     public const double AccuracyFloor = 0.70;
 
     /// <summary>One of the player's plays, as the figure reads it.</summary>
-    /// <param name="SetId">The play's beatmap set, so a song counts once.</param>
+    /// <param name="Song">The song the play's map is of (<see cref="PpRanking.SongOf"/>), so that it counts once.</param>
     /// <param name="MapWpm">The map's target pace, else its average; null when the map has neither.</param>
     /// <param name="Accuracy">The play's accuracy, 0 to 1.</param>
     /// <param name="ModsJson">The play's stored mods.</param>
-    public readonly record struct Play(long SetId, double? MapWpm, double Accuracy, string? ModsJson);
+    public readonly record struct Play(long Song, double? MapWpm, double Accuracy, string? ModsJson);
 
     /// <summary>The pace one play proves: the map's pace at the play's rate, weighted by its accuracy.</summary>
     public static double? Of(Play play)
@@ -76,9 +76,9 @@ public static class ProfileWpm
     /// <summary>The paces <see cref="Average"/> is the mean of, fastest first; empty when no play qualifies.</summary>
     public static IReadOnlyList<double> Fastest(IEnumerable<Play> plays)
         => plays.Where(p => p.Accuracy >= AccuracyFloor)
-                .Select(p => (p.SetId, Pace: Of(p)))
+                .Select(p => (p.Song, Pace: Of(p)))
                 .Where(p => p.Pace != null)
-                .GroupBy(p => p.SetId, p => p.Pace!.Value)
+                .GroupBy(p => p.Song, p => p.Pace!.Value)
                 .Select(song => song.Max())
                 .OrderByDescending(pace => pace)
                 .Take(Count)
@@ -94,7 +94,7 @@ public static class ProfileWpm
     /// <param name="players">Which players', as a condition on <c>sc.user_id</c>.</param>
     public static string PlaysSql(string players)
         => $"""
-            SELECT best.user_id AS UserId, b.set_id AS SetId, coalesce(b.target_wpm, b.wpm) AS MapWpm, best.accuracy AS Accuracy, best.mods AS ModsJson
+            SELECT best.user_id AS UserId, {PpRanking.SongOf("s")} AS Song, coalesce(b.target_wpm, b.wpm) AS MapWpm, best.accuracy AS Accuracy, best.mods AS ModsJson
             FROM (
                 SELECT DISTINCT ON (sc.user_id, sc.beatmap_id) sc.user_id, sc.beatmap_id, sc.accuracy, sc.mods
                 FROM scores sc

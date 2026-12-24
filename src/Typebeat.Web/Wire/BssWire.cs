@@ -38,6 +38,13 @@ public sealed class BssPutRequest
     [JsonProperty("explicit")]
     public bool Explicit { get; init; }
 
+    /// <summary>
+    /// The song the mapper picked, as POST /bss/songs named it (<see cref="BssSongWire.Key"/>). OPTIONAL: without one, or
+    /// with one that no longer stands for a song, the set keeps the song it has, or gets one by itself at its first upload.
+    /// </summary>
+    [JsonProperty("song")]
+    public string? Song { get; init; }
+
     // Accepted and ignored: there is no discussion system (recon: safely no-op-able).
     [JsonProperty("notify_on_discussion_replies")]
     public bool NotifyOnDiscussionReplies { get; init; }
@@ -75,6 +82,67 @@ public sealed class BssFileWire
     /// <summary>Lowercase hex SHA-256 of the file bytes.</summary>
     [JsonProperty("sha2_hash")]
     public required string Sha2Hash { get; init; }
+}
+
+/// <summary>Body of POST /bss/songs: the map whose song the wizard asks for.</summary>
+public sealed class BssSongsRequest
+{
+    /// <summary>The set being re-submitted, or null for a new one.</summary>
+    [JsonProperty("beatmapset_id")]
+    public long? BeatmapsetId { get; init; }
+
+    [JsonProperty("title")]
+    public string? Title { get; init; }
+
+    [JsonProperty("title_unicode")]
+    public string? TitleUnicode { get; init; }
+
+    [JsonProperty("artist")]
+    public string? Artist { get; init; }
+
+    [JsonProperty("artist_unicode")]
+    public string? ArtistUnicode { get; init; }
+
+    /// <summary>Each difficulty's typed words, one lyric line per '\n'. Two difficulties with the same words need only one entry.</summary>
+    [JsonProperty("lyrics")]
+    public string?[]? Lyrics { get; init; }
+
+    /// <summary>The same for the words in their original script.</summary>
+    [JsonProperty("lyrics_original")]
+    public string?[]? LyricsOriginal { get; init; }
+
+    /// <summary>What the mapper typed to look for the song. Null asks for the best guesses instead.</summary>
+    [JsonProperty("query")]
+    public string? Query { get; init; }
+}
+
+/// <summary>200 body of POST /bss/songs.</summary>
+public sealed class BssSongsResponse
+{
+    /// <summary>The songs to choose from, the likeliest first.</summary>
+    [JsonProperty("songs")]
+    public required IReadOnlyList<BssSongWire> Songs { get; init; }
+
+    /// <summary>The <see cref="BssSongWire.Key"/> of the song the map is of already. Null for a map without one, whose mapper has to choose, and for a search.</summary>
+    [JsonProperty("selected")]
+    public required string? Selected { get; init; }
+}
+
+public sealed class BssSongWire
+{
+    /// <summary>What to send back as <see cref="BssPutRequest.Song"/>. "new" is none of the others and has no names.</summary>
+    [JsonProperty("key")]
+    public required string Key { get; init; }
+
+    [JsonProperty("title")]
+    public required string Title { get; init; }
+
+    [JsonProperty("artist")]
+    public required string Artist { get; init; }
+
+    /// <summary>How many other mapsets of it the game has.</summary>
+    [JsonProperty("maps")]
+    public required int Maps { get; init; }
 }
 
 /// <summary>

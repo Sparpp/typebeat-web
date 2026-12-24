@@ -653,7 +653,7 @@ public class RepriceReportTest
             parsed.SrLiterate - literateBonus,
             parsed.SrLiterateDoubleTime - literateBonus,
             parsed.SrLiterateHalfTime - literateBonus,
-            FreestyleCellCount: parsed.Pace.FreestyleCellCount);
+            FreestyleCellCount: parsed.Pace.FreestyleCellCount, Song: beatmapId);
 
         return SrRow.Recompute(stored, SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: LongLyrics(lines))));
     }
@@ -707,7 +707,7 @@ public class RepriceReportTest
     private static StoredBeatmap Stored(long beatmapId, long cells, double rating)
         => new(beatmapId, beatmapId, "map.osu", new string('0', 32), "Fixture", "Map", "Artist", "ranked",
             PaceVersion: 13, CharCount: (int)cells, rating, rating, rating, rating, rating, rating,
-            FreestyleCellCount: 0);
+            FreestyleCellCount: 0, Song: beatmapId);
 
     /// <summary>
     /// A score whose STORED price is what the pre-152 formula would have produced: today's price at

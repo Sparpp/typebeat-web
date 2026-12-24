@@ -265,7 +265,8 @@ internal static class RepriceCli
                         b.sr_literate       AS SrLiterate,
                         b.sr_literate_dt    AS SrLiterateDt,
                         b.sr_literate_ht    AS SrLiterateHt,
-                        b.freestyle_cell_count AS FreestyleCellCount
+                        b.freestyle_cell_count AS FreestyleCellCount,
+                        {PpRanking.SongOf("bs")} AS Song
                  FROM beatmaps b
                  JOIN beatmapsets bs ON bs.id = b.set_id
                  WHERE b.ruleset_id = 0 {filter}

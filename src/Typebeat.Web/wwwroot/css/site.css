@@ -1682,6 +1682,12 @@ a.pager-item:hover {
 
 .report-box__thanks { color: var(--good); }
 
+/* The song a map is of, for its reviewers. */
+.song-box__similar { color: var(--warn); }
+.song-box__search { display: flex; gap: var(--space-2); }
+.song-box__songs { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-3); }
+.song-box__songs label { color: var(--text); cursor: pointer; }
+
 /* ---- Set page: stats box ---- */
 
 .set-stats {

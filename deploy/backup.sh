@@ -244,10 +244,12 @@ case "$MODE" in
     # directories (backlog 413): align-jobs (its own volume since S1-018, mounted into the app at
     # /data/align-jobs, so tar still walks into it) is transient scratch the worker appends to
     # mid-tar, and align-cache, model weights that re-download by themselves, may still sit on
-    # appdata from before its own volume. The Data Protection keyring is not under /data (its own
+    # appdata from before its own volume. And the outside song list (data/song-catalogue), over a
+    # gigabyte that the app fetches again by itself. The Data Protection keyring is not under /data (its own
     # dpkeys volume) and deliberately not backed up offsite: losing it only invalidates short-lived
     # cookies and form tokens.
     LEFT_OUT=(--exclude=data/align-jobs --exclude=data/align-cache --exclude=data/packages
+              --exclude=data/song-catalogue
               '--exclude=data/downloads/typebeat-*' '--exclude=data/downloads/releases/typebeat-*')
     #
     # ORDER MATTERS, AND GETTING IT WRONG TOOK THE SITE DOWN (2026-08-09). This used to write the

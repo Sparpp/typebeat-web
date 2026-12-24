@@ -3,6 +3,7 @@ using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Scoring;
+using Typebeat.Web.Songs;
 using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
 
@@ -114,7 +115,7 @@ public sealed class StartupSweepGate
 /// then this runs every sweep in the original order, in the background, and opens
 /// <see cref="StartupSweepGate"/> when it is through. The order is load-bearing and unchanged:
 /// Pace, then Fingerprint, then JudgedCell and HitLength (independent of the rest), GateSpan, then Language (reads the
-/// lyric text Pace fills), EarlyFinishGateRefund (backlog 554, reads the gate span), SetRank, SetRankClassicMark (backlog 398: the version rule pointed down,
+/// lyric text Pace fills) and Song (the same), EarlyFinishGateRefund (backlog 554, reads the gate span), SetRank, SetRankClassicMark (backlog 398: the version rule pointed down,
 /// after the carry-up so the two cannot fight over a row), and Pp LAST (reads sr_dt / sr_ht and the ranked flags the refund may
 /// have just flipped). The one-shot repairs that used to sit in it (the 016 and 017 gate refunds,
 /// the 046 score reweight) ran in production and were deleted (S1-026); their migrations stay. The whole chain is caught: a failing sweep is logged as an error
@@ -169,6 +170,11 @@ public sealed class StartupSweeps(Db db, IFileStore fileStore, StartupSweepGate 
             // lyric text, so after Pace. Only writes rows that are still unset.
             stage = nameof(LanguageBackfill);
             await LanguageBackfill.RunAsync(db, logger, stoppingToken);
+
+            // Give every set that has none a song (091_songs.sql) by its words and names, so after Pace. Until
+            // a set has one it counts as a song of its own.
+            stage = nameof(SongBackfill);
+            await SongBackfill.RunAsync(db, logger, stoppingToken);
 
             // One-shot (backlog 554): re-rank the clean plays the gate refused for measuring to the
             // song end after the game began finishing a play on its last typed word. After the gate

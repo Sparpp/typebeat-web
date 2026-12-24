@@ -6,6 +6,7 @@ using Typebeat.Web.Data;
 using Typebeat.Web.Packages.Lyrics;
 using Typebeat.Web.Realtime.Metadata;
 using Typebeat.Web.Social;
+using Typebeat.Web.Songs;
 using Typebeat.Web.Storage;
 
 namespace Typebeat.Web.Packages;
@@ -153,6 +154,10 @@ public sealed class PackageIngest(
         }
     }
 
+    /// <summary>Each difficulty's typed words and originals, as beatmaps.lyrics and lyrics_original hold them.</summary>
+    private static IEnumerable<string> wordsOf(ParsedPackage package)
+        => package.Difficulties.SelectMany(d => new[] { d.LyricsText, d.OriginalLyricsText });
+
     /// <summary>
     /// Ingests a parsed + validated package inside <paramref name="scope"/> and commits it. The
     /// caller must have run <see cref="PackageValidator.Validate"/> first (this method trusts
@@ -219,6 +224,8 @@ public sealed class PackageIngest(
                 // notify watchers). An identical resubmission of an ALREADY published set flips
                 // nothing, so it notifies nobody, which is the whole point of the latch.
                 await refreshLivenessAndPublishAsync(conn, package, setId, ownerId, ct);
+
+                await SongStore.AssignAsync(conn, setId, wordsOf(package), ct);
 
                 // Repair path: versions recorded before the assemble-before-commit invariant
                 // existed (or damaged by operator error) can have a package_key with no object
@@ -580,6 +587,11 @@ public sealed class PackageIngest(
         //      carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
 
         await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct);
+
+        // ---- the song the map is of (091_songs.sql): found by its words and names, unless the
+        //      mapper picked one or an earlier upload got one. ----
+
+        await SongStore.AssignAsync(conn, setId, wordsOf(package), ct);
 
         // ---- the change feed (backlog 560), the last statement before the commit (it takes the
         //      feed's lock, held to the commit): players holding the set look it up again. ----

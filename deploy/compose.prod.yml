@@ -87,6 +87,10 @@ services:
       # past the cap the least recently used go, and one that is asked for again is rebuilt from
       # /data/files. Empty = 2; 0 or below = keep them all (deploy/README.md, "Disk").
       TYPEBEAT_PACKAGE_CACHE_GB: "${TYPEBEAT_PACKAGE_CACHE_GB:-}"
+      # Where the outside song list is published (Songs/SongCatalogueService.cs), which the app fetches
+      # once a day and keeps in /data/song-catalogue. Set but empty in deploy/.env = never fetched: the
+      # song choice then offers only songs the game has maps of (deploy/README.md, "Song list").
+      TYPEBEAT_SONG_LIST_URL: "${TYPEBEAT_SONG_LIST_URL-https://github.com/Sparpp/typebeat-web/releases/download/song-list}"
       # Hourly housekeeping (Ops/Housekeeping.cs): expired tokens, the download log past 365 days,
       # upload sessions, stale covers, and replay retention. The replay sweep is off|dryrun|on and is
       # on (S1-038): it prunes only replays outside every keep rule (a player's top 3 per map and

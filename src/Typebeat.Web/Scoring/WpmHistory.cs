@@ -46,12 +46,12 @@ public static class WpmHistory
 
         const string listed = "SELECT u.id FROM users u WHERE NOT u.restricted AND u.deleted_at IS NULL";
 
-        var plays = await conn.QueryAsync<(long UserId, long SetId, double? MapWpm, double Accuracy, string? ModsJson)>(new CommandDefinition(
+        var plays = await conn.QueryAsync<(long UserId, long Song, double? MapWpm, double Accuracy, string? ModsJson)>(new CommandDefinition(
             ProfileWpm.PlaysSql($"sc.user_id IN ({listed})"), transaction: tx, cancellationToken: ct));
 
         var current = new Dictionary<long, (double? Wpm, int Songs)>();
 
-        foreach (var player in plays.GroupBy(p => p.UserId, p => new ProfileWpm.Play(p.SetId, p.MapWpm, p.Accuracy, p.ModsJson)))
+        foreach (var player in plays.GroupBy(p => p.UserId, p => new ProfileWpm.Play(p.Song, p.MapWpm, p.Accuracy, p.ModsJson)))
         {
             var fastest = ProfileWpm.Fastest(player);
 

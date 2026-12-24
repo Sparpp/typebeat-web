@@ -64,7 +64,7 @@ A deploy is a push to `main` (through `./ship-website.ps1` from the parent repo,
 `/health`. By hand on the box the equivalent is `./deploy/up.sh up -d --build`.
 
 What a deploy costs the users (backlog 368): only the MIGRATIONS run before the new container
-listens. The backfill sweeps (Pace, Fingerprint, Language, the refunds, Pp) run afterwards in the
+listens. The backfill sweeps (Pace, Fingerprint, Language, Song, the refunds, Pp) run afterwards in the
 `StartupSweeps` hosted service, so pages, scores and logins work as soon as the app is up. Two
 things wait for the sweeps and answer **503 with Retry-After** until they are through: BSS package
 ingest (the full upload, the patch, the upload-session complete; the game retries a 503, and a
@@ -382,8 +382,9 @@ uploads folder free.
 - `backup.sh db`: compressed `pg_dump`, meant nightly, 14-day retention.
 - `backup.sh appdata`: tar of the `/data` uploads volume, meant WEEKLY, newest 2 tars kept
   (count-based, so skipped weeks never age out the only copies). The assembled map downloads
-  (`data/packages`) and the game's installers and update packages are left out: the app rebuilds
-  the first from the blobs, and a client ship uploads the second.
+  (`data/packages`), the game's installers and update packages and the song list are left out: the
+  app rebuilds the first from the blobs, a client ship uploads the second, and the app fetches the
+  third again.
   **Once eviction is on** (`TYPEBEAT_BLOB_CACHE_GB`, "Uploaded files on a private R2 bucket" below)
   the tar holds only the uploaded files this disk still has, so it gets smaller, and it is no longer
   a whole backup by itself: for the rest, the private bucket and its lock ARE the copy. Restoring
@@ -423,6 +424,7 @@ automatically now, and the parts that still need you.
 | `/data/packages` (assembled map downloads, a copy of what `/data/files` holds) | 18 GB by 2026-12 | a cache capped at `TYPEBEAT_PACKAGE_CACHE_GB`, below |
 | `/data/files` (the uploaded files themselves) | 15 GB by 2026-12 | nothing, until `TYPEBEAT_BLOB_CACHE_GB` is set, below |
 | `/data/downloads/releases/*.nupkg` (Velopack update feed) | 44 GB | the ship path prunes the box after every upload; with R2 configured the app's releases mirror deletes the pruned files from the bucket (backlog 380) |
+| `/data/song-catalogue` (the outside song list) | not there yet | one file of 1.2 GB, plus a second one for the minutes it takes to replace it ("Song list", below) |
 | docker build cache | 7 GB | `docker builder prune -af`, last step of every CI deploy |
 | dangling `<none>` app images, one per deploy | not measured | `docker image prune -f`, added after the SECOND fill, below |
 | container json logs (caddy's alone) | 352 MB | `logging:` caps in `compose.prod.yml`, 10m x 3 per service |
@@ -1074,6 +1076,29 @@ while the mirror is on: the next request for it fetches it back. Remove the lock
 `files/<sha256>` from the bucket and from `/data/files`, and put the lock rule back. Check first that
 no other map uses the same file (`SELECT version_id, filename FROM version_files WHERE sha256 =
 decode('<sha256>', 'hex')`).
+
+## Song list
+
+The song choice in the editor's submission wizard, and the one reviewers have on a map's page, also
+offer songs the game has no map of yet. They come from an outside list of 31 million songs, made from
+MusicBrainz's core data (CC0: free for any use, no credit needed). It refreshes itself:
+
+- `.github/workflows/song-catalogue.yml` builds it every Sunday, and whenever a push changes how it is
+  made, and puts it on this repository's release `song-list` (about 660 MB).
+- The app looks there when it starts and once a day, and fetches it if it changed
+  (`Songs/SongCatalogueService.cs`). It keeps it in `/data/song-catalogue`: 1.2 GB, and twice that
+  while a new one replaces it. Nothing is fetched while the disk guard says the disk is low.
+- The file is read where it lies, so it takes no memory that Postgres could need.
+
+```
+docker logs typebeat-web-app-1 | grep 'Song list'
+```
+
+Without a list everything works, but only songs the game has maps of are offered. That is how it is
+for the first hour or so after the deploy that first carries it, while the first list is being built.
+`TYPEBEAT_SONG_LIST_URL=` (set, but empty) in `deploy/.env` stops the fetching; delete
+`/data/song-catalogue` as well to stop using the list that is there. GitHub stops the weekly run of a
+repository nobody has pushed to for 60 days; the list then only gets older.
 
 ## Enabling "Continue with Google"
 
