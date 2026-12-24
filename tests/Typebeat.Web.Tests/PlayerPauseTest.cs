@@ -361,6 +361,24 @@ public class PlayerPauseTest
         });
     }
 
+    /// <summary>The close button in the moment between the end and the card: the play is submitted, as it is by waiting or by Escape.</summary>
+    [Test]
+    public void ClosingAfterTheEnd_StillHandsTheResultsOn_AndClosingAPlayDoesNot()
+    {
+        Assert.Multiple(() =>
+        {
+            foreach (string how in new[] { "failed", "passed", "onCard" })
+            {
+                Assert.That(num("closedAtTheEnd", how, "finishes"), Is.EqualTo(1), how);
+                Assert.That(num("closedAtTheEnd", how, "finishesLater"), Is.EqualTo(1), how);
+                Assert.That(flag("closedAtTheEnd", how, "identical"), Is.True, how);
+                assertNothingLive(at("closedAtTheEnd", how, "listeners"));
+            }
+
+            Assert.That(num("closedAtTheEnd", "playing"), Is.Zero);
+        });
+    }
+
     [Test]
     public void TheResultsCard_FocusesItsPrimaryButton()
     {

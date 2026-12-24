@@ -856,6 +856,32 @@ const afkOsu = OSU_HEADER +
     esc.api.destroy();
 })();
 
+// Closed by the page between the end of a run and its card: the run is over, so its results are handed on, once. A run still
+// being played is not, and one whose card is up has been.
+(function () {
+    function closed(osu, wait, type) {
+        const run = mountFull(osu);
+        if (type) typeAbcd(run);
+        const end = playToEnd(run, 60000);
+        advance(wait);
+        run.api.destroy();
+        const finishes = run.log.finishes.length;
+        advance(5000);
+        return { finishes, finishesLater: run.log.finishes.length, listeners: live(),
+            identical: finishes > 0 && sansValidity(run.log.finishes[0]) === JSON.stringify(end.results) };
+    }
+    const playing = mountFull(abcdOsu);
+    advanceClockTo(playing.api, 1200);
+    keydown('a');
+    playing.api.destroy();
+    out.closedAtTheEnd = {
+        failed: closed(afkOsu, 1000, false),
+        passed: closed(abcdOsu, 100, true),
+        onCard: closed(abcdOsu, 1000, true),
+        playing: playing.log.finishes.length
+    };
+})();
+
 // ---- 9. the results card's keys -------------------------------------------------------------
 (function () {
     function toCard(withExit) {

@@ -2471,6 +2471,7 @@
             abortHold();
             stopLoops();
             detachRunListeners();
+            const unsent = pendingResults;
             cancelResultsWait();
             removeCardKeys();
             window.removeEventListener('resize', onResize);
@@ -2478,6 +2479,8 @@
             stopSoftInput();
             cleanupAudio();
             if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; setAudioSession('auto'); }
+            // Closed between the end of a run and its card: that run is over, and is handed on as Escape would have.
+            if (unsent && opts.onFinish) { try { opts.onFinish(unsent, publicApi); } catch (e) { console.error(e); } }
         }
 
         // --- input -----------------------------------------------------------
