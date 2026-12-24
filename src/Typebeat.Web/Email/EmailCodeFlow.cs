@@ -10,6 +10,7 @@ namespace Typebeat.Web.Email;
 /// <para>There is no cancellation: a code goes out even when the visitor has given up on the request, which a second
 /// click on the form's button does. Stopping halfway would leave a new account without its email, or a code nobody was
 /// sent, with no other issued for a minute.</para>
+/// <para>For the same reason a code whose send failed is withdrawn.</para>
 /// </summary>
 public static class EmailCodeFlow
 {
@@ -21,7 +22,16 @@ public static class EmailCodeFlow
         if (result is { Status: EmailCodeService.IssueStatus.Sent, Code: { } code })
         {
             var content = VerificationEmail.Build(purpose, code, result.ExpiryMinutes);
-            await email.SendAsync(toEmail, content.Subject, content.HtmlBody, content.TextBody);
+
+            try
+            {
+                await email.SendAsync(toEmail, content.Subject, content.HtmlBody, content.TextBody);
+            }
+            catch
+            {
+                await codes.WithdrawAsync(result.Id);
+                throw;
+            }
         }
 
         return result;

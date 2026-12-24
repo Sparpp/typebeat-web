@@ -52,7 +52,7 @@ public sealed class VerifyModel(
         MaskedEmail = EmailCodeFlow.Mask(user.Email);
 
         // The outcome of a resend, carried across its redirect (see OnPostResendAsync).
-        Status = TempData[status_key] as string;
+        Status = TempData[StatusKey] as string;
         Error = TempData[error_key] as string;
         return Page();
     }
@@ -113,7 +113,7 @@ public sealed class VerifyModel(
         try
         {
             var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose);
-            TempData[status_key] = ResendStatus(result.Status);
+            TempData[StatusKey] = ResendStatus(result.Status);
         }
         catch (Exception ex)
         {
@@ -135,7 +135,8 @@ public sealed class VerifyModel(
     private ChallengeCookie.Payload? readPending()
         => challenge.Read(HttpContext) is { Purpose: "verify" or "login" } pending ? pending : null;
 
-    private const string status_key = "verify.status";
+    /// <summary>The TempData entry shown as <see cref="Status"/>, which /login sets too.</summary>
+    public const string StatusKey = "verify.status";
     private const string error_key = "verify.error";
 
     // The page's messages, shared with the game's code entry (Endpoints/SessionVerificationEndpoints.cs)

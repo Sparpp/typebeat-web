@@ -2,8 +2,12 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Dapper;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Typebeat.Web.Auth;
+using Typebeat.Web.Email;
+using Typebeat.Web.Pages;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -154,6 +158,94 @@ public class EmailVerificationTest
         // And no fresh code goes out until the window rolls on.
         using (await postResendAsync(client)) { }
         Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1), "the daily cap suppresses the send");
+    }
+
+    [Test]
+    public async Task AFailedSend_IsRetriedAtOnce_AndCountsForNothing()
+    {
+        const string email = "send.failed@example.com";
+        await WebsiteFixture.SeedUserAsync("send failed", email, "hunter2hunter2", verified: true);
+
+        var (client, cookies) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+
+        var refused = new List<string>();
+        WebsiteFixture.Emails.ThrowOnSend = true;
+        try
+        {
+            for (int i = 0; i < EmailCodeService.MaxPerHour; i++)
+            {
+                using var login = await postLoginAsync(client, "send failed", "hunter2hunter2");
+                refused.Add(login.RequestMessage!.RequestUri!.AbsolutePath);
+            }
+        }
+        finally
+        {
+            WebsiteFixture.Emails.ThrowOnSend = false;
+        }
+
+        using (var retry = await postLoginAsync(client, "send failed", "hunter2hunter2"))
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(refused, Is.All.EqualTo("/login"), "no code form for a code that was not sent");
+                Assert.That(retry.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/verify"));
+                Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1));
+            });
+        }
+
+        using (await postVerifyAsync(client, WebsiteFixture.Emails.LastCodeFor(email)!)) { }
+        Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Not.Null);
+    }
+
+    [Test]
+    public async Task PastTheHoursCodes_TheCodePageSaysThatNoneWasSent()
+    {
+        const string email = "too.many@example.com";
+        long userId = await WebsiteFixture.SeedUserAsync("too many", email, "hunter2hunter2", verified: true);
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO email_tokens (user_id, token_hash, purpose, expires_at, used_at, attempts, created_at)
+                SELECT @userId, @hash, 'login', now() - interval '10 minutes', now() - interval '19 minutes', 1, now() - interval '20 minutes'
+                FROM generate_series(1, @codes)
+                """,
+                new { userId, hash = RandomNumberGenerator.GetBytes(32), codes = EmailCodeService.MaxPerHour });
+        }
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+
+        using var login = await postLoginAsync(client, "too many", "hunter2hunter2");
+        string html = WebUtility.HtmlDecode(await login.Content.ReadAsStringAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(login.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/verify"));
+            Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(0));
+            Assert.That(html, Does.Contain(VerifyModel.ResendStatus(EmailCodeService.IssueStatus.TooMany)));
+        });
+    }
+
+    /// <summary>GET /me lets every failed send through but a cancelled one, and a timeout looked like that.</summary>
+    [Test]
+    public void AMailServiceThatDoesNotAnswer_IsAFailedSend()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection([new("TYPEBEAT_RESEND_API_KEY", "key")]).Build();
+        var sender = new ResendEmailSender(new SilentMailService(), config, NullLogger<ResendEmailSender>.Instance);
+
+        Assert.ThrowsAsync<TimeoutException>(() => sender.SendAsync("nobody@example.com", "subject", "html", "text"));
+    }
+
+    /// <summary>Times out at once, the way HttpClient reports it.</summary>
+    private sealed class SilentMailService : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => throw new TaskCanceledException("timed out", new TimeoutException());
     }
 
     [Test]

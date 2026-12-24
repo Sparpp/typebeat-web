@@ -15,7 +15,8 @@ namespace Typebeat.Web.Auth;
 ///  - at most ONE code is active per (user, purpose); issuing a new one burns the previous;
 ///  - a code is burned after <see cref="MaxAttempts"/> wrong guesses (the 6th attempt);
 ///  - issuance is throttled: <see cref="ResendCooldown"/> between sends and
-///    <see cref="MaxPerHour"/> per (user, purpose) per hour;
+///    <see cref="MaxPerHour"/> per (user, purpose) per hour, not counting a code whose email could
+///    not be sent (<see cref="WithdrawAsync"/>);
 ///  - at most <see cref="MaxAttemptsPerDay"/> verification attempts per (user, purpose) in any
 ///    24 hours: past it no code is compared or issued until the window rolls on.
 /// Each guess hits with probability 10^-6, so what bounds an attacker is the guess RATE. The
@@ -36,6 +37,12 @@ public sealed class EmailCodeService(Db db)
     public const int MaxPerHour = 6;
 
     /// <summary>
+    /// Codes per (user, purpose) per hour whose email could not be sent: room to keep trying while the
+    /// mail service is down, without asking it for ever about an address it refuses.
+    /// </summary>
+    public const int MaxUnsentPerHour = 30;
+
+    /// <summary>
     /// Verification attempts per (user, purpose) in a rolling 24 hours, summed from
     /// <c>email_tokens.attempts</c> like the hourly window counts its rows. A success counts as
     /// one attempt too (the column does not tell it apart from a wrong guess), so the cap is set
@@ -45,8 +52,11 @@ public sealed class EmailCodeService(Db db)
 
     public enum IssueStatus { Sent, TooSoon, TooMany }
 
-    /// <summary>Result of an issuance attempt. <see cref="Code"/> is set only when Status == Sent.</summary>
-    public sealed record IssueResult(IssueStatus Status, string? Code, int ExpiryMinutes);
+    /// <summary>
+    /// Result of an issuance attempt. <see cref="Code"/>, and <see cref="Id"/> to withdraw it by, are
+    /// set only when Status == Sent.
+    /// </summary>
+    public sealed record IssueResult(IssueStatus Status, string? Code, int ExpiryMinutes, long Id = 0);
 
     public enum VerifyStatus { Success, Incorrect, Burned }
 
@@ -77,11 +87,13 @@ public sealed class EmailCodeService(Db db)
         // immediately (fresh code on every login). The hourly cap is the absolute
         // per-(user,purpose) ceiling regardless of consumption; once the day's attempts are spent
         // a fresh code could not be checked anyway, so none is sent.
-        var throttle = await conn.QuerySingleAsync<(bool onCooldown, long hourly, long daily)>(
+        // A withdrawn code expired the moment it was made.
+        var throttle = await conn.QuerySingleAsync<(bool onCooldown, long hourly, long unsent, long daily)>(
             """
             SELECT COALESCE(bool_or(used_at IS NULL AND expires_at > now()
                                     AND created_at > now() - make_interval(secs => @cooldown)), false) AS onCooldown,
-                   count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS hourly,
+                   count(*) FILTER (WHERE created_at > now() - interval '1 hour' AND expires_at > created_at) AS hourly,
+                   count(*) FILTER (WHERE created_at > now() - interval '1 hour' AND expires_at <= created_at) AS unsent,
                    COALESCE(sum(attempts) FILTER (WHERE created_at > now() - interval '24 hours'), 0) AS daily
             FROM email_tokens
             WHERE user_id = @userId AND purpose = @purpose
@@ -91,7 +103,7 @@ public sealed class EmailCodeService(Db db)
         if (throttle.onCooldown)
             return new IssueResult(IssueStatus.TooSoon, null, expiryMinutes);
 
-        if (throttle.hourly >= MaxPerHour || throttle.daily >= MaxAttemptsPerDay)
+        if (throttle.hourly >= MaxPerHour || throttle.unsent >= MaxUnsentPerHour || throttle.daily >= MaxAttemptsPerDay)
             return new IssueResult(IssueStatus.TooMany, null, expiryMinutes);
 
         string code = GenerateCode();
@@ -104,16 +116,29 @@ public sealed class EmailCodeService(Db db)
             "UPDATE email_tokens SET used_at = now() WHERE user_id = @userId AND purpose = @purpose AND used_at IS NULL",
             new { userId, purpose }, tx);
 
-        await conn.ExecuteAsync(
+        long id = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO email_tokens (user_id, token_hash, purpose, expires_at)
             VALUES (@userId, @hash, @purpose, now() + make_interval(secs => @ttl))
+            RETURNING id
             """,
             new { userId, hash, purpose, ttl = ttl.TotalSeconds }, tx);
 
         await tx.CommitAsync(ct);
 
-        return new IssueResult(IssueStatus.Sent, code, expiryMinutes);
+        return new IssueResult(IssueStatus.Sent, code, expiryMinutes, id);
+    }
+
+    /// <summary>
+    /// Takes back a code whose email could not be sent, so that asking again sends one at once and it
+    /// is not among the hour's codes. The row stays: guesses made against it still count for the day.
+    /// </summary>
+    public async Task WithdrawAsync(long id, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenAsync(ct);
+        await conn.ExecuteAsync(
+            "UPDATE email_tokens SET used_at = now(), expires_at = created_at WHERE id = @id AND used_at IS NULL",
+            new { id });
     }
 
     /// <summary>Whether the user holds a code of this purpose that can still be entered (unused and unexpired).</summary>

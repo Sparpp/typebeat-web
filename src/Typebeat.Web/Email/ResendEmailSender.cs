@@ -19,6 +19,9 @@ public sealed class ResendEmailSender(IHttpClientFactory httpClientFactory, ICon
 {
     private const string default_endpoint = "https://api.resend.com/emails";
 
+    // Below the ten seconds the game waits for GET /me, which sends an unverified player their code.
+    private static readonly TimeSpan timeout = TimeSpan.FromSeconds(8);
+
     /// <summary>Where sends are posted: TYPEBEAT_RESEND_URL, for a Resend-compatible endpoint, else Resend itself.</summary>
     public static string Endpoint(IConfiguration config)
         => config["TYPEBEAT_RESEND_URL"] is { Length: > 0 } url ? url : default_endpoint;
@@ -42,19 +45,34 @@ public sealed class ResendEmailSender(IHttpClientFactory httpClientFactory, ICon
         };
 
         using var client = httpClientFactory.CreateClient(nameof(ResendEmailSender));
+        client.Timeout = timeout;
+
         using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint(config))
         {
             Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
-        using var response = await client.SendAsync(request, ct);
+        using var response = await sendAsync(client, request, ct);
 
         if (!response.IsSuccessStatusCode)
         {
             string body = await response.Content.ReadAsStringAsync(ct);
             logger.LogError("[email:resend] send failed ({Status}) to={ToEmail}: {Body}", (int)response.StatusCode, toEmail, body);
             throw new InvalidOperationException($"Resend returned {(int)response.StatusCode}");
+        }
+    }
+
+    // HttpClient reports its timeout as a cancellation, which callers take for a visitor who left.
+    private static async Task<HttpResponseMessage> sendAsync(HttpClient client, HttpRequestMessage request, CancellationToken ct)
+    {
+        try
+        {
+            return await client.SendAsync(request, ct);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException("Resend did not answer in time", ex);
         }
     }
 }

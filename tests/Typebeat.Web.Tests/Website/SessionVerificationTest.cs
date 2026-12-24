@@ -37,6 +37,27 @@ public class SessionVerificationTest
     }
 
     [Test]
+    public async Task Me_SendsTheCodeNextTime_WhenItCouldNotBeSent()
+    {
+        const string email = "game.verify.unsent@example.com";
+        string bearer = await bearerForNewUserAsync("verify unsent", email, verified: false);
+
+        WebsiteFixture.Emails.ThrowOnSend = true;
+        try
+        {
+            await getMeAsync(bearer);
+        }
+        finally
+        {
+            WebsiteFixture.Emails.ThrowOnSend = false;
+        }
+
+        await getMeAsync(bearer);
+
+        Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task TheEmailedCode_VerifiesTheAccount()
     {
         const string email = "game.verify.good@example.com";
