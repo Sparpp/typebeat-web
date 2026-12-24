@@ -81,7 +81,8 @@ function browser() {
         .replace('./song-cache.js', url(read('song-cache.js')))
         .replace('./preferences.js', url(read('preferences.js')))));
 
-    const host = { Restore() {}, SetDeferred() {}, Release: () => false };
+    const refused = [];
+    const host = { Restore() {}, SetDeferred() {}, Release: () => false, NotStored: file => refused.push(file) };
     const errors = [];
     console.error = (...message) => errors.push(message.join(' '));
     console.warn = () => {};
@@ -115,9 +116,17 @@ function browser() {
     assert.deepEqual([...state.files.keys()], [game]);
     assert.equal(storage.pending, 0);
 
+    // No space left: the game hears which file it still has to save.
+    state.refuse = true;
+    storage.imports.storeFile(song, view('song'));
+    await settled();
+    assert.deepEqual(refused, [song]);
+    assert(!state.files.has(song));
+    state.refuse = false;
     storage.imports.storeFile(song, view('song'));
     await settled();
     assert.equal(new TextDecoder().decode(state.files.get(song)), 'song');
+    assert.deepEqual(refused, [song]);
 
     // The browser drops the open connection. What follows is written in order to a new one.
     state.open = false;
@@ -128,6 +137,7 @@ function browser() {
     assert.equal(state.opened, 2);
     assert.equal(new TextDecoder().decode(state.files.get(game)), 'AudioOffset = 3');
     assert(!state.files.has(song));
+    assert.deepEqual(refused, [song]);
 
     // The visitor cleared the site's data: nothing is put there again.
     state.open = false;
@@ -138,6 +148,7 @@ function browser() {
     await settled();
     assert.deepEqual([...state.files.keys()], []);
     assert.equal(state.exists, false);
+    assert.deepEqual(refused, [song, game]);
     assert.equal(storage.pending, 0);
 
     console.log(JSON.stringify({ ok: true }));

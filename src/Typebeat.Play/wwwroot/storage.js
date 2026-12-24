@@ -44,6 +44,7 @@ export async function openStorage() {
 
     let pending = 0;
     let connecting;
+    let game;
 
     // The browser can close the database under the open page. It is opened again then, but not made anew: when it is gone,
     // the visitor cleared it, and the files that were still to be written would be half of a library.
@@ -70,6 +71,7 @@ export async function openStorage() {
 
     return {
         async restore(host) {
+            game = host;
             // A value cursor would copy every audio file into JS even if we skip
             // the C# restore. Read keys and the library snapshot first instead.
             const files = db.transaction(store, 'readonly').objectStore(store);
@@ -108,6 +110,7 @@ export async function openStorage() {
                 }))
                     .then(() => cache.committed(path, data), error => {
                         console.error(`Could not save ${path}`, error);
+                        game.NotStored(path);
                     })
                     .finally(() => { pending--; });
             },

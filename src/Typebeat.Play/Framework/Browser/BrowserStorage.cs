@@ -24,6 +24,12 @@ namespace osu.Framework.Platform.Browser
         private static readonly Dictionary<string, (long Length, long Modified)> saved = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
         private static Timer? timer;
 
+        // A file the browser did not take, for lack of space as a rule. It stays unsaved and is offered again, but not every
+        // few seconds: each time copies the whole file.
+        private const int retry_milliseconds = 300000;
+        private static readonly (long, long) not_stored = (-1, -1);
+        private static readonly Dictionary<string, long> retries = new Dictionary<string, long>(StringComparer.Ordinal);
+
         /// <summary>Raised before files are written back, so in-memory state can be saved to files first.</summary>
         public static event Action? Flushing;
 
@@ -71,6 +77,15 @@ namespace osu.Framework.Platform.Browser
             return true;
         }
 
+        /// <summary>Hears from the page that a file handed to it could not be kept.</summary>
+        [JSExport]
+        internal static void NotStored(string path)
+        {
+            if (!saved.ContainsKey(path)) return;
+            saved[path] = not_stored;
+            retries[path] = Environment.TickCount64 + retry_milliseconds;
+        }
+
         // The game has removed the last reference to a content-addressed file.
         // It may exist only in IndexedDB and therefore be invisible to Sync().
         public static void Forget(string path)
@@ -97,12 +112,14 @@ namespace osu.Framework.Platform.Browser
         /// <summary>Starts writing changes back periodically.</summary>
         public static void Start()
         {
-            timer ??= new Timer(_ => Sync(), null, interval_milliseconds, interval_milliseconds);
+            timer ??= new Timer(_ => sync(false), null, interval_milliseconds, interval_milliseconds);
         }
 
         /// <summary>Writes every change since the last sync back to the browser's storage now.</summary>
         [JSExport]
-        internal static void Sync()
+        internal static void Sync() => sync(true);
+
+        private static void sync(bool retry)
         {
             try
             {
@@ -130,7 +147,7 @@ namespace osu.Framework.Platform.Browser
                     var info = new FileInfo(path);
                     var state = (info.Length, info.LastWriteTimeUtc.Ticks);
 
-                    if (saved.TryGetValue(path, out var known) && known == state)
+                    if (saved.TryGetValue(path, out var known) && (known == state || (!retry && known == not_stored && Environment.TickCount64 < retries[path])))
                         continue;
 
                     storeFile(path, File.ReadAllBytes(path));
@@ -139,6 +156,8 @@ namespace osu.Framework.Platform.Browser
                 catch (JSException e)
                 {
                     Console.Error.WriteLine($"Could not save {path}: {e}");
+                    saved[path] = not_stored;
+                    retries[path] = Environment.TickCount64 + retry_milliseconds;
                 }
                 catch (IOException)
                 {
