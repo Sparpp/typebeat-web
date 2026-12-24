@@ -18,7 +18,8 @@ namespace Typebeat.Web.Endpoints;
 ///    browser-cached cover of a DMCA'd set must age out within a day, see the takedown runbook
 ///    in deploy/README.md).
 ///  - GET /previews/{setId}.mp3: the 30 s preview clip, range-request capable (audio seeking).
-///    NOT version-keyed (the key is stable across re-uploads), so cached one day only.
+///    The file is NOT version-keyed (an update writes over it), so the pages and the API name the
+///    version in the address (?v=), cached one day like the covers. The game asks without a version.
 ///  - GET /beatmapsets/{id}/download: streams the latest version's assembled package with a
 ///    "{artist} - {title}.typb" filename, logs to beatmapset_downloads (user_id NULL when
 ///    anonymous) and bumps the denormalized counter, once per LOGICAL download (ranged
@@ -54,6 +55,9 @@ public static class MediaEndpoints
     // manual Cloudflare purge per the deploy/README.md takedown runbook).
     private const string covers_cache_control = "public, max-age=86400";
     private const string previews_cache_control = "public, max-age=86400";
+
+    // An address without a version stays the same when an update brings a new clip.
+    private const string unversioned_previews_cache_control = "public, max-age=300";
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -143,7 +147,7 @@ public static class MediaEndpoints
         if (stream == null)
             return Results.NotFound();
 
-        ctx.Response.Headers.CacheControl = previews_cache_control;
+        ctx.Response.Headers.CacheControl = ctx.Request.Query.ContainsKey("v") ? previews_cache_control : unversioned_previews_cache_control;
 
         // Range processing lets <audio> seek without re-downloading the whole clip.
         return Results.Stream(stream, "audio/mpeg", enableRangeProcessing: true);

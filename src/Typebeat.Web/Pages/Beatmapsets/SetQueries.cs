@@ -30,7 +30,7 @@ public static class SetQueries
                    u.restricted       AS OwnerRestricted,
                    s.owner_id         AS OwnerId,
                    s.cover_key        AS CoverKey,
-                   CASE WHEN s.preview_key IS NOT NULL THEN '/' || s.preview_key END AS PreviewUrl,
+                   CASE WHEN s.preview_key IS NOT NULL THEN '/' || s.preview_key || '?v=' || s.current_version END AS PreviewUrl,
                    s.play_count       AS PlayCount,
                    s.favourite_count  AS FavouriteCount,
                    s.download_count   AS DownloadCount,

@@ -162,7 +162,7 @@ public static class BeatmapsetEndpoints
                    s.explicit        AS explicit,
                    s.has_video       AS hasVideo,
                    s.cover_key       AS coverKey,
-                   s.preview_key     AS previewKey,
+                   s.preview_key || '?v=' || s.current_version AS previewKey,
                    s.bpm             AS bpm,
                    s.play_count      AS playCount,
                    s.favourite_count AS favouriteCount,

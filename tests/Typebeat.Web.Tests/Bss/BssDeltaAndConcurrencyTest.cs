@@ -1,10 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Dapper;
 using Newtonsoft.Json.Linq;
 using SkiaSharp;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Storage;
 
 namespace Typebeat.Web.Tests.Bss;
 
@@ -286,6 +288,55 @@ public class BssDeltaAndConcurrencyTest
 
         await deleteAsync(bearer, setId, "map3.osu", "red.png");
         Assert.That(await shownAsync(), Is.EqualTo((200d, false, true)), "no difficulty has them any more");
+    }
+
+    [Test]
+    public async Task AnUpdate_GivesThePreviewClipANewAddress()
+    {
+        const string username = "clip address user";
+        var (bearer, setId, ids) = await CreateUploadedSetAsync(username, diffCount: 1);
+
+        // Whether this machine has an ffmpeg is not the point here.
+        await using (var conn = await BssFixture.OpenDbAsync())
+            await conn.ExecuteAsync("UPDATE beatmapsets SET preview_key = @key WHERE id = @setId", new { key = StoreKeys.Preview(setId), setId });
+
+        async Task<string[]> addressesAsync()
+        {
+            await BssFixture.EvictAllAsync();
+            string page = await BssFixture.Client.GetStringAsync($"/beatmapsets/{setId}");
+            string card = await BssFixture.Client.GetStringAsync($"/beatmapsets?q=creator%3A%22{Uri.EscapeDataString(username)}%22");
+            var set = JObject.Parse(await BssFixture.Client.GetStringAsync($"/api/v2/beatmapsets/{setId}"));
+            var search = JObject.Parse(await BssFixture.Client.GetStringAsync($"/api/v2/beatmapsets/search?q=creator%3D%22{Uri.EscapeDataString(username)}%22"));
+
+            return new[] { page, card, (string)set["preview_url"]!, (string)search["beatmapsets"]!.Single()["preview_url"]! }
+                   .Select(text => Regex.Match(text, $@"/previews/{setId}\.mp3[^""]*").Value).ToArray();
+        }
+
+        string[] before = await addressesAsync();
+        await patchAsync(bearer, setId, ("map1.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+            creator: username, version: "diff 1", beatmapId: ids[0], beatmapSetId: setId, previewTime: 500))));
+        string[] after = await addressesAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.All.EqualTo(before[0]).And.All.Not.Empty, "page, card and API agree");
+            Assert.That(after, Is.All.EqualTo(after[0]));
+            Assert.That(after[0], Is.Not.EqualTo(before[0]));
+        });
+
+        // The game names no version, so its answer may not be kept for long.
+        string clip = StoredFile(StoreKeys.Preview(setId));
+        Directory.CreateDirectory(Path.GetDirectoryName(clip)!);
+        await File.WriteAllBytesAsync(clip, SyntheticPackage.Mp3Frames(3));
+
+        using var versioned = await BssFixture.Client.GetAsync(after[0]);
+        using var plain = await BssFixture.Client.GetAsync($"/previews/{setId}.mp3");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(versioned.Headers.CacheControl!.MaxAge, Is.EqualTo(TimeSpan.FromDays(1)));
+            Assert.That(plain.Headers.CacheControl!.MaxAge, Is.LessThanOrEqualTo(TimeSpan.FromMinutes(5)));
+        });
     }
 
     // ---------------------------------------------------------------------------------------------

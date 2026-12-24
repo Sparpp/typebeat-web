@@ -175,9 +175,10 @@ caches keep serving until you finish all four steps:
    from the blobs if they do; nobody else can reach it. If a notice requires the files themselves
    gone, see "Deleting one file for good" under "Uploaded files on a private R2 bucket".
 3. Purge the Cloudflare cache for the set's media URLs (dashboard → Caching → Purge by URL:
-   `https://typebeat.sh/covers/<SET_ID>/*` and `/previews/<SET_ID>.mp3`; the prefix
-   `typebeat.sh/play/library/<SET_ID>`, where the browser game gets the set's song and pictures),
-   or purge everything for a single-set site. All of them are served with `max-age=86400`, so even
+   `https://typebeat.sh/covers/<SET_ID>/*`; the prefixes `typebeat.sh/previews/<SET_ID>.mp3`, whose
+   addresses end in the version (`?v=3`), and `typebeat.sh/play/library/<SET_ID>`, where the browser
+   game gets the set's song and pictures),
+   or purge everything for a single-set site. All of them are served with at most `max-age=86400`, so even
    without a purge every cache ages out within a day; the purge closes that window.
 4. If the takedown was a DMCA notice, note the set id + notice reference in the report row
    (`reports` table) so repeat-infringer tracking works.

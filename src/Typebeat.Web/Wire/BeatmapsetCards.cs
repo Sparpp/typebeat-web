@@ -30,7 +30,7 @@ public static class BeatmapsetCards
              SELECT s.id AS id, s.owner_id AS ownerId, s.title AS title, s.title_unicode AS titleUnicode,
                     s.artist AS artist, s.artist_unicode AS artistUnicode, s.source AS source, s.tags AS tags,
                     s.status AS status, s.explicit AS explicit, s.has_video AS hasVideo, s.cover_key AS coverKey,
-                    s.preview_key AS previewKey, s.bpm AS bpm, s.play_count AS playCount,
+                    s.preview_key || '?v=' || s.current_version AS previewKey, s.bpm AS bpm, s.play_count AS playCount,
                     s.favourite_count AS favouriteCount, s.submitted_at AS submittedAt, s.updated_at AS updatedAt,
                     u.username::text AS creator, s.language AS language,
                     EXISTS (SELECT 1 FROM favourites f WHERE f.set_id = s.id AND f.user_id = @viewerId) AS hasFavourited,

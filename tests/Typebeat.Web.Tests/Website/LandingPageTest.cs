@@ -39,7 +39,7 @@ public class LandingPageTest
 
             // The covered set is inside the newest 8: cover img + preview button markup.
             Assert.That(html, Does.Contain($"/covers/{PublicSiteSeed.CoveredSetId}/1/list.jpg"));
-            Assert.That(html, Does.Contain($"data-preview=\"/previews/{PublicSiteSeed.CoveredSetId}.mp3\""));
+            Assert.That(html, Does.Contain($"data-preview=\"/previews/{PublicSiteSeed.CoveredSetId}.mp3?v=1\""));
 
             // Hidden sets must not leak onto the landing strip.
             Assert.That(html, Does.Not.Contain("Hidden Gem Nobody"));

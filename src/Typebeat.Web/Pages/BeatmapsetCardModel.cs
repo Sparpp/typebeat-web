@@ -259,7 +259,7 @@ public static class BeatmapsetCardSql
                u.username::text   AS Creator,
                s.owner_id         AS OwnerId,
                CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
-               CASE WHEN s.preview_key IS NOT NULL THEN '/' || s.preview_key END            AS PreviewUrl,
+               CASE WHEN s.preview_key IS NOT NULL THEN '/' || s.preview_key || '?v=' || s.current_version END AS PreviewUrl,
                s.status           AS Status,
                s.play_count       AS PlayCount,
                s.favourite_count  AS FavouriteCount,
