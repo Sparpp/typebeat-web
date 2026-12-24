@@ -374,7 +374,7 @@ public class SeoTest
             foreach (string path in new[]
                      {
                          "/api/", "/bss/", "/oauth/", "/play/token", "/play/submit", "/settings", "/watching", "/logout", "/verify", "/error/",
-                         "/beatmapsets/*/download", "/download/game", "/play/map/",
+                         "/beatmapsets/*/download", "/download/game", "/play/map/", "/client/", "/play/library",
                      })
                 Assert.That(body, Does.Contain($"Disallow: {path}\n"), path);
 
@@ -382,7 +382,7 @@ public class SeoTest
             Assert.That(body, Does.Not.Contain("Disallow: /download\n"), "the /download page itself stays crawlable");
 
             // Noindexed pages stay crawlable, or a crawler could never read their noindex.
-            foreach (string path in new[] { "/beatmapsets\n", "/beatmapsets/\n", "/rankings", "/users" })
+            foreach (string path in new[] { "/beatmapsets\n", "/beatmapsets/\n", "/rankings", "/users", "/play\n", "/play/\n" })
                 Assert.That(body, Does.Not.Contain($"Disallow: {path}"), path);
         });
     }

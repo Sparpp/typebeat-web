@@ -130,6 +130,9 @@ public static class Seo
         + "Disallow: /beatmapsets/*/download\n"
         + "Disallow: /download/game\n"
         + "Disallow: /play/map/\n"
+        // The browser game's own files (80 MB) and its songs. The /play page says all there is to index without them.
+        + "Disallow: /client/\n"
+        + "Disallow: /play/library\n"
         + "Allow: /\n"
         + "\n"
         + "Sitemap: " + CANONICAL_ORIGIN + "/sitemap.xml\n";
