@@ -58,10 +58,24 @@
         }
     });
 
-    // Every card of the set: a profile can show one map under Maps and under Favourites.
+    // Every card of the set: a profile can show one map under Maps and under Favourites. A map's own page has a drawn heart instead.
     function applyState(form, data) {
-        const id = form.closest('.bset-card').dataset.setId;
+        const card = form.closest('.bset-card');
+        if (!card) { paintPage(form.querySelector('[data-fav-btn]'), data); return; }
+
+        const id = card.dataset.setId;
         document.querySelectorAll('.bset-card[data-set-id="' + id + '"]').forEach(function (card) { paint(card, data); });
+    }
+
+    function paintPage(btn, data) {
+        btn.classList.toggle('is-on', !!data.favourited);
+        btn.value = String(!data.favourited);
+        btn.title = data.favourited ? 'Favourited' : 'Favourite';
+        btn.setAttribute('aria-label', data.favourited ? 'Favourited, click to remove' : 'Favourite');
+        btn.setAttribute('aria-pressed', String(!!data.favourited));
+
+        const countEl = document.querySelector('.set-header [data-fav-count]');
+        if (countEl && typeof data.count === 'number') countEl.textContent = data.count.toLocaleString('en-US');
     }
 
     function paint(card, data) {

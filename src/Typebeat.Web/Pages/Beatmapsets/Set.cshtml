@@ -22,7 +22,7 @@
             <div class="set-header__badges">
                 <span class="pill @Model.Set.PillClass">@Model.Set.StatusLabel</span>
                 <span class="set-header__counter" title="play count"><span aria-hidden="true">&#9654;</span> @Model.Set.PlayCount.ToString("N0", CultureInfo.InvariantCulture)</span>
-                <span class="set-header__counter" title="favourites"><span aria-hidden="true">&#9825;</span> @Model.Set.FavouriteCount.ToString("N0", CultureInfo.InvariantCulture)</span>
+                <span class="set-header__counter" title="favourites"><span aria-hidden="true">&#9825;</span> <span data-fav-count>@Model.Set.FavouriteCount.ToString("N0", CultureInfo.InvariantCulture)</span></span>
                 <span class="set-header__counter" title="downloads"><span aria-hidden="true">&#8595;</span> @Model.Set.DownloadCount.ToString("N0", CultureInfo.InvariantCulture)</span>
             </div>
             <h1 class="set-header__title">
@@ -61,9 +61,9 @@
                 }
                 @if (Model.CurrentUser is not null)
                 {
-                    <form method="post" asp-page-handler="Favourite" asp-route-id="@Model.Set.Id">
+                    <form class="js-fav-form" method="post" asp-page-handler="Favourite" asp-route-id="@Model.Set.Id">
                         <input type="hidden" name="returnUrl" value="@Model.BuildUrl()" />
-                        <button type="submit" class="icon-btn fav-heart @(Model.Set.IsFavourited ? "is-on" : "")"
+                        <button type="submit" data-fav-btn class="icon-btn fav-heart @(Model.Set.IsFavourited ? "is-on" : "")"
                                 title="@(Model.Set.IsFavourited ? "Favourited" : "Favourite")"
                                 aria-label="@(Model.Set.IsFavourited ? "Favourited, click to remove" : "Favourite")"
                                 aria-pressed="@(Model.Set.IsFavourited ? "true" : "false")"

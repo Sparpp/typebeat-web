@@ -24,6 +24,53 @@ public class SetPageTest
     [OneTimeSetUp]
     public Task OneTimeSetUp() => PublicSiteSeed.EnsureSeededAsync();
 
+    /// <summary>The page opens at the board again when the other one is chosen, and says which one it shows other than by its colour.</summary>
+    [Test]
+    public async Task SetPage_SwitchingTheBoard_StaysAtTheBoard()
+    {
+        string html = await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}?board=unranked");
+        string[] tabs = Regex.Matches(html, "<a class=\"lb-tab[^>]*>").Select(m => m.Value).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(html, Does.Contain("id=\"leaderboard\""));
+            Assert.That(tabs, Has.Length.EqualTo(2));
+            Assert.That(tabs, Has.All.Contain("#leaderboard\""));
+            Assert.That(tabs[0], Does.Not.Contain("aria-current"));
+            Assert.That(tabs[1], Does.Contain("aria-current=\"true\""));
+        });
+    }
+
+    /// <summary>Only the last versions of a map keep their covers. A link preview shown elsewhere keeps the address of the version it was made for.</summary>
+    [Test]
+    public async Task AnAddressOfAnOlderCover_LeadsToTheOneOfToday()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        long id = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmapsets (owner_id, title, artist, status, submitted_at, updated_at) VALUES (@mapper, 'Covered', 'Twice', 'pending', now(), now()) RETURNING id
+            """, new { mapper = PublicSiteSeed.MapperId });
+        await conn.ExecuteAsync(
+            """
+            UPDATE beatmapsets SET cover_key = 'covers/' || id || '/3' WHERE id = @id;
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@id, 'easy', md5('covered twice'), 90, 90, 2, 'map.osu')
+            """, new { id });
+
+        using var client = WebsiteFixture.CreateNoRedirectClient();
+        using var old = await client.GetAsync($"/covers/{id}/1/list.jpg");
+        using var today = await client.GetAsync($"/covers/{id}/3/list.jpg");
+        using var unknown = await client.GetAsync($"/covers/{id}/1/original.jpg");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(old.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
+            Assert.That(old.Headers.Location?.ToString(), Is.EqualTo($"/covers/{id}/3/list.jpg"));
+            Assert.That(today.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "never to itself");
+            Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        });
+    }
+
     [Test]
     public async Task SetPage_RendersHeaderStatsAndDescription()
     {
@@ -716,7 +763,7 @@ public class SetPageTest
         string bare = WebUtility.HtmlDecode(await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{set}"));
 
         // What pressing the heart sends: the form's own fields, to its own address.
-        var form = Regex.Match(html, "<form method=\"post\" action=\"([^\"]*handler=Favourite)\".*?</form>", RegexOptions.Singleline);
+        var form = Regex.Match(html, "<form [^>]*action=\"([^\"]*handler=Favourite)\".*?</form>", RegexOptions.Singleline);
         var fields = Regex.Matches(form.Value, "<input[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"")
                           .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
         using var hearted = await client.PostAsync(form.Groups[1].Value, new FormUrlEncodedContent(fields));
