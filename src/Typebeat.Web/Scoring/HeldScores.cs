@@ -77,4 +77,17 @@ public sealed class HeldScores(Db db, DiscordRequirement requirement, CacheEvict
             ranked, released.Count, released.Select(r => r.UserId).Distinct().Count());
         return ranked;
     }
+
+    /// <summary>For an account that has just linked: the link stands whatever happens here, and the hourly pass tries again.</summary>
+    public async Task ReleaseAfterLinkAsync(long userId)
+    {
+        try
+        {
+            await ReleaseAsync(userId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Releasing the held scores of user {UserId} failed", userId);
+        }
+    }
 }
