@@ -1,4 +1,6 @@
 using System.Net;
+using Dapper;
+using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Pages;
 
@@ -211,6 +213,63 @@ public class PasswordResetTest
     }
 
     [Test]
+    public async Task Resend_OnceTheTimeIsUp_LeadsBackToTheEmailForm()
+    {
+        const string email = "reset.late@example.com";
+        long userId = await WebsiteFixture.SeedUserAsync("reset late", email, "oldpassword1", verified: true);
+
+        var (client, cookies) = WebsiteFixture.CreateBrowser();
+        using var _ = client;
+
+        using (await postForgotAsync(client, email)) { }
+
+        // Sixteen minutes later: the browser has dropped the cookie and the code has expired.
+        cookies.GetCookies(WebsiteFixture.BaseAddress)[ChallengeCookie.CookieName]!.Expired = true;
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.ExecuteAsync(
+                "UPDATE email_tokens SET created_at = created_at - interval '16 minutes', expires_at = expires_at - interval '16 minutes' WHERE user_id = @userId",
+                new { userId });
+        }
+
+        using var resend = await postResendAsync(client);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1), "no code goes out");
+            Assert.That(resend.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/forgot-password"), "and none is announced");
+        });
+    }
+
+    [TestCase("reset.renew@example.com")]
+    [TestCase("reset.renew.other@example.com")]
+    public async Task Resend_StartsTheTimeAgain_AfterAWrongCodeToo(string email)
+    {
+        if (email == "reset.renew@example.com")
+            await WebsiteFixture.SeedUserAsync("reset renew", email, "oldpassword1", verified: true);
+
+        var (client, cookies) = WebsiteFixture.CreateBrowser();
+        using var _ = client;
+
+        using (await postForgotAsync(client, email)) { }
+        string? first = challengeOf(cookies);
+        string wrong = WebsiteFixture.Emails.LastCodeFor(email) == "000000" ? "111111" : "000000";
+        using (await postResetAsync(client, wrong, "brandnewpass2", "brandnewpass2")) { }
+        string? afterWrong = challengeOf(cookies);
+
+        using var resend = await postResendAsync(client);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(afterWrong, Is.EqualTo(first));
+            Assert.That(resend.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/reset-password"));
+            Assert.That(challengeOf(cookies), Is.Not.Null.And.Not.EqualTo(first));
+        });
+    }
+
+    private static string? challengeOf(CookieContainer cookies) => cookies.GetCookies(WebsiteFixture.BaseAddress)[ChallengeCookie.CookieName]?.Value;
+
+    [Test]
     public async Task Reset_RevokesEverySession()
     {
         const string email = "reset.revoke@example.com";
@@ -288,6 +347,15 @@ public class PasswordResetTest
             ["Code"] = code,
             ["NewPassword"] = newPassword,
             ["ConfirmPassword"] = confirmPassword,
+        }));
+    }
+
+    private static async Task<HttpResponseMessage> postResendAsync(HttpClient client)
+    {
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/reset-password");
+        return await client.PostAsync("/reset-password?handler=Resend", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
         }));
     }
 

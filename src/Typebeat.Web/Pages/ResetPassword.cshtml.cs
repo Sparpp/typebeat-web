@@ -118,11 +118,17 @@ public sealed class ResetPasswordModel(
     public async Task<IActionResult> OnPostResendAsync()
     {
         var pending = challenge.Read(HttpContext);
-        var user = pending is not null ? await loadPendingAsync(pending.UserId) : null;
+
+        // The challenge ran out while the page stood open: there is nobody left to send a code to.
+        if (pending is null)
+            return Redirect("/forgot-password");
+
+        challenge.Renew(HttpContext, pending);
+        var user = await loadPendingAsync(pending.UserId);
 
         // Real account → issue + send another 'reset' code (subject to the per-user throttle inside
-        // IssueAndSend). Decoy / missing challenge → do nothing. Either way the SAME neutral line is
-        // shown, and the throttle status is never surfaced, so resend can't probe existence either.
+        // IssueAndSend). Decoy → do nothing. Either way the SAME neutral line is shown, and the
+        // throttle status is never surfaced, so resend can't probe existence either.
         if (user is not null)
         {
             try
@@ -142,21 +148,13 @@ public sealed class ResetPasswordModel(
     }
 
     // Fails closed like VerifyModel.loadPendingAsync: a since-deleted or restricted user, or the
-    // id-0 decoy, resolves to null and the challenge is cleared.
+    // id-0 decoy, resolves to null. The challenge stays until it runs out or the password is set.
     private async Task<PendingUser?> loadPendingAsync(long userId)
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
-        var user = await conn.QuerySingleOrDefaultAsync<PendingUser>(
+        return await conn.QuerySingleOrDefaultAsync<PendingUser>(
             "SELECT id, username, email FROM users WHERE id = @userId AND restricted = false",
             new { userId });
-
-        if (user is null)
-        {
-            challenge.Clear(HttpContext);
-            return null;
-        }
-
-        return user;
     }
 
     private sealed record PendingUser(long Id, string Username, string Email);

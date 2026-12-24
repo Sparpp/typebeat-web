@@ -161,6 +161,37 @@ public class EmailVerificationTest
     }
 
     [Test]
+    public async Task Resend_StartsTheTimeToEnterTheCodeAgain_AndKeepsRememberMe()
+    {
+        const string email = "resend.renew@example.com";
+        long userId = await WebsiteFixture.SeedUserAsync("resend renew", email, "hunter2hunter2", verified: true);
+
+        var (client, cookies) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+
+        using (await postLoginAsync(client, "resend renew", "hunter2hunter2", rememberMe: true)) { }
+        string? first = challengeOf(cookies);
+
+        // Past the wait between two codes.
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+            await conn.ExecuteAsync("UPDATE email_tokens SET created_at = created_at - interval '2 minutes' WHERE user_id = @userId", new { userId });
+
+        using (await postResendAsync(client)) { }
+        string? second = challengeOf(cookies);
+        using (await postVerifyAsync(client, WebsiteFixture.Emails.LastCodeFor(email)!)) { }
+        var session = cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(2));
+            Assert.That(second, Is.Not.Null.And.Not.EqualTo(first), "the challenge is issued again with the code");
+            Assert.That(session?.Expires, Is.GreaterThan(DateTime.Now.AddDays(20)), "remembered for 30 days");
+        });
+    }
+
+    private static string? challengeOf(CookieContainer cookies) => cookies.GetCookies(WebsiteFixture.BaseAddress)[ChallengeCookie.CookieName]?.Value;
+
+    [Test]
     public async Task AFailedSend_IsRetriedAtOnce_AndCountsForNothing()
     {
         const string email = "send.failed@example.com";
@@ -391,7 +422,7 @@ public class EmailVerificationTest
 
     // ---- helpers ----
 
-    private static async Task<HttpResponseMessage> postLoginAsync(HttpClient client, string login, string password)
+    private static async Task<HttpResponseMessage> postLoginAsync(HttpClient client, string login, string password, bool rememberMe = false)
     {
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/login");
         return await client.PostAsync("/login", new FormUrlEncodedContent(new Dictionary<string, string>
@@ -399,6 +430,7 @@ public class EmailVerificationTest
             ["__RequestVerificationToken"] = token,
             ["Login"] = login,
             ["Password"] = password,
+            ["RememberMe"] = rememberMe ? "true" : "false",
         }));
     }
 

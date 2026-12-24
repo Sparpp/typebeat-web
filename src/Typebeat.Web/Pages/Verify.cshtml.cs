@@ -110,6 +110,8 @@ public sealed class VerifyModel(
         if (user is null)
             return Redirect("/login");
 
+        challenge.Renew(HttpContext, pending);
+
         try
         {
             var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose);
