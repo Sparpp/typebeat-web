@@ -62,7 +62,6 @@ string[] extraPrefixes =
     "Samples.DailyChallenge.",
     "Tracks.rankedplay_bgm",
     "Skins.Legacy.",
-    "Textures.Flags.",
 };
 
 var core = new List<(string Name, byte[] Data)>();
