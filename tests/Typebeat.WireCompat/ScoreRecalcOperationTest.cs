@@ -103,6 +103,61 @@ public class ScoreRecalcOperationTest
         });
     }
 
+    /// <summary>
+    /// A map's rating matrix is long and a full read has many scores of one map: every score of a map
+    /// holds the same text, not a copy of its own.
+    /// </summary>
+    [Test]
+    public async Task ScoresOfOneMapShareItsRatings()
+    {
+        long map = await addMapAsync("ranked", """{"version":1,"cells":{"none/plain/1.00":{"sr":4,"dc":500}}}""");
+        long unrated = await addMapAsync("ranked");
+        long first = await addScoreAsync(map, ranked: true), second = await addScoreAsync(map, ranked: true), third = await addScoreAsync(unrated, ranked: true);
+
+        await using var conn = await openAsync();
+        var read = (await loadAsync(conn, first, second, third)).ToDictionary(s => s.ScoreId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Typebeat.Web.Scoring.BeatmapRatings.Parse(read[first].Ratings)?.Count, Is.EqualTo(1));
+            Assert.That(read[second].Ratings, Is.SameAs(read[first].Ratings));
+            Assert.That(read[third].Ratings, Is.Null);
+        });
+    }
+
+    /// <summary>
+    /// The detail of a large table can be longer than one string (1,073,741,791 characters), so no part
+    /// of writing it may hold it in one piece: the rows go out while they are still being read.
+    /// </summary>
+    [Test]
+    public void TheDetailFileIsWrittenAsItIsProduced()
+    {
+        var output = new StringWriter();
+        int length = 0;
+
+        IEnumerable<RecalcResult> rows()
+        {
+            for (int id = 1; id <= 3; id++)
+            {
+                if (id > 1)
+                    Assert.That(output.GetStringBuilder().Length, Is.GreaterThan(length), "the row before is written before the next one is read");
+
+                length = output.GetStringBuilder().Length;
+                yield return Recalculation.Run(new StoredScore(id, 1, 1, 1000, 0.9, 1, 9, "S", true, true, false, "{}", "{}", "[]", 5, true, 4, null, null, null, null, null), null);
+            }
+        }
+
+        Cli.WriteDetail(rows(), output);
+
+        var read = Newtonsoft.Json.Linq.JArray.Parse(output.ToString());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(read.Select(r => (long)r["Stored"]!["ScoreId"]!), Is.EqualTo(new long[] { 1, 2, 3 }));
+            Assert.That(read.Select(r => (string?)r["Skip"]), Is.All.EqualTo("NoReplay"));
+        });
+    }
+
     /// <summary>The row re-derived to twice its total, which is all an apply needs to have something to write.</summary>
     private static RecalcResult rejudged(StoredScore stored) => new(
         stored, SkipReason.None, null,

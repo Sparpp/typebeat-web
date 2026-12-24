@@ -234,10 +234,9 @@ internal static class Cli
 
         if (options.OutFile is string outFile)
         {
-            // Enums by NAME. This file is read by a human deciding whether to apply the sweep, and
-            // "Skip": 6 tells them nothing about why a row was left alone.
-            var json = JsonConvert.SerializeObject(results, Formatting.Indented, new Newtonsoft.Json.Converters.StringEnumConverter());
-            await File.WriteAllTextAsync(outFile, json, cts.Token);
+            using (var file = new StreamWriter(outFile))
+                WriteDetail(results, file);
+
             Console.WriteLine($"\nfull per-score detail written to {outFile}");
         }
 
@@ -276,6 +275,23 @@ internal static class Cli
         return 0;
     }
 
+    /// <summary>
+    /// The per-score detail as JSON, written as it is produced: a large table's can be longer than one
+    /// string.
+    /// </summary>
+    internal static void WriteDetail(IEnumerable<RecalcResult> results, TextWriter output)
+    {
+        // Enums by NAME. This file is read by a human deciding whether to apply the sweep, and
+        // "Skip": 6 tells them nothing about why a row was left alone.
+        var serializer = JsonSerializer.CreateDefault(new JsonSerializerSettings
+        {
+            Formatting = Formatting.Indented,
+            Converters = { new Newtonsoft.Json.Converters.StringEnumConverter() },
+        });
+
+        serializer.Serialize(output, results);
+    }
+
     // -----------------------------------------------------------------------------------------
     // Reading
     // -----------------------------------------------------------------------------------------
@@ -285,6 +301,15 @@ internal static class Cli
         string filter = options.ScoreIds.Count > 0 ? "AND s.id = ANY(@ids)" : string.Empty;
         string ceiling = options.MaxScoreId is not null ? "AND s.id <= @maxScoreId" : string.Empty;
         string limit = options.Limit is int n ? $"LIMIT {n.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
+
+        // The rating matrices apart from the scores, so that one map's text is sent and held once and
+        // not once for each of its scores. One snapshot for both, or a map rated again in between would
+        // price scores that were read after it with the matrix from before it.
+        await using var tx = await conn.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+
+        var ratings = (await conn.QueryAsync<(long BeatmapId, string Ratings)>(
+                "SELECT id, ratings::text FROM beatmaps WHERE ratings IS NOT NULL", transaction: tx))
+            .ToDictionary(m => m.BeatmapId, m => m.Ratings);
 
         var rows = await conn.QueryAsync<StoredScore>(
             $"""
@@ -312,7 +337,7 @@ internal static class Cli
                     b.sr_literate_ht             AS SrLiterateHt,
                     b.checksum_md5               AS CurrentChecksumMd5,
                     s.user_id                    AS UserId,
-                    b.ratings::text              AS Ratings,
+                    NULL::text                   AS Ratings,
                     s.replay_pruned_at IS NOT NULL AS ReplayPruned,
                     s.discord_held               AS DiscordHeld,
                     s.pp_version::int            AS PpVersion
@@ -322,9 +347,11 @@ internal static class Cli
              ORDER BY s.id
              {limit}
              """,
-            new { ids = options.ScoreIds.ToArray(), maxScoreId = options.MaxScoreId });
+            new { ids = options.ScoreIds.ToArray(), maxScoreId = options.MaxScoreId }, tx);
 
-        return rows.ToList();
+        await tx.CommitAsync(ct);
+
+        return rows.Select(row => row with { Ratings = ratings.GetValueOrDefault(row.BeatmapId) }).ToList();
     }
 
     private static byte[]? ReadOfflineReplay(string dir, long scoreId)
