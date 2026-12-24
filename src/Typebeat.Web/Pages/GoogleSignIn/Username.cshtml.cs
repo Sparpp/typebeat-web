@@ -37,7 +37,7 @@ public sealed class UsernameModel(
 
         var pending = cookies.ReadPending(HttpContext);
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Email = pending.Email;
         Username = ExternalLogins.SuggestUsername(pending.Name, pending.Email);
@@ -51,7 +51,7 @@ public sealed class UsernameModel(
 
         var pending = cookies.ReadPending(HttpContext);
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Email = pending.Email;
 

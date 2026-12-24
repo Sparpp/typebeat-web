@@ -53,7 +53,7 @@ public sealed class CallbackModel(
         if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(code))
         {
             logger.LogInformation("Google callback returned error {Error}", error);
-            return flow.IsLink ? Redirect("/settings?google=cancelled") : Redirect("/login");
+            return flow.IsLink ? Redirect("/settings?google=cancelled") : Redirect(returning.SignInAgain(HttpContext));
         }
 
         var identity = await google.ExchangeAsync(HttpContext, code, flow, HttpContext.RequestAborted);

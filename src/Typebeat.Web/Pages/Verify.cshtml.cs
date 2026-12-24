@@ -42,11 +42,11 @@ public sealed class VerifyModel(
         var pending = readPending();
         if (pending is null)
             // Already signed in with no challenge → home; otherwise nothing to verify → login.
-            return CurrentUser is not null ? Redirect("/") : Redirect("/login");
+            return CurrentUser is not null ? Redirect("/") : Redirect(returning.SignInAgain(HttpContext));
 
         var user = await loadPendingAsync(pending.UserId);
         if (user is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Purpose = pending.Purpose;
         MaskedEmail = EmailCodeFlow.Mask(user.Email);
@@ -61,11 +61,11 @@ public sealed class VerifyModel(
     {
         var pending = readPending();
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         var user = await loadPendingAsync(pending.UserId);
         if (user is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Purpose = pending.Purpose;
         MaskedEmail = EmailCodeFlow.Mask(user.Email);
@@ -104,11 +104,11 @@ public sealed class VerifyModel(
     {
         var pending = readPending();
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         var user = await loadPendingAsync(pending.UserId);
         if (user is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         challenge.Renew(HttpContext, pending);
 
