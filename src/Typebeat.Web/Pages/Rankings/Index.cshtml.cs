@@ -187,7 +187,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         string? Ratings,
         string CountryCode,
         long BoardRank,
-        long Population)
+        long Population,
+        long BeatmapId)
     {
         /// <summary>Title, or its original non-romanized text when the viewer prefers that.</summary>
         public string DisplayTitle(bool preferOriginal) => MetadataDisplay.Pick(Title, TitleUnicode, preferOriginal);
@@ -496,7 +497,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                             b.ratings::text AS Ratings,
                             u.country_code::text AS CountryCode,
                             top.board_rank AS BoardRank,
-                            top.population AS Population
+                            top.population AS Population,
+                            b.id AS BeatmapId
                      FROM (
                          SELECT ranked.id, ranked.user_id, ranked.beatmap_id, ranked.pp, ranked.board_rank,
                                 count(*) OVER () AS population

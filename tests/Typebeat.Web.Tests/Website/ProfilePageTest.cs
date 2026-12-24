@@ -31,6 +31,7 @@ public class ProfilePageTest
     private static long starSecondSetId;
     private static long starHiddenSetId;
     private static long starPlaceholderSetId;
+    private static long starBeatmapId;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
@@ -70,6 +71,7 @@ public class ProfilePageTest
         starPlaceholderSetId = await InsertSetAsync(conn, starId, "", "", "hidden", days: -1);
 
         long beatmapA = await InsertBeatmapAsync(conn, starRankedSetId, wpm: 90, stars: 3.6);
+        starBeatmapId = beatmapA;
         long beatmapB = await InsertBeatmapAsync(conn, starSecondSetId, wpm: 60, stars: 2.4);
         // The hidden set the owner DID upload keeps a live difficulty, which is what separates it
         // from the placeholder above.
@@ -160,6 +162,18 @@ public class ProfilePageTest
             Assert.That(html, Does.Contain($"data-set-id=\"{starHiddenSetId}\""));
             Assert.That(html, Does.Not.Contain($"data-set-id=\"{starPlaceholderSetId}\""), "a never-uploaded placeholder has nothing to show, even to its owner");
         });
+    }
+
+    /// <summary>A play's row, and a most played one, open the difficulty that was played.</summary>
+    [TestCase(ProfileSections.BestScores)]
+    [TestCase(ProfileSections.RecentScores)]
+    [TestCase(ProfileSections.MostPlayed)]
+    public async Task Profile_RowsLinkTheDifficultyPlayed(string section)
+    {
+        string html = await WebsiteFixture.Client.GetStringAsync($"/users/{starId}");
+
+        Assert.That(html[html.IndexOf($" id=\"{section}\"", StringComparison.Ordinal)..].Split("</section>")[0],
+            Does.Contain($"href=\"/beatmapsets/{starRankedSetId}?diff={starBeatmapId}\""));
     }
 
     [Test]

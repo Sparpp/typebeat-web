@@ -257,7 +257,7 @@
                                 <div class="cover-fallback" aria-hidden="true"></div>
                             }
                         </div>
-                        <a class="score-row__map" href="/beatmapsets/@row.SetId" title="@mpTitle [@mpArtist]">
+                        <a class="score-row__map" href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@mpTitle [@mpArtist]">
                             @mpTitle <span class="score-row__artist">[@mpArtist]</span>
                         </a>
                         <span class="score-row__plays">@row.Plays.ToString("N0", CultureInfo.InvariantCulture) plays</span>

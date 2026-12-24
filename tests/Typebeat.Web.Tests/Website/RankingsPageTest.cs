@@ -51,6 +51,7 @@ public class RankingsPageTest
     private long tieSecondId;
     private long rateModId;
     private long oneSongId;
+    private string oneSongLink = null!;
 
     /// <summary>The rate-mod probe map's three ratings, all distinct and unique to this test so an
     /// assertion on the rendered number cannot match any other row.</summary>
@@ -206,6 +207,7 @@ public class RankingsPageTest
         long oneSongSet = await insertSetAsync(conn, "Rankings One Song Set", "ranked");
         long oneSongHard = await insertBeatmapAsync(conn, oneSongSet);
         long oneSongEasy = await insertBeatmapAsync(conn, oneSongSet);
+        oneSongLink = $"/beatmapsets/{oneSongSet}?diff={oneSongEasy}";
 
         await insertScoreAsync(conn, oneSongId, oneSongHard, 950_000, pp: one_song_weak_pp);
         await insertScoreAsync(conn, oneSongId, oneSongEasy, 150_000, pp: one_song_best_pp);
@@ -664,6 +666,11 @@ public class RankingsPageTest
             Assert.That(html, Does.Contain("<th>Typos</th>"));
         });
     }
+
+    /// <summary>The row names one difficulty's play, so its link opens that difficulty.</summary>
+    [Test]
+    public async Task TopPlays_LinkTheDifficultyPlayed()
+        => Assert.That(await WebsiteFixture.Client.GetStringAsync("/rankings?board=plays&q=rk%20onesong"), Does.Contain($"href=\"{oneSongLink}\""));
 
     [Test]
     public async Task TopPlays_ShowsTheStarRatingThePlayWasPricedAt_NotTheBaseOne()

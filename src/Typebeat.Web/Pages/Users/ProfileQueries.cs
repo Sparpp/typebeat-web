@@ -29,7 +29,8 @@ public static class ProfileQueries
                best.accuracy   AS Accuracy,
                best.total_score AS TotalScore,
                best.ended_at   AS Date,
-               best.mods       AS ModsJson
+               best.mods       AS ModsJson,
+               b.id            AS BeatmapId
         """;
 
     // What each section's row-set fragment (Scoring/ProfileScores) has to project for the
@@ -202,7 +203,8 @@ public static class ProfileQueries
                     s.title_unicode  AS TitleUnicode,
                     s.artist_unicode AS ArtistUnicode,
                     CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
-                    mp.plays AS Plays
+                    mp.plays AS Plays,
+                    b.id     AS BeatmapId
              FROM ({ProfileScores.MostPlayedOfUserSql}) mp
              JOIN beatmaps b ON b.id = mp.beatmap_id
              JOIN beatmapsets s ON s.id = b.set_id
