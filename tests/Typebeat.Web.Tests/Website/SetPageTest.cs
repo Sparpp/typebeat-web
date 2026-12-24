@@ -667,6 +667,32 @@ public class SetPageTest
             """,
             new { username, email = username.Replace(' ', '.') + "@example.com", beatmapId, ranked });
 
+    /// <summary>The page keeps the difficulty and the board that were chosen on it.</summary>
+    [Test]
+    public async Task ChosenDifficulty_IsKeptByTheHeartThePlayLinkAndThePills()
+    {
+        long set = PublicSiteSeed.MultiDiffSetId, easy = PublicSiteSeed.MultiDiffEasyId;
+        string url = $"/beatmapsets/{set}?diff={easy}&board=unranked";
+        var client = await carryReviewerAsync();
+        string html = WebUtility.HtmlDecode(await client.GetStringAsync(url));
+        string bare = WebUtility.HtmlDecode(await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{set}"));
+
+        // What pressing the heart sends: the form's own fields, to its own address.
+        var form = Regex.Match(html, "<form method=\"post\" action=\"([^\"]*handler=Favourite)\".*?</form>", RegexOptions.Singleline);
+        var fields = Regex.Matches(form.Value, "<input[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"")
+                          .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+        using var hearted = await client.PostAsync(form.Groups[1].Value, new FormUrlEncodedContent(fields));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hearted.RequestMessage!.RequestUri!.PathAndQuery, Is.EqualTo(url));
+            Assert.That(html, Does.Contain($"href=\"/play?set={set}&diff={easy}\""));
+            Assert.That(html, Does.Contain($"href=\"/beatmapsets/{set}?diff={PublicSiteSeed.MultiDiffHardId}&board=unranked\""));
+            Assert.That(bare, Does.Contain($"href=\"/play?set={set}\""), "nothing chosen, nothing named");
+            Assert.That(bare, Does.Contain($"href=\"/beatmapsets/{set}?diff={easy}\""));
+        });
+    }
+
     // ---- the rank button carries the set's pending-era plays (backlog 352) ----
     //
     // Each case seeds its OWN pending set, map and typists (dedicated users, never the shared seed

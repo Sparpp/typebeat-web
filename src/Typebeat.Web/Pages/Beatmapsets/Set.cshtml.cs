@@ -125,12 +125,21 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     /// paging (the listing's BuildUrl shape). The caller appends #comments where it wants the
     /// scroll.
     /// </summary>
-    public string BuildUrl(long? commentsAfter = null)
+    public string BuildUrl(long? commentsAfter = null) => buildUrl(requestedDiff, commentsAfter);
+
+    /// <summary>The page on another of its difficulties, on the board the visitor is on.</summary>
+    public string DiffUrl(long diffId) => buildUrl(diffId, null);
+
+    /// <summary>The browser player on this set, and on the difficulty when the visitor chose one (as the cards link it).</summary>
+    public string PlayUrl
+        => $"/play?set={Set.Id}" + (requestedDiff != 0 ? "&diff=" + requestedDiff.ToString(CultureInfo.InvariantCulture) : "");
+
+    private string buildUrl(long diffId, long? commentsAfter)
     {
         var parts = new List<string>();
 
-        if (requestedDiff != 0)
-            parts.Add("diff=" + requestedDiff.ToString(CultureInfo.InvariantCulture));
+        if (diffId != 0)
+            parts.Add("diff=" + diffId.ToString(CultureInfo.InvariantCulture));
 
         if (Board != "ranked")
             parts.Add("board=" + Board);

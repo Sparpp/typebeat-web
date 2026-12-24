@@ -62,6 +62,7 @@
                 @if (Model.CurrentUser is not null)
                 {
                     <form method="post" asp-page-handler="Favourite" asp-route-id="@Model.Set.Id">
+                        <input type="hidden" name="returnUrl" value="@Model.BuildUrl()" />
                         <button type="submit" class="icon-btn fav-heart @(Model.Set.IsFavourited ? "is-on" : "")"
                                 title="@(Model.Set.IsFavourited ? "Favourited" : "Favourite")"
                                 aria-label="@(Model.Set.IsFavourited ? "Favourited, click to remove" : "Favourite")"
@@ -87,7 +88,7 @@
                 }
                 @if (Model.Set.CanWebplay)
                 {
-                    <a class="icon-btn" href="/play?set=@Model.Set.Id" title="Play in browser" aria-label="Play in browser">
+                    <a class="icon-btn" href="@Model.PlayUrl" title="Play in browser" aria-label="Play in browser">
                         <svg class="icon-btn__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4.5v15l12.5-7.5z"/></svg>
                     </a>
                 }
@@ -225,7 +226,7 @@
                     @foreach (var d in Model.Diffs)
                     {
                         <a class="diff-pill @(d.Id == Model.Diff?.Id ? "is-on" : "")"
-                           href="/beatmapsets/@Model.Set.Id?diff=@d.Id"
+                           href="@Model.DiffUrl(d.Id)"
                            style="--diff-colour:@Typebeat.Web.DifficultyColour.ForStars(d.Stars)"
                            title="@d.Name">
                             <span class="diff-pill__star">&#9733; @d.Stars.ToString("0.0#", CultureInfo.InvariantCulture)</span>
