@@ -536,6 +536,23 @@ public class LazerOverlayWireTest
     }
 
     [Test]
+    public async Task Search_Mine_LeavesOutAnUploadThatNeverArrived()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        long shell = await conn.ExecuteScalarAsync<long>("INSERT INTO beatmapsets (owner_id, status) VALUES (@mapperId, 'hidden') RETURNING id", new { mapperId });
+        await conn.ExecuteAsync("INSERT INTO beatmaps (set_id, checksum_md5) VALUES (@shell, @checksum)", new { shell, checksum = Guid.NewGuid().ToString("N") });
+
+        var mine = await getObjectAsync("/api/v2/beatmapsets/search?s=mine", mapperBearerAsync());
+        long[] listed = mine["beatmapsets"]!.Select(s => (long)s["id"]!).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(listed, Does.Contain(hiddenSetId).And.Not.Contain(shell));
+            Assert.That((int)mine["total"]!, Is.EqualTo(listed.Length));
+        });
+    }
+
+    [Test]
     public async Task Search_LovedSets_ListUnderLovedAndLeaderboardButNotRanked()
     {
         await Assert.MultipleAsync(async () =>

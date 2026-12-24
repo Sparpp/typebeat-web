@@ -81,8 +81,10 @@ public static class BeatmapsetSearchEndpoints
             "wip" => "s.status = 'wip'",
             "graveyard" => "s.status = 'unranked'",
             "favourites" => $"{published} AND EXISTS (SELECT 1 FROM favourites f WHERE f.set_id = s.id AND f.user_id = @viewerId)",
-            // The viewer's own maps, including the hidden ones only they can open.
-            "mine" => "s.owner_id = @viewerId AND s.status NOT IN ('removed', 'deleted')",
+            // The viewer's own maps, including the hidden ones only they can open, but not the empty
+            // sets of uploads that never arrived (as on the website's profile, ProfileQueries.MapsAsync).
+            "mine" => "s.owner_id = @viewerId AND s.status NOT IN ('removed', 'deleted')"
+                      + " AND (s.status <> 'hidden' OR EXISTS (SELECT 1 FROM beatmaps lb WHERE lb.set_id = s.id AND lb.filename IS NOT NULL))",
             // There is no qualification step; nothing is qualified.
             "qualified" => "false",
             _ => published,
