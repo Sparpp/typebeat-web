@@ -30,6 +30,7 @@ public static class GlobalRanking
     /// Per-user cumulative ranked score. Yields columns <c>user_id</c>, <c>ranked_score</c>
     /// (bigint), <c>ranked_map_count</c> (bigint); only users with at least one qualifying score
     /// appear. Embed as a subquery: it is the single source of truth for the metric.
+    /// <c>ix_scores_ranked_total</c> (092_ranked_score_index.sql) holds every column it reads from the plays.
     /// </summary>
     public const string PerUserCumulativeSql =
         """

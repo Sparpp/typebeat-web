@@ -218,6 +218,7 @@ public class Migration004BackfillTest
             "089_wpm_history.sql",
             "090_account_history.sql",
             "091_pp_index_has_id.sql",
+            "092_ranked_score_index.sql",
         }));
     }
 
