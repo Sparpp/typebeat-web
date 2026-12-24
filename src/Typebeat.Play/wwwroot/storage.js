@@ -69,6 +69,12 @@ export async function openStorage() {
         return Promise.all(paths.map(path => request(files.get(path)).then(bytesOf)));
     }));
 
+    function deleteFile(path) {
+        cache.remove(path);
+        withFiles('readwrite', transaction => { transaction.objectStore(store).delete(path); })
+            .catch(error => console.error(`Could not remove ${path}`, error));
+    }
+
     return {
         async restore(host) {
             game = host;
@@ -78,6 +84,11 @@ export async function openStorage() {
             const realm = '/data/typebeat/client.realm';
             const [keys, snapshot] = await Promise.all([request(files.getAllKeys()), request(files.get(realm)).then(bytesOf)]);
             const skip = cache.initialise(host, snapshot, keys);
+            // What was exported (skins, replays) went to the player as a download. Earlier versions kept it here as well.
+            for (const path of keys.filter(path => path.startsWith('/data/typebeat/exports/'))) {
+                skip.add(path);
+                deleteFile(path);
+            }
             const present = new Set();
             let bytes = 0;
             const eager = db.transaction(store, 'readonly').objectStore(store);
@@ -114,11 +125,7 @@ export async function openStorage() {
                     })
                     .finally(() => { pending--; });
             },
-            deleteFile(path) {
-                cache.remove(path);
-                withFiles('readwrite', transaction => { transaction.objectStore(store).delete(path); })
-                    .catch(error => console.error(`Could not remove ${path}`, error));
-            },
+            deleteFile,
         },
     };
 }

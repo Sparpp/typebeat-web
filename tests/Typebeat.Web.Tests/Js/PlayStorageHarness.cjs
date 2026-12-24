@@ -110,7 +110,11 @@ function browser() {
         } while (storage.pending || state.busy);
     };
 
-    await storage.restore(host);
+    state.files.set(game, new TextEncoder().encode('AudioOffset = 0'));
+    state.files.set('/data/typebeat/exports/a.osk', new Uint8Array(1)); // from an earlier version
+    const restored = [];
+    await storage.restore({ ...host, Restore: file => restored.push(file) });
+    assert.deepEqual(restored, [game]);
     storage.imports.storeFile(game, view('AudioOffset = 1'));
     await settled();
     assert.deepEqual([...state.files.keys()], [game]);

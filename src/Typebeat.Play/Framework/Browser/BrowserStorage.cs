@@ -18,8 +18,8 @@ namespace osu.Framework.Platform.Browser
         private const string module = "storage";
         private const int interval_milliseconds = 3000;
 
-        // Logs are rewritten constantly and the cache is rebuilt as needed; neither is kept.
-        private static readonly string[] skipped = { "/logs/", "/cache/" };
+        // Logs are rewritten constantly, the cache is rebuilt as needed and an export goes to the player as a download; none is kept.
+        private static readonly string[] skipped = { "/logs/", "/cache/", "/exports/" };
 
         private static readonly Dictionary<string, (long Length, long Modified)> saved = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
         private static Timer? timer;
