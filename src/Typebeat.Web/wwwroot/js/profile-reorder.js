@@ -86,6 +86,12 @@
 
         // The whole page takes the drop, since the pointer easily strays off the column. What is left
         // without one is Escape and a release outside the page, which cancel.
+        // Entering is taken as well: the section slides under the pointer as it moves, and a release
+        // before the next dragover counts as a drop only if the element just entered was taken.
+        document.addEventListener('dragenter', function (e) {
+            if (dragging) e.preventDefault();
+        });
+
         document.addEventListener('dragover', function (e) {
             if (!dragging) return;
             e.preventDefault();

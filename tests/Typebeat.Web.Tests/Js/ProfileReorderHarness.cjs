@@ -67,10 +67,17 @@ const cases = {
     async refusedWithANewerOneWaiting(page) { page.move('b', 'up'); page.move('a', 'down'); await page.answer(false); await page.answer(true); },
     async bothRefused(page) { page.move('b', 'up'); page.move('a', 'down'); await page.answer(false); await page.answer(false); },
     async dropped(page) { carryB(page); page.drag('drop', page.sections[0]); page.drag('dragend', page.sections[1]); await page.answer(true); },
-    // A release is only a drop where the last dragover was taken; anywhere else the browser cancels.
+    // A release is only a drop where the last dragenter or dragover was taken; anywhere else the browser cancels.
     async droppedBesideTheColumn(page) {
         carryB(page);
         if (page.drag('dragover', null, 0)) page.drag('drop', null);
+        page.drag('dragend', page.sections[1]);
+        await page.answer(true);
+    },
+    // The section moved under the pointer, and the button is let go before the next dragover.
+    async droppedRightAfterAMove(page) {
+        carryB(page);
+        if (page.drag('dragenter', page.sections[1], 0)) page.drag('drop', page.sections[1]);
         page.drag('dragend', page.sections[1]);
         await page.answer(true);
     },

@@ -22,6 +22,7 @@ public class ProfileReorderScriptTest
     [TestCase("bothRefused", "bac bca", "abc")]
     [TestCase("dropped", "bac", "bac")]
     [TestCase("droppedBesideTheColumn", "bac", "bac")]
+    [TestCase("droppedRightAfterAMove", "bac", "bac")]
     [TestCase("escaped", "", "abc")]
     [TestCase("escapedAfterAMove", "bac", "bac")]
     public void Order_IsSentAndKept(string name, string sent, string left)
