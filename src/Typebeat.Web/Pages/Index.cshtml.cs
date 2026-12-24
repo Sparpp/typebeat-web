@@ -1,5 +1,6 @@
 using Dapper;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.Extensions.Caching.Memory;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Storage;
@@ -16,10 +17,11 @@ namespace Typebeat.Web.Pages;
 /// is actually stored, otherwise a signed-out visitor gets the sign-up CTA in its place.
 ///
 /// <para>Output-cached for anonymous visitors for 60 s (backlog 366, Caching/CachePolicies.cs):
-/// the stats line counts every score row on each render.</para>
+/// the stats line counts every score row, which grows with every play. A signed-in view is not cached, so
+/// that count is kept for as long (<see cref="CacheEviction.ScoresTotalMemoTtl"/>).</para>
 /// </summary>
 [OutputCache(PolicyName = CachePolicies.Landing)]
-public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration config) : TypebeatPageModel
+public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration config, CacheEviction eviction) : TypebeatPageModel
 {
     public long Players { get; private set; }
     public long ScoresTotal { get; private set; }
@@ -41,18 +43,22 @@ public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration 
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        // One cheap round trip for the whole stats line. Restricted mappers' sets are invisible
-        // site-wide (mirroring their 404ing profiles), so they don't count either. Players are everyone who
+        // Restricted mappers' sets are invisible site-wide (mirroring their 404ing profiles), so they don't count either. Players are everyone who
         // ever registered: a deleted account keeps its row, so it still counts (Ops/InactiveAccounts.cs).
-        (Players, ScoresTotal, Maps) = await conn.QuerySingleAsync<(long, long, long)>(
+        (Players, Maps) = await conn.QuerySingleAsync<(long, long)>(
             $"""
             SELECT (SELECT count(*) FROM users)                                          AS players,
-                   (SELECT count(*) FROM scores)                                        AS scoresTotal,
                    (SELECT count(*)
                     FROM beatmapsets s
                     JOIN users u ON u.id = s.owner_id
                     WHERE s.status IN {Endpoints.BeatmapsetEndpoints.PublishedSql} AND NOT u.restricted)        AS maps
             """);
+
+        ScoresTotal = await eviction.Memo.GetOrCreateAsync(eviction.ScoresTotalKey, entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = CacheEviction.ScoresTotalMemoTtl;
+            return conn.ExecuteScalarAsync<long>("SELECT count(*) FROM scores");
+        });
 
         NewestSets = (await conn.QueryAsync<BeatmapsetCardModel>(
             BeatmapsetCardSql.Page(BeatmapsetCardSql.Select,
