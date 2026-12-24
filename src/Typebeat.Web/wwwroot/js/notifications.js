@@ -46,6 +46,12 @@
         if (root && !root.contains(target)) closePanel(root);
     });
 
+    // Tab out of the open list goes on in the page, which the list would cover.
+    document.addEventListener('focusout', function (e) {
+        var root = document.querySelector('[data-notif].is-open');
+        if (root && root.contains(e.target) && e.relatedTarget && !root.contains(e.relatedTarget)) closePanel(root);
+    });
+
     document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
 
@@ -53,6 +59,14 @@
         if (!root) return;
 
         closePanel(root);
+
+        if (!root.contains(document.activeElement)) return;
+
+        // Back to the game, which gets no keys while the header has the focus.
+        if (inGame()) {
+            document.activeElement.blur();
+            return;
+        }
 
         var toggle = root.querySelector('[data-notif-toggle]');
         if (toggle) toggle.focus();

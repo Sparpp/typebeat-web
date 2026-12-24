@@ -131,6 +131,11 @@
         close();
     });
 
+    // Tab out of the choice goes on in the page, which it would cover.
+    document.addEventListener('focusout', function (e) {
+        if (openPanel && openPanel.contains(e.target) && e.relatedTarget && !openPanel.contains(e.relatedTarget) && e.relatedTarget !== openToggle) close();
+    });
+
     document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape' || !openPanel) return;
 

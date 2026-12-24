@@ -79,8 +79,9 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     };
 
     // Site controls own their input, even while a game screen
-    // (e.g. song select) has requested text entry or an IME composition.
-    const ownsInput = () => !document.querySelector('.site-nav :focus') && document.getElementById('loading')?.hidden;
+    // (e.g. song select) has requested text entry or an IME composition. So does an open panel of theirs, wherever the focus is.
+    const ownsInput = () => !document.querySelector('.site-nav :focus, .site-nav [data-notif].is-open, .site-nav [data-user-menu][open]')
+        && document.getElementById('loading')?.hidden;
     const focusField = () => {
         if (textActive && ownsInput()) field.focus({ preventScroll: true });
     };
