@@ -249,7 +249,7 @@ namespace Realms
         {
             scheduled = false;
 
-            bool any = false;
+            bool any = PropertyWatch.Deliver();
             var hashes = new ValueHashes();
 
             foreach (var subscription in all.ToArray())
@@ -273,6 +273,55 @@ namespace Realms
         protected abstract bool Check(ValueHashes hashes);
 
         public void Dispose() => Disposed = true;
+    }
+
+    /// <summary>
+    /// The objects somebody listens to the properties of, with the values that were last seen of them.
+    /// </summary>
+    internal static class PropertyWatch
+    {
+        private static readonly Dictionary<RealmObjectBase, object?[]> watched = new Dictionary<RealmObjectBase, object?[]>(ReferenceEqualityComparer.Instance);
+
+        public static void Start(RealmObjectBase item) => watched[item] = valuesOf(item);
+
+        public static void Stop(RealmObjectBase item) => watched.Remove(item);
+
+        private static IEnumerable<ModelProperty> propertiesOf(RealmObjectBase item)
+            => ModelInfo.For(item.GetType()).Properties.Where(p => p.Kind is PropertyKind.Value or PropertyKind.Object or PropertyKind.Embedded);
+
+        private static object?[] valuesOf(RealmObjectBase item) => propertiesOf(item).Select(p => p.Get(item)).ToArray();
+
+        /// <summary>Tells of every property that changed. Returns whether there were any.</summary>
+        public static bool Deliver()
+        {
+            bool any = false;
+
+            foreach (var (item, before) in watched.ToArray())
+            {
+                if (item.Removed || !watched.ContainsKey(item)) continue;
+
+                var now = valuesOf(item);
+                watched[item] = now;
+
+                var changed = propertiesOf(item).Where((p, i) => p.Kind == PropertyKind.Value ? !Equals(before[i], now[i]) : !ReferenceEquals(before[i], now[i]));
+
+                foreach (var property in changed.ToArray())
+                {
+                    any = true;
+
+                    try
+                    {
+                        item.ReportPropertyChanged(property.Name);
+                    }
+                    catch (Exception e)
+                    {
+                        Console.Error.WriteLine($"Realm stand-in: a change notification failed: {e}");
+                    }
+                }
+            }
+
+            return any;
+        }
     }
 
     internal sealed class Subscription<T> : Subscription

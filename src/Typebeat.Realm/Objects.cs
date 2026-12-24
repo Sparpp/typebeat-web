@@ -67,15 +67,35 @@ namespace Realms
         [Ignored]
         public int BacklinksCount => 0;
 
-        public event PropertyChangedEventHandler? PropertyChanged;
+        private PropertyChangedEventHandler? propertyChanged;
+
+        /// <summary>
+        /// Raised with the other notifications of a write (see <see cref="PropertyWatch"/>): nothing here hears of a value
+        /// being set as it happens.
+        /// </summary>
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                if (propertyChanged == null) PropertyWatch.Start(this);
+                propertyChanged += value;
+            }
+            remove
+            {
+                propertyChanged -= value;
+                if (propertyChanged == null) PropertyWatch.Stop(this);
+            }
+        }
 
         protected virtual void OnPropertyChanged(string? propertyName)
         {
         }
 
+        internal void ReportPropertyChanged(string propertyName) => RaisePropertyChanged(propertyName);
+
         protected void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string? propertyName = null)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            propertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
             OnPropertyChanged(propertyName);
         }
 

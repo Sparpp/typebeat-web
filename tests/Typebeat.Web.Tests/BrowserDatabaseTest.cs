@@ -195,6 +195,28 @@ public class BrowserDatabaseTest
         Assert.That(modified, Has.Count.EqualTo(3));
     }
 
+    [Test]
+    public void AListenerHearsOfAPropertyOnceAWriteIsDelivered()
+    {
+        var settings = addSet("set", "map").Maps[0].Settings;
+        var heard = new List<string?>();
+        void listen(object? _, System.ComponentModel.PropertyChangedEventArgs e) => heard.Add($"{e.PropertyName} {settings.Offset}");
+
+        settings.PropertyChanged += listen;
+        realm.Write(() => settings.Offset = 12);
+        Assert.That(heard, Is.Empty);
+
+        frames.Run();
+        Assert.That(heard, Is.EqualTo(new[] { "Offset 12" }));
+
+        realm.Write(() => settings.Offset = 12);
+        frames.Run();
+        settings.PropertyChanged -= listen;
+        realm.Write(() => settings.Offset = 13);
+        frames.Run();
+        Assert.That(heard, Has.Count.EqualTo(1));
+    }
+
     public class StoredFile : RealmObject
     {
         [PrimaryKey]
