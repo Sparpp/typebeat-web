@@ -31,4 +31,15 @@ public class PlayLeftWhileLoadingTest
             Assert.That(state.GetProperty("error").GetBoolean(), Is.EqualTo(error));
         });
     }
+
+    /// <summary>The list is hidden while a map is on, so the page shrinks and its place in the list is lost unless it is put back.</summary>
+    [Test]
+    public void LeavingAMap_GoesBackToWhereItWasPicked()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(JsHarness.Doubles(root, "backToTheList"), Is.EqualTo(new[] { 3000d }));
+            Assert.That(JsHarness.Doubles(root, "openedByALink"), Is.Empty, "the list was never seen");
+        });
+    }
 }

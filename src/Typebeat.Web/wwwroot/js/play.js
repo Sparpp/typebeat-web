@@ -173,6 +173,7 @@
     const discordUrl = stageWrap.dataset.discordUrl || '';
 
     let current = null; // active player controller
+    let place = null; // how far down the list the last map was picked, to go back to
     let visit = 0; // moves on with every map picked and every close, so what an earlier one was still loading is dropped
 
     function showPicker() {
@@ -181,6 +182,7 @@
         stageWrap.hidden = true;
         picker.hidden = false;
         stageMount.innerHTML = '';
+        if (place !== null) window.scrollTo(0, place);
     }
 
     function showStage() {
@@ -459,6 +461,7 @@
         const btn = e.target.closest('.tb-play');
         if (!btn) return;
         e.preventDefault();
+        place = window.scrollY;
         pick({
             setId: btn.getAttribute('data-set-id'),
             title: btn.getAttribute('data-title'),
