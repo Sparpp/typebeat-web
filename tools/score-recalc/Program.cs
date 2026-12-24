@@ -608,11 +608,12 @@ internal static class Cli
               --offline <dir>    no database at all: recalculate every .osr in <dir>/replays against
                                  the packages in <dir>/sets, using each replay's own embedded score
                                  info as the stored account. Analysis only; both applies refuse it.
-              --stars <file>     offline only: {"<beatmap md5>": <star rating>} so pp can be priced
-              --scores <file>    offline only: {"<score id>": {...}} carrying the score columns an
-                                 .osr does not (pp, ranked, passed, and the rate star ratings), so
-                                 an offline supersede report can show pp before/after and can tell a
-                                 failed run from a passed one. See docs/score-recalc-export.md.
+              --stars <file>     offline only: {"<beatmap md5>": <star rating>}, for the detail file.
+                                 pp is not priced from it
+              --scores <file>    offline only: {"<score id>": {...}} carrying the columns an .osr does
+                                 not (pp, ranked, passed, and the map's ratings), so an offline
+                                 supersede report can show pp before/after and can tell a failed run
+                                 from a passed one. See docs/score-recalc-export.md.
               --backfill-mistypes
                                  also write a mistype count into rows that predate the stat
                                  (backlog 72). Off by default: introducing it reprices those rows

@@ -62,8 +62,8 @@ to compare a checksum against), so it reports the conservative one.
 { "<beatmap md5>": 4.31 }
 ```
 
-The base star rating per beatmap hash. Without it every play prices at 0 pp and the report's pp
-columns are empty.
+The base star rating per beatmap hash, for the detail file. pp is not priced from it: that takes the
+map's `ratings`, below.
 
 ### `scores.json` (optional, `--scores`)
 
@@ -82,7 +82,8 @@ Keyed by score id as a string. Every field is optional; supply what you can.
     "sr_ht": 3.12,
     "sr_literate": 3.90,
     "sr_literate_dt": 5.02,
-    "sr_literate_ht": 2.81
+    "sr_literate_ht": 2.81,
+    "ratings": { "version": 2, "cells": { "none/plain/1.00": { "sr": 4.31, "dc": 212 } } }
   }
 }
 ```
@@ -94,14 +95,15 @@ Keyed by score id as a string. Every field is optional; supply what you can.
 | `ranked` | stops an already-unranked row being counted as a live leaderboard entry. |
 | `beatmap_id`, `user_id` | the leaderboard-impact section, which groups by map and takes each user's best. Without them it prints nothing rather than guessing. |
 | `stars` | same as `stars.json`, per score rather than per hash; takes precedence when both are present. |
-| `sr_dt`, `sr_ht`, `sr_literate`, `sr_literate_dt`, `sr_literate_ht` | a rate or Literate play prices through its own converted rating. Without them such a play prices at nothing rather than wrongly. |
+| `sr_dt`, `sr_ht`, `sr_literate`, `sr_literate_dt`, `sr_literate_ht` | the map's converted star ratings, for the detail file. |
+| `ratings` | the pp AFTER column. The map's whole rating matrix (`beatmaps.ratings`), as JSON or as text. Without it a play reads `no price`. |
 
 The straight SQL for it:
 
 ```sql
 SELECT s.id, s.pp, s.ranked, s.passed, s.beatmap_id, s.user_id,
        b.difficulty_rating AS stars, b.sr_dt, b.sr_ht,
-       b.sr_literate, b.sr_literate_dt, b.sr_literate_ht
+       b.sr_literate, b.sr_literate_dt, b.sr_literate_ht, b.ratings
 FROM scores s JOIN beatmaps b ON b.id = s.beatmap_id
 WHERE s.ruleset_id = 0;
 ```

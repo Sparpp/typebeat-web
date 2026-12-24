@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Typebeat.Tools.ScoreRecalc;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Beatmaps.ControlPoints;
@@ -1483,14 +1484,19 @@ public class ScoreRecalcTest
                 },
             };
 
-            using (var stream = File.Create(Path.Combine(dir, "replays", "77.osr")))
+            foreach (int id in new[] { 77, 78, 79 })
+            {
+                using var stream = File.Create(Path.Combine(dir, "replays", $"{id}.osr"));
                 new LegacyScoreEncoder(score, map).Encode(stream);
+            }
 
             // The columns an .osr cannot carry. Without these the report has no pp BEFORE, cannot
             // tell a failed run from a passed one, and cannot group a leaderboard.
             File.WriteAllText(Path.Combine(dir, "scores.json"), JsonConvert.SerializeObject(new Dictionary<string, object>
             {
-                ["77"] = new { pp = 12.5, ranked = true, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0 },
+                ["77"] = new { pp = 12.5, ranked = true, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0, ratings = new JRaw(fixture_ratings) },
+                ["78"] = new { pp = 12.5, ranked = true, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0 },
+                ["79"] = new { pp = 12.5, ranked = false, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0 },
             }));
 
             string outFile = Path.Combine(dir, "supersede.json");
@@ -1504,8 +1510,30 @@ public class ScoreRecalcTest
                 "--out", outFile,
             };
 
-            Assert.That(await Cli.RunAsync(offline), Is.Zero, "an export alone must be enough to produce the report");
+            var console = Console.Out;
+            var written = new StringWriter();
+            Console.SetOut(written);
+
+            try
+            {
+                Assert.That(await Cli.RunAsync(offline), Is.Zero, "an export alone must be enough to produce the report");
+            }
+            finally
+            {
+                Console.SetOut(console);
+            }
+
             Assert.That(File.Exists(outFile), Is.True);
+
+            // A row's own line of the before/after table, which ends in its pp.
+            string line(int id) => written.ToString().Split('\n').Single(l => l.StartsWith($"{id} ", StringComparison.Ordinal)).TrimEnd();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(line(77), Does.Match(@"12\.50 -> \d+\.\d\d$"), "the export's ratings price the row");
+                Assert.That(line(78), Does.EndWith("12.50 -> no price"), "without them it has no price, and it is ranked all the same");
+                Assert.That(line(79), Does.EndWith("12.50 -> unranked"));
+            });
 
             string detail = File.ReadAllText(outFile);
 

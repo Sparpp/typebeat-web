@@ -1,4 +1,5 @@
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using typebeat.Game.Rulesets.TypeBeat.Scoring;
 
 namespace Typebeat.Tools.ScoreRecalc;
@@ -16,17 +17,17 @@ namespace Typebeat.Tools.ScoreRecalc;
 /// <c>total_score</c> is the client's own value before the server's bounds clamp.</para>
 ///
 /// <para>What the .osr cannot know: <c>ranked</c>, <c>passed</c> and <c>pp</c>, none of which are in
-/// the file, and the map's rate star ratings. Without help an offline run therefore assumes a
-/// passed, ranked play (which is what a replay-carrying row on a leaderboard is) and prices pp only
-/// for maps whose base star rating is supplied via <c>--stars</c>.</para>
+/// the file, and the map's ratings. Without help an offline run therefore assumes a passed, ranked
+/// play (which is what a replay-carrying row on a leaderboard is) and prices no pp.</para>
 ///
 /// <para><b>--scores closes that gap</b>, which is what makes an offline SUPERSEDE report complete
 /// enough to decide on. It is a plain JSON object keyed by score id, and every field is optional:
 /// <c>pp</c> (so the report can show pp before as well as after), <c>ranked</c> and <c>passed</c>
 /// (so a failed or already-unranked row is not silently treated as a live leaderboard entry),
 /// <c>beatmap_id</c> and <c>user_id</c> (so the leaderboard-impact section can group), and
-/// <c>sr_dt</c> / <c>sr_ht</c> / <c>sr_literate</c> / <c>sr_literate_dt</c> / <c>sr_literate_ht</c>
-/// (so a rate or Literate play prices at all rather than at nothing). Nothing in it is a secret and
+/// <c>ratings</c>, the map's rating matrix, which is the only thing pp is priced from: a row without it
+/// is reported as having no price. The star columns (<c>stars</c>, <c>sr_dt</c> and the rest) are
+/// still read, for the detail file. Nothing in it is a secret and
 /// none of it is a replay, so exporting it is the least-privilege way to hand a sweep over.</para>
 ///
 /// <para>It stays an ANALYSIS mode either way: both applies refuse <c>--offline</c>, and an
@@ -93,7 +94,8 @@ public static class OfflineScores
                 // from one that was re-uploaded. Every miss reads as beatmap-missing, which is the
                 // conservative direction: it is the case supersede-apply refuses to write around.
                 CurrentChecksumMd5: string.Empty,
-                UserId: row?.UserId ?? 0));
+                UserId: row?.UserId ?? 0,
+                Ratings: row?.RatingsJson));
         }
 
         return scores;
@@ -113,6 +115,16 @@ public static class OfflineScores
         [JsonProperty("sr_literate")] public double? SrLiterate { get; set; }
         [JsonProperty("sr_literate_dt")] public double? SrLiterateDt { get; set; }
         [JsonProperty("sr_literate_ht")] public double? SrLiterateHt { get; set; }
+        [JsonProperty("ratings")] public JToken? Ratings { get; set; }
+
+        /// <summary>The matrix as the column holds it, whether the export wrote it as JSON or as text.</summary>
+        [JsonIgnore]
+        public string? RatingsJson => Ratings switch
+        {
+            null or { Type: JTokenType.Null } => null,
+            { Type: JTokenType.String } => (string?)Ratings,
+            _ => Ratings.ToString(Formatting.None),
+        };
     }
 
     private static Dictionary<long, SuppliedRow> LoadSuppliedRows(string? file)

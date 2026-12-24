@@ -513,7 +513,7 @@ public static class Report
                 + $"{Pair(r.Stored.TotalScore.ToString(CultureInfo.InvariantCulture), r.NewTotalScore.ToString(CultureInfo.InvariantCulture)),-22}"
                 + Pair(
                     r.Stored.PpKnown ? r.Stored.Pp.ToString("0.00", CultureInfo.InvariantCulture) : "n/a",
-                    r.NewPp is double pp ? pp.ToString("0.00", CultureInfo.InvariantCulture) : "unranked"));
+                    NewPp(r)));
         }
 
         if (shown.Count < plan.Rejudged.Count)
@@ -528,7 +528,24 @@ public static class Report
             output.WriteLine("pp before reads n/a where the stored value was not available. An offline run has no pp at");
             output.WriteLine("all unless --scores supplies it: an .osr does not carry one.");
         }
+
+        if (plan.Rejudged.Any(r => r.NewRanked && r.NewPp is null && !r.PpSettled))
+        {
+            output.WriteLine();
+            output.WriteLine("pp after reads no price where the map's ratings were not available. An offline run has them");
+            output.WriteLine("only from the ratings field of --scores.");
+        }
     }
+
+    /// <summary>
+    /// The pp column's right side. No figure means one of three things: the row does not rank, its price
+    /// is settled at nothing (a custom rate), or there was no rating to price it from, which says nothing
+    /// about the play.
+    /// </summary>
+    private static string NewPp(RecalcResult r)
+        => !r.NewRanked ? "unranked"
+            : r.NewPp is null && !r.PpSettled ? "no price"
+            : (r.NewPp ?? 0).ToString("0.00", CultureInfo.InvariantCulture);
 
     private static string Pair(string before, string after) => before == after ? before : $"{before} -> {after}";
 
@@ -655,7 +672,7 @@ public static class Report
         if (ppDeltas.Count > 0)
             PrintDistribution(output, plan.Mode == RecalcMode.Supersede ? "pp delta (stored -> superseding)" : "pp delta attributable to the rule change", ppDeltas, "0.00");
         else
-            output.WriteLine("\npp delta: not priced in this run (no star ratings, or no stored pp to compare against).");
+            output.WriteLine("\npp delta: not priced in this run (no map ratings, or no stored pp to compare against).");
 
         PrintLeaderboardImpact(recalculated, plan, output);
 
