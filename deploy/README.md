@@ -122,6 +122,10 @@ docker tag typebeat-web-app:previous typebeat-web-app
 ./deploy/up.sh up -d --no-build --no-deps --force-recreate app
 ```
 
+A healthy deploy writes its commit to `deploy/.deployed` on the box, and the deploy job refuses a
+commit older than that one, so running an old CI run again does not take the site back. To deploy
+an older commit that way on purpose, delete the file first. Reverting in git needs nothing.
+
 Limits, read them before relying on it:
 
 - **Migrations are forward-only.** The old binary ignores the applied migrations it does not know
