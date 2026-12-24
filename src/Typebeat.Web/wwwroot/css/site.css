@@ -3338,9 +3338,12 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     background: rgba(20, 21, 25, 0.86);
     backdrop-filter: blur(3px);
     z-index: 4;
+    overflow-y: auto;
 }
 .tb-overlay-on { display: flex; }
 .tb-card {
+    /* Centres a card that fits. One taller than the player (the results on a phone) starts at the top and scrolls. */
+    margin: auto;
     background: var(--surface);
     border: 1px solid var(--line-bright);
     border-radius: var(--radius-lg);

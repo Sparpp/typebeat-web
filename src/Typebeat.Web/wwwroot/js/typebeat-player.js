@@ -4195,10 +4195,13 @@
             card.appendChild(actions);
             card.appendChild(el('div', 'tb-card-hint tb-result-hint', escapeHtml(RESULTS_HINT)));
             overlay.appendChild(card);
+            // The same layer holds every card, and it keeps how far the last one was scrolled.
+            overlay.scrollTop = 0;
             publicApi._status = status;
             attachCardKeys();
-            // Nothing was focused before: Enter and Space now play again from the keyboard.
-            if (typeof again.focus === 'function') again.focus();
+            // Nothing was focused before: Enter and Space now play again from the keyboard. A card taller than the
+            // player stays at its top, where the rank is.
+            if (typeof again.focus === 'function') again.focus({ preventScroll: true });
         }
 
         // THE RESULTS CARD'S KEYS (backlog 314), ResultsScreen's: hold ` (HotkeyRetryOverlay, the

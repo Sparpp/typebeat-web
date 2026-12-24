@@ -375,6 +375,7 @@ public class PlayerPauseTest
                 Assert.That(num("cardRetry", "listeners", k), Is.EqualTo(1), k);
             Assert.That(num("cardRetry", "finishes"), Is.EqualTo(1));
             Assert.That(num("cardRetry", "finishesAfterSecondPlay"), Is.EqualTo(2));
+            Assert.That(num("cardRetry", "secondCardScroll"), Is.EqualTo(0), "the next card opens at its top");
             Assert.That(flag("cardRetry", "clickRunning"), Is.True);
             Assert.That(num("cardRetry", "clickPlayStarts"), Is.EqualTo(3));
         });

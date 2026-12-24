@@ -870,8 +870,11 @@ const afkOsu = OSU_HEADER +
         finishes: r.log.finishes.length
     };
     // The retried play runs and concludes on its own, once more (idle, then the full wait).
+    // Its card opens at the top, though the last one was left scrolled down to 'play again'.
+    overlay.scrollTop = 245;
     advance(12000);
     out.cardRetry.finishesAfterSecondPlay = r.log.finishes.length;
+    out.cardRetry.secondCardScroll = overlay.scrollTop;
     // Clicking 'play again' goes straight in too.
     const again = findByClass(r.container, 'tb-result-again');
     if (again) again.click();
