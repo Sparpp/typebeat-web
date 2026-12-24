@@ -467,28 +467,29 @@ public static class BuddyEndpoints
                    s.ended_at                                       AS EndedAt,
                    (s.replay_key IS NOT NULL)                       AS HasReplay,
                    -- Current position on the map's board: one plus the number of OTHER players
-                   -- whose best on that board beats this score. A restricted player is on no
-                   -- board (BeatmapLeaderboard.PlayerListed), so is not counted ahead of anyone.
-                   (SELECT count(*) + 1
-                      FROM (SELECT o.user_id, max(o.total_score) AS best
-                              FROM scores o
-                              JOIN beatmaps ob  ON ob.id = o.beatmap_id
-                              JOIN beatmapsets obs ON obs.id = ob.set_id
-                             WHERE o.beatmap_id = s.beatmap_id
-                               AND o.passed
-                               AND o.ranked = (obs.status IN ('ranked', 'loved'))
-                               AND o.user_id <> s.user_id
-                               AND {BeatmapLeaderboard.PlayerListed("o")}
-                             GROUP BY o.user_id) peers
-                     WHERE peers.best > s.total_score)              AS Position,
-                   -- Is this the player's own best on this board? Distinguishes a genuine
-                   -- improvement from a lesser replay that still happens to sit high.
-                   (s.total_score = (SELECT max(m.total_score)
-                                       FROM scores m
-                                      WHERE m.beatmap_id = s.beatmap_id
-                                        AND m.user_id = s.user_id
-                                        AND m.passed
-                                        AND m.ranked = s.ranked))    AS IsPersonalBest
+                   -- with a play on that board above this one, the earlier play winning a tie as
+                   -- on the board. A restricted player is on no board
+                   -- (BeatmapLeaderboard.PlayerListed), so is not counted ahead of anyone.
+                   (SELECT count(DISTINCT o.user_id) + 1
+                      FROM scores o
+                      JOIN beatmaps ob  ON ob.id = o.beatmap_id
+                      JOIN beatmapsets obs ON obs.id = ob.set_id
+                     WHERE o.beatmap_id = s.beatmap_id
+                       AND o.passed
+                       AND o.ranked = (obs.status IN ('ranked', 'loved'))
+                       AND o.user_id <> s.user_id
+                       AND {BeatmapLeaderboard.PlayerListed("o")}
+                       AND {BeatmapLeaderboard.OutranksRow("o", "s")}) AS Position,
+                   -- Is this the play the board shows for the player? Distinguishes a genuine
+                   -- improvement from a lesser replay that still happens to sit high, and from a
+                   -- repeat that only equals the player's earlier best.
+                   NOT EXISTS (SELECT 1
+                                 FROM scores m
+                                WHERE m.beatmap_id = s.beatmap_id
+                                  AND m.user_id = s.user_id
+                                  AND m.passed
+                                  AND m.ranked = s.ranked
+                                  AND {BeatmapLeaderboard.OutranksRow("m", "s")}) AS IsPersonalBest
             FROM scores s
             JOIN users u        ON u.id = s.user_id
             JOIN beatmaps b     ON b.id = s.beatmap_id

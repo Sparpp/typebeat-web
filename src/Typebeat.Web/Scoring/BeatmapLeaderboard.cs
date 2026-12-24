@@ -124,6 +124,10 @@ public static class BeatmapLeaderboard
     public static string Outranks(string score)
         => $"({score}.total_score > @totalScore OR ({score}.total_score = @totalScore AND {score}.id < @scoreId))";
 
+    /// <summary><see cref="Outranks"/> against another row of the same query instead of the bound parameters.</summary>
+    public static string OutranksRow(string score, string other)
+        => $"({score}.total_score > {other}.total_score OR ({score}.total_score = {other}.total_score AND {score}.id < {other}.id))";
+
     /// <summary>
     /// FIRST PLACES: every ranked map whose leaderboard's rank-1 row belongs to <c>@id</c>, as that
     /// row. Embed as a subquery (aliased <c>best</c> for the profile's score-row SELECT), and join

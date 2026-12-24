@@ -69,6 +69,32 @@ public class BuddyScoreFeedTest
         Assert.That(new[] { plain, holds, olderKey }.Select(id => scores[id]["notes"]!.Value<int>()), Is.EqualTo(new[] { 300, 330, 330 }));
     }
 
+    /// <summary>
+    /// Two players with one total share no place: the earlier play stands above, as on the board, and a player's repeat
+    /// of their own best changes nothing there.
+    /// </summary>
+    [Test]
+    public async Task ATieStandsWhereTheBoardPutsIt()
+    {
+        long first = await addScore(PublicSiteSeed.TypistOneId, 1000);
+        long equal = await addScore(PublicSiteSeed.TypistTwoId, 1000);
+        long repeat = await addScore(PublicSiteSeed.TypistOneId, 1000);
+        long lower = await addScore(PublicSiteSeed.TypistThreeId, 900);
+        long improved = await addScore(PublicSiteSeed.TypistThreeId, 950);
+
+        var scores = await feedAsync(first);
+        var board = JObject.Parse(await WebsiteFixture.Client.GetStringAsync($"/api/v2/beatmaps/{beatmapId}/scores?type=global"))["scores"]!
+                           .Select(s => s["id"]!.Value<long>()).ToArray();
+
+        Assert.That(board, Is.EqualTo(new[] { first, equal, improved }));
+        Assert.Multiple(() =>
+        {
+            Assert.That(board.Select(id => scores[id]["position"]!.Value<int>()), Is.EqualTo(new[] { 1, 2, 3 }));
+            Assert.That(scores.Where(s => s.Value["isPersonalBest"]!.Value<bool>()).Select(s => s.Key), Is.EquivalentTo(board),
+                $"neither the repeat ({repeat}) nor the play since beaten ({lower})");
+        });
+    }
+
     private Task<long> addScore(long userId, long totalScore, string maximumStatistics = """{"great":300}""")
         => conn.ExecuteScalarAsync<long>(
             """
