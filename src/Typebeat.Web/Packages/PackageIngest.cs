@@ -969,7 +969,13 @@ public sealed class PackageIngest(
         // wizard choice: 'wip' (still being worked on, migration 059), 'pending' (awaiting review)
         // or 'unranked' (not intended for ranking), recorded on the set at PUT time (migration 012).
         int published = await conn.ExecuteAsync(
-            "UPDATE beatmapsets SET status = intended_status WHERE id = @setId AND status = 'hidden'",
+            """
+            UPDATE beatmapsets
+            SET status = intended_status,
+                -- The row can be much older than its first accepted upload, and this is the date a new map is listed by.
+                submitted_at = CASE WHEN current_version = 1 THEN now() ELSE submitted_at END
+            WHERE id = @setId AND status = 'hidden'
+            """,
             new { setId });
 
         if (published > 0)
