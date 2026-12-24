@@ -54,8 +54,13 @@ async function mapVolume() {
         const voice = audio.createVoice(song, 0, true, scale);
         audio.setVoice(voice, volume, 0, 1);
         audio.playVoice(voice, 0.5, 1, false, 0);
-        await new Promise(resolve => setTimeout(resolve, 300));
+        // The first sound can take a while to be heard on a busy computer.
         const level = new Float64Array(2);
+        for (let i = 0; i < 100 && !level[0]; i++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            audio.amplitudes(voice, level);
+        }
+        await new Promise(resolve => setTimeout(resolve, 300));
         audio.amplitudes(voice, level);
         audio.disposeVoice(voice);
         return level[0];
@@ -145,6 +150,10 @@ async function main() {
             return json ? JSON.parse(json) : null;
         };
 
+        // A screen that was gone back to is the current one before it takes keys, which it does from the game's next frame on.
+        // The game draws one for each of the page's, and the first of these can come before the game's.
+        const untilItTakesKeys = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
         async function until(step, predicate, timeoutMs) {
             const from = Date.now();
             let last = null;
@@ -157,6 +166,7 @@ async function main() {
                     continue;
                 }
                 if (last && predicate(last)) {
+                    await untilItTakesKeys();
                     steps.push({ step, seconds: Number(seconds()) });
                     note(`${step}: ok`);
                     return last;
