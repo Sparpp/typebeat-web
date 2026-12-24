@@ -772,7 +772,8 @@ the whole backlog at once, so the deploy that turns it on is announced and prece
 appdata tar (or ships with `TYPEBEAT_REPLAY_SWEEP=dryrun` in `deploy/.env` until both are done).
 Note that `tools/score-recalc` reports pruned rows as their own case, `pruned`, which a bare
 `--unreplayable keep|unrank` does NOT decide: a supersede run that hits one needs
-`--unreplayable pruned=keep` (recommended) or `pruned=unrank`.
+`--unreplayable pruned=keep` (recommended) or `pruned=unrank`. The same goes for `replay-not-served`
+and `beatmap-withdrawn`.
 
 ### Diagnosing a fill (owner, on the box)
 
