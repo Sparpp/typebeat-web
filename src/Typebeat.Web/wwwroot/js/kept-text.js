@@ -57,7 +57,17 @@
     }
 
     window.addEventListener('submit', function (e) {
+        if (e.defaultPrevented) return;
+
         const box = e.target.querySelector('textarea');
-        if (box && !e.defaultPrevented) write({ form: e.target.action, text: box.value, by: writer(), refused: false });
+
+        if (box) {
+            write({ form: e.target.action, text: box.value, by: writer(), refused: false });
+            return;
+        }
+
+        // Another form of the page is sent: a text still being written is put back on the page that follows.
+        const unsent = Array.from(document.querySelectorAll('textarea')).find(function (b) { return b.form && b.value !== b.defaultValue; });
+        if (unsent) write({ form: unsent.form.action, text: unsent.value, by: writer(), refused: true });
     });
 })();
