@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Pages.Settings;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 
@@ -200,6 +201,53 @@ public class SetRankClassicMarkTest
             Assert.That(outcome.Report.NoMatchingVersion, Is.EqualTo(1));
             Assert.That(outcome.Report.ChangedGameplay, Is.EqualTo(1));
             Assert.That(outcome.Marked, Is.EqualTo(3));
+        });
+    }
+
+    /// <summary>
+    /// Deleting an account keeps its scores, and with them the record of the version each was played on: a play on today's
+    /// gameplay stays unmarked, one from before a gameplay change is marked for that change. Tokens without a score go.
+    /// </summary>
+    [Test]
+    public async Task ADeletedAccountsPlays_AreStillJudgedByTheVersionTheyWerePlayedOn()
+    {
+        var (setId, mapId) = await newRankedSetAsync();
+        long stale = await playAsync(mapId, "deleted stale typist");
+
+        await uploadAsync(setId, mapId, lyrics: retimed_lyrics);
+        await rankAsync(setId);
+        long current = await playAsync(mapId, "deleted typist");
+        int unused;
+
+        await using (var conn = await db.OpenAsync())
+        {
+            foreach (long score in new[] { stale, current })
+            {
+                long user = await conn.ExecuteScalarAsync<long>("SELECT user_id FROM scores WHERE id = @score", new { score });
+                await conn.ExecuteAsync(
+                    "INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id) VALUES (@user, @mapId, 0, 'unused', @buildId)",
+                    new { user, mapId, buildId });
+
+                await using var tx = await conn.BeginTransactionAsync();
+                await SettingsQueries.AnonymizeAsync(conn, user, tx);
+                await tx.CommitAsync();
+            }
+
+            unused = await conn.ExecuteScalarAsync<int>("SELECT count(*)::int FROM score_tokens WHERE beatmap_id = @mapId AND score_id IS NULL", new { mapId });
+        }
+
+        var outcome = await SetRankClassicMark.RunForSetAsync(db, fileStore, NullLogger.Instance, setId);
+        var kept = await rowAsync(current);
+        var marked = await rowAsync(stale);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Report.MissingToken, Is.Zero);
+            Assert.That(HasClassic(kept.ModsJson), Is.False);
+            Assert.That(kept.TotalScore, Is.EqualTo(200_000));
+            Assert.That(HasClassic(marked.ModsJson), Is.True);
+            Assert.That(outcome.Report.ChangedGameplay, Is.EqualTo(1));
+            Assert.That(unused, Is.Zero);
         });
     }
 

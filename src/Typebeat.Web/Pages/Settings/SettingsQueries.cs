@@ -104,7 +104,11 @@ public static class SettingsQueries
         -- watched (scores.replay_views, user_month_replay_views) and are deliberately left alone:
         -- somebody else's profile must not lose numbers because a viewer erased their account.
         DELETE FROM replay_views          WHERE viewer_id = @id;
-        DELETE FROM score_tokens          WHERE user_id = @id;
+        -- Only the unused ones. A used token is the record of which version of the map its score was
+        -- played on, which SetRankClassicMark and SetRankRefund ask for as long as the score stays: without
+        -- it every score of this account is marked Classic on the next start. It says no more about the
+        -- person than the score row does.
+        DELETE FROM score_tokens          WHERE user_id = @id AND score_id IS NULL;
         DELETE FROM email_tokens          WHERE user_id = @id;
         DELETE FROM oauth_tokens          WHERE user_id = @id;
         -- Which Google account this person signed in with is personal data (035_google_sign_in.sql),
