@@ -1226,13 +1226,33 @@
     const BACKING_RISE = 0.6;               // LyricLineDisplay.BACKING_RISE (of the glyph row)
     const BACKING_OUT_BACK = 1.70158;       // osu.Framework's Easing.OutBack overshoot
 
-    /// BackingVocals.AnchorOf: the word's own place across the line, else its default one (evenly
-    /// spread, each in the centre of its share of the width).
+    /// BackingVocals.AnchorOf: the word's own place, else its default one (evenly spread, each in the
+    /// centre of its share of the width).
     function backingAnchorOf(words, index) {
         const anchor = words[index].anchor;
         if (typeof anchor === 'number' && isFinite(anchor)) return anchor < 0 ? 0 : (anchor > 1 ? 1 : anchor);
         const count = words.length;
         return count <= 0 ? 0.5 : (Math.min(Math.max(index, 0), count - 1) + 0.5) / count;
+    }
+
+    /// BackingVocals.StageAnchorOf: where the word pops up as a fraction of the STAGE, for a line that
+    /// covers `lineShare` of it, centred. The mapper's own place is a stage fraction already; a word
+    /// without one is spread across the LINE.
+    function backingStageAnchorOf(words, index, lineShare) {
+        const anchor = words[index].anchor;
+        const place = backingAnchorOf(words, index);
+        if (typeof anchor === 'number' && isFinite(anchor)) return place;
+        const share = isFinite(lineShare) ? clampTo(lineShare, 0, 1) : 1;
+        return 0.5 - share / 2 + place * share;
+    }
+
+    /// LyricLineDisplay.BackingRestX: that place in the line's own (unscaled) coordinates, the word
+    /// centred on it and pulled in so that all of it stays on the stage, or centred on the stage when
+    /// it is wider than the stage. The line is centred in the stage, drawn at `scale`.
+    function backingRestX(anchor, stageWidth, lineWidth, scale, wordWidth) {
+        const half = wordWidth * scale / 2;
+        const x = half * 2 >= stageWidth ? stageWidth / 2 : clampTo(stageWidth * anchor, half, stageWidth - half);
+        return lineWidth / 2 + (x - stageWidth / 2) / scale;
     }
 
     /// LyricLineDisplay.BackingTilt, bit for bit: an FNV-1a fold of the word's UTF-16 units, its
@@ -3051,7 +3071,7 @@
             for (let k = 0; k < backingWords.length; k++) {
                 const span = el('span', 'tb-bv');
                 span.textContent = backingWords[k].text;
-                rowObj.backing.push({ el: span, word: backingWords[k], anchor: backingAnchorOf(backingWords, k), tilt: backingTiltOf(backingWords[k], k), pose: '' });
+                rowObj.backing.push({ el: span, word: backingWords[k], tilt: backingTiltOf(backingWords[k], k), pose: '' });
                 rowObj.backingBox.appendChild(span);
             }
 
@@ -3175,16 +3195,18 @@
             }
         }
 
-        // A backing word rests over its anchor: that fraction of the line's measured width
-        // (LyricLineDisplay.layoutBackingVocals: cellX[^1] * AnchorOf), centred there.
+        // Where each backing word rests (LyricLineDisplay.layoutBackingVocals). The stack is the stage,
+        // and every row is centred in it and scaled about its own centre.
         function placeBacking(rowObj) {
-            const offs = rowObj.offsets;
-            const from = offs[0] || 0;
-            const width = (offs[offs.length - 1] || 0) - from;
-            for (const b of rowObj.backing || []) {
-                const x = from + width * b.anchor;
-                b.el.style.left = (isFinite(x) ? x : 0).toFixed(2) + 'px';
-            }
+            const backing = rowObj.backing || [];
+            if (backing.length === 0) return;
+            const stageWidth = stack.clientWidth;
+            const lineWidth = rowObj.offsets[rowObj.offsets.length - 1] || 0;
+            const scale = rowObj.scale || 1;
+            const share = stageWidth > 0 ? lineWidth * scale / stageWidth : 1;
+            const words = rowObj.line.backing;
+            const lefts = backing.map((b, i) => backingRestX(backingStageAnchorOf(words, i, share), stageWidth, lineWidth, scale, b.el.offsetWidth));
+            backing.forEach((b, i) => { b.el.style.left = lefts[i].toFixed(2) + 'px'; });
         }
 
         // Pose every backing word for the song time: a pure function of it, so a retry or a resume
@@ -4490,6 +4512,8 @@
         // The backing vocals' places, tilts and pop-up poses (backlog 445), pure, pinned by
         // WireCompat against the desktop's LyricLineDisplay.
         backingAnchorOf,
+        backingStageAnchorOf,
+        backingRestX,
         backingTiltOf,
         backingPoseAt,
         // The hold display's pure half: the track gaps, the sweep across a held cell (heldSungOffset

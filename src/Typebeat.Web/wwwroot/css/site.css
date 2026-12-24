@@ -3085,7 +3085,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 /* ---- backing vocals (backlog 445, LyricLineDisplay's backing vocals) ----
    A line's backing words, drawn above it and never typed. Each rests over its anchor (left is
-   written by placeBacking, a fraction of the line's measured width) with its bottom the desktop's
+   written by placeBacking) with its bottom the desktop's
    BACKING_GAP above the glyph row, at its BACKING_FONT_RATIO of the lyric size, in the untyped colour
    with the lyric's shadow. Hidden until sung; the throw, the overshoot and the tilt are written per
    frame by updateBacking, about the word's bottom-centre as on desktop. */

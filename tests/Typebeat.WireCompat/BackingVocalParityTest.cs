@@ -212,6 +212,14 @@ public class BackingVocalParityTest
         [
             ([null], 0), ([null, null], 1), ([null, null, null, null], 2), ([0.05, null, 2.5], 0), ([0.05, null, 2.5], 1), ([0.05, null, 2.5], 2), ([-1, null], 0),
         ];
+        // The stage, the line's own width, the scale it is drawn at and the word's own width: a short line, one shrunk to fit
+        // the stage, and a word wider than the stage.
+        (double?[] Anchors, int Index, float Stage, float Line, float Scale, float Word)[] rests =
+        [
+            ([0.05], 0, 360, 160, 1, 30), ([0.3, null, null], 0, 360, 160, 1, 30), ([0.3, null, null], 2, 360, 160, 1, 30), ([0.95], 0, 360, 160, 1, 80),
+            ([0.05], 0, 360, 720, 0.5f, 60), ([0.4, null], 0, 360, 720, 0.5f, 60), ([0.4, null], 1, 360, 720, 0.5f, 60), ([null, null, null], 0, 360, 720, 0.5f, 300),
+            ([0.2], 0, 360, 160, 1, 400),
+        ];
 
         string path = Path.Combine(Path.GetTempPath(), $"typebeat-backing-display-{Guid.NewGuid():N}.json");
         File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
@@ -220,6 +228,7 @@ public class BackingVocalParityTest
             tilts = tilts.Select(t => new { text = t.Text, start = t.Start, index = t.Index }),
             elapsed,
             anchors = anchors.Select(a => new { anchors = a.Anchors, index = a.Index }),
+            rests = rests.Select(r => new { anchors = r.Anchors, index = r.Index, stage = r.Stage, line = r.Line, scale = r.Scale, word = r.Word }),
         }), new UTF8Encoding(false));
 
         System.Text.Json.JsonElement browser;
@@ -299,6 +308,16 @@ public class BackingVocalParityTest
             {
                 var words = anchors[i].Anchors.Select((a, k) => new BackingVocal("w", k, k, a)).ToArray();
                 Assert.That(browserAnchors[i], Is.EqualTo(BackingVocals.AnchorOf(words, anchors[i].Index)), $"anchor {i}");
+            }
+
+            var browserRests = browser.GetProperty("rests").EnumerateArray().Select(e => e.GetDouble()).ToArray();
+
+            for (int i = 0; i < rests.Length; i++)
+            {
+                var (own, index, stage, line, scale, word) = rests[i];
+                var words = own.Select((a, k) => new BackingVocal("w", k, k, a)).ToArray();
+                float desktop = typebeat.Game.Rulesets.TypeBeat.UI.LyricLineDisplay.BackingRestX(BackingVocals.StageAnchorOf(words, index, line * scale / stage), stage, line, scale, word);
+                Assert.That(browserRests[i], Is.EqualTo(desktop).Within(1e-3), $"resting place {i}");
             }
         });
     }
