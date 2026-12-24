@@ -116,6 +116,11 @@ public sealed class SongCatalogueService(SongCatalogueOptions options, DiskGuard
 
             var list = SongCatalogue.Open(partial);
             File.Delete(tagPath);
+
+            // Windows does not move a file over one that is still open, as the list in use is, but lets go of its name.
+            if (OperatingSystem.IsWindows())
+                File.Delete(path);
+
             File.Move(partial, path, overwrite: true);
 
             if (response.Headers.ETag is { } published)

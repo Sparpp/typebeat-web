@@ -9,7 +9,7 @@ using Typebeat.Web.Songs;
 namespace Typebeat.WireCompat;
 
 /// <summary>
-/// The song choice of the submission wizard (backlog 649) on the game's wire: the server reads what the game's own
+/// The song choice of the submission wizard (backlog 650) on the game's wire: the server reads what the game's own
 /// requests say of a map and what the mapper typed, its answers read back through the game's own types, and the pick
 /// that goes out with a submission is the song the map gets.
 /// </summary>

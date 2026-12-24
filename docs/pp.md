@@ -341,7 +341,7 @@ the opposite of what cumulative score rewards today.
   truncation. (Amended by backlog 162: the dedup unit was the beatmap until then, so clearing
   three difficulties of one song banked three weighted entries. Amended by backlog 293: decay
   raised 0.85 to 0.92 as the ranked pool grew, moving totals only; per-play pp untouched.
-  Amended by backlog 649: the unit was the mapset until then, so one song mapped by two mappers
+  Amended by backlog 650: the unit was the mapset until then, so one song mapped by two mappers
   banked two entries.)
 * **NF priced at × 0.90** for pp (osu's value); omission would have made it a free mod.
 * `notes` excludes `ignore_hit`; the FL factor carries a floor clamp (so did the length factor,
