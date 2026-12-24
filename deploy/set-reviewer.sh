@@ -15,9 +15,11 @@ PW=$(grep POSTGRES_PASSWORD /opt/typebeat-web/deploy/.env | cut -d= -f2)
 # The query is fed on STDIN, not via -c: psql only performs :'var' interpolation for input
 # read from stdin/-f, never for a -c command string (that path sends the literal ":'u'" to
 # the server and errors). docker exec -i wires our stdin through to psql.
+# -q: without it psql also prints the command tag, so an UPDATE that matched nobody answers "UPDATE 0"
+# instead of nothing.
 psql_exec() {
   printf '%s\n' "$2" | docker exec -e PGPASSWORD="$PW" -i typebeat-web-postgres-1 \
-    psql -U typebeat -d typebeat -v ON_ERROR_STOP=1 -v u="$1" -tA
+    psql -U typebeat -d typebeat -v ON_ERROR_STOP=1 -v u="$1" -qtA
 }
 
 MATCHED=$(psql_exec "$1" "UPDATE users SET map_reviewer = $WANT WHERE username = :'u' AND map_reviewer <> $WANT RETURNING username")

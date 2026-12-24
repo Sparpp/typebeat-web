@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using Dapper;
+using Npgsql;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -76,6 +78,26 @@ public class DeployScriptsTest
         Assert.That(output, Does.Contain("backup FAILED (db)"));
     }
 
+    [Test]
+    public async Task VerifyUser_TellsAMatchFromSomeoneVerifiedAndFromAnUnknownName()
+    {
+        string name = await userAsync();
+
+        Assert.That(onTheBox("verify-user.sh", name), Is.EqualTo((0, $"verified: {name}\n")));
+        Assert.That(onTheBox("verify-user.sh", name), Is.EqualTo((0, $"already verified: {name}\n")));
+        Assert.That(onTheBox("verify-user.sh", name + "x"), Is.EqualTo((1, $"no such user: {name}x\n")));
+    }
+
+    [Test]
+    public async Task SetReviewer_TellsAMatchFromSomeoneWhoHasItAndFromAnUnknownName()
+    {
+        string name = await userAsync();
+
+        Assert.That(onTheBox("set-reviewer.sh", name, "on"), Is.EqualTo((0, $"map_reviewer on: {name}\n")));
+        Assert.That(onTheBox("set-reviewer.sh", name, "on"), Is.EqualTo((0, $"already on: {name}\n")));
+        Assert.That(onTheBox("set-reviewer.sh", name + "x", "on"), Is.EqualTo((1, $"no such user: {name}x\n")));
+    }
+
     private (int Exit, string Output) backup(string mode, int du)
     {
         command("mountpoint", "exit 0");
@@ -89,6 +111,27 @@ public class DeployScriptsTest
             """);
 
         return run(Path.Combine(JsHarness.RepoRoot(), "deploy", "backup.sh"), mode);
+    }
+
+    /// <summary>One of the scripts that ask the database container, with psql going to this run's database instead.</summary>
+    private (int Exit, string Output) onTheBox(string script, params string[] args)
+    {
+        if (!File.Exists("/usr/bin/psql"))
+            Assert.Ignore("psql is not installed");
+
+        var db = new NpgsqlConnectionStringBuilder(WebsiteFixture.ConnectionString);
+        command("docker", $"""
+            while [ "$1" != psql ]; do shift; done
+            shift
+            args=()
+            while [ $# -gt 0 ]; do case "$1" in -U|-d) shift 2 ;; *) args+=("$1"); shift ;; esac; done
+            exec psql "host={db.Host} port={db.Port} dbname={db.Database} user={db.Username} password={db.Password}" "${"{args[@]}"}"
+            """);
+
+        string text = File.ReadAllText(Path.Combine(JsHarness.RepoRoot(), "deploy", script));
+        string copy = Path.Combine(dir, script);
+        File.WriteAllText(copy, text.Replace("/opt/typebeat-web/deploy/.env", Path.Combine(dir, ".env")));
+        return run(copy, args);
     }
 
     private void archive(string name, int hoursOld = 24)
@@ -121,5 +164,15 @@ public class DeployScriptsTest
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         return (process.ExitCode, output + error.Result);
+    }
+
+    private static async Task<string> userAsync()
+    {
+        string name = "ds" + Guid.NewGuid().ToString("N")[..10];
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.ExecuteAsync(
+            "INSERT INTO users (username, email, password_hash, country_code) VALUES (@name, @email, 'x', 'US')",
+            new { name, email = name + "@example.com" });
+        return name;
     }
 }
