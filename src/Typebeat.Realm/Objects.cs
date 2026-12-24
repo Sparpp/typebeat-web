@@ -37,6 +37,12 @@ namespace Realms
         internal Database? Owner;
         internal bool Removed;
 
+        /// <summary>
+        /// The stored object with this one's key, when that was there before this one was added. Realm makes an object that
+        /// is added a second time a handle on the row that is there; here, whatever links to it is linked to the row.
+        /// </summary>
+        internal RealmObjectBase? Row;
+
         [Ignored]
         public Realm? Realm => Owner == null || Removed ? null : Owner.Instance;
 

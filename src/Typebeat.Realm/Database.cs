@@ -165,12 +165,17 @@ namespace Realms
                 throw new InvalidOperationException("Cannot modify managed objects outside of a write transaction.");
         }
 
+        private bool isStored(RealmObjectBase item) => item.Owner == this && !item.Removed && item.Row == null;
+
         public RealmObjectBase Add(RealmObjectBase item, bool update)
         {
             requireWrite();
 
-            if (item.Owner == this && !item.Removed)
+            if (isStored(item))
                 return item;
+
+            if (item.Row is RealmObjectBase row && isStored(row))
+                return row;
 
             var info = ModelInfo.For(item.GetType());
             if (info.Embedded)
@@ -185,11 +190,13 @@ namespace Realms
 
                 copyInto(existing, item, update);
                 item.Owner = this;
+                item.Row = existing;
                 return existing;
             }
 
             item.Owner = this;
             item.Removed = false;
+            item.Row = null;
             ownLists(item, info);
             table.Insert(item);
             Current!.Added.Add(item);
@@ -251,7 +258,7 @@ namespace Realms
                 switch (p.Kind)
                 {
                     case PropertyKind.Object:
-                        if (p.Get(item) is RealmObjectBase child && !(child.Owner == this && !child.Removed))
+                        if (p.Get(item) is RealmObjectBase child && !isStored(child))
                         {
                             var managed = Add(child, update);
                             if (!ReferenceEquals(managed, child)) p.Set(item, managed);
@@ -274,7 +281,7 @@ namespace Realms
                         {
                             for (int i = 0; i < list.Count; i++)
                             {
-                                if (list[i] is RealmObjectBase element && !(element.Owner == this && !element.Removed))
+                                if (list[i] is RealmObjectBase element && !isStored(element))
                                 {
                                     var managed = Add(element, update);
                                     if (!ReferenceEquals(managed, element)) list[i] = managed;
