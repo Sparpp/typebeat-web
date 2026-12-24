@@ -832,6 +832,45 @@ public class RankingsPageTest
     }
 
     /// <summary>
+    /// The other two boards clamp as the main one does, searched as well: past the end is their own last page, with its
+    /// rows and its number in the pager.
+    /// </summary>
+    [TestCase(IndexModel.ScoreBoard, null)]
+    [TestCase(IndexModel.ScoreBoard, "rk page")]
+    [TestCase(IndexModel.PlaysBoard, null)]
+    [TestCase(IndexModel.PlaysBoard, "rk page")]
+    public async Task Rankings_Pager_PastTheEndShowsTheBoardsLastPage(string board, string? search)
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long total = await conn.ExecuteScalarAsync<long>((board, search) switch
+        {
+            (IndexModel.ScoreBoard, null) => IndexModel.ScoreCountSql,
+            (IndexModel.ScoreBoard, _) => IndexModel.ScoreSearchCountSql,
+            (_, null) => IndexModel.PlaysCountSql,
+            _ => IndexModel.PlaysSearchCountSql,
+        }, new { pattern = search == null ? null : IndexModel.LikePattern(search) });
+
+        int last = (int)((total + IndexModel.PageSize - 1) / IndexModel.PageSize);
+        Assert.That(last, Is.GreaterThan(1), "the seeds fill more than one page");
+
+        string query = search == null ? "" : $"&q={Uri.EscapeDataString(search)}";
+
+        // The last number times the page size does not fit an int.
+        foreach (int page in new[] { last, 999999, int.MaxValue })
+        {
+            string html = await WebsiteFixture.Client.GetStringAsync($"/rankings?board={board}&page={page}{query}");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(html, Does.Contain($"aria-current=\"page\">{last}</span>"));
+                Assert.That(Regex.Matches(html, "<td class=\"num\">#[0-9]+</td>"), Has.Count.EqualTo(total - (last - 1) * IndexModel.PageSize));
+            });
+        }
+    }
+
+    /// <summary>
     /// Each board's page count comes from a count(*) over the very fragment its rows are read
     /// from, so the two cannot disagree: the count equals the row population, and a delisted
     /// account is missing from both (its exclusion from the rows is pinned above, in

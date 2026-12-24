@@ -36,7 +36,7 @@ namespace Typebeat.Web.Pages.Rankings;
 /// paging: rankings are small (hundreds of rows), the order is a computed rank rather than a
 /// stored column, and numbered random access is the point of the page. Each board's page count
 /// comes from a <c>count(*)</c> over THE SAME shared fragment its rows are read from
-/// (<see cref="PerformanceCountSql"/> and friends; the main board's rows carry it themselves, so its
+/// (<see cref="PerformanceCountSql"/> and friends; the rows carry it themselves, so the
 /// fragment is read once), so the pager and the rows cannot disagree about the population. An
 /// out-of-range or unparseable <c>?page</c> clamps into range rather than 404ing, for the same
 /// reason an unknown <c>?board</c> falls back to the main board: the URL is linked-to and
@@ -149,7 +149,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         long CumulativeScore,
         long TotalCumulativeScore,
         long RankedScoreCount,
-        long BoardRank);
+        long BoardRank,
+        long Population);
 
     /// <summary>
     /// One row of the top-plays board: a single score, with the player and the map it was set on.
@@ -185,7 +186,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         bool HasReplay,
         string? Ratings,
         string CountryCode,
-        long BoardRank)
+        long BoardRank,
+        long Population)
     {
         /// <summary>Title, or its original non-romanized text when the viewer prefers that.</summary>
         public string DisplayTitle(bool preferOriginal) => MetadataDisplay.Pick(Title, TitleUnicode, preferOriginal);
@@ -314,8 +316,9 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
     /// print: every row carries its own <c>BoardRank</c>, its position in the WHOLE board's total
     /// order, so ranks continue across pages and a searched row shows the rank it truly holds. On
     /// an unsearched board the two agree (row i of page p is rank <c>RankOffset + i + 1</c>).
+    /// In long: until it is clamped, the page number is the URL's own, which times the page size can pass an int.
     /// </summary>
-    public int RankOffset => (PageNumber - 1) * PageSize;
+    public long RankOffset => (long)(PageNumber - 1) * PageSize;
 
     /// <summary>The pager renders only when there is somewhere else to go.</summary>
     public bool ShowPager => LastPage > 1;
@@ -401,36 +404,42 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         // unsearched query carries no predicate at all.
         string? pattern = Query is null ? null : LikePattern(Query);
 
-        if (Board == PerformanceBoard)
+        // Every board's rows carry the population they were cut from, so the usual request folds
+        // every player's plays once. The population is only counted on its own when the asked-for
+        // page has no rows (past the end), which then reads the page it clamps to: ?page=0,
+        // ?page=garbage (which fails binding and arrives null) and ?page=999999 all land on a real
+        // page, the same never-404 stance the board fallback above takes.
+        PageNumber = Math.Max(1, page ?? 1);
+        long population = await readPageAsync(conn, pattern);
+
+        if (population == 0 && PageNumber > 1)
         {
-            // This board's rows carry the population they were cut from, so the usual request folds
-            // every player's plays once. The population is only counted on its own when the asked-for
-            // page has no rows (past the end), which then reads the page it clamps to.
-            PageNumber = Math.Max(1, page ?? 1);
-            PerformanceRows = await performanceRowsAsync(conn, pattern);
-
-            if (PerformanceRows.Count == 0 && PageNumber > 1)
+            clampPage(page, await conn.ExecuteScalarAsync<long>((Board, pattern is null) switch
             {
-                clampPage(page, await conn.ExecuteScalarAsync<long>(
-                    pattern is null ? PerformanceCountSql : PerformanceSearchCountSql, new { pattern }));
-                PerformanceRows = await performanceRowsAsync(conn, pattern);
-            }
-
-            clampPage(page, PerformanceRows.Count == 0 ? 0 : PerformanceRows[0].Population);
-            return;
+                (PerformanceBoard, true) => PerformanceCountSql,
+                (PerformanceBoard, false) => PerformanceSearchCountSql,
+                (ScoreBoard, true) => ScoreCountSql,
+                (ScoreBoard, false) => ScoreSearchCountSql,
+                (_, true) => PlaysCountSql,
+                _ => PlaysSearchCountSql,
+            }, new { pattern }));
+            population = await readPageAsync(conn, pattern);
         }
 
-        // The pager's population, counted over the very fragment the rows below are read from.
-        // Counted FIRST because the page number clamps against it: ?page=0, ?page=garbage (which
-        // fails binding and arrives null) and ?page=999999 all land on a real page, the same
-        // never-404 stance the board fallback above takes.
-        clampPage(page, await conn.ExecuteScalarAsync<long>((Board, pattern is null) switch
+        clampPage(page, population);
+    }
+
+    /// <summary>
+    /// Reads the showing board's rows on <see cref="PageNumber"/>, and returns the population they were cut from: 0 when
+    /// there are none, which is also what a page past the end reads.
+    /// </summary>
+    private async Task<long> readPageAsync(NpgsqlConnection conn, string? pattern)
+    {
+        if (Board == PerformanceBoard)
         {
-            (ScoreBoard, true) => ScoreCountSql,
-            (ScoreBoard, false) => ScoreSearchCountSql,
-            (_, true) => PlaysCountSql,
-            _ => PlaysSearchCountSql,
-        }, new { pattern }));
+            PerformanceRows = await performanceRowsAsync(conn, pattern);
+            return PerformanceRows.Count == 0 ? 0 : PerformanceRows[0].Population;
+        }
 
         if (Board == PlaysBoard)
         {
@@ -446,6 +455,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
             //
             // The rank is numbered over every eligible play and the search (by the PLAY's player)
             // filters the numbered rows, so a searched play keeps its true position on the board.
+            // Population is counted after the search, so the pager follows it.
             //
             // The LIMIT and OFFSET land BEFORE the display joins: the inner select reads only four
             // of the five columns the pp fragments carry (id / user_id / beatmap_id / pp; set_id
@@ -485,9 +495,11 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                             sc.replay_key IS NOT NULL AS HasReplay,
                             b.ratings::text AS Ratings,
                             u.country_code::text AS CountryCode,
-                            top.board_rank AS BoardRank
+                            top.board_rank AS BoardRank,
+                            top.population AS Population
                      FROM (
-                         SELECT ranked.id, ranked.user_id, ranked.beatmap_id, ranked.pp, ranked.board_rank
+                         SELECT ranked.id, ranked.user_id, ranked.beatmap_id, ranked.pp, ranked.board_rank,
+                                count(*) OVER () AS population
                          FROM (
                              SELECT best.id, best.user_id, best.beatmap_id, best.pp,
                                     ROW_NUMBER() OVER (ORDER BY {PpRanking.TopPlaysOrder("best")}) AS board_rank
@@ -506,7 +518,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                     new { limit = PageSize, offset = RankOffset, pattern }))
                 .ToList();
 
-            return;
+            return PlayRows.Count == 0 ? 0 : PlayRows[0].Population;
         }
 
         // Same cumulative-ranked-score metric as the profile stats card and the client user
@@ -514,7 +526,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         // Ranked over the whole board first and searched afterwards, as the performance board is.
         ScoreRows = (await conn.QueryAsync<ScoreRow>(
                 $"""
-                 SELECT ranked.*
+                 SELECT ranked.*, count(*) OVER () AS Population
                  FROM (
                      SELECT u.id AS UserId,
                             u.username AS Username,
@@ -534,6 +546,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                  """,
                 new { limit = PageSize, offset = RankOffset, pattern }))
             .ToList();
+
+        return ScoreRows.Count == 0 ? 0 : ScoreRows[0].Population;
     }
 
     /// <summary>Settles <see cref="LastPage"/> and <see cref="PageNumber"/> for a population of <paramref name="total"/> rows.</summary>
@@ -590,6 +604,6 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                  ) t ON true
                  ORDER BY listed.BoardRank
                  """,
-                new { limit = PageSize, offset = (long)(PageNumber - 1) * PageSize, pattern }))
+                new { limit = PageSize, offset = RankOffset, pattern }))
             .ToList();
 }
