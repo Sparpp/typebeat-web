@@ -22,7 +22,7 @@ export function preferences() {
     return {
         save(path, data) {
             if (!Object.hasOwn(keys, path)) return;
-            const lines = new TextDecoder().decode(data).split(/\r?\n/);
+            const lines = new TextDecoder().decode(data.slice()).split(/\r?\n/);
             let changed = false;
             for (const line of lines) {
                 const [key, value] = line.split(' = ');

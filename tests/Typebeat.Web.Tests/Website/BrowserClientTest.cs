@@ -20,6 +20,13 @@ public class BrowserClientTest
     }
 
     [Test]
+    public void Storage_GoesOnWithoutADatabaseAndSaysWhatWasNotStored()
+    {
+        var result = JsHarness.Run("PlayStorageHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
     public void SongCache_LoadsOnDemandAndReleasesOnlyCommittedUnsharedFiles()
     {
         var result = JsHarness.Run("PlaySongCacheHarness.cjs");

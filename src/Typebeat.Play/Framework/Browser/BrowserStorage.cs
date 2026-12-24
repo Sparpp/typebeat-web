@@ -136,6 +136,10 @@ namespace osu.Framework.Platform.Browser
                     storeFile(path, File.ReadAllBytes(path));
                     saved[path] = state;
                 }
+                catch (JSException e)
+                {
+                    Console.Error.WriteLine($"Could not save {path}: {e}");
+                }
                 catch (IOException)
                 {
                     // Removed or being replaced in the meantime; the next sync sees how it ended up.
