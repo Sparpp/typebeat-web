@@ -217,6 +217,34 @@ public class BrowserDatabaseTest
         Assert.That(heard, Has.Count.EqualTo(1));
     }
 
+    // The game's cleanup of files that nothing uses any more (RealmFileStore.Cleanup).
+    [Test]
+    public void FilesThatNothingUsesAreFoundAndRemoved()
+    {
+        var set = addSet("set");
+
+        realm.Write(() =>
+        {
+            foreach (string hash in new[] { "a", "b", "c", "d" })
+            {
+                var file = realm.Add(new StoredFile { Hash = hash });
+                if (hash is "a" or "c") set.Files.Add(new NamedFile { Name = hash, File = file });
+            }
+
+            // Asked in the same write, which the answers follow.
+            Assert.That(unused(), Is.EqualTo(new[] { "b", "d" }));
+            set.Files.RemoveAt(0);
+            Assert.That(unused(), Is.EqualTo(new[] { "a", "b", "d" }));
+
+            foreach (var file in realm.All<StoredFile>().Filter("Usages.@count = 0"))
+                realm.Remove(file);
+        });
+
+        Assert.That(realm.All<StoredFile>().Single().Hash, Is.EqualTo("c"));
+
+        string[] unused() => realm.All<StoredFile>().Filter("Usages.@count = 0").AsEnumerable().Select(f => f.Hash).ToArray();
+    }
+
     public class StoredFile : RealmObject
     {
         [PrimaryKey]

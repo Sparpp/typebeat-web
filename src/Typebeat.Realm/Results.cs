@@ -537,8 +537,13 @@ namespace Realms
 
         public static IQueryable<T> Filter<T>(this IQueryable<T> query, string predicate, params QueryArgument[] arguments)
         {
+            var db = (query as RealmResults<T>)?.Db;
             var filtered = query.Where(QueryParser.Parse<T>(predicate, arguments));
-            return filtered as RealmResults<T> ?? new RealmResults<T>((query as RealmResults<T>)?.Db, filtered);
+
+            if (db == null) return new RealmResults<T>(null, filtered);
+
+            // Settled as a whole before the first result, as in Realm. A "Usages.@count = 0" then goes through the database once.
+            return new RealmResults<T>(db, new EnumerableQuery<T>(new DeferredEnumerable<T>(() => db.WhileUnchanged(() => filtered.ToArray()))));
         }
 
         public static IQueryable<T> Filter<T>(this IList<T> list, string predicate, params QueryArgument[] arguments)

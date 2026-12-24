@@ -503,55 +503,117 @@ namespace Realms
         }
 
         /// <summary>
+        /// Who refers to what, by type and property, while <see cref="WhileUnchanged{T}"/> runs.
+        /// </summary>
+        private Dictionary<(Type, string), object>? referrers;
+
+        /// <summary>
+        /// Runs something that only reads and may ask many objects for what refers to them, for which every stored object is
+        /// then gone through once instead of once per question.
+        /// </summary>
+        public T WhileUnchanged<T>(Func<T> read)
+        {
+            if (referrers != null) return read();
+
+            referrers = new Dictionary<(Type, string), object>();
+
+            try
+            {
+                return read();
+            }
+            finally
+            {
+                referrers = null;
+            }
+        }
+
+        /// <summary>
         /// Objects of type <typeparamref name="T"/>, stored or embedded anywhere, whose property <paramref name="property"/> refers to <paramref name="target"/>.
         /// </summary>
         public IEnumerable<T> FindReferrers<T>(RealmObjectBase target, string property)
         {
-            var results = new List<T>();
-            var embedded = typeof(IEmbeddedObject).IsAssignableFrom(typeof(T));
-
-            foreach (var table in tables.Values.ToArray())
+            if (referrers != null)
             {
-                foreach (var item in table.Items.ToArray())
-                {
-                    if (embedded)
-                        collectEmbedded(item, target, property, results);
-                    else if (item is T match && refersTo(item, property, target))
-                        results.Add(match);
-                }
+                if (!referrers.TryGetValue((typeof(T), property), out object? all))
+                    referrers[(typeof(T), property)] = all = allReferrers<T>(property);
+
+                return ((Dictionary<object, List<T>>)all).GetValueOrDefault(target) ?? [];
+            }
+
+            var results = new List<T>();
+
+            foreach (var (item, linked) in linksOf<T>(property))
+            {
+                if (ReferenceEquals(linked, target) && !(results.Count > 0 && ReferenceEquals(results[^1], item)))
+                    results.Add(item);
             }
 
             return results;
         }
 
-        private static void collectEmbedded<T>(object item, RealmObjectBase target, string property, List<T> results)
+        private Dictionary<object, List<T>> allReferrers<T>(string property)
         {
-            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            var all = new Dictionary<object, List<T>>(ReferenceEqualityComparer.Instance);
+
+            foreach (var (item, linked) in linksOf<T>(property))
             {
-                if (p.Kind == PropertyKind.Embedded && p.Get(item) is object value)
+                if (!all.TryGetValue(linked, out var results))
+                    all[linked] = results = new List<T>();
+
+                if (!(results.Count > 0 && ReferenceEquals(results[^1], item)))
+                    results.Add(item);
+            }
+
+            return all;
+        }
+
+        /// <summary>Every link that objects of type <typeparamref name="T"/>, stored or embedded anywhere, have in a property.</summary>
+        private IEnumerable<(T Item, object Linked)> linksOf<T>(string property)
+        {
+            bool embedded = typeof(IEmbeddedObject).IsAssignableFrom(typeof(T));
+
+            foreach (var table in tables.Values.ToArray())
+            {
+                if (!embedded && !typeof(T).IsAssignableFrom(table.Info.Type)) continue;
+
+                foreach (var stored in table.Items.ToArray())
                 {
-                    if (value is T match && refersTo(value, property, target)) results.Add(match);
-                    collectEmbedded(value, target, property, results);
-                }
-                else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
-                {
-                    foreach (var e in list)
+                    foreach (object item in embedded ? embeddedIn(stored) : [stored])
                     {
-                        if (e is T match && refersTo(e, property, target)) results.Add(match);
-                        if (e != null) collectEmbedded(e, target, property, results);
+                        if (item is not T match || ModelInfo.For(item.GetType()).Find(property) is not ModelProperty p) continue;
+
+                        if (p.Kind == PropertyKind.ObjectList)
+                        {
+                            foreach (object? linked in p.GetList(item) ?? Array.Empty<object>())
+                                if (linked != null) yield return (match, linked);
+                        }
+                        else if (p.Get(item) is object linked)
+                            yield return (match, linked);
                     }
                 }
             }
         }
 
-        private static bool refersTo(object item, string property, RealmObjectBase target)
+        private static IEnumerable<object> embeddedIn(object item)
         {
-            var p = ModelInfo.For(item.GetType()).Find(property);
-            if (p == null) return false;
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                if (p.Kind == PropertyKind.Embedded && p.Get(item) is object value)
+                {
+                    yield return value;
+                    foreach (object e in embeddedIn(value)) yield return e;
+                }
+                else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
+                {
+                    foreach (object? element in list)
+                    {
+                        if (element == null) continue;
 
-            return p.Kind == PropertyKind.ObjectList
-                ? p.GetList(item)?.Contains(target) == true
-                : ReferenceEquals(p.Get(item), target);
+                        yield return element;
+                        foreach (object e in embeddedIn(element)) yield return e;
+                    }
+                }
+            }
         }
     }
 }
