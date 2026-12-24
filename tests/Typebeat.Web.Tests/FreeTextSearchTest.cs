@@ -72,6 +72,25 @@ public class FreeTextSearchTest
     }
 
     [Test]
+    public void EachOfSeveralWords_MayBeAFragmentOfAnotherColumn()
+    {
+        var p = FreeTextSearch.Build("\u99c6\u3051\u308b AC/DC \"two  words\" a \u591c")!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(p.Parameters.Where(kv => kv.Key.StartsWith("ft_s")).OrderBy(kv => kv.Key).Select(kv => kv.Value),
+                Is.EqualTo(new[] { "%\u99c6\u3051\u308b%", "%AC/DC%", "%two words%", "a", "%\u591c%" }));
+            Assert.That(p.Where, Does.Contain("s.artist ILIKE @ft_s1"));
+            Assert.That(p.Where, Does.Contain("s.search @@ plainto_tsquery('simple', @ft_s3)"), "a single letter is a fragment of nearly everything");
+            Assert.That(p.Where, Does.Contain("ILIKE @ft_like"), "the whole text in one column still counts");
+
+            Assert.That(FreeTextSearch.Build("dracula")!.Parameters.Keys, Has.None.StartsWith("ft_s"));
+            Assert.That(FreeTextSearch.Build(string.Join(' ', Enumerable.Repeat("neon", 40)))!.Parameters.Keys.Count(k => k.StartsWith("ft_s")),
+                Is.EqualTo(FreeTextSearch.MaxFragments));
+        });
+    }
+
+    [Test]
     public void Terms_KeepLetterDigitAndMarkRunsOnly()
     {
         var (words, phrases) = FreeTextSearch.Terms("AC/DC don't &|!():*<> 日本語 \"unclosed tail");

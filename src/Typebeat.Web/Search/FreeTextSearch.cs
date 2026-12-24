@@ -20,7 +20,9 @@ namespace Typebeat.Web.Search;
 /// whole-lexeme only, since <c>a:*</c> would match most of the catalogue.</item>
 /// <item><b>Substring</b> (tier 2): the text as a case-insensitive fragment of title, artist (both
 /// scripts), tags, source or mapper name, so mid-word fragments (<c>cula</c>) and original-script
-/// titles the <c>simple</c> parser splits oddly still match.</item>
+/// titles the <c>simple</c> parser splits oddly still match. Of several words each may be a fragment of
+/// another of these, as in the game's song select: a title without spaces is one lexeme, and
+/// <c>駆ける yoasobi</c> means 夜に駆ける by YOASOBI.</item>
 /// <item><b>Typo</b> (tier 3, <see cref="FreeTextPredicate.TypoWhere"/>, fallback only): every word
 /// of three or more characters has a <c>pg_trgm</c> <c>word_similarity</c> above
 /// <see cref="TrigramThreshold"/> to the title or the artist (<c>dracla</c> finds Dracula).</item>
@@ -60,6 +62,9 @@ public static class FreeTextSearch
     /// <c>word_similarity</c> pass over every candidate row, and a search that long has long since
     /// been narrowed by the words already probed.</summary>
     public const int MaxTypoWords = 12;
+
+    /// <summary>The same limit for the fragments of the substring layer.</summary>
+    public const int MaxFragments = 12;
 
     public const int TierExact = 0;
     public const int TierPrefix = 1;
@@ -157,7 +162,7 @@ public static class FreeTextSearch
         // so the filter needs only the widest FTS layer.
         string where = prefix is null
             ? Substring()
-            : $"({prefix}\n OR {Substring()})";
+            : $"({prefix}\n OR {Substring()}{Fragments(terms, parameters)})";
 
         // Text with no lexeme at all (punctuation only) has the substring layer alone, so no tier.
         string? tier = exact is null
@@ -251,11 +256,34 @@ public static class FreeTextSearch
         return "(" + string.Join("\n AND ", clauses) + ")";
     }
 
-    private static string Substring()
+    /// <summary>Every one of several terms as a fragment of any column, or nothing for a single term, which the whole text covers.</summary>
+    private static string? Fragments(IReadOnlyList<Term> terms, Dictionary<string, object> parameters)
+    {
+        if (terms.Count < 2)
+            return null;
+
+        var clauses = new List<string>();
+
+        foreach (var term in terms.Take(MaxFragments))
+        {
+            string name = $"s{clauses.Count}";
+            string typed = Regex.Replace(term.Typed, @"\s+", " ").Trim();
+
+            // A single Latin letter or digit is a fragment of nearly everything, so it has to be a word of its own here too.
+            bool wholeWord = typed.Length == 1 && char.IsAscii(typed[0]);
+
+            parameters[param_prefix + name] = wholeWord ? typed : "%" + EscapeLike(typed) + "%";
+            clauses.Add(wholeWord ? $"s.search @@ plainto_tsquery('simple', @{param_prefix}{name})" : Substring(name));
+        }
+
+        return "\n OR (" + string.Join("\n AND ", clauses) + ")";
+    }
+
+    private static string Substring(string name = "like")
         => $"""
-            (s.title ILIKE @{param_prefix}like OR s.title_unicode ILIKE @{param_prefix}like
-             OR s.artist ILIKE @{param_prefix}like OR s.artist_unicode ILIKE @{param_prefix}like
-             OR s.tags ILIKE @{param_prefix}like OR s.source ILIKE @{param_prefix}like OR u.username::text ILIKE @{param_prefix}like)
+            (s.title ILIKE @{param_prefix}{name} OR s.title_unicode ILIKE @{param_prefix}{name}
+             OR s.artist ILIKE @{param_prefix}{name} OR s.artist_unicode ILIKE @{param_prefix}{name}
+             OR s.tags ILIKE @{param_prefix}{name} OR s.source ILIKE @{param_prefix}{name} OR u.username::text ILIKE @{param_prefix}{name})
             """;
 }
 
