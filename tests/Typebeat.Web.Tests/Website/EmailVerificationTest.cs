@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Typebeat.Web.Auth;
@@ -282,6 +283,53 @@ public class EmailVerificationTest
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
             => throw new TaskCanceledException("timed out", new TimeoutException());
+    }
+
+    /// <summary>An error in the log is also an event at the error tracker, which is promised no personal data.</summary>
+    [Test]
+    public void ARefusedEmail_IsLoggedWithoutTheAddress()
+    {
+        const string address = "O'Brien+tb@example.com";
+        var config = new ConfigurationBuilder().AddInMemoryCollection([new("TYPEBEAT_RESEND_API_KEY", "key")]).Build();
+        var log = new CapturedLog();
+        var sender = new ResendEmailSender(new RefusingMailService(
+            """{"statusCode":422,"name":"validation_error","message":"Invalid `to` field: o'brien+tb@example.com. Write to <support@example.org>."}"""), config, log);
+
+        Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(address, "subject", "html", "text"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(log.Written, Is.Not.Empty);
+            Assert.That(log.Written, Has.None.Contains("Brien").IgnoreCase);
+            Assert.That(log.Written, Has.None.Contains("@"));
+            Assert.That(log.Written, Has.Some.Contains("422").And.Contains("validation_error"));
+        });
+    }
+
+    private sealed class RefusingMailService(string answer) : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.UnprocessableEntity) { Content = new StringContent(answer) });
+    }
+
+    /// <summary>The text of every entry, and each of its values, which are sent along by themselves.</summary>
+    private sealed class CapturedLog : ILogger<ResendEmailSender>
+    {
+        public List<string> Written { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Written.Add(formatter(state, exception));
+
+            if (state is IEnumerable<KeyValuePair<string, object?>> values)
+                Written.AddRange(values.Select(v => v.Value?.ToString() ?? string.Empty));
+        }
     }
 
     [Test]
