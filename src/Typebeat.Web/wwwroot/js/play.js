@@ -199,6 +199,7 @@
 
     // A connection that drops for a moment, or a site that restarts, costs a request, not the play: it is sent again after
     // these pauses, or as soon as the browser is back online. The token's are short, since its time is the play's start.
+    const LOAD_RETRY_MS = [1000, 2000, 4000];
     const TOKEN_RETRY_MS = [1000, 2000];
     const SUBMIT_RETRY_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
 
@@ -223,6 +224,24 @@
                 console.error(e);
             }
             await pauseBeforeRetry(pauses[i]);
+        }
+    }
+
+    // The same for reading a map. `read` takes the body, which can break off as well; `wanted` says whether the player still
+    // waits for it. Answers { headers, body }, or null when the site refused.
+    async function getUntilAnswered(url, read, wanted) {
+        for (let i = 0; ; i++) {
+            const last = i === LOAD_RETRY_MS.length;
+            try {
+                const res = await fetch(url, { credentials: 'same-origin' });
+                if (res.ok) return { headers: res.headers, body: await read(res) };
+                if (res.status < 502 || last) return null;
+            } catch (e) {
+                if (last || !wanted()) throw e;
+                console.error(e);
+            }
+            await pauseBeforeRetry(LOAD_RETRY_MS[i]);
+            if (!wanted()) return null;
         }
     }
 
@@ -266,12 +285,10 @@
     // small fetch for the one set that was actually chosen. It also sits where the player is
     // already looking, one gesture before the start gate it hands over to.
 
-    async function fetchDiffs(setId) {
+    async function fetchDiffs(setId, wanted) {
         try {
-            const res = await fetch(`/play/map/${setId}/diffs`, { credentials: 'same-origin' });
-            if (!res.ok) return [];
-            const data = await res.json();
-            return (data && data.diffs) || [];
+            const res = await getUntilAnswered(`/play/map/${setId}/diffs`, (r) => r.json(), wanted);
+            return (res && res.body && res.body.diffs) || [];
         } catch (e) { console.error(e); return []; }
     }
 
@@ -338,6 +355,7 @@
         const artist = map.artist || '';
         const query = diffId ? `?diff=${encodeURIComponent(diffId)}` : '';
         const mine = ++visit;
+        const wanted = () => mine === visit;
 
         showStage();
         stageMount.innerHTML = '<div class="tb-loading">loading map…</div>';
@@ -345,17 +363,17 @@
         let osuText, audioBuf, beatmapHash = null, diffRow = diff || null;
         try {
             const [osuRes, audioRes, looked] = await Promise.all([
-                fetch(`/play/map/${setId}/osu${query}`, { credentials: 'same-origin' }),
-                fetch(`/play/map/${setId}/audio${query}`, { credentials: 'same-origin' }),
+                getUntilAnswered(`/play/map/${setId}/osu${query}`, (r) => r.text(), wanted),
+                getUntilAnswered(`/play/map/${setId}/audio${query}`, (r) => r.arrayBuffer(), wanted),
                 (diffRow || !diffId) ? Promise.resolve(null)
-                    : fetchDiffs(setId).then((ds) => ds.find((d) => d.id === diffId) || null)
+                    : fetchDiffs(setId, wanted).then((ds) => ds.find((d) => d.id === diffId) || null)
             ]);
             if (looked) diffRow = looked;
-            if (!osuRes.ok || !audioRes.ok) throw new Error('map fetch failed');
-            osuText = await osuRes.text();
+            if (!osuRes || !audioRes) throw new Error('map fetch failed');
+            osuText = osuRes.body;
             // The checksum of exactly this text, handed back with every token minted from it.
             beatmapHash = osuRes.headers.get('X-Beatmap-Checksum');
-            audioBuf = await audioRes.arrayBuffer();
+            audioBuf = audioRes.body;
         } catch (e) {
             console.error(e);
             if (mine === visit) loadError();
@@ -454,7 +472,7 @@
 
         if (preselectedDiffId) return load(map, Number(preselectedDiffId));
 
-        const diffs = await fetchDiffs(map.setId);
+        const diffs = await fetchDiffs(map.setId, () => mine === visit);
         if (mine !== visit) return;
         if (diffs.length === 1) return load(map, diffs[0].id, diffs[0]);
         if (diffs.length === 0) return load(map, 0);

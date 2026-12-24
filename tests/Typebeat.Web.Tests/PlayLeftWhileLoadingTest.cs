@@ -5,7 +5,7 @@ namespace Typebeat.Web.Tests;
 /// <summary>
 /// Leaving a map that is still loading on the classic player's page (wwwroot/js/play.js), driven through the shipped
 /// script by Js/PlayLeftWhileLoadingHarness.cjs. What was left behind used to arrive on the stage all the same, and played
-/// along with the next map.
+/// along with the next map. And a request that fails while it loads.
 /// </summary>
 [TestFixture]
 public class PlayLeftWhileLoadingTest
@@ -29,6 +29,42 @@ public class PlayLeftWhileLoadingTest
             Assert.That(state.GetProperty("mounted").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(mounted));
             Assert.That(state.GetProperty("stage").GetBoolean(), Is.EqualTo(stage));
             Assert.That(state.GetProperty("error").GetBoolean(), Is.EqualTo(error));
+        });
+    }
+
+    [TestCase("lostOnce")]
+    [TestCase("cutOnce")]
+    [TestCase("siteRestarting")]
+    public void ASongThatBreaksOff_IsAskedForAgain(string name)
+    {
+        var state = root.GetProperty(name);
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.GetProperty("mounted").EnumerateArray().Select(e => e.GetString()), Is.EqualTo(new[] { "map 7" }));
+            Assert.That(state.GetProperty("error").GetBoolean(), Is.False);
+        });
+    }
+
+    [Test]
+    public void ASongTheSiteRefuses_OrNobodyWaitsFor_IsNotAskedForAgain()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(root.GetProperty("refused").GetProperty("error").GetBoolean(), Is.True);
+            Assert.That(root.GetProperty("refused").GetProperty("sent").GetInt32(), Is.EqualTo(1));
+            Assert.That(root.GetProperty("closedThenLost").GetProperty("sent").GetInt32(), Is.EqualTo(1));
+        });
+    }
+
+    /// <summary>Without the list the set's first difficulty would start unasked.</summary>
+    [Test]
+    public void ALostListOfDifficulties_StillGivesTheChoice()
+    {
+        var state = root.GetProperty("difficultiesLostOnce");
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.GetProperty("choice").GetBoolean(), Is.True);
+            Assert.That(state.GetProperty("sent").GetInt32(), Is.Zero);
         });
     }
 
