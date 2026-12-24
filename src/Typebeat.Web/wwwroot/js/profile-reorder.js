@@ -45,6 +45,8 @@
 
         // The last order the SERVER is known to hold. A failed persist rewinds the DOM to it.
         let saved = currentOrder();
+        // The last order sent to it, answered or not.
+        let requested = saved;
         let dragging = null;
         let pending = Promise.resolve();
 
@@ -126,7 +128,8 @@
 
         function persist() {
             const order = currentOrder();
-            if (same(order, saved)) return;
+            if (same(order, requested)) return;
+            requested = order;
 
             // Serialized: a fast second drag must not race the first request's result, or the
             // server could end up holding the older order.
@@ -153,6 +156,9 @@
                 say('', false);
             } catch (err) {
                 console.error(err);
+                // A newer order is on its way and holds everything this one did.
+                if (order !== requested) return;
+                requested = saved;
                 restore();
                 say('Could not save the new order', true);
             }
