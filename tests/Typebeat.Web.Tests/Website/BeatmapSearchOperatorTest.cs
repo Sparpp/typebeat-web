@@ -81,6 +81,83 @@ public class BeatmapSearchOperatorTest
         });
     }
 
+    /// <summary>A title without spaces is one word to the text search, so a part from inside it only matches as a fragment.</summary>
+    [Test]
+    public async Task APartFromInsideATitle_IsFoundTogetherWithTheArtist()
+    {
+        long set = await InsertSetByAsync("inside part");
+        await DescribeAsync(set, "Yoru ni Kakeru", "YOASOBI", "insidepart", "\u591c\u306b\u99c6\u3051\u308b");
+
+        Assert.Multiple(async () =>
+        {
+            foreach (string found in new[] { "\u99c6\u3051\u308b yoasobi", "yoasobi \u591c", "asobi \"ni kake\" insidepart" })
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(found))), Is.EqualTo(new[] { set }), found);
+
+            foreach (string other in new[] { "\u99c6\u3051\u308b ado", "asobi insidepart k" })
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(other))), Is.Empty, other);
+        });
+    }
+
+    /// <summary>The game links to a map's title and artist with the whole name in doubled quotes.</summary>
+    [Test]
+    public async Task ALinkFromTheGame_FindsTheWholeNameOnly()
+    {
+        long whole = await InsertSetByAsync("linked one"), longer = await InsertSetByAsync("linked two");
+        await DescribeAsync(whole, "Say \"yes\"", "IVE", "linkedset");
+        await DescribeAsync(longer, "Say \"yes\" again", "Olive", "linkedset");
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc("artist=ive linkedset"))), Is.EquivalentTo(new[] { whole, longer }));
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc("artist=\"\"IVE\"\" linkedset"))), Is.EqualTo(new[] { whole }));
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc("title=\"\"Say \"yes\"\"\" linkedset"))), Is.EqualTo(new[] { whole }));
+        });
+    }
+
+    [Test]
+    public async Task ARenamedOrErasedMapper_IsFoundByTheNameOfToday()
+    {
+        long set = await InsertSetByAsync("oldnamezqx");
+        await DescribeAsync(set, "Renamed Tune", "Renamed Band", "");
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        // Not the address asked below: a page is kept for a moment.
+        Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc("oldnamezqx tune"))), Is.EqualTo(new[] { set }));
+
+        long mapper = await conn.ExecuteScalarAsync<long>("UPDATE users SET username = 'newnamezqx' WHERE username = 'oldnamezqx' RETURNING id");
+
+        Assert.That(await conn.ExecuteScalarAsync<bool>(
+            $"SELECT s.search = ({Typebeat.Web.Packages.PackageIngest.SearchVectorSql}) FROM beatmapsets s JOIN users u ON u.id = s.owner_id WHERE s.id = @set", new { set }),
+            "what the rename writes is what an upload writes");
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=oldnamezqx")), Is.Empty);
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc("newnamezqx tune"))), Is.EqualTo(new[] { set }));
+        });
+
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            await Typebeat.Web.Pages.Settings.SettingsQueries.AnonymizeAsync(conn, mapper, tx);
+            await tx.CommitAsync();
+        }
+
+        Assert.That(Ids(await GetHtml("/beatmapsets?q=newnamezqx")), Is.Empty);
+    }
+
+    /// <summary>Gives a set of <see cref="InsertSetByAsync"/> these texts, and what an upload would make of them for the search.</summary>
+    private static async Task DescribeAsync(long set, string title, string artist, string tags, string titleUnicode = "")
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.ExecuteAsync("UPDATE beatmapsets SET title = @title, title_unicode = @titleUnicode, artist = @artist, tags = @tags WHERE id = @set",
+            new { set, title, titleUnicode, artist, tags });
+        await conn.ExecuteAsync(
+            $"UPDATE beatmapsets s SET search = {Typebeat.Web.Packages.PackageIngest.SearchVectorSql} FROM users u WHERE u.id = s.owner_id AND s.id = @set",
+            new { set });
+    }
+
     [Test]
     public async Task AnApostrophe_MatchesInEitherSpelling_WhicheverTheMapHas()
     {

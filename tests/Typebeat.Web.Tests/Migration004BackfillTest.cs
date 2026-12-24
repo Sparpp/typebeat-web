@@ -222,6 +222,7 @@ public class Migration004BackfillTest
             "093_score_tokens_score_index.sql",
             "094_restricted_reviews.sql",
             "095_refresh_token_replaces.sql",
+            "096_search_follows_rename.sql",
         }));
     }
 

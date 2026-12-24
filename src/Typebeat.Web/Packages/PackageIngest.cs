@@ -69,7 +69,8 @@ public sealed class PackageIngest(
 
     /// <summary>
     /// The weighted search-vector expression. MUST stay in sync with the backfill UPDATE in
-    /// Data/Migrations/002_website_uploads.sql. Parameters: none beyond the row aliases
+    /// Data/Migrations/002_website_uploads.sql, and with refresh_search_of, which 096_search_follows_rename.sql
+    /// made and a newer migration would replace. Parameters: none beyond the row aliases
     /// (beatmapsets s, users u).
     /// </summary>
     public const string SearchVectorSql =
