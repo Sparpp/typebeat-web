@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Caching;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -59,6 +60,16 @@ public class BrowserClientTest
             Assert.That(response.Content.Headers.ContentLength, Is.GreaterThan(0), name);
         }
     }
+
+    /// <summary>A kept <c>dotnet.js</c> would name the files of the release it came with (see <see cref="StaticAssetCaching.ForBrowserGame"/>).</summary>
+    [TestCase("/client/_framework/dotnet.js", "no-store")]
+    [TestCase("/client/main.js", "no-store")]
+    [TestCase("/client/library.js", "no-store")]
+    [TestCase("/client/_framework/dotnet.runtime.l54crp4aof.js", "public,max-age=604800,immutable")]
+    [TestCase("/client/_framework/typebeat.Game.ktzmub3w40.wasm", "public,max-age=604800,immutable")]
+    [TestCase("/client/packs/core.pack", "no-cache")]
+    public void OnlyFilesNamedAfterTheirContent_AreKeptWithoutAsking(string path, string expected)
+        => Assert.That(StaticAssetCaching.ForBrowserGame(path), Is.EqualTo(expected));
 
     private record Difficulty(long Id);
     private record Song(long Id, Difficulty[] Difficulties);

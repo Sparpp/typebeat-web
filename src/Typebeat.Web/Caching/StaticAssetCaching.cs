@@ -26,6 +26,27 @@ public static class StaticAssetCaching
 
     private static readonly string[] stable_prefixes = ["/fonts", "/flags"];
 
+    /// <summary>
+    /// The browser game's files under <c>/client</c>. The runtime's carry a hash of their content in their
+    /// names and may be kept. The packs keep one name across releases but are large: kept, and asked
+    /// about on every visit (a 304 when unchanged). The page's scripts and <c>dotnet.js</c>, which lists the
+    /// runtime's files, keep one name too and are never kept: a browser going BACK to the page uses what it
+    /// has without asking, and a list from before a release names files that are gone, so the game did
+    /// not start until the page was reloaded.
+    /// </summary>
+    public static string ForBrowserGame(string? path)
+    {
+        path ??= string.Empty;
+
+        if (path.EndsWith(".pack", StringComparison.OrdinalIgnoreCase))
+            return "no-cache";
+
+        bool hashed = path.StartsWith("/client/_framework/", StringComparison.OrdinalIgnoreCase)
+                      && !path.EndsWith("/dotnet.js", StringComparison.OrdinalIgnoreCase);
+
+        return path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) && !hashed ? "no-store" : "public,max-age=604800,immutable";
+    }
+
     public static void Apply(HttpContext ctx)
     {
         string version = ctx.Request.Query["v"].ToString();
