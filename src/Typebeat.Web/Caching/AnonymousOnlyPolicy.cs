@@ -93,6 +93,10 @@ public sealed class AnonymousOnlyPolicy : IOutputCachePolicy
         if (!eligible)
             return ValueTask.CompletedTask;
 
+        // Everybody who asks for this page while it renders waits for this one render (AllowLocking) and
+        // shares its failure, so it runs to its end even when the visitor who started it leaves.
+        http.RequestAborted = CancellationToken.None;
+
         context.ResponseExpirationTimeSpan = ttl;
         context.CacheVaryByRules.VaryByHost = true;
         context.CacheVaryByRules.QueryKeys = queryKeys;

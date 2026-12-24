@@ -137,6 +137,62 @@ public class SpikeSurvivalTest
         Assert.That(anonymous.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
     }
 
+    [Test]
+    public async Task AVisitorWhoLeaves_DoesNotFailThePageForThoseWaitingForIt()
+    {
+        long userId = await WebsiteFixture.SeedUserAsync("spike left", "spike.left@example.com", player_password, verified: true);
+        await WebsiteFixture.EvictAllAsync();
+
+        using var firstBrowser = WebsiteFixture.CreateBrowser().client;
+        using var secondBrowser = WebsiteFixture.CreateBrowser().client;
+        using var leaving = new CancellationTokenSource();
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        Task<HttpResponseMessage> second;
+
+        // Holds up the profile's render at the first read that ends with the request.
+        await using (var held = await conn.BeginTransactionAsync())
+        {
+            await conn.ExecuteAsync("LOCK TABLE user_follows IN ACCESS EXCLUSIVE MODE");
+
+            var first = firstBrowser.GetAsync($"/users/{userId}", leaving.Token);
+            await waitForAsync(async () => await waitingOnTheLockAsync(conn) == 1);
+
+            second = secondBrowser.GetAsync($"/users/{userId}");
+            await Task.Delay(300);
+            Assert.That(await waitingOnTheLockAsync(conn), Is.EqualTo(1), "the second visitor waits for the first one's render");
+
+            await leaving.CancelAsync();
+            await Task.Delay(300);
+
+            await held.RollbackAsync();
+            Assert.CatchAsync<OperationCanceledException>(() => first);
+        }
+
+        using var page = await second;
+        Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await page.Content.ReadAsStringAsync(), Does.Contain("spike left"));
+    }
+
+    private static Task<int> waitingOnTheLockAsync(NpgsqlConnection conn)
+        => conn.ExecuteScalarAsync<int>(
+            "SELECT count(*)::int FROM pg_locks WHERE relation = 'user_follows'::regclass AND NOT granted");
+
+    private static async Task waitForAsync(Func<Task<bool>> reached)
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            if (await reached())
+                return;
+
+            await Task.Delay(50);
+        }
+
+        Assert.Fail("not reached within ten seconds");
+    }
+
     // ---- rate limits ----
 
     [Test]
