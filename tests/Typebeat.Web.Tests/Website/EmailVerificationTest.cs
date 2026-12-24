@@ -87,7 +87,7 @@ public class EmailVerificationTest
     }
 
     [Test]
-    public async Task SixthWrongAttempt_BurnsTheCode_RequiringResend()
+    public async Task FifthWrongAttempt_BurnsTheCode_AndSaysSo_RequiringResend()
     {
         const string email = "burn.me@example.com";
         await WebsiteFixture.SeedUserAsync("burn me", email, "hunter2hunter2", verified: true);
@@ -100,11 +100,16 @@ public class EmailVerificationTest
         string code = WebsiteFixture.Emails.LastCodeFor(email)!;
         string wrong = code == "000000" ? "111111" : "000000";
 
-        // Attempts 1..5 are ordinary failures; the 6th burns the code.
-        for (int attempt = 1; attempt <= 6; attempt++)
+        // Attempts 1..4 are ordinary failures; the 5th burns the code.
+        for (int attempt = 1; attempt <= 5; attempt++)
         {
             using var response = await postVerifyAsync(client, wrong);
+            string html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
+
             Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/verify"));
+            Assert.That(html, Does.Contain(attempt < 5
+                ? $"You have {5 - attempt} attempt"
+                : "Too many incorrect attempts. Request a new code"));
         }
 
         // Even the CORRECT code no longer works; it was burned.

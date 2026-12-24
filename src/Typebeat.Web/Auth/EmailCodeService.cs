@@ -13,7 +13,7 @@ namespace Typebeat.Web.Auth;
 /// Brute-force argument (documented so a reviewer can check the ceiling):
 ///  - the code space is 10^6 and codes are drawn uniformly with a CSPRNG;
 ///  - at most ONE code is active per (user, purpose); issuing a new one burns the previous;
-///  - a code is burned after <see cref="MaxAttempts"/> wrong guesses (the 6th attempt);
+///  - a code is burned by its <see cref="MaxAttempts"/>th wrong guess;
 ///  - issuance is throttled: <see cref="ResendCooldown"/> between sends and
 ///    <see cref="MaxPerHour"/> per (user, purpose) per hour, not counting a code whose email could
 ///    not be sent (<see cref="WithdrawAsync"/>);
@@ -62,7 +62,7 @@ public sealed class EmailCodeService(Db db)
 
     /// <summary>
     /// Result of a verification attempt. <see cref="AttemptsRemaining"/> is the number of further
-    /// guesses allowed against the SAME code (0 once the next wrong guess will burn it); it is
+    /// guesses allowed against the SAME code (0 when there was no live code to guess at); it is
     /// only meaningful for <see cref="VerifyStatus.Incorrect"/>.
     /// </summary>
     public sealed record VerifyResult(VerifyStatus Status, int AttemptsRemaining);
@@ -157,7 +157,7 @@ public sealed class EmailCodeService(Db db)
 
     /// <summary>
     /// Verifies a code against the user's active code of this purpose. Locks the row FOR UPDATE,
-    /// increments its attempt counter, burns it after <see cref="MaxAttempts"/> wrong guesses, and
+    /// increments its attempt counter, burns it on the <see cref="MaxAttempts"/>th wrong guess, and
     /// compares in constant time. On success the code is marked used (single-use). Once the
     /// (user, purpose) has spent <see cref="MaxAttemptsPerDay"/> attempts in 24 hours, the live code
     /// is burned without being compared.
@@ -195,7 +195,7 @@ public sealed class EmailCodeService(Db db)
             """,
             new { userId, purpose }, tx);
 
-        if (attempts > MaxAttempts || daily >= MaxAttemptsPerDay)
+        if (daily >= MaxAttemptsPerDay)
         {
             await conn.ExecuteAsync(
                 "UPDATE email_tokens SET used_at = now(), attempts = @attempts WHERE id = @id",
@@ -215,12 +215,15 @@ public sealed class EmailCodeService(Db db)
             return new VerifyResult(VerifyStatus.Success, 0);
         }
 
+        // The last guess burns the code with it, so that no right code is refused after it.
+        bool burned = attempts >= MaxAttempts;
+
         await conn.ExecuteAsync(
-            "UPDATE email_tokens SET attempts = @attempts WHERE id = @id",
-            new { attempts = (short)attempts, id = token.id }, tx);
+            "UPDATE email_tokens SET used_at = CASE WHEN @burned THEN now() END, attempts = @attempts WHERE id = @id",
+            new { burned, attempts = (short)attempts, id = token.id }, tx);
         await tx.CommitAsync(ct);
 
-        return new VerifyResult(VerifyStatus.Incorrect, Math.Max(0, MaxAttempts - attempts));
+        return burned ? new VerifyResult(VerifyStatus.Burned, 0) : new VerifyResult(VerifyStatus.Incorrect, MaxAttempts - attempts);
     }
 
     /// <summary>Cryptographically-uniform 6-digit code, zero-padded ("000000"–"999999").</summary>
