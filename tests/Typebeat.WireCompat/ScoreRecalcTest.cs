@@ -2886,6 +2886,52 @@ public class ScoreRecalcTest
     }
 
     /// <summary>
+    /// The search leaves out the candidates that cannot answer differently from one it has tried, which
+    /// is most of them, and must still land on the candidate the whole list lands on. Checked by
+    /// judging the runs the axes disagree about under every candidate: each one left out comes back with
+    /// the account of an earlier one that was kept.
+    /// </summary>
+    [TestCase(false, 32, 16)]
+    [TestCase(true, 64, 32)]
+    public void TheSearchOnlySkipsErasThatJudgeTheRunAsAnEarlierOneDid(bool rated, int all, int pinned)
+    {
+        Mod[] mods = rated ? [new TypeBeatModDoubleTime()] : [];
+
+        var (letters, spaced, plain) = (Beatmap(), SpacedBeatmap(), PlainBeatmap());
+
+        foreach (var (map, replay) in new[]
+                 {
+                     (letters, UnfixedTypoReplay(letters)), (letters, FixedTypoReplay(letters)), (plain, OffTimeReplay()),
+                     (spaced, MarginalSpaceReplay()), (spaced, MarginalSpaceWithACorrectedTypoReplay()),
+                 })
+        {
+            foreach (var typo in new[] { TypoRule.ImmediateMiss, TypoRule.Deferred })
+            {
+                var stored = StoredFor(map, replay, typoRule: typo);
+                var everything = Recalculation.EraSearchFor(stored);
+                var kept = Recalculation.DistinctErasFor(stored, mods);
+
+                Assert.That(kept, Has.Count.EqualTo(stored.ProvablyJudgedUnderTheDeferredTypoRule ? pinned : all));
+                Assert.That(kept[0], Is.EqualTo(everything[0]));
+                Assert.That(kept, Is.EqualTo(everything.Where(kept.Contains)).AsCollection, "in the order of the whole list");
+
+                var tried = new HashSet<string>();
+
+                foreach (var era in everything)
+                {
+                    var account = ScoreUnder(map, replay, era, mods);
+                    string judged = JsonConvert.SerializeObject(new { account.Statistics, account.MaximumStatistics, account.MaxCombo });
+
+                    if (kept.Contains(era))
+                        tried.Add(judged);
+                    else
+                        Assert.That(tried, Does.Contain(judged), $"{era} was left out and nothing before it judges the run the same");
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// The population is NAMED in both sweeps, on the precedent of the 133-to-147 window and of
     /// backlog 155's typo pin, and BROKEN DOWN by which era each row landed in, because that
     /// breakdown is the finding. It is also the one population that grows with every play: every row

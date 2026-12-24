@@ -4,6 +4,7 @@ using Typebeat.Web;
 using Typebeat.Web.Scoring;
 using PerformancePoints = Typebeat.Web.Scoring.PerformancePoints;
 using typebeat.Game.Beatmaps;
+using typebeat.Game.Rulesets.Mods;
 using typebeat.Game.Rulesets.Scoring;
 using typebeat.Game.Rulesets.TypeBeat.Gameplay;
 using typebeat.Game.Rulesets.TypeBeat.Scoring;
@@ -1036,6 +1037,34 @@ public static class Recalculation
     private static readonly IReadOnlyList<SearchedEra> deferred_typo_search =
         EraSearch.Where(era => era.Typo == live_typo_rule).ToArray();
 
+    /// <summary>
+    /// <see cref="EraSearchFor"/> without the candidates that cannot answer differently from an earlier
+    /// one, so the same candidate is found in the same order with fewer replays:
+    ///
+    /// <list type="bullet">
+    /// <item>the second worth arm, always: the worth only weighs the finished account, and never moves
+    /// the <c>statistics</c> and <c>max_combo</c> a candidate is compared on;</item>
+    /// <item>the second rate arm, when the play has no rate mod for it to scale by
+    /// (<c>TypingEngineMods.Apply</c> skips <see cref="ModRateAdjust"/> and nothing else).</item>
+    /// </list>
+    /// </summary>
+    internal static IReadOnlyList<SearchedEra> DistinctErasFor(StoredScore stored, IReadOnlyList<Mod> mods)
+        => (stored.ProvablyJudgedUnderTheDeferredTypoRule, mods.Any(m => m is ModRateAdjust)) switch
+        {
+            (true, true) => deferred_typo_with_rate,
+            (true, false) => deferred_typo_without_rate,
+            (false, true) => all_with_rate,
+            (false, false) => all_without_rate,
+        };
+
+    private static readonly SearchedEra[] all_with_rate = distinct(EraSearch, rateMatters: true);
+    private static readonly SearchedEra[] all_without_rate = distinct(EraSearch, rateMatters: false);
+    private static readonly SearchedEra[] deferred_typo_with_rate = distinct(deferred_typo_search, rateMatters: true);
+    private static readonly SearchedEra[] deferred_typo_without_rate = distinct(deferred_typo_search, rateMatters: false);
+
+    private static SearchedEra[] distinct(IReadOnlyList<SearchedEra> eras, bool rateMatters)
+        => eras.DistinctBy(era => era with { Worth = stored_era_worth_rule, Rate = rateMatters ? era.Rate : stored_era_rate_rule }).ToArray();
+
     /// <param name="backfillMistypes">
     /// Whether to introduce a mistype count into rows that predate the stat. Off by default, and
     /// deliberately: those rows were played by a client that never counted wrong keypresses, so
@@ -1167,7 +1196,7 @@ public static class Recalculation
 
         if (!reproduced)
         {
-            foreach (var candidate in EraSearchFor(stored))
+            foreach (var candidate in DistinctErasFor(stored, mods))
             {
                 if (candidate == startingPoint)
                     continue;
@@ -1264,17 +1293,12 @@ public static class Recalculation
         //    every halfway combination is one no client has ever run: a score judged with today's
         //    tiers and yesterday's combo rule could not be reproduced by replaying it anywhere,
         //    which is the property the whole tool is built on.
-        var newRule = TypeBeatReplayScorer.Score(
-            playable,
-            mods,
-            score.Replay,
-            live_typo_rule,
-            mode == RecalcMode.Supersede ? live_combo_rule : era.Combo,
-            mode == RecalcMode.Supersede ? live_space_rule : era.Space,
-            mode == RecalcMode.Supersede ? live_rate_rule : era.Rate,
-            offTimeRule: mode == RecalcMode.Supersede ? live_off_time_rule : era.OffTime,
-            creditRule: mode == RecalcMode.Supersede ? live_credit_rule : era.Credit,
-            worthRule: mode == RecalcMode.Supersede ? live_worth_rule : era.Worth);
+        var newEra = mode == RecalcMode.Supersede
+            ? new SearchedEra(live_space_rule, live_rate_rule, live_combo_rule, live_typo_rule, live_off_time_rule, live_credit_rule, live_worth_rule)
+            : era with { Typo = live_typo_rule };
+
+        // The arm above already is this one for a row judged under today's typo rule.
+        var newRule = newEra == era ? oldRule : ScoreUnder(newEra);
 
         var statistics = WireCounts.From(newRule.Statistics);
         var maximumStatistics = WireCounts.From(newRule.MaximumStatistics);
