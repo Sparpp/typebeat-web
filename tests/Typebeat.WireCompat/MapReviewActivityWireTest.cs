@@ -43,7 +43,7 @@ public class MapReviewActivityWireTest
         var review = await GameRequests.PerformAsync(new SubmitMapReviewRequest(setId, 1, [flag(beatmapId, md5), flag(beatmapId, md5)]), reviewer.Token);
         await backdateAsync(review.Id, batch: 1, minutes: 20);
 
-        await GameRequests.PerformAsync(new SubmitMapReviewRequest(setId, 1, [flag(beatmapId, md5)]), reviewer.Token);
+        await GameRequests.PerformAsync(new SubmitMapReviewRequest(setId, 1, [flag(beatmapId, md5, "added later")]), reviewer.Token);
         await backdateAsync(review.Id, batch: 2, minutes: 10);
 
         // ---- the one-time pass from the game's own constant ----
@@ -208,7 +208,7 @@ public class MapReviewActivityWireTest
     }
 
     /// <summary>A whole-difficulty note, as the game's session stamps a draft.</summary>
-    private static APIMapReviewFlag flag(long beatmapId, string md5) => new()
+    private static APIMapReviewFlag flag(long beatmapId, string md5, string text = "the chorus repeats three times, not two") => new()
     {
         LocalId = -1,
         BeatmapId = beatmapId,
@@ -216,7 +216,7 @@ public class MapReviewActivityWireTest
         Kind = MapReviewWire.KIND_OTHER,
         Severity = MapReviewWire.SEVERITY_MUST_FIX,
         Scope = MapReviewWire.SCOPE_DIFFICULTY,
-        Text = "the chorus repeats three times, not two",
+        Text = text,
     };
 
     /// <summary>Moves one submission back in time, past the feed's settle margin.</summary>
