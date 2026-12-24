@@ -28,6 +28,9 @@ public sealed class ParsedDifficulty
     /// <summary>Menu/website preview start in ms; -1 = unset (osu default).</summary>
     public double PreviewTime { get; init; } = -1;
 
+    /// <summary>The map's own volume (<c>[Metadata] AudioGain:</c>), a multiplier from 0 to 4; 1 = the song as it is.</summary>
+    public double AudioGain { get; init; } = 1;
+
     /// <summary>
     /// The mapper-chosen lyric font family (<c>[General] LyricFont:</c>, backlog 291), a free
     /// single-line string; empty when the file states none, which is every map authored before

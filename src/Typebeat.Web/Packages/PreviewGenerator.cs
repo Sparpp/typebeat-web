@@ -8,8 +8,9 @@ namespace Typebeat.Web.Packages;
 /// Clips a 30-second 128 kbps mp3 preview from a set's audio track by shelling out to ffmpeg
 /// (present in the prod runtime image; NOT a package dependency). Start point is the map's
 /// PreviewTime, falling back to 40% into the track (duration probed via ffprobe, then via
-/// ffmpeg -i output) when it is unset or past the end of the track, as the game does. A
-/// missing/broken ffmpeg degrades to "no preview", never an upload failure.
+/// ffmpeg -i output) when it is unset or past the end of the track, as the game does. The clip
+/// is as loud as the map plays (its AudioGain). A missing/broken ffmpeg degrades to "no preview",
+/// never an upload failure.
 /// </summary>
 public sealed class PreviewGenerator
 {
@@ -65,7 +66,8 @@ public sealed class PreviewGenerator
     /// </summary>
     /// <param name="audio">The full audio track, in one of <see cref="input_formats"/>.</param>
     /// <param name="previewTimeMs">The map's PreviewTime; negative = unset -> 40% fallback, as for one past the end.</param>
-    public async Task<Status> GenerateAsync(Stream audio, double previewTimeMs, long setId, IFileStore store, CancellationToken ct = default)
+    /// <param name="gain">The map's AudioGain, 0 to 4.</param>
+    public async Task<Status> GenerateAsync(Stream audio, double previewTimeMs, double gain, long setId, IFileStore store, CancellationToken ct = default)
     {
         if (!IsFfmpegAvailable())
             return Status.FfmpegMissing;
@@ -78,11 +80,11 @@ public sealed class PreviewGenerator
             await using (var input = File.Create(inputPath))
                 await audio.CopyToAsync(input, ct);
 
-            bool made = previewTimeMs >= 0 && await clipAsync(inputPath, outputPath, previewTimeMs / 1000, ct);
+            bool made = previewTimeMs >= 0 && await clipAsync(inputPath, outputPath, previewTimeMs / 1000, gain, ct);
 
             // An unset preview point, or one the track ends before: 40% into the track; 0 when the duration can't be probed.
             if (previewTimeMs < 0 || (made && new FileInfo(outputPath).Length < min_clip_bytes))
-                made = await clipAsync(inputPath, outputPath, await probeDurationSecondsAsync(inputPath, ct) * 0.4 ?? 0, ct);
+                made = await clipAsync(inputPath, outputPath, await probeDurationSecondsAsync(inputPath, ct) * 0.4 ?? 0, gain, ct);
 
             if (!made)
                 return Status.Failed;
@@ -103,10 +105,12 @@ public sealed class PreviewGenerator
         }
     }
 
-    private static async Task<bool> clipAsync(string inputPath, string outputPath, double startSeconds, CancellationToken ct)
+    private static async Task<bool> clipAsync(string inputPath, string outputPath, double startSeconds, double gain, CancellationToken ct)
     {
+        // To 16 bits before the encoder: what a boost takes past full scale is cut off there, as in the game.
+        string volume = gain == 1 ? string.Empty : string.Create(CultureInfo.InvariantCulture, $"-af volume={gain:0.######},aformat=sample_fmts=s16p ");
         string args = string.Create(CultureInfo.InvariantCulture,
-            $"-y -v error -ss {startSeconds:0.###} {input_formats} -i \"{inputPath}\" -t {ClipSeconds:0.###} -map 0:a:0 -codec:a libmp3lame -b:a 128k -f mp3 \"{outputPath}\"");
+            $"-y -v error -ss {startSeconds:0.###} {input_formats} -i \"{inputPath}\" -t {ClipSeconds:0.###} -map 0:a:0 {volume}-codec:a libmp3lame -b:a 128k -f mp3 \"{outputPath}\"");
 
         var (exitCode, _, _) = await runAsync("ffmpeg", args, ct);
 

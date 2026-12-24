@@ -233,8 +233,8 @@ public class BssDeltaAndConcurrencyTest
         const string username = "own clip user";
         var (bearer, setId, ids) = await CreateUploadedSetAsync(username, diffCount: 2);
 
-        byte[] osu(int diff, double previewTime, string font = "") => SyntheticPackage.Utf8(SyntheticPackage.OsuText(
-            creator: username, version: $"diff {diff + 1}", lyricFont: font, beatmapId: ids[diff], beatmapSetId: setId, previewTime: previewTime, audioFilename: "song.wav"));
+        byte[] osu(int diff, double previewTime, string font = "", double gain = 1) => SyntheticPackage.Utf8(SyntheticPackage.OsuText(
+            creator: username, version: $"diff {diff + 1}", lyricFont: font, beatmapId: ids[diff], beatmapSetId: setId, previewTime: previewTime, audioFilename: "song.wav", audioGain: gain));
 
         // Two seconds of sound: the later the clip starts, the smaller it is.
         long clipSize() => new FileInfo(StoredFile($"previews/{setId}.mp3")).Length;
@@ -252,11 +252,16 @@ public class BssDeltaAndConcurrencyTest
         await patchAsync(bearer, setId, ("song.wav", BssSubmissionFlowTest.MakeWav(seconds: 3)), ("map1.osu", osu(0, 1000)), ("map2.osu", osu(1, 2000)));
         long newSong = clipSize();
 
+        byte[] quiet = await File.ReadAllBytesAsync(StoredFile($"previews/{setId}.mp3"));
+        await patchAsync(bearer, setId, ("map2.osu", osu(1, 2000, gain: 3)));
+        byte[] loud = await File.ReadAllBytesAsync(StoredFile($"previews/{setId}.mp3"));
+
         Assert.Multiple(() =>
         {
             Assert.That(half, Is.LessThan(whole * 3 / 4), "the clip starts at the point just set");
             Assert.That(unmoved, Is.EqualTo(half), "and stays there while no point is moved");
             Assert.That(newSong, Is.LessThan(whole * 3 / 4), "a point set together with a new song counts too");
+            Assert.That(loud, Has.Length.EqualTo(quiet.Length).And.Not.EqualTo(quiet), "a volume set in one difficulty makes a new clip from there");
         });
     }
 

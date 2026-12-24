@@ -296,7 +296,7 @@ public static class BeatmapPackageParser
         int formatVersion = ParseFormatVersion(lines[first].TrimStart());
 
         string audioFilename = string.Empty;
-        double previewTime = -1;
+        double previewTime = -1, audioGain = 1;
         string title = string.Empty, titleUnicode = string.Empty;
         string artist = string.Empty, artistUnicode = string.Empty;
         string creator = string.Empty, versionName = string.Empty;
@@ -339,6 +339,10 @@ public static class BeatmapPackageParser
                     {
                         case "AudioFilename": audioFilename = value; break;
                         case "PreviewTime": previewTime = parseDouble(value) ?? -1; break;
+                        // The map's own volume, read by the rule of the game's LegacyBeatmapDecoder.
+                        case "AudioGain" when section == "Metadata" && parseDouble(value) is double gain && !double.IsNaN(gain):
+                            audioGain = Math.Clamp(gain, 0, 4);
+                            break;
                         case "Title": title = value; break;
                         case "TitleUnicode": titleUnicode = value; break;
                         case "Artist": artist = value; break;
@@ -452,6 +456,7 @@ public static class BeatmapPackageParser
             ChecksumMd5 = checksumMd5,
             AudioFilename = audioFilename,
             PreviewTime = previewTime,
+            AudioGain = audioGain,
             Title = title,
             TitleUnicode = titleUnicode,
             Artist = artist,

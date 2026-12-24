@@ -66,6 +66,21 @@ public class PackageParserTest
         });
     }
 
+    /// <summary>The map's own volume, by the game decoder's rule, as the player in the browser reads it (AudioGainTest).</summary>
+    [TestCase("AudioGain:2.5", 2.5)]
+    [TestCase("AudioGain: 0.5 ", 0.5)]
+    [TestCase("AudioGain:9", 4)]
+    [TestCase("AudioGain:-1", 0)]
+    [TestCase("AudioGain:NaN", 1)]
+    [TestCase("AudioGain:2x", 1)]
+    [TestCase("", 1)]
+    public void Parse_AudioGain(string line, double expected)
+    {
+        string text = SyntheticPackage.OsuText().Replace("[Metadata]\n", $"[Metadata]\n{line}\n");
+
+        Assert.That(BeatmapPackageParser.ParseDifficulty("map.osu", SyntheticPackage.Utf8(text)).AudioGain, Is.EqualTo(expected));
+    }
+
     /// <summary>
     /// The two map-font keys (backlog 291): [General] "LyricFont: &lt;family&gt;" and
     /// "LyricFontFile: &lt;filename&gt;", surfaced like Title/Source, both empty when the file states

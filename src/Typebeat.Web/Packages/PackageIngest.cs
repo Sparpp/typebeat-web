@@ -601,7 +601,7 @@ public sealed class PackageIngest(
         var coverFrom = setValues.SourceOf((d, files) => findFile(files, d.BackgroundFilename)?.Sha256Hex) ?? (set.Value.CoverKey == null ? primary : null);
         // A new song is new in every difficulty, a point that was moved with it only in some: the point goes first.
         var previewFrom = setValues.ChangedIn((d, _) => d.PreviewTime)
-                          ?? setValues.SourceOf((d, files) => (findFile(files, d.AudioFilename)?.Sha256Hex, d.PreviewTime))
+                          ?? setValues.SourceOf((d, files) => (findFile(files, d.AudioFilename)?.Sha256Hex, d.PreviewTime, d.AudioGain))
                           ?? (set.Value.PreviewKey == null ? primary : null);
 
         string coverStatus = coverFrom == null ? "unchanged" : await generateCoversAsync(conn, package, coverFrom, setId, versionNo, ct);
@@ -1133,7 +1133,7 @@ public sealed class PackageIngest(
         try
         {
             await using var blob = await fileStore.OpenBlobReadAsync(audio.Sha256, ct);
-            var status = await previewGenerator.GenerateAsync(blob, primary.PreviewTime, setId, fileStore, ct);
+            var status = await previewGenerator.GenerateAsync(blob, primary.PreviewTime, primary.AudioGain, setId, fileStore, ct);
 
             if (status == PreviewGenerator.Status.Generated)
             {
