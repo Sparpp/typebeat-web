@@ -977,8 +977,10 @@ patch(client / 'OsuGameBase.cs', '''new NamespacedResourceStore<byte[]>(Resource
                 BrowserOnlineSource = createOnlineResourceStore()
             };''')
 cache = client / 'Graphics/OnlineAssetCachingStore.cs'
-patch(cache, 'new LargeTextureStore(host.Renderer, new TextureLoaderStore(onlineStore));',
-      'new LargeTextureStore(host.Renderer) { BrowserOnlineSource = onlineStore };')
+# The game has a store of its own for online pictures since it asks again for one that failed to load.
+picture_store = 'OnlineTextureStore' if (client / 'Graphics/OnlineTextureStore.cs').exists() else 'LargeTextureStore'
+patch(cache, f'new {picture_store}(host.Renderer, new TextureLoaderStore(onlineStore));',
+      f'new {picture_store}(host.Renderer) {{ BrowserOnlineSource = onlineStore }};')
 patch(cache, '            onlineStore.Dispose();\n', '')  # the texture store now owns its source
 patch(cache, '        public Texture? Get(string url)', '''        public void LoadImage(osu.Framework.Graphics.Sprites.Sprite sprite, string url)
             => largeTextureStore.LoadImage(sprite, url);
