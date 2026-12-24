@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -554,10 +555,22 @@ public class SetPageTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently));
             Assert.That(response.Headers.Location!.OriginalString,
-                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}"));
+                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}?diff={PublicSiteSeed.LeaderboardBeatmapId}"));
             Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         });
     }
+
+    /// <summary>A link to the easy difficulty opens it, not the set's hardest.</summary>
+    [Test]
+    public async Task BeatmapId_OpensTheDifficultyItNames()
+    {
+        string html = await WebsiteFixture.Client.GetStringAsync($"/beatmaps/{PublicSiteSeed.MultiDiffEasyId}");
+
+        Assert.That(selectedPillOf(html), Is.EqualTo("twin easy"));
+    }
+
+    private static string selectedPillOf(string html)
+        => Regex.Match(html, "class=\"diff-pill is-on\".*?title=\"([^\"]*)\"", RegexOptions.Singleline).Groups[1].Value;
 
     [Test]
     public async Task ScoreId_RedirectsPermanentlyToItsSet()
