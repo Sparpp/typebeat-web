@@ -215,6 +215,7 @@ public class Migration004BackfillTest
             "086_inactive_accounts.sql",
             "087_game_sign_out.sql",
             "088_holds_under_100ms.sql",
+            "089_wpm_history.sql",
         }));
     }
 

@@ -110,6 +110,9 @@ public sealed record HousekeepingReport
     /// <summary>The daily rank snapshot step (<see cref="RankHistory.SnapshotAsync"/>); not taken on
     /// every pass after the first of a UTC day.</summary>
     public RankHistory.SnapshotResult RankSnapshot { get; init; }
+
+    /// <summary>The daily WPM snapshot step (<see cref="WpmHistory.SnapshotAsync"/>), likewise.</summary>
+    public WpmHistory.SnapshotResult WpmSnapshot { get; init; }
 }
 
 /// <summary>Last completed pass, for GET /api/v2/ops/disk. Registered whether or not the service runs.</summary>
@@ -150,10 +153,11 @@ public sealed class HousekeepingStatus
 /// until S1-038): see <see cref="sweepReplaysAsync"/>.</item>
 /// </list>
 ///
-/// <para>It also WRITES one thing: the daily rank history snapshot (backlog 520,
+/// <para>It also WRITES two things: the daily rank history snapshot (backlog 520,
 /// <see cref="RankHistory.SnapshotAsync"/>), taken by the first pass of each UTC day and a no-op on
-/// every later one, which also prunes the history rows the served 90-day window no longer reaches.
-/// It is the pass's first step, so no sweep failing after it can skip a day.</para>
+/// every later one, which also prunes the history rows the served 90-day window no longer reaches,
+/// and the daily record of the profiles' WPM (<see cref="WpmHistory.SnapshotAsync"/>), which is kept
+/// for good. They are the pass's first steps, so no sweep failing after them can skip a day.</para>
 ///
 /// <para>Content-addressed blobs are left alone (they are shared across versions and sets). No
 /// VACUUM FULL here: that takes an exclusive lock and belongs in a maintenance window.</para>
@@ -263,6 +267,14 @@ public sealed class Housekeeping(
                     rankSnapshot.Day, rankSnapshot.Players, rankSnapshot.Pruned);
             }
 
+            var wpmSnapshot = await WpmHistory.SnapshotAsync(conn, utcNow, ct);
+
+            if (wpmSnapshot.Taken)
+            {
+                logger?.LogInformation("Housekeeping: WPM history snapshot for {Day}, {Players} players with a WPM, {Changed} changed.",
+                    wpmSnapshot.Day, wpmSnapshot.Players, wpmSnapshot.Changed);
+            }
+
             var tokenCutoff = utcNow.AddDays(-options.TokenMarginDays);
 
             int oauth = await deleteBatchedAsync(conn, "oauth_tokens", "id",
@@ -306,6 +318,7 @@ public sealed class Housekeeping(
                 ReplayScoreIds = replayIds,
                 StoredReplayBytes = storedReplayBytes,
                 RankSnapshot = rankSnapshot,
+                WpmSnapshot = wpmSnapshot,
             };
 
             logger?.LogInformation(

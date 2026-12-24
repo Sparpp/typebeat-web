@@ -732,6 +732,9 @@ hourly, under a Postgres advisory lock. Each pass deletes, in batches of 5000:
 - cover jpegs of set versions below latest - 1, except the version `cover_key` names. The ingest now
   also prunes the version that just left the window, so after the first pass this is a catch-up only.
 
+The first pass of each UTC day also takes two snapshots: every player's rank (`rank_history`, the last 90
+days) and the WPM their profile shows (`wpm_history`, a row per change, kept for good; nothing reads it yet).
+
 Housekeeping never deletes content-addressed blobs under `/data/files/`. The pass never runs VACUUM:
 after the FIRST pass on the box, run `VACUUM (ANALYZE) oauth_tokens, score_tokens, email_tokens;`
 by hand, and keep `VACUUM FULL` for a maintenance window.

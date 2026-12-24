@@ -69,15 +69,40 @@ public static class ProfileWpm
     /// </summary>
     public static double? Average(IEnumerable<Play> plays)
     {
-        var paces = plays.Where(p => p.Accuracy >= AccuracyFloor)
-                         .Select(p => (p.SetId, Pace: Of(p)))
-                         .Where(p => p.Pace != null)
-                         .GroupBy(p => p.SetId, p => p.Pace!.Value)
-                         .Select(song => song.Max())
-                         .OrderByDescending(pace => pace)
-                         .Take(Count)
-                         .ToList();
-
+        var paces = Fastest(plays);
         return paces.Count > 0 ? paces.Average() : null;
     }
+
+    /// <summary>The paces <see cref="Average"/> is the mean of, fastest first; empty when no play qualifies.</summary>
+    public static IReadOnlyList<double> Fastest(IEnumerable<Play> plays)
+        => plays.Where(p => p.Accuracy >= AccuracyFloor)
+                .Select(p => (p.SetId, Pace: Of(p)))
+                .Where(p => p.Pace != null)
+                .GroupBy(p => p.SetId, p => p.Pace!.Value)
+                .Select(song => song.Max())
+                .OrderByDescending(pace => pace)
+                .Take(Count)
+                .ToList();
+
+    /// <summary>
+    /// The plays the figure chooses from, one row per (player, map): the player's best play on each
+    /// map's ranked board, eligible as the Best performance list is (loved sets excluded), each with its
+    /// map's target pace (its average while the backfill has not reached it). Every map is returned:
+    /// picking the fastest needs the rate a play's mods carry, which is read in C#. Columns are
+    /// <c>UserId</c> and then <see cref="Play"/>'s.
+    /// </summary>
+    /// <param name="players">Which players', as a condition on <c>sc.user_id</c>.</param>
+    public static string PlaysSql(string players)
+        => $"""
+            SELECT best.user_id AS UserId, b.set_id AS SetId, coalesce(b.target_wpm, b.wpm) AS MapWpm, best.accuracy AS Accuracy, best.mods AS ModsJson
+            FROM (
+                SELECT DISTINCT ON (sc.user_id, sc.beatmap_id) sc.user_id, sc.beatmap_id, sc.accuracy, sc.mods
+                FROM scores sc
+                WHERE {players} AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
+                ORDER BY sc.user_id, sc.beatmap_id, {BeatmapLeaderboard.Order("sc")}
+            ) best
+            JOIN beatmaps b ON b.id = best.beatmap_id
+            JOIN beatmapsets s ON s.id = b.set_id
+            WHERE {ProfileScores.OnVisibleSet("s")} AND s.status <> 'loved'
+            """;
 }
