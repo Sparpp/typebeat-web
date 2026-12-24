@@ -191,6 +191,35 @@
         stageWrap.hidden = false;
     }
 
+    // A connection that drops for a moment, or a site that restarts, costs a request, not the play: it is sent again after
+    // these pauses, or as soon as the browser is back online. The token's are short, since its time is the play's start.
+    const TOKEN_RETRY_MS = [1000, 2000];
+    const SUBMIT_RETRY_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
+
+    function pauseBeforeRetry(ms) {
+        return new Promise((resolve) => {
+            const go = () => { clearTimeout(timer); window.removeEventListener('online', go); resolve(); };
+            const timer = setTimeout(go, ms);
+            window.addEventListener('online', go);
+        });
+    }
+
+    // postJson until the site itself answers (502 and up is what stands in front of it). `repeated` is true when an earlier
+    // request went without an answer, and so may have arrived all the same.
+    async function postUntilAnswered(url, body, pauses) {
+        for (let i = 0; ; i++) {
+            const last = i === pauses.length;
+            try {
+                const r = await postJson(url, body);
+                if (r.status < 502 || last) return Object.assign(r, { repeated: i > 0 });
+            } catch (e) {
+                if (last) throw e;
+                console.error(e);
+            }
+            await pauseBeforeRetry(pauses[i]);
+        }
+    }
+
     async function postJson(url, body) {
         const res = await fetch(url, {
             method: 'POST',
@@ -210,7 +239,7 @@
     async function createToken(setId, beatmapId, beatmapHash) {
         if (!CFG.signedIn) return null;
         try {
-            const r = await postJson('/play/token', tokenBody(setId, beatmapId, CFG.revision, beatmapHash));
+            const r = await postUntilAnswered('/play/token', tokenBody(setId, beatmapId, CFG.revision, beatmapHash), TOKEN_RETRY_MS);
             if (r.ok && r.data && (r.data.id != null)) return { id: r.data.id };
             return { error: (r.data && r.data.error) || null };
         } catch (e) { console.error(e); }
@@ -218,7 +247,11 @@
     }
 
     async function submitScore(token, results) {
-        return postJson('/play/submit', submitBody(token, results));
+        const r = await postUntilAnswered('/play/submit', submitBody(token, results), SUBMIT_RETRY_MS);
+        // A token is good for one play. Refused on a repeat, it was used by the request whose answer never came: the play
+        // is stored, and only its standing is unknown.
+        if (!r.ok && r.repeated && r.data && r.data.error === 'invalid token') return { ok: true, status: r.status, data: {} };
+        return r;
     }
 
     // ---- the difficulty step ------------------------------------------------
@@ -327,6 +360,7 @@
         // A fresh token per play (minted at play start, so the server's min-play-time gate keys
         // off the real start). "Play again" re-fires onPlayStart, so each attempt can submit.
         let tokenPromise = null;
+        let plays = 0; // which play the card on screen belongs to, for an answer that comes after "play again"
 
         try {
             current = Core.mountPlayer(stageMount, {
@@ -344,7 +378,7 @@
                 // LyricPace never priced), the player falls back to the relative bands.
                 averageWpm: diffRow && typeof diffRow.avg_wpm === 'number' ? diffRow.avg_wpm : null,
                 onExit: showPicker,
-                onPlayStart: () => { tokenPromise = createToken(setId, diffId, beatmapHash); },
+                onPlayStart: () => { plays++; tokenPromise = createToken(setId, diffId, beatmapHash); },
                 // Consulted while the results card is being built, once per card, so a "play again"
                 // that clears again asks the same question of the same flag and is answered no.
                 discordNudge: (results) => takeDiscordNudge(nudgeStorage(), results.passed, discordUrl),
@@ -367,25 +401,27 @@
                         api.setSubmitStatus(PLAYBACK_INVALID_STATUS);
                         return;
                     }
+                    const play = plays;
+                    const tell = (status) => { if (play === plays) api.setSubmitStatus(status); };
                     const minted = tokenPromise ? await tokenPromise : null;
                     const token = minted && minted.id != null ? minted.id : null;
                     if (token == null) {
                         const refused = tokenFailureStatus(minted && minted.error);
-                        api.setSubmitStatus(refused);
+                        tell(refused);
                         return;
                     }
-                    api.setSubmitStatus({ text: 'submitting…', cls: 'tb-status-muted' });
+                    tell({ text: 'submitting…', cls: 'tb-status-muted' });
                     try {
                         const r = await submitScore(token, results);
                         if (!r.ok) {
-                            api.setSubmitStatus({ text: 'submit failed: ' + ((r.data && r.data.error) || r.status), cls: 'tb-status-bad' });
+                            tell({ text: 'submit failed: ' + ((r.data && r.data.error) || r.status), cls: 'tb-status-bad' });
                             return;
                         }
                         const status = submitStatus(r.data || {}, map, results);
-                        api.setSubmitStatus(status);
+                        tell(status);
                     } catch (e) {
                         console.error(e);
-                        api.setSubmitStatus({ text: 'submit failed (network).', cls: 'tb-status-bad' });
+                        tell({ text: 'submit failed (network).', cls: 'tb-status-bad' });
                     }
                 }
             });
