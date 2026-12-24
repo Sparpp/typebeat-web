@@ -119,7 +119,17 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { height: 100%; }
+/* A page opened at a section, or at one comment, starts below the sticky header, which takes one line on a
+   computer, two on a narrow window and three or four on a phone. */
+html { height: 100%; scroll-padding-top: 72px; }
+
+@media (max-width: 830px) {
+    html { scroll-padding-top: 108px; }
+}
+
+@media (max-width: 560px) {
+    html { scroll-padding-top: 194px; }
+}
 
 body {
     margin: 0;
