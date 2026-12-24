@@ -888,7 +888,10 @@ patch(downloads, 'public void DownloadAsUpdate(BeatmapSetInfo originalModel) => 
       f'''public void DownloadAsUpdate(BeatmapSetInfo originalModel)
         {{
             if ({library}.Has(originalModel.OnlineID))
+            {{
                 beatmapManager?.Delete(originalModel);
+                {library}.FollowCollections();
+            }}
         }}''')
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenRecommendedMaps>(() => recommendedBeatmapSets.Value?.Count != 0);\n', '')
 # Importing a set from a file leaves the row of the site's alone, which the set's own copy now stands in front of.

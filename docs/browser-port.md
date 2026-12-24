@@ -45,7 +45,7 @@ What the player sees of a map comes in three steps, each when it is needed.
 
 A file's address holds its hash, so the browser and the CDN can keep it. The game holds the charts of the last 40 sets, the last two large pictures and the song that is playing.
 
-The site's maps have no rows in the game's database until there is something of the player's to remember, such as a score, an offset or a hidden map. Rows are added then, without files. A map can be put in from a file as well. Such a copy is stored in the browser and stands in front of the site's, until the site has a newer version than the copy.
+The site's maps have no rows in the game's database until there is something of the player's to remember, such as a score, an offset, a hidden map or a place in a collection. Rows are added then, without files. A map can be put in from a file as well. Such a copy is stored in the browser and stands in front of the site's, until the site has a newer version than the copy.
 
 Some code opens a map without getting it ready first. The game then asks for the set with a request that holds up the page, and logs "The game waits for song". New ways to open a map should go through `BrowserLibrary.OpenFirst` or `Prepare`.
 
