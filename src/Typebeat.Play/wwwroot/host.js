@@ -180,7 +180,6 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         releaseKeys();
         win.Focus(false);
     });
-    document.addEventListener('visibilitychange', () => win.Visibility(document.visibilityState === 'visible'));
 
     // Files from the player's computer are written into the runtime's file system and handed over as paths.
     const store = async file => files.Store(file.name, new Uint8Array(await file.arrayBuffer()));

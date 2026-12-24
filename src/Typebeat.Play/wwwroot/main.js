@@ -207,7 +207,7 @@ try {
 
     const gameWindow = browser.BrowserWindow;
     let stopped = false;
-    const frame = () => {
+    const run = () => {
         if (stopped) return;
         try {
             const scale = size();
@@ -215,11 +215,17 @@ try {
         } catch (error) {
             stopped = true;
             fail(error);
-            return;
         }
-        requestAnimationFrame(frame);
+    };
+    const frame = () => {
+        run();
+        if (!stopped) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
+
+    // A hidden tab gets no animation frames, so a timer keeps the game going there, as it goes on behind other windows on
+    // desktop: a song pauses as the player leaves the tab, and a room can start while they look at another one.
+    setInterval(() => { if (document.visibilityState === 'hidden') run(); }, 100);
 } catch (error) {
     fail(error);
 }

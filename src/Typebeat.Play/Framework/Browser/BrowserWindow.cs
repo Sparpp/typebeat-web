@@ -84,15 +84,6 @@ namespace osu.Framework.Platform.Browser
         }
 
         [JSExport]
-        internal static void Visibility(bool visible)
-        {
-            if (Current == null) return;
-
-            if (visible) Current.Resumed?.Invoke();
-            else Current.Suspended?.Invoke();
-        }
-
-        [JSExport]
         internal static void PointerInside(bool inside)
         {
             if (Current != null) Current.cursorInWindow.Value = inside;
