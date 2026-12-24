@@ -2762,6 +2762,18 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     }
 }
 
+/* The same in a window of any width with a larger font set in the browser: the figures grow with it and the list does not.
+   At the normal size the list of a desktop window is wider than this. */
+@container (max-width: 43.5rem) {
+    .score-row { flex-wrap: wrap; gap: var(--space-2); }
+    .score-row:has(.score-row__pinform) { --pin-width: 3rem; }
+    .score-row__thumb { order: -2; }
+    .score-row__mapcol { order: -1; flex-basis: calc(100% - 40px - 2 * var(--space-2) - var(--pin-width, 0px)); }
+    .score-row__pinform { order: -1; width: var(--pin-width); justify-content: flex-end; }
+    .score-row > .score-row__map { flex: 1 1 0; }
+    .score-row__replay { min-width: 0; margin-left: auto; }
+}
+
 /* ===================================================================================
    Account settings (/settings) + profile banner/description
    =================================================================================== */
