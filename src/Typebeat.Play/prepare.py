@@ -358,6 +358,8 @@ patch(submitting, '''        protected override void LoadAsyncComplete()
         private async Task<bool> handleTokenRetrieval()''')
 patch(submitting, 'var failure = runTokenRequest(req);', 'var failure = await runTokenRequest(req);')
 patch(submitting, 'failure = runTokenRequest(retry);', 'failure = await runTokenRequest(retry);')
+if 'Thread.Sleep(wait);' in text_of(submitting):  # the game waits a moment before it asks again for a lost token
+    patch(submitting, 'Thread.Sleep(wait);', 'await Task.Delay(wait).ConfigureAwait(false);')
 patch(submitting, 'private Exception runTokenRequest(APIRequest<APIScoreToken> req)', 'private async Task<Exception> runTokenRequest(APIRequest<APIScoreToken> req)')
 patch(submitting, 'if (!tcs.Task.Wait(30000))', 'if (await Task.WhenAny(tcs.Task, Task.Delay(30000)).ConfigureAwait(false) != tcs.Task)')
 patch(submitting, '            return tcs.Task.GetResultSafely();\n        }', '            return await tcs.Task.ConfigureAwait(false);\n        }')
