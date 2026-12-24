@@ -128,6 +128,46 @@ public class BrowserDatabaseTest
         Assert.That(file.IsValid && title!.IsValid && easy.IsValid && set.IsValid);
     }
 
+    // The game's lists of collections are in order of name, and follow the changes the way DrawableCollectionList does.
+    [Test]
+    public void AListFollowsWhatANewNameMoves()
+    {
+        var random = new Random(1);
+        var sets = Enumerable.Range(0, 8).Select(i => addSet(((char)('b' + i * 3)).ToString())).ToArray();
+        var shown = new List<string>();
+
+        subscriptions.Add(realm.All<MapSet>().OrderBy(s => s.Name).SubscribeForNotifications((all, changes) =>
+        {
+            if (changes == null)
+            {
+                shown.AddRange(all.Select(s => s.Name));
+                return;
+            }
+
+            foreach (int i in changes.DeletedIndices.OrderDescending()) shown.RemoveAt(i);
+            foreach (int i in changes.InsertedIndices) shown.Insert(i, all[i].Name);
+            foreach (int i in changes.NewModifiedIndices) shown[i] = all[i].Name;
+        }));
+        frames.Run();
+
+        void rename(params (MapSet Set, string Name)[] names)
+        {
+            realm.Write(() =>
+            {
+                foreach (var (set, name) in names) set.Name = name;
+            });
+            frames.Run();
+            Assert.That(shown, Is.EqualTo(realm.All<MapSet>().AsEnumerable().Select(s => s.Name).Order()));
+        }
+
+        rename((sets[0], "zz"));
+        rename((sets[0], "a"));
+        rename((sets[3], sets[3].Name + "2"));
+
+        for (int i = 0; i < 50; i++)
+            rename(sets.Where(_ => random.Next(3) == 0).Select(s => (s, $"{(char)random.Next('a', 'z')}{i}")).ToArray());
+    }
+
     public class StoredFile : RealmObject
     {
         [PrimaryKey]

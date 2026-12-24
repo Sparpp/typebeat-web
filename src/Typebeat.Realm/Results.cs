@@ -322,13 +322,22 @@ namespace Realms
             for (int i = 0; i < before.Length; i++)
                 if (before[i] is object b) beforeIndex.TryAdd(b, i);
 
+            // Where each object that is still there went, or -1.
+            var kept = new int[before.Length];
+            for (int i = 0; i < before.Length; i++)
+                kept[i] = before[i] is object item && afterIndex.TryGetValue(item, out int j) ? j : -1;
+
+            var inserted = moved(kept);
+
             var deleted = new List<int>();
             var modified = new List<int>();
             var newModified = new List<int>();
 
             for (int i = 0; i < before.Length; i++)
             {
-                if (before[i] is not object item || !afterIndex.TryGetValue(item, out int j))
+                int j = kept[i];
+
+                if (j < 0 || inserted.Contains(j))
                 {
                     deleted.Add(i);
                     continue;
@@ -341,13 +350,58 @@ namespace Realms
                 }
             }
 
-            var inserted = new List<int>();
             for (int j = 0; j < after.Length; j++)
                 if (after[j] is not object item || !beforeIndex.ContainsKey(item))
                     inserted.Add(j);
 
-            return new ChangeSet(inserted.ToArray(), modified.ToArray(), newModified.ToArray(), deleted.ToArray(),
+            return new ChangeSet(inserted.Order().ToArray(), modified.ToArray(), newModified.ToArray(), deleted.ToArray(),
                 cleared: before.Length > 0 && after.Length == 0);
+        }
+
+        /// <summary>
+        /// The new indices of the objects that changed places, which Realm reports as deleted and inserted: those outside the
+        /// longest run of objects that are still in the same order.
+        /// </summary>
+        /// <param name="kept">The new index of each object, in the old order; negative for one that is gone.</param>
+        private static HashSet<int> moved(int[] kept)
+        {
+            var result = new HashSet<int>();
+            int last = -1;
+            bool sameOrder = true;
+
+            foreach (int j in kept)
+            {
+                if (j < 0) continue;
+
+                sameOrder &= j > last;
+                last = j;
+            }
+
+            if (sameOrder) return result;
+
+            // ends[n]: where the run of n + 1 objects ends that ends the earliest in the new order.
+            var ends = new List<int>();
+            var previous = new int[kept.Length];
+
+            for (int i = 0; i < kept.Length; i++)
+            {
+                if (kept[i] < 0) continue;
+
+                int n = ends.FindIndex(e => kept[e] >= kept[i]);
+                if (n < 0) n = ends.Count;
+
+                previous[i] = n > 0 ? ends[n - 1] : -1;
+
+                if (n == ends.Count) ends.Add(i);
+                else ends[n] = i;
+
+                result.Add(kept[i]);
+            }
+
+            for (int i = ends[^1]; i >= 0; i = previous[i])
+                result.Remove(kept[i]);
+
+            return result;
         }
     }
 
