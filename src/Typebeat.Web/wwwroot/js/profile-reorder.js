@@ -48,6 +48,7 @@
         // The last order sent to it, answered or not.
         let requested = saved;
         let dragging = null;
+        let dropped = false;
         let pending = Promise.resolve();
 
         // ---- drag ----
@@ -68,6 +69,7 @@
             if (!section || !section.draggable) return;
 
             dragging = section;
+            dropped = false;
             e.dataTransfer.effectAllowed = 'move';
             e.dataTransfer.setData('text/plain', section.dataset.sectionId); // Firefox needs this
 
@@ -77,17 +79,23 @@
 
         container.addEventListener('dragover', function (e) {
             if (!dragging) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
 
             const before = insertionPoint(e.clientY);
             if (before !== dragging) container.insertBefore(dragging, before);
         });
 
-        // Without a drop handler the browser treats the release as a cancel in some engines, and
-        // Chrome plays the snap-back animation.
-        container.addEventListener('drop', function (e) {
-            if (dragging) e.preventDefault();
+        // The whole page takes the drop, since the pointer easily strays off the column. What is left
+        // without one is Escape and a release outside the page, which cancel.
+        document.addEventListener('dragover', function (e) {
+            if (!dragging) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+        });
+
+        document.addEventListener('drop', function (e) {
+            if (!dragging) return;
+            e.preventDefault();
+            dropped = true;
         });
 
         container.addEventListener('dragend', function () {
@@ -95,7 +103,8 @@
             dragging.classList.remove('is-dragging');
             dragging = null;
             disarm();
-            persist();
+            if (dropped) persist();
+            else restore(requested);
         });
 
         // ---- keyboard / click controls ----
@@ -159,14 +168,14 @@
                 // A newer order is on its way and holds everything this one did.
                 if (order !== requested) return;
                 requested = saved;
-                restore();
+                restore(saved);
                 say('Could not save the new order', true);
             }
         }
 
-        function restore() {
-            // saved was read out of this container, so every id in it is still one of its children.
-            saved.forEach(function (id) {
+        function restore(order) {
+            // Every order was read out of this container, so every id in it is still one of its children.
+            order.forEach(function (id) {
                 const section = container.querySelector(':scope > [data-section-id="' + id + '"]');
                 if (section) container.appendChild(section);
             });

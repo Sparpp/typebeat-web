@@ -20,6 +20,10 @@ public class ProfileReorderScriptTest
     [TestCase("refusedThenAgain", "bac bac", "bac")]
     [TestCase("refusedWithANewerOneWaiting", "bac bca", "bca")]
     [TestCase("bothRefused", "bac bca", "abc")]
+    [TestCase("dropped", "bac", "bac")]
+    [TestCase("droppedBesideTheColumn", "bac", "bac")]
+    [TestCase("escaped", "", "abc")]
+    [TestCase("escapedAfterAMove", "bac", "bac")]
     public void Order_IsSentAndKept(string name, string sent, string left)
     {
         var result = root.GetProperty(name);

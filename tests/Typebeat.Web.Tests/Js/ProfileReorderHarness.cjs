@@ -66,7 +66,24 @@ const cases = {
     async refusedThenAgain(page) { page.move('b', 'up'); await page.answer(false); page.move('b', 'up'); await page.answer(true); },
     async refusedWithANewerOneWaiting(page) { page.move('b', 'up'); page.move('a', 'down'); await page.answer(false); await page.answer(true); },
     async bothRefused(page) { page.move('b', 'up'); page.move('a', 'down'); await page.answer(false); await page.answer(false); },
+    async dropped(page) { carryB(page); page.drag('drop', page.sections[0]); page.drag('dragend', page.sections[1]); await page.answer(true); },
+    // A release is only a drop where the last dragover was taken; anywhere else the browser cancels.
+    async droppedBesideTheColumn(page) {
+        carryB(page);
+        if (page.drag('dragover', null, 0)) page.drag('drop', null);
+        page.drag('dragend', page.sections[1]);
+        await page.answer(true);
+    },
+    async escaped(page) { carryB(page); page.drag('dragend', page.sections[1]); },
+    async escapedAfterAMove(page) { page.move('b', 'up'); carryB(page, 25); page.drag('dragend', page.sections[1]); await page.answer(true); },
 };
+
+// Takes b by its grip and holds it over the page at y.
+function carryB(page, y = 0) {
+    page.sections[1].draggable = true;
+    page.drag('dragstart', page.sections[1]);
+    page.drag('dragover', page.sections[0], y);
+}
 
 (async () => {
     const results = {};
