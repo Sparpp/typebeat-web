@@ -2009,6 +2009,9 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 @media (max-width: 560px) {
     .rankings-search { flex-basis: 100%; margin-left: 0; }
+
+    /* An iPhone zooms into a text field under 16px when it is tapped, and stays zoomed. */
+    .rankings-search .input { font-size: var(--text-base); }
 }
 
 .podium {
