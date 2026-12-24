@@ -23,8 +23,9 @@ namespace Typebeat.Web.Endpoints;
 /// song language, has-video, achieved ranks, played/unplayed and explicit content. Parameters for
 /// data it does not keep (<c>m</c>: one ruleset; <c>g</c>: no genre; the storyboard extra; the
 /// recommended/converts/spotlights/featured-artists general filters) are accepted and ignored, and
-/// the overlay does not offer them. Optional auth: a bearer unlocks the viewer-relative filters
-/// (favourites, mine, follows, ranks, played).
+/// the overlay does not offer them. Optional auth: the viewer-relative filters (favourites, mine,
+/// follows, ranks, played) are asked of the bearer's account, and a guest, viewer 0, has none of these
+/// things, so they list nothing for one (and unplayed everything).
 /// </para>
 /// </summary>
 public static class BeatmapsetSearchEndpoints
@@ -66,7 +67,6 @@ public static class BeatmapsetSearchEndpoints
         var q = ctx.Request.Query;
         var requester = await ctx.ResolveBearerAsync();
         long viewerId = requester?.Id ?? 0;
-        bool signedIn = viewerId != 0;
 
         string category = q["s"].ToString().ToLowerInvariant();
 
@@ -80,9 +80,9 @@ public static class BeatmapsetSearchEndpoints
             "pending" => "s.status IN ('pending', 'wip')",
             "wip" => "s.status = 'wip'",
             "graveyard" => "s.status = 'unranked'",
-            "favourites" when signedIn => $"{published} AND EXISTS (SELECT 1 FROM favourites f WHERE f.set_id = s.id AND f.user_id = @viewerId)",
+            "favourites" => $"{published} AND EXISTS (SELECT 1 FROM favourites f WHERE f.set_id = s.id AND f.user_id = @viewerId)",
             // The viewer's own maps, including the hidden ones only they can open.
-            "mine" when signedIn => "s.owner_id = @viewerId AND s.status NOT IN ('removed', 'deleted')",
+            "mine" => "s.owner_id = @viewerId AND s.status NOT IN ('removed', 'deleted')",
             // There is no qualification step; nothing is qualified.
             "qualified" => "false",
             _ => published,
@@ -110,7 +110,7 @@ public static class BeatmapsetSearchEndpoints
         }
 
         // General filters, dot-separated. Only "follows" (sets by mappers the viewer watches) is backed by stored data.
-        if (signedIn && q["c"].ToString().Split('.').Contains("follows"))
+        if (q["c"].ToString().Split('.').Contains("follows"))
         {
             where.Append(
                 "\nAND EXISTS (SELECT 1 FROM user_follows uf"
@@ -130,7 +130,7 @@ public static class BeatmapsetSearchEndpoints
 
         // Sets where the viewer holds a passed play of one of these grades.
         string[] ranks = q["r"].ToString().Split('.').Where(score_ranks.Contains).ToArray();
-        if (signedIn && ranks.Length > 0)
+        if (ranks.Length > 0)
         {
             where.Append(
                 "\nAND EXISTS (SELECT 1 FROM scores sc JOIN beatmaps b ON b.id = sc.beatmap_id"
@@ -139,7 +139,7 @@ public static class BeatmapsetSearchEndpoints
         }
 
         string played = q["played"].ToString().ToLowerInvariant();
-        if (signedIn && played is "played" or "unplayed")
+        if (played is "played" or "unplayed")
         {
             where.Append(played == "unplayed" ? "\nAND NOT EXISTS" : "\nAND EXISTS")
                  .Append(" (SELECT 1 FROM scores sc JOIN beatmaps b ON b.id = sc.beatmap_id WHERE b.set_id = s.id AND sc.user_id = @viewerId)");

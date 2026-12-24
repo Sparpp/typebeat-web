@@ -521,6 +521,20 @@ public class LazerOverlayWireTest
         });
     }
 
+    /// <summary>A guest has no favourites, maps, follows or plays, so nothing is listed as theirs.</summary>
+    [TestCase("s=favourites", 0)]
+    [TestCase("s=mine", 0)]
+    [TestCase("c=follows", 0)]
+    [TestCase("r=S", 0)]
+    [TestCase("played=played", 0)]
+    [TestCase("played=unplayed", 5)]
+    public async Task Search_ForAGuest_ListsNothingAsTheirs(string filter, int expected)
+    {
+        var result = JObject.Parse(await WebsiteFixture.Client.GetStringAsync($"/api/v2/beatmapsets/search?q=title%3D{tag}&{filter}"));
+
+        Assert.That(result["beatmapsets"]!.Count(), Is.EqualTo(expected));
+    }
+
     [Test]
     public async Task Search_LovedSets_ListUnderLovedAndLeaderboardButNotRanked()
     {
