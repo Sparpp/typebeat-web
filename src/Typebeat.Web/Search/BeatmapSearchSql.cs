@@ -85,13 +85,14 @@ public static class BeatmapSearchSql
         foreach (var f in query.TextFilters.Where(f => f.Field is not (FilterField.Lyrics or FilterField.Language)))
         {
             string p = Next(f.Exact ? EscapeLike(f.Value) : "%" + EscapeLike(f.Value) + "%");
+            string In(string column) => Haystack(column, f.Value);
             string clause = f.Field switch
             {
-                FilterField.Title => $"(s.title ILIKE @{p} OR s.title_unicode ILIKE @{p})",
-                FilterField.Artist => $"(s.artist ILIKE @{p} OR s.artist_unicode ILIKE @{p})",
+                FilterField.Title => $"({In("s.title")} ILIKE @{p} OR {In("s.title_unicode")} ILIKE @{p})",
+                FilterField.Artist => $"({In("s.artist")} ILIKE @{p} OR {In("s.artist_unicode")} ILIKE @{p})",
                 FilterField.Creator => $"u.username::text ILIKE @{p}",
-                FilterField.Source => $"s.source ILIKE @{p}",
-                FilterField.Tag => $"s.tags ILIKE @{p}",
+                FilterField.Source => $"{In("s.source")} ILIKE @{p}",
+                FilterField.Tag => $"{In("s.tags")} ILIKE @{p}",
                 _ => throw new ArgumentOutOfRangeException(nameof(query), f.Field, "not a text field"),
             };
             // An exclusion (the game's title!=foo) is the negation of the same match. COALESCE
@@ -123,7 +124,7 @@ public static class BeatmapSearchSql
             foreach (string word in lyricWords)
             {
                 string p = Next("%" + EscapeLike(word) + "%");
-                inner.Append(" AND (b.lyrics ILIKE @").Append(p).Append(" OR b.lyrics_original ILIKE @").Append(p).Append(')');
+                inner.Append(" AND (b.lyrics ILIKE @").Append(p).Append(" OR ").Append(Haystack("b.lyrics_original", word)).Append(" ILIKE @").Append(p).Append(')');
             }
 
             sql.Append("\nAND EXISTS (SELECT 1 FROM beatmaps b WHERE b.set_id = s.id AND b.filename IS NOT NULL")
@@ -154,6 +155,14 @@ public static class BeatmapSearchSql
 
         return (sql.ToString(), param);
     }
+
+    /// <summary>
+    /// A column that keeps its text as the mapper wrote it, with the apostrophes straight where
+    /// <paramref name="value"/> has one: the parser hands it over straight, so either spelling finds either.
+    /// The romanised lyrics are stored straight already.
+    /// </summary>
+    private static string Haystack(string column, string value)
+        => value.Contains('\'') ? $"translate({column}, '\u2018\u2019', '''''')" : column;
 
     /// <summary>The numerics that belong to the set rather than to one of its difficulties.</summary>
     private static bool IsSetScoped(FilterField field) => field is FilterField.Bpm or FilterField.BeatmapId;

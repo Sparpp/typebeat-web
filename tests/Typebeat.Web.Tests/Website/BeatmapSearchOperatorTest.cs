@@ -82,6 +82,32 @@ public class BeatmapSearchOperatorTest
     }
 
     [Test]
+    public async Task AnApostrophe_MatchesInEitherSpelling_WhicheverTheMapHas()
+    {
+        long straight = await InsertSetByAsync("apostrophe one"), curly = await InsertSetByAsync("apostrophe two");
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.ExecuteAsync(
+                """
+                UPDATE beatmapsets SET title = 'L' || @mark || 'heure zqx' WHERE id = @set;
+                UPDATE beatmaps SET lyrics = 'l''ete zqx', lyrics_original = 'l' || @mark || 'été zqx' WHERE set_id = @set
+                """,
+                new[] { new { set = straight, mark = "'" }, new { set = curly, mark = "\u2019" } });
+        }
+
+        Assert.Multiple(async () =>
+        {
+            foreach (string mark in new[] { "'", "\u2019" })
+            {
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc($"title:\"l{mark}heure zqx\""))), Is.EquivalentTo(new[] { straight, curly }));
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc($"lyrics:l{mark}été lyrics:zqx"))), Is.EquivalentTo(new[] { straight, curly }));
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc($"lyrics:l{mark}ete lyrics:zqx"))), Is.EquivalentTo(new[] { straight, curly }));
+            }
+        });
+    }
+
+    [Test]
     public async Task StarRange_NarrowsWithinScope()
     {
         var high = Ids(await GetHtml("/beatmapsets?q=" + Enc("operatorset star:>6")));

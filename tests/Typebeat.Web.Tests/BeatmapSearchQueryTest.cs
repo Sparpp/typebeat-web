@@ -86,6 +86,24 @@ public class BeatmapSearchQueryTest
         });
     }
 
+    /// <summary>A phone's keyboard types curly quotes and apostrophes by itself.</summary>
+    [TestCase("lyrics:\u201Cneon night\u201D x", "lyrics:\"neon night\" x")]
+    [TestCase("title=\u201ENeon Night\u201C!", "title=\"Neon Night\"!")]
+    [TestCase("lyrics:don\u2019t", "lyrics:don't")]
+    [TestCase("title:\u201Cdon\u2019t stop\u201D", "title:\"don't stop\"")]
+    [TestCase("\u201Cexact phrase\u201D", "\"exact phrase\"")]
+    public void CurlyQuotes_ReadAsStraightOnes(string curly, string straight)
+    {
+        var typed = BeatmapSearchQuery.Parse(curly);
+        var plain = BeatmapSearchQuery.Parse(straight);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(typed.FreeText, Is.EqualTo(plain.FreeText));
+            Assert.That(typed.TextFilters, Is.EqualTo(plain.TextFilters));
+        });
+    }
+
     [Test]
     public void QuotedValue_KeepsSpaces()
     {

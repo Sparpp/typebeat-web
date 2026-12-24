@@ -54,7 +54,7 @@ public sealed class BeatmapSearchQuery
         var boolean = new List<BoolFilter>();
         var freeTokens = new List<string>();
 
-        foreach (string token in Tokenize(Truncate(raw ?? string.Empty)))
+        foreach (string token in Tokenize(StraightQuotes(Truncate(raw ?? string.Empty))))
         {
             // A token is an operator only when it opens with a recognised KEY followed directly by
             // one of the operator spellings; a bare "ratio:2", "ratio>2" or "http://x" (unknown
@@ -136,7 +136,7 @@ public sealed class BeatmapSearchQuery
         value = token[(keyEnd + width)..];
         exact = found is FilterField.Title or FilterField.Artist or FilterField.Creator or FilterField.Source
                 && value.Length > 3 && value[0] == '"' && value.EndsWith("\"!", StringComparison.Ordinal);
-        value = Unquote(exact ? value[..^1] : value);
+        value = StraightApostrophes(Unquote(exact ? value[..^1] : value));
         return value.Length > 0;
     }
 
@@ -335,6 +335,12 @@ public sealed class BeatmapSearchQuery
     }
 
     private static string Unquote(string value) => value.Replace("\"", string.Empty);
+
+    /// <summary>The curly double quotes a phone's keyboard types in place of the straight one.</summary>
+    private static string StraightQuotes(string value) => value.Replace('\u201C', '"').Replace('\u201D', '"').Replace('\u201E', '"');
+
+    /// <summary>The same for the apostrophe. <see cref="BeatmapSearchSql"/> reads the text it is compared with alike.</summary>
+    private static string StraightApostrophes(string value) => value.Replace('\u2018', '\'').Replace('\u2019', '\'');
 }
 
 public enum FilterField
