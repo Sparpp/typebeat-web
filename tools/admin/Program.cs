@@ -243,8 +243,9 @@ static async Task<int> IssueToken(NpgsqlConnection conn, string[] args)
     if (await TokenShapeDrifted(conn))
         return 1;
 
+    // The cast as in Restrictions: without it the name has to be typed in its exact case.
     var user = await conn.QuerySingleOrDefaultAsync(
-        "SELECT id AS id, restricted AS restricted, verified_at AS \"verifiedAt\" FROM users WHERE username = @username",
+        "SELECT id AS id, restricted AS restricted, verified_at AS \"verifiedAt\" FROM users WHERE username = @username::citext",
         new { username });
 
     if (user is null)

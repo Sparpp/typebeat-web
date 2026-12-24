@@ -51,6 +51,21 @@ public class AccountHistoryTest
     }
 
     [Test]
+    public async Task TheAdminTool_FindsAName_InAnyCase()
+    {
+        var (id, name) = await userAsync();
+        string typed = name.ToUpperInvariant();
+
+        Assert.That(await Restrictions.SetAsync(conn, ["restrict-user", typed], true, TextWriter.Null, TextWriter.Null), Is.Zero);
+        Assert.That(await restrictionsAsync(id), Has.Count.EqualTo(1));
+
+        // issue-token sits in the tool's Program, so the whole tool runs; the fixture points TYPEBEAT_DB at this database.
+        object? exit = typeof(Restrictions).Assembly.EntryPoint!.Invoke(null, [new[] { "issue-token", typed }]);
+        Assert.That(exit, Is.Zero);
+        Assert.That(await conn.ExecuteScalarAsync<int>("SELECT count(*)::int FROM oauth_tokens WHERE user_id = @id", new { id }), Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task ALoginThatMayOnlyRestrict_StillCan_AndItIsRecorded()
     {
         var (id, _) = await userAsync();

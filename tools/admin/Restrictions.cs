@@ -20,7 +20,8 @@ public static class Restrictions
         string username = args[1];
         string reason = string.Join(' ', args.Skip(2)).Trim();
 
-        long? userId = await conn.ExecuteScalarAsync<long?>("SELECT id FROM users WHERE username = @username", new { username });
+        // The cast: a parameter arrives as text, and citext compared with text minds the case.
+        long? userId = await conn.ExecuteScalarAsync<long?>("SELECT id FROM users WHERE username = @username::citext", new { username });
 
         if (userId is null)
         {
