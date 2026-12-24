@@ -18,6 +18,9 @@
         if (btn && btn.dataset.busy) return;
         if (btn) btn.dataset.busy = '1';
 
+        const body = new FormData(form); // carries the antiforgery token + returnUrl
+        if (btn) body.append(btn.name, btn.value); // the state the button offers
+
         try {
             let res;
             try {
@@ -25,7 +28,7 @@
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'X-Requested-With': 'fetch' },
-                    body: new FormData(form) // carries the antiforgery token + returnUrl
+                    body: body
                 });
             } catch (err) {
                 console.error(err);
@@ -55,6 +58,7 @@
         const btn = form.querySelector('[data-follow-btn]');
         if (btn) {
             btn.classList.toggle('is-on', !!data.on);
+            btn.value = String(!data.on);
 
             if (btn.dataset.followKind === 'mapper') {
                 const label = data.on ? 'Unwatch' : 'Watch';

@@ -233,7 +233,8 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         return Page();
     }
 
-    public async Task<IActionResult> OnPostFavouriteAsync(long id, string? returnUrl)
+    /// <param name="on">The state the clicked heart offered. A post without one flips the favourite.</param>
+    public async Task<IActionResult> OnPostFavouriteAsync(long id, string? returnUrl, bool? on)
     {
         if (CurrentUser is null)
             return Redirect("/login");
@@ -245,7 +246,10 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (status is null or "removed" or "deleted")
             return NotFound();
 
-        bool favourited = await Favourites.ToggleAsync(conn, CurrentUser.Id, id, HttpContext.RequestAborted);
+        if (on is bool wanted)
+            await Favourites.SetAsync(conn, CurrentUser.Id, id, wanted, HttpContext.RequestAborted);
+
+        bool favourited = on ?? await Favourites.ToggleAsync(conn, CurrentUser.Id, id, HttpContext.RequestAborted);
 
         // A fetch()-driven toggle (the card grids) gets JSON back so the page never reloads or
         // jumps to the top; a plain form submit still redirects for no-JS fallback.

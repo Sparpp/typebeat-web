@@ -524,16 +524,16 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     // ---- follow / watch toggles ----
 
     /// <summary>Follow button: toggles the 'user' edge from viewer to this profile.</summary>
-    public Task<IActionResult> OnPostFollowAsync(string idOrName, string? returnUrl)
-        => toggleFollowAsync(idOrName, Follows.UserKind, returnUrl);
+    public Task<IActionResult> OnPostFollowAsync(string idOrName, string? returnUrl, bool? on)
+        => toggleFollowAsync(idOrName, Follows.UserKind, returnUrl, on);
 
     /// <summary>
     /// Bell: toggles the 'mapper' edge, which puts this user's future uploads in the viewer's
     /// /watching feed. Deliberately allowed on any profile, including one with no maps yet
     /// (023_follows.sql explains why), so nothing here checks for beatmapsets.
     /// </summary>
-    public Task<IActionResult> OnPostWatchAsync(string idOrName, string? returnUrl)
-        => toggleFollowAsync(idOrName, Follows.MapperKind, returnUrl);
+    public Task<IActionResult> OnPostWatchAsync(string idOrName, string? returnUrl, bool? on)
+        => toggleFollowAsync(idOrName, Follows.MapperKind, returnUrl, on);
 
     /// <summary>
     /// Shared body of the two toggles. Mirrors the favourite button on the set page: signed-out
@@ -544,8 +544,10 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     /// accepted here: the button is always rendered with the resolved id, so a name in this slot
     /// is not a real user action, and quietly resolving it would give the write path a second
     /// identity lookup to keep in sync with the GET's.
+    ///
+    /// <paramref name="wanted"/> is the state the clicked button offered. A post without one flips the edge.
     /// </summary>
-    private async Task<IActionResult> toggleFollowAsync(string idOrName, string kind, string? returnUrl)
+    private async Task<IActionResult> toggleFollowAsync(string idOrName, string kind, string? returnUrl, bool? wanted)
     {
         if (CurrentUser is null)
             return Redirect("/login");
@@ -567,7 +569,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
 
         // A player follow IS a game friend (Social.Friends), so it shares the game's list size and add rate
         // limits. Unfollowing is never limited: CheckAddAsync passes an edge that already exists.
-        if (kind == Follows.UserKind)
+        if (kind == Follows.UserKind && wanted != false)
         {
             switch (await Friends.CheckAddAsync(conn, CurrentUser.Id, targetId, HttpContext.RequestAborted))
             {
@@ -579,7 +581,10 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
             }
         }
 
-        bool on = await Follows.ToggleAsync(conn, CurrentUser.Id, targetId, kind, HttpContext.RequestAborted);
+        if (wanted is bool stated)
+            await Follows.SetAsync(conn, CurrentUser.Id, targetId, kind, stated, HttpContext.RequestAborted);
+
+        bool on = wanted ?? await Follows.ToggleAsync(conn, CurrentUser.Id, targetId, kind, HttpContext.RequestAborted);
 
         if (string.Equals(Request.Headers["X-Requested-With"], "fetch", StringComparison.Ordinal))
         {

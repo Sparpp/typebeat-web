@@ -21,7 +21,8 @@ public static class Follows
     /// <summary>
     /// Flips one edge and reports the state it landed in. Toggle semantics, matching the
     /// favourite button (the only other per-user toggle on the site): the caller posts "act on
-    /// this relation" rather than a desired state, so a second post undoes the first.
+    /// this relation" rather than a desired state, so a second post undoes the first. The site's
+    /// own buttons post the state they offer and go through <see cref="SetAsync"/>.
     ///
     /// Both halves are idempotent at the storage layer, which is what makes a double-submit (two
     /// clicks racing, a retried request) safe rather than a duplicate row or a crash: DELETE of a
@@ -59,8 +60,8 @@ public static class Follows
     }
 
     /// <summary>
-    /// Puts one edge into the stated state (the game's explicit add / remove friend, where <see cref="ToggleAsync"/>
-    /// is the website's flip). Idempotent: following a followed player, or unfollowing one you never followed,
+    /// Puts one edge into the stated state (the game's explicit add / remove friend, and the website's buttons, where
+    /// <see cref="ToggleAsync"/> is a flip). Idempotent: following a followed player, or unfollowing one you never followed,
     /// changes nothing.
     /// </summary>
     public static async Task SetAsync(

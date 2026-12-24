@@ -317,6 +317,44 @@ public class SetPageTest
         });
     }
 
+    // The card and the set page's own heart. Each page is read once, as one tab, while the favourite changes in another.
+    [TestCase("/beatmapsets?q=leaderboard+anthem", "favourite tabs")]
+    [TestCase("/beatmapsets/{0}", "favourite windows")]
+    public async Task Favourite_AButtonThatShowsAnOldState_StillDoesWhatItOffers(string page, string username)
+    {
+        long setId = PublicSiteSeed.LeaderboardSetId;
+        long userId = await WebsiteFixture.SeedUserAsync(username, username.Replace(' ', '.') + "@example.com", "hunter2hunter2");
+        using var client = await SignedInBrowserAsync(username, "hunter2hunter2");
+
+        async Task<bool> clickTwiceAsync()
+        {
+            string html = await client.GetStringAsync(string.Format(page, setId));
+
+            for (int tab = 0; tab < 2; tab++)
+            {
+                using var response = await client.PostAsync($"/beatmapsets/{setId}?handler=Favourite",
+                    new FormUrlEncodedContent(WebsiteFixture.FormFields(html, $"/beatmapsets/{setId}?handler=Favourite")));
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            }
+
+            return await HasFavouriteRowAsync(setId, userId);
+        }
+
+        int before = await FavouriteCountAsync(setId);
+        bool added = await clickTwiceAsync();
+        int with = await FavouriteCountAsync(setId);
+        bool kept = await clickTwiceAsync();
+        int after = await FavouriteCountAsync(setId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(added, Is.True, "two clicks on 'add' add");
+            Assert.That(with, Is.EqualTo(before + 1));
+            Assert.That(kept, Is.False, "two clicks on 'remove' remove");
+            Assert.That(after, Is.EqualTo(before));
+        });
+    }
+
     [Test]
     public async Task Favourite_Anonymous_IsSentToLogin()
     {

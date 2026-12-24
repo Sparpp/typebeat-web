@@ -110,7 +110,9 @@
         {
             <form class="js-fav-form" method="post" asp-page="/Beatmapsets/Set" asp-route-id="@Model.Id" asp-page-handler="Favourite">
                 <input type="hidden" name="returnUrl" value="@returnUrl" />
+                @* The button posts the state it offers, so one that shows an old state cannot do the opposite. *@
                 <button type="submit" data-fav-btn class="rail-btn @(Model.IsFavourited ? "is-on" : "")"
+                        name="on" value="@(Model.IsFavourited ? "false" : "true")"
                         aria-label="@(Model.IsFavourited ? "Remove from favourites" : "Add to favourites")">
                     @(Model.IsFavourited ? "♥" : "♡")
                 </button>

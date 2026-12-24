@@ -139,6 +139,44 @@ public class FollowingTest
         Assert.That(await HasFollowAsync(fanId, watchTargetId, "mapper"), Is.False, "watch row removed");
     }
 
+    // The profile is read once, as one tab, while the relation changes in another (or, for a follow, in the game).
+    [TestCase("Follow", "user", "follow tabs")]
+    [TestCase("Watch", "mapper", "watch tabs")]
+    public async Task AButtonThatShowsAnOldState_StillDoesWhatItOffers(string handler, string kind, string username)
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+        long viewerId = await InsertUserAsync(conn, username, new PasswordService().Hash(fan_password));
+        long targetId = await InsertUserAsync(conn, username + " target");
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        await WebsiteFixture.LoginAndVerifyAsync(client, username, fan_password);
+
+        async Task<bool> clickTwiceAsync()
+        {
+            string action = $"/users/{targetId}?handler={handler}";
+            string html = await client.GetStringAsync($"/users/{targetId}");
+
+            for (int tab = 0; tab < 2; tab++)
+            {
+                using var response = await client.PostAsync(action, new FormUrlEncodedContent(WebsiteFixture.FormFields(html, action)));
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            }
+
+            return await HasFollowAsync(viewerId, targetId, kind);
+        }
+
+        bool added = await clickTwiceAsync();
+        bool kept = await clickTwiceAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(added, Is.True, "two clicks on the hollow button add");
+            Assert.That(kept, Is.False, "two clicks on the filled button remove");
+        });
+    }
+
     [Test]
     public async Task Follow_FetchRequest_ReturnsJsonState()
     {

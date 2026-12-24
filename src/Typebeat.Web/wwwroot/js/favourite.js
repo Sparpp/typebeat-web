@@ -18,6 +18,9 @@
         if (btn && btn.dataset.busy) return;
         if (btn) btn.dataset.busy = '1';
 
+        const body = new FormData(form); // carries the antiforgery token + returnUrl
+        if (btn) body.append(btn.name, btn.value); // the state the button offers
+
         try {
             let res;
             try {
@@ -25,7 +28,7 @@
                     method: 'POST',
                     credentials: 'same-origin',
                     headers: { 'X-Requested-With': 'fetch' },
-                    body: new FormData(form) // carries the antiforgery token + returnUrl
+                    body: body
                 });
             } catch (err) {
                 console.error(err);
@@ -51,15 +54,21 @@
         }
     });
 
+    // Every card of the set: a profile can show one map under Maps and under Favourites.
     function applyState(form, data) {
-        const btn = form.querySelector('[data-fav-btn]');
+        const id = form.closest('.bset-card').dataset.setId;
+        document.querySelectorAll('.bset-card[data-set-id="' + id + '"]').forEach(function (card) { paint(card, data); });
+    }
+
+    function paint(card, data) {
+        const btn = card.querySelector('[data-fav-btn]');
         if (btn) {
             btn.classList.toggle('is-on', !!data.favourited);
+            btn.value = String(!data.favourited);
             btn.textContent = data.favourited ? '♥' : '♡'; // ♥ / ♡
             btn.setAttribute('aria-label', data.favourited ? 'Remove from favourites' : 'Add to favourites');
         }
-        const card = form.closest('[data-set-id]');
-        const countEl = card ? card.querySelector('[data-fav-count]') : null;
+        const countEl = card.querySelector('[data-fav-count]');
         if (countEl && typeof data.count === 'number') {
             countEl.textContent = data.count.toLocaleString('en-US');
         }

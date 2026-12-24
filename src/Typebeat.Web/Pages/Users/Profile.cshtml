@@ -80,7 +80,8 @@
                               asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Follow">
                             <input type="hidden" name="returnUrl" value="@followReturnUrl" />
                             <button type="submit" class="btn btn-small @(Model.FollowState.ViewerFollows ? "btn-ghost is-on" : "btn-primary")"
-                                    data-follow-btn data-follow-kind="user">
+                                    data-follow-btn data-follow-kind="user"
+                                    name="on" value="@(Model.FollowState.ViewerFollows ? "false" : "true")">
                                 @(Model.FollowState.ViewerFollows ? "following" : "follow")
                             </button>
                         </form>
@@ -92,6 +93,7 @@
                             <input type="hidden" name="returnUrl" value="@followReturnUrl" />
                             <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
                                     data-follow-btn data-follow-kind="mapper"
+                                    name="on" value="@(Model.FollowState.ViewerWatches ? "false" : "true")"
                                     title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
                                     aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
                                 <span aria-hidden="true">&#128276;</span>
