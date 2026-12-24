@@ -4176,7 +4176,14 @@
             btn.addEventListener('click', go);
             removeCardKeys();
             removeStartKey();
-            startKeyHandler = (e) => { if (e.key === ' ' || e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); go(); } };
+            startKeyHandler = (e) => {
+                if (e.key !== ' ' && e.code !== 'Space' && e.key !== 'Enter') return;
+                // 'close', a link of the header and the like are pressed with these keys too.
+                const control = e.target && e.target.closest && e.target.closest('a, button, summary, input, select, textarea');
+                if (control && control !== btn && control.getClientRects().length) return;
+                e.preventDefault();
+                go();
+            };
             document.addEventListener('keydown', startKeyHandler, true);
         }
 
