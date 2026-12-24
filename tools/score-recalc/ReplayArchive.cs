@@ -21,7 +21,8 @@ namespace Typebeat.Tools.ScoreRecalc;
 /// deliberately. <c>GET /api/v2/scores/{id}/replay</c> is public by design, and
 /// <c>GET /beatmapsets/{id}/download</c> serves the .osz; going through them means the tool needs
 /// no access to the server's file-store volume and can be run from anywhere the database is
-/// reachable. Reads only, and every byte is cached, so a re-run costs nothing.</para>
+/// reachable. Reads only, and every byte is cached, so a re-run costs nothing but the packages of
+/// sets that were uploaded again since.</para>
 ///
 /// <para>The beatmap is matched by the replay's own MD5 hash, never by beatmap id: the hash is the
 /// identity contract (<c>beatmaps.checksum_md5</c>, 001_init.sql), so a set whose package was
@@ -168,31 +169,49 @@ public sealed class ReplayArchive : IDisposable
     /// <summary>
     /// Pulls one set's package into the beatmap index. Cheap and idempotent; a set already scanned
     /// (or one with no downloadable package) is a no-op.
+    ///
+    /// <para>A set can be uploaded again after its package was cached, so a cached one that does not hold
+    /// every map in <paramref name="checksums"/> (those the site has in it now) is downloaded again.
+    /// The older package stays beside it, as <c>&lt;set id&gt;-&lt;md5&gt;.osz</c>, because the plays
+    /// made on it can be judged from nothing else.</para>
     /// </summary>
-    public async Task IndexSetAsync(long setId, CancellationToken ct)
+    public async Task IndexSetAsync(long setId, IReadOnlyCollection<string> checksums, CancellationToken ct)
     {
         if (scannedSets.Contains(setId))
             return;
 
-        string path = Path.Combine(cacheDir, "sets", $"{setId}.osz");
+        string sets = Path.Combine(cacheDir, "sets");
+        string path = Path.Combine(sets, $"{setId}.osz");
 
-        if (!File.Exists(path) || new FileInfo(path).Length == 0)
+        foreach (string older in Directory.EnumerateFiles(sets, $"{setId}-*.osz"))
+            IndexPackage(older);
+
+        byte[]? cached = File.Exists(path) && new FileInfo(path).Length > 0 ? await File.ReadAllBytesAsync(path, ct) : null;
+
+        if (cached is not null)
         {
-            var (package, refused) = await FetchAsync($"/beatmapsets/{setId}/download", ct);
+            IndexPackage(path);
 
-            if (package is null)
+            if (checksums.All(beatmapsByHash.ContainsKey))
             {
-                if (refused)
-                    scannedSets.Add(setId);
-
+                scannedSets.Add(setId);
                 return;
             }
-
-            await File.WriteAllBytesAsync(path, package, ct);
         }
 
-        IndexPackage(path);
-        scannedSets.Add(setId);
+        var (package, refused) = await FetchAsync($"/beatmapsets/{setId}/download", ct);
+
+        if (package is not null && (cached is null || !cached.AsSpan().SequenceEqual(package)))
+        {
+            if (cached is not null)
+                File.Move(path, Path.Combine(sets, $"{setId}-{Convert.ToHexStringLower(MD5.HashData(cached))}.osz"), overwrite: true);
+
+            await File.WriteAllBytesAsync(path, package, ct);
+            IndexPackage(path);
+        }
+
+        if (package is not null || refused)
+            scannedSets.Add(setId);
     }
 
     /// <summary>Indexes every .osu inside one package file (.osz or .typb; both are zips).</summary>

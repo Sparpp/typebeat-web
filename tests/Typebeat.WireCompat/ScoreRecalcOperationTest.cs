@@ -1,4 +1,7 @@
+using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using Dapper;
 using Npgsql;
 using Typebeat.Tools.ScoreRecalc;
@@ -174,7 +177,7 @@ public class ScoreRecalcOperationTest
             async (archive, cache, pauses) =>
             {
                 await archive.ReplayAsync(1, CancellationToken.None);
-                await archive.IndexSetAsync(1, CancellationToken.None);
+                await archive.IndexSetAsync(1, [], CancellationToken.None);
 
                 Assert.Multiple(() =>
                 {
@@ -231,6 +234,70 @@ public class ScoreRecalcOperationTest
             Assert.That(confirms(results, "--allow-unavailable-beatmaps"), Is.True);
             Assert.That(confirms(results.Skip(2).ToList()), Is.True, "the other two are the policy's to decide");
         });
+    }
+
+    /// <summary>
+    /// The cache outlives a run by weeks, and mappers go on updating their maps: a set whose cached
+    /// package is from before an update is fetched again, once, and a play on the older version still
+    /// finds the map it was made on, in this run and in the next.
+    /// </summary>
+    [Test]
+    public async Task ASetUploadedAgainSinceItWasCachedIsFetchedAgain()
+    {
+        var (before, oldHash) = package("first upload");
+        var (after, newHash) = package("second upload");
+        int requests = 0;
+
+        await withArchiveAsync(
+            _ =>
+            {
+                requests++;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(after) };
+            },
+            async (archive, cache, _) =>
+            {
+                await File.WriteAllBytesAsync(Path.Combine(cache, "sets", "1.osz"), before);
+
+                await archive.IndexSetAsync(1, [oldHash], CancellationToken.None);
+                Assert.That(requests, Is.Zero, "a package that is still right costs no request");
+            });
+
+        await withArchiveAsync(
+            _ =>
+            {
+                requests++;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(after) };
+            },
+            async (archive, cache, _) =>
+            {
+                await File.WriteAllBytesAsync(Path.Combine(cache, "sets", "1.osz"), before);
+
+                await archive.IndexSetAsync(1, [newHash], CancellationToken.None);
+
+                Assert.That(archive.BeatmapForHash(newHash), Is.Not.Null, "the map as the site has it now");
+                Assert.That(archive.BeatmapForHash(oldHash), Is.Not.Null, "and as older plays had it");
+                Assert.That(requests, Is.EqualTo(1));
+
+                using var next = new ReplayArchive("http://site.test", cache, new StubSite(_ => throw new HttpRequestException("not asked")));
+                await next.IndexSetAsync(1, [newHash], CancellationToken.None);
+
+                Assert.That(next.BeatmapForHash(newHash), Is.Not.Null);
+                Assert.That(next.BeatmapForHash(oldHash), Is.Not.Null);
+            });
+    }
+
+    /// <summary>A package of one map, and that map's hash.</summary>
+    private static (byte[] Package, string Hash) package(string title)
+    {
+        byte[] osu = Encoding.UTF8.GetBytes($"osu file format v14\n\n[Metadata]\nTitle:{title}\n");
+
+        using var buffer = new MemoryStream();
+
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create))
+        using (var entry = zip.CreateEntry("map.osu").Open())
+            entry.Write(osu);
+
+        return (buffer.ToArray(), Convert.ToHexStringLower(MD5.HashData(osu)));
     }
 
     /// <summary>

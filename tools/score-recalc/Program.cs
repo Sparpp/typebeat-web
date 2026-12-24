@@ -194,8 +194,8 @@ internal static class Cli
             scores = await LoadScoresAsync(conn, options, cts.Token);
             Console.WriteLine($"database: {scores.Count} score row(s) selected");
 
-            foreach (long setId in scores.Select(s => s.SetId).Distinct())
-                await source.IndexSetAsync(setId, cts.Token);
+            foreach (var set in scores.GroupBy(s => s.SetId))
+                await source.IndexSetAsync(set.Key, set.Where(s => s.MapServed).Select(s => s.CurrentChecksumMd5).Distinct().ToList(), cts.Token);
         }
 
         var results = new List<RecalcResult>();
