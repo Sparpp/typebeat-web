@@ -3,7 +3,7 @@ namespace Typebeat.Tools.ScoreRecalc;
 /// <summary>
 /// A row the sweep could not re-derive, grouped by WHY. Backlog 136 asks for an explicit decision
 /// on these rather than a silent default, and a single "no usable replay" bucket cannot carry one:
-/// the six causes have different fixes, different likelihoods of being the tool's fault rather than
+/// the causes have different fixes, different likelihoods of being the tool's fault rather than
 /// the data's, and different right answers.
 /// </summary>
 public enum UnreplayableCase
@@ -24,6 +24,20 @@ public enum UnreplayableCase
     /// individually in the report for that reason.
     /// </summary>
     Unreadable,
+
+    /// <summary>
+    /// The row names a stored replay and the site answers 404 for it: the player is restricted (whose
+    /// replays are "not found" like their profile), or the file is gone from the store. RECOMMENDED
+    /// POLICY: keep. A restricted player's rows are on no board meanwhile, and have to be what they were
+    /// if the restriction is lifted.
+    /// </summary>
+    ReplayNotServed,
+
+    /// <summary>
+    /// The replay could not be downloaded. A FETCH FAILURE like <see cref="BeatmapMissing"/>, and
+    /// treated the same: no recommended policy, and <c>supersede-apply</c> refuses while any remain.
+    /// </summary>
+    ReplayNotFetched,
 
     /// <summary>
     /// The replay decodes but holds no typing frames, so the run it claims to describe was never
@@ -233,6 +247,8 @@ public sealed class WritePlan
         SkipReason.NoReplay => UnreplayableCase.NoReplay,
         SkipReason.ReplayPruned => UnreplayableCase.Pruned,
         SkipReason.UndecodableReplay => UnreplayableCase.Unreadable,
+        SkipReason.ReplayNotServed => UnreplayableCase.ReplayNotServed,
+        SkipReason.ReplayNotFetched => UnreplayableCase.ReplayNotFetched,
         SkipReason.EmptyReplay => UnreplayableCase.EmptyReplay,
         SkipReason.BeatmapUnavailable => UnreplayableCase.BeatmapMissing,
         SkipReason.BeatmapReuploaded => UnreplayableCase.BeatmapChanged,
@@ -245,6 +261,8 @@ public sealed class WritePlan
     {
         UnreplayableCase.NoReplay => "no-replay",
         UnreplayableCase.Unreadable => "unreadable",
+        UnreplayableCase.ReplayNotServed => "replay-not-served",
+        UnreplayableCase.ReplayNotFetched => "replay-not-fetched",
         UnreplayableCase.EmptyReplay => "empty-replay",
         UnreplayableCase.BeatmapMissing => "beatmap-missing",
         UnreplayableCase.BeatmapChanged => "beatmap-changed",

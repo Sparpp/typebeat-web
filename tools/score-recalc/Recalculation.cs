@@ -305,6 +305,19 @@ public enum SkipReason
     UndecodableReplay,
 
     /// <summary>
+    /// The row names a stored replay and the site answers that there is none for us: its player is
+    /// restricted, or the file is gone from the store. Nothing is known about the bytes.
+    /// </summary>
+    ReplayNotServed,
+
+    /// <summary>
+    /// The replay could not be downloaded, after several attempts: the site was unreachable, over its
+    /// limit or answering with an error. Like <see cref="BeatmapUnavailable"/> a fact about this run and
+    /// not about the row, so a supersede APPLY refuses to proceed while any are outstanding.
+    /// </summary>
+    ReplayNotFetched,
+
+    /// <summary>
     /// The .osu the run was judged against is not in any package the tool could fetch, but the
     /// row's beatmap still hashes to it. So the map has NOT changed and this is a fetch failure:
     /// a cold cache, an unreachable site, a package route that 404s. It is fixable by re-running
@@ -444,6 +457,8 @@ public sealed record RecalcResult(
     public bool Unreplayable => Skip is SkipReason.NoReplay
                                      or SkipReason.ReplayPruned
                                      or SkipReason.UndecodableReplay
+                                     or SkipReason.ReplayNotServed
+                                     or SkipReason.ReplayNotFetched
                                      or SkipReason.EmptyReplay
                                      or SkipReason.BeatmapUnavailable
                                      or SkipReason.BeatmapReuploaded
@@ -1029,6 +1044,9 @@ public static class Recalculation
 
         if (decoded is null)
             return Skipped(stored, SkipReason.UndecodableReplay, null, mode);
+
+        if (decoded.Undelivered != SkipReason.None)
+            return Skipped(stored, decoded.Undelivered, null, mode);
 
         if (decoded.Score is not Score score || decoded.Playable is not IBeatmap playable)
             return Skipped(stored, MissingBeatmapReason(stored, decoded.MissingBeatmapHash), decoded.MissingBeatmapHash, mode);

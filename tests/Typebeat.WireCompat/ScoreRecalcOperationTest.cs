@@ -1,3 +1,4 @@
+using System.Net;
 using Dapper;
 using Npgsql;
 using Typebeat.Tools.ScoreRecalc;
@@ -156,6 +157,116 @@ public class ScoreRecalcOperationTest
             Assert.That(read.Select(r => (long)r["Stored"]!["ScoreId"]!), Is.EqualTo(new long[] { 1, 2, 3 }));
             Assert.That(read.Select(r => (string?)r["Skip"]), Is.All.EqualTo("NoReplay"));
         });
+    }
+
+    /// <summary>
+    /// The site allows a fixed number of anonymous reads a minute, which a sweep passes: a refusal is
+    /// waited out, for as long as it asks, and the replay is there afterwards.
+    /// </summary>
+    [Test]
+    public async Task AReadLimitIsWaitedOut()
+    {
+        byte[] served = "the bytes the site stores"u8.ToArray();
+        int requests = 0;
+
+        await withArchiveAsync(
+            _ => ++requests <= 2 ? limited(TimeSpan.FromSeconds(17)) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(served) },
+            async (archive, cache, pauses) =>
+            {
+                await archive.ReplayAsync(1, CancellationToken.None);
+                await archive.IndexSetAsync(1, CancellationToken.None);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(pauses, Is.EqualTo(new[] { TimeSpan.FromSeconds(17), TimeSpan.FromSeconds(17) }));
+                    Assert.That(File.ReadAllBytes(Path.Combine(cache, "replays", "1.osr")), Is.EqualTo(served));
+                    Assert.That(File.Exists(Path.Combine(cache, "sets", "1.osz")), Is.True);
+                });
+            });
+
+        static HttpResponseMessage limited(TimeSpan wait)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(wait);
+            return response;
+        }
+    }
+
+    /// <summary>
+    /// "Stored bytes did not decode" is said of bytes only. A download that failed stops an apply, as a
+    /// package that was not fetched does, and a replay the site has nothing for is a case of its own.
+    /// </summary>
+    [Test]
+    public async Task ADownloadThatFailedIsNotADamagedReplay()
+    {
+        var stored = new StoredScore(1, 1, 1, 1000, 0.9, 1, 9, "S", true, true, true, "{}", "{}", "[]", 5, true, 4, null, null, null, null, null);
+        var answers = new Dictionary<long, Func<HttpResponseMessage>>
+        {
+            [1] = () => new HttpResponseMessage(HttpStatusCode.BadGateway),
+            [2] = () => throw new HttpRequestException("no connection"),
+            [3] = () => new HttpResponseMessage(HttpStatusCode.NotFound),
+            [4] = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("not a replay") },
+        };
+
+        var results = new List<RecalcResult>();
+
+        await withArchiveAsync(
+            request => answers[long.Parse(request.RequestUri!.Segments[^2].TrimEnd('/'))](),
+            async (archive, _, pauses) =>
+            {
+                foreach (long id in answers.Keys)
+                    results.Add(Recalculation.Run(stored with { ScoreId = id }, await archive.ReplayAsync(id, CancellationToken.None), mode: RecalcMode.Supersede));
+
+                Assert.That(pauses, Is.Not.Empty, "an error is tried again before it counts");
+            });
+
+        Assert.That(results.Select(r => r.Skip), Is.EqualTo(new[]
+        {
+            SkipReason.ReplayNotFetched, SkipReason.ReplayNotFetched, SkipReason.ReplayNotServed, SkipReason.UndecodableReplay,
+        }));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(confirms(results), Is.False, "a failed download stops the apply");
+            Assert.That(confirms(results, "--allow-unavailable-beatmaps"), Is.True);
+            Assert.That(confirms(results.Skip(2).ToList()), Is.True, "the other two are the policy's to decide");
+        });
+    }
+
+    /// <summary>Whether an apply of these results, with "keep" for every case, would get past its last refusals.</summary>
+    private static bool confirms(IReadOnlyList<RecalcResult> results, params string[] more)
+    {
+        string[] args = ["supersede-apply", "--unreplayable", "keep", "--expect-superseded", "0", "--expect-unreproducible", results.Count.ToString(), .. more];
+        Assert.That(Cli.Options.TryParse(args, out var options, out string error), Is.True, error);
+
+        return Cli.ConfirmSupersede(options, WritePlan.Build(results, RecalcMode.Supersede, options.Unreplayable, filtered: false), results);
+    }
+
+    /// <summary>A <see cref="ReplayArchive"/> on a cache of its own, answered by <paramref name="site"/>, that notes its pauses instead of taking them.</summary>
+    private static async Task withArchiveAsync(Func<HttpRequestMessage, HttpResponseMessage> site, Func<ReplayArchive, string, List<TimeSpan>, Task> test)
+    {
+        string cache = Directory.CreateTempSubdirectory("typebeat-recalc-").FullName;
+        var pauses = new List<TimeSpan>();
+
+        try
+        {
+            using var archive = new ReplayArchive("http://site.test", cache, new StubSite(site), (pause, _) =>
+            {
+                pauses.Add(pause);
+                return Task.CompletedTask;
+            });
+
+            await test(archive, cache, pauses);
+        }
+        finally
+        {
+            Directory.Delete(cache, true);
+        }
+    }
+
+    private sealed class StubSite(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(answer(request));
     }
 
     /// <summary>The row re-derived to twice its total, which is all an apply needs to have something to write.</summary>

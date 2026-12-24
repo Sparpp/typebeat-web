@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using LineBufferedReader = typebeat.Game.IO.LineBufferedReader;
 using System.Security.Cryptography;
 using typebeat.Game.Beatmaps;
@@ -40,36 +41,128 @@ public sealed class ReplayArchive : IDisposable
 
     private static readonly TypeBeatRuleset ruleset = new();
 
-    public ReplayArchive(string siteUrl, string cacheDir)
+    /// <summary>How often one file is asked for before it counts as not fetched.</summary>
+    private const int max_attempts = 5;
+
+    /// <summary>
+    /// After this many files in a row that could not be fetched the site is taken to be down, and the
+    /// rest get one attempt each instead of a wait per file. A read limit is waited out all the same.
+    /// </summary>
+    private const int failures_before_giving_up = 3;
+
+    private readonly Func<TimeSpan, CancellationToken, Task> wait;
+
+    private int failuresInARow;
+    private bool limitMentioned;
+
+    /// <param name="handler">What answers the requests; the network when null.</param>
+    /// <param name="wait">What a pause between two attempts is; a real one when null.</param>
+    public ReplayArchive(string siteUrl, string cacheDir, HttpMessageHandler? handler = null, Func<TimeSpan, CancellationToken, Task>? wait = null)
     {
         this.siteUrl = siteUrl.TrimEnd('/');
         this.cacheDir = cacheDir;
+        this.wait = wait ?? Task.Delay;
 
         Directory.CreateDirectory(Path.Combine(cacheDir, "replays"));
         Directory.CreateDirectory(Path.Combine(cacheDir, "sets"));
 
-        http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        http = new HttpClient(handler ?? new HttpClientHandler()) { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.Add("User-Agent", "typebeat-score-recalc/1");
 
         LyricBeatmapDecoder.Register();
     }
 
-    /// <summary>Cached .osr bytes for one score, or null when the server holds no replay for it.</summary>
-    public async Task<byte[]?> ReplayBytesAsync(long scoreId, CancellationToken ct)
+    /// <summary>
+    /// One score's replay, from the cache or the site, decoded (<see cref="Decode"/>). Null only when
+    /// the bytes are there and do not decode: a replay the site did not hand over says so in
+    /// <see cref="DecodedReplay.Undelivered"/>.
+    /// </summary>
+    public async Task<DecodedReplay?> ReplayAsync(long scoreId, CancellationToken ct)
     {
         string path = Path.Combine(cacheDir, "replays", $"{scoreId}.osr");
 
         if (File.Exists(path) && new FileInfo(path).Length > 0)
-            return await File.ReadAllBytesAsync(path, ct);
+            return Decode(await File.ReadAllBytesAsync(path, ct));
 
-        var response = await http.GetAsync($"{siteUrl}/api/v2/scores/{scoreId}/replay", ct);
+        var (bytes, refused) = await FetchAsync($"/api/v2/scores/{scoreId}/replay", ct);
 
-        if (!response.IsSuccessStatusCode)
-            return null;
+        if (bytes is null)
+            return new DecodedReplay(null, null, null, null, refused ? SkipReason.ReplayNotServed : SkipReason.ReplayNotFetched);
 
-        byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct);
         await File.WriteAllBytesAsync(path, bytes, ct);
-        return bytes;
+        return Decode(bytes);
+    }
+
+    /// <summary>
+    /// GETs one file. No bytes means either that the site answered it has no such file for us
+    /// (<c>Refused</c>, a 404) or that it could not be had: a limit, an error or no connection, each
+    /// tried again first, because a run asks for more than the site's read limit allows in a minute
+    /// and lasts longer than a deploy.
+    /// </summary>
+    private async Task<(byte[]? Bytes, bool Refused)> FetchAsync(string route, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            var pause = TimeSpan.FromSeconds(5 * attempt);
+            bool again = failuresInARow < failures_before_giving_up;
+
+            try
+            {
+                using var response = await http.GetAsync(siteUrl + route, ct);
+
+                if (response.IsSuccessStatusCode)
+                {
+                    byte[] bytes = await response.Content.ReadAsByteArrayAsync(ct);
+                    failuresInARow = 0;
+                    return (bytes, false);
+                }
+
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    failuresInARow = 0;
+                    return (null, true);
+                }
+
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    pause = RetryAfter(response);
+                    again = true;
+
+                    if (!limitMentioned)
+                    {
+                        limitMentioned = true;
+                        Console.Error.WriteLine("The site's read limit is reached. This run waits as long as the site asks, every time.");
+                    }
+                }
+                else if ((int)response.StatusCode < 500)
+                {
+                    again = false;
+                }
+            }
+            catch (HttpRequestException)
+            {
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // The client's own timeout.
+            }
+
+            if (!again || attempt == max_attempts)
+            {
+                failuresInARow++;
+                return (null, false);
+            }
+
+            await wait(pause, ct);
+        }
+    }
+
+    private static TimeSpan RetryAfter(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        var asked = header?.Delta ?? header?.Date - DateTimeOffset.UtcNow ?? TimeSpan.FromMinutes(1);
+
+        return TimeSpan.FromSeconds(Math.Clamp(asked.TotalSeconds, 1, 300));
     }
 
     /// <summary>
@@ -78,22 +171,28 @@ public sealed class ReplayArchive : IDisposable
     /// </summary>
     public async Task IndexSetAsync(long setId, CancellationToken ct)
     {
-        if (!scannedSets.Add(setId))
+        if (scannedSets.Contains(setId))
             return;
 
         string path = Path.Combine(cacheDir, "sets", $"{setId}.osz");
 
         if (!File.Exists(path) || new FileInfo(path).Length == 0)
         {
-            var response = await http.GetAsync($"{siteUrl}/beatmapsets/{setId}/download", ct);
+            var (package, refused) = await FetchAsync($"/beatmapsets/{setId}/download", ct);
 
-            if (!response.IsSuccessStatusCode)
+            if (package is null)
+            {
+                if (refused)
+                    scannedSets.Add(setId);
+
                 return;
+            }
 
-            await File.WriteAllBytesAsync(path, await response.Content.ReadAsByteArrayAsync(ct), ct);
+            await File.WriteAllBytesAsync(path, package, ct);
         }
 
         IndexPackage(path);
+        scannedSets.Add(setId);
     }
 
     /// <summary>Indexes every .osu inside one package file (.osz or .typb; both are zips).</summary>
@@ -215,9 +314,10 @@ public sealed class ReplayArchive : IDisposable
 
     /// <summary>
     /// <paramref name="Score"/> and <paramref name="Playable"/> are null when the beatmap could not
-    /// be resolved, in which case <paramref name="MissingBeatmapHash"/> says which one was wanted.
+    /// be resolved, in which case <paramref name="MissingBeatmapHash"/> says which one was wanted, or
+    /// when there are no bytes at all, in which case <paramref name="Undelivered"/> says why.
     /// </summary>
-    public sealed record DecodedReplay(Score? Score, IBeatmap? Playable, string? BeatmapHash, string? MissingBeatmapHash);
+    public sealed record DecodedReplay(Score? Score, IBeatmap? Playable, string? BeatmapHash, string? MissingBeatmapHash, SkipReason Undelivered = SkipReason.None);
 
     /// <summary>
     /// The one abstract seam <see cref="LegacyScoreDecoder"/> leaves open: which ruleset, and where

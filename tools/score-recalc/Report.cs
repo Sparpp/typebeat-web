@@ -451,6 +451,12 @@ public static class Report
         UnreplayableCase.Unreadable =>
             "stored bytes did not decode. This is evidence of a storage or encoding bug, not a fact about the "
             + "play, so investigate rather than rewrite. Ids listed below.",
+        UnreplayableCase.ReplayNotServed =>
+            "the site answers 404 for a replay the row says is stored: the player is restricted (their "
+            + "rows are on no board meanwhile), or the file is gone. Recommended keep.",
+        UnreplayableCase.ReplayNotFetched =>
+            "the replay could not be downloaded, after several attempts: a FETCH failure, fixable by re-running. "
+            + "What was fetched is kept in the cache. supersede-apply refuses while any remain.",
         UnreplayableCase.EmptyReplay =>
             "the file exists but holds no typing frames, so the run was never recorded. Same standing as no-replay.",
         UnreplayableCase.BeatmapMissing =>
@@ -822,6 +828,8 @@ public static class Report
         SkipReason.NoReplay => "no stored replay",
         SkipReason.ReplayPruned => "replay pruned by retention",
         SkipReason.UndecodableReplay => "replay did not decode",
+        SkipReason.ReplayNotServed => "replay not served (404)",
+        SkipReason.ReplayNotFetched => "replay not fetched",
         SkipReason.BeatmapUnavailable => "beatmap not fetched",
         SkipReason.BeatmapReuploaded => "beatmap re-uploaded since",
         SkipReason.EmptyReplay => "replay holds no frames",

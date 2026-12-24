@@ -206,11 +206,13 @@ internal static class Cli
 
             if (stored.HasReplay)
             {
-                byte[]? osr = options.OfflineDir is string dir
-                    ? ReadOfflineReplay(dir, stored.ScoreId)
-                    : await source.ReplayBytesAsync(stored.ScoreId, cts.Token);
-
-                decoded = osr is null ? null : source.Decode(osr);
+                if (options.OfflineDir is string dir)
+                {
+                    byte[]? osr = ReadOfflineReplay(dir, stored.ScoreId);
+                    decoded = osr is null ? null : source.Decode(osr);
+                }
+                else
+                    decoded = await source.ReplayAsync(stored.ScoreId, cts.Token);
             }
 
             RecalcResult result;
@@ -369,7 +371,7 @@ internal static class Cli
     /// failure of "the operator is applying the run they read about", and none of them is a
     /// tolerance: they either hold or they do not.
     /// </summary>
-    private static bool ConfirmSupersede(Options options, WritePlan plan, IReadOnlyList<RecalcResult> results)
+    internal static bool ConfirmSupersede(Options options, WritePlan plan, IReadOnlyList<RecalcResult> results)
     {
         if (plan.Undecided.Count > 0)
         {
@@ -390,6 +392,14 @@ internal static class Cli
             Console.Error.WriteLine("       fact about the data, and applying around it leaves a board where some rows are");
             Console.Error.WriteLine("       superseded and some are not for a reason nobody can see later. Re-run somewhere the");
             Console.Error.WriteLine("       packages are reachable, or pass --allow-unavailable-beatmaps to accept the gap.");
+            return false;
+        }
+
+        if (plan.Unreplayable.TryGetValue(UnreplayableCase.ReplayNotFetched, out var notFetched) && !options.AllowUnavailableBeatmaps)
+        {
+            Console.Error.WriteLine($"error: {notFetched.Count} replay(s) could not be downloaded. That is a fetch failure too, and applying");
+            Console.Error.WriteLine("       around it leaves those rows behind. Run it again, which only asks for what is missing,");
+            Console.Error.WriteLine("       or pass --allow-unavailable-beatmaps to accept the gap.");
             return false;
         }
 
@@ -611,6 +621,10 @@ internal static class Cli
                                  a bare <keep|unrank> sets every case at once. Cases:
                                    no-replay        no replay was ever stored
                                    unreadable       stored bytes do not decode
+                                   replay-not-served
+                                                    the site answers 404 for a stored replay
+                                   replay-not-fetched
+                                                    the replay could not be downloaded (a FETCH failure)
                                    empty-replay     decodes but holds no typing frames
                                    beatmap-missing  the .osu could not be fetched (a FETCH failure)
                                    beatmap-changed  the set was re-uploaded; that .osu is gone
@@ -632,8 +646,9 @@ internal static class Cli
                                  no behaviour: it exists so the sweep cannot be started by anyone who
                                  has not read how many there are.
               --allow-unavailable-beatmaps
-                                 proceed even though some packages could not be fetched, accepting a
-                                 partly superseded leaderboard
+                                 proceed even though some packages or replays could not be fetched,
+                                 accepting a partly superseded leaderboard. The policy of their case
+                                 applies to them, so do not combine it with unrank
               --allow-refused-rows
                                  proceed even though some rows failed the same-run gate
 
