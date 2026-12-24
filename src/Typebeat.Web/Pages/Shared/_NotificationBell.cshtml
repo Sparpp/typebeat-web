@@ -10,7 +10,7 @@
 
     Exactly one query per page render lives here: a capped count over the partial unread index
     (Notifications.UnreadCountAsync). The panel's contents are NOT rendered here; they are fetched
-    from /watching?handler=Panel the first time the dropdown opens.
+    from /watching?handler=Panel whenever the dropdown opens.
 *@
 @{
     var bellUser = Context.SessionUser();
