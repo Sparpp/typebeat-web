@@ -1043,6 +1043,13 @@ img { max-width: 100%; }
     margin-top: var(--space-1);
 }
 
+/* Where the card is too narrow for the chip (phones), its parts go onto a second line instead of under the rail. */
+.bset-card__meta .chip {
+    flex-wrap: wrap;
+    row-gap: 0;
+    max-width: 100%;
+}
+
 /* The multi-difficulty chip (backlog 327): a real button that cycles the set's difficulties.
    One star per difficulty (at most BeatmapsetCardModel.StackCap), each in its own colour, stacked
    in one grid cell: the current one on top at full size, the rest behind it, each a step further
