@@ -233,6 +233,34 @@ public class ScoreRecalcOperationTest
         });
     }
 
+    /// <summary>
+    /// The site hands out no package for a set that was taken down, nor one with a difficulty that was
+    /// dropped. A play on such a map is counted and left to the policy: only a map the site does have
+    /// and did not deliver stops the apply.
+    /// </summary>
+    [Test]
+    public async Task APlayOnAMapTheSiteNoLongerHasDoesNotStopTheApply()
+    {
+        long deleted = await addScoreAsync(await addMapAsync("deleted"), ranked: true);
+        long droppedDifficulty = await addScoreAsync(await addMapAsync("ranked", live: false), ranked: true);
+        long published = await addScoreAsync(await addMapAsync("pending"), ranked: true);
+
+        await using var conn = await openAsync();
+        var results = (await loadAsync(conn, deleted, droppedDifficulty, published))
+                      .Select(stored => Recalculation.Run(
+                          stored with { HasReplay = true },
+                          new ReplayArchive.DecodedReplay(null, null, null, stored.CurrentChecksumMd5),
+                          mode: RecalcMode.Supersede))
+                      .ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Select(r => r.Skip), Is.EqualTo(new[] { SkipReason.BeatmapWithdrawn, SkipReason.BeatmapWithdrawn, SkipReason.BeatmapUnavailable }));
+            Assert.That(confirms(results), Is.False, "a published map that did not arrive is still a failed fetch");
+            Assert.That(confirms(results.Take(2).ToList()), Is.True);
+        });
+    }
+
     /// <summary>Whether an apply of these results, with "keep" for every case, would get past its last refusals.</summary>
     private static bool confirms(IReadOnlyList<RecalcResult> results, params string[] more)
     {
@@ -291,7 +319,7 @@ public class ScoreRecalcOperationTest
         return conn;
     }
 
-    private async Task<long> addMapAsync(string status, string? ratings = null)
+    private async Task<long> addMapAsync(string status, string? ratings = null, bool live = true)
     {
         await using var conn = await openAsync();
 
@@ -303,11 +331,11 @@ public class ScoreRecalcOperationTest
 
         return await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, ratings)
-            VALUES (@setId, 'type!beat', 0, md5('recalc' || @setId), 60, 30, 1.5, CAST(@ratings AS jsonb))
+            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, ratings, filename)
+            VALUES (@setId, 'type!beat', 0, md5('recalc' || @setId), 60, 30, 1.5, CAST(@ratings AS jsonb), @filename)
             RETURNING id
             """,
-            new { setId, ratings });
+            new { setId, ratings, filename = live ? "map.osu" : null });
     }
 
     private async Task<long> addScoreAsync(long beatmapId, bool ranked, bool held = false)

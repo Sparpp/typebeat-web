@@ -240,7 +240,7 @@ public static class Report
                 output.WriteLine($"    ... and {failures.Count - 40} more");
         }
 
-        var unavailable = skipped.Where(r => r.Skip is SkipReason.BeatmapUnavailable or SkipReason.BeatmapReuploaded)
+        var unavailable = skipped.Where(r => r.Skip is SkipReason.BeatmapUnavailable or SkipReason.BeatmapReuploaded or SkipReason.BeatmapWithdrawn)
                                  .Select(r => r.Detail)
                                  .Distinct()
                                  .ToList();
@@ -465,6 +465,9 @@ public static class Report
         UnreplayableCase.BeatmapChanged =>
             "the set was re-uploaded, so the exact .osu the run was judged on is gone. Re-running cannot fix it, "
             + "and judging the run against the map's current cells would score a different map.",
+        UnreplayableCase.BeatmapWithdrawn =>
+            "the set was taken down, or the difficulty dropped from it, so the site hands out no .osu for it. "
+            + "Not a fetch failure: re-running cannot fix it. Recommended keep.",
         UnreplayableCase.FailedRun =>
             "passed = false. Health is not simulated and both 109 and 133 moved when a cell costs it, so where this "
             + "run would have ended today is not derivable. It is also not competing for a board place.",
@@ -832,6 +835,7 @@ public static class Report
         SkipReason.ReplayNotFetched => "replay not fetched",
         SkipReason.BeatmapUnavailable => "beatmap not fetched",
         SkipReason.BeatmapReuploaded => "beatmap re-uploaded since",
+        SkipReason.BeatmapWithdrawn => "beatmap no longer on the site",
         SkipReason.EmptyReplay => "replay holds no frames",
         SkipReason.FailedRun => "failed run (not replayable)",
         SkipReason.NotReproducible => "old rule not reproduced",

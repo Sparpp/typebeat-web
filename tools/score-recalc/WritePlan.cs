@@ -65,6 +65,13 @@ public enum UnreplayableCase
     BeatmapChanged,
 
     /// <summary>
+    /// The site hands the map out to nobody: its set was deleted, removed or hidden, or the difficulty
+    /// was dropped from it. RECOMMENDED POLICY: keep. Such a play is on no board while its map is gone,
+    /// and a set that comes back can be swept then.
+    /// </summary>
+    BeatmapWithdrawn,
+
+    /// <summary>
     /// <c>passed = false</c>. A failed run's replay ends where its health ran out, and both backlog
     /// 109 and 133 moved when a cell costs health, so where the same run would have ended under
     /// today's rules is not derivable from a recording of yesterday's. RECOMMENDED POLICY: keep.
@@ -252,6 +259,7 @@ public sealed class WritePlan
         SkipReason.EmptyReplay => UnreplayableCase.EmptyReplay,
         SkipReason.BeatmapUnavailable => UnreplayableCase.BeatmapMissing,
         SkipReason.BeatmapReuploaded => UnreplayableCase.BeatmapChanged,
+        SkipReason.BeatmapWithdrawn => UnreplayableCase.BeatmapWithdrawn,
         SkipReason.FailedRun => UnreplayableCase.FailedRun,
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "not an unreplayable row"),
     };
@@ -266,6 +274,7 @@ public sealed class WritePlan
         UnreplayableCase.EmptyReplay => "empty-replay",
         UnreplayableCase.BeatmapMissing => "beatmap-missing",
         UnreplayableCase.BeatmapChanged => "beatmap-changed",
+        UnreplayableCase.BeatmapWithdrawn => "beatmap-withdrawn",
         UnreplayableCase.FailedRun => "failed-run",
         UnreplayableCase.Pruned => "pruned",
         _ => value.ToString(),

@@ -342,9 +342,12 @@ internal static class Cli
                     NULL::text                   AS Ratings,
                     s.replay_pruned_at IS NOT NULL AS ReplayPruned,
                     s.discord_held               AS DiscordHeld,
-                    s.pp_version::int            AS PpVersion
+                    s.pp_version::int            AS PpVersion,
+                    bs.status IN {Typebeat.Web.Endpoints.BeatmapsetEndpoints.PublishedSql}
+                      AND b.filename IS NOT NULL AS MapServed
              FROM scores s
              JOIN beatmaps b ON b.id = s.beatmap_id
+             JOIN beatmapsets bs ON bs.id = b.set_id
              WHERE s.ruleset_id = 0 {filter} {ceiling}
              ORDER BY s.id
              {limit}
@@ -628,6 +631,9 @@ internal static class Cli
                                    empty-replay     decodes but holds no typing frames
                                    beatmap-missing  the .osu could not be fetched (a FETCH failure)
                                    beatmap-changed  the set was re-uploaded; that .osu is gone
+                                   beatmap-withdrawn
+                                                    the set was taken down, or the difficulty dropped
+                                                    from it, so the site hands out no .osu for it
                                    failed-run       passed = false, so health is not re-derivable
                                    pruned           the server's retention sweep deleted the replay
                                                     (never set by a bare keep|unrank: name it)

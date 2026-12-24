@@ -67,7 +67,11 @@ public sealed record StoredScore(
     // scores.discord_held and scores.pp_version, read only so an apply can tell whether the row is
     // still the one the sweep read. Appended, like the two above.
     bool DiscordHeld = false,
-    int PpVersion = 0)
+    int PpVersion = 0,
+    // Whether the site hands this map out to anybody: its set is published and the difficulty is still
+    // in it (beatmaps.filename is only set on those). True for an offline score, which has no beatmap
+    // row to say otherwise.
+    bool MapServed = true)
 {
     /// <summary>
     /// Whether this row was judged on a LADDER THIS CODE NO LONGER HAS, i.e. whether reproducing it
@@ -337,6 +341,14 @@ public enum SkipReason
     BeatmapReuploaded,
 
     /// <summary>
+    /// The row's beatmap still hashes to what the replay names, but the site does not hand it out: the
+    /// set was deleted, removed or hidden, or the difficulty was dropped from it
+    /// (<see cref="StoredScore.MapServed"/>). So the package answering 404, or not holding the map, is
+    /// the site working as meant and not a fetch failure, and running again cannot change it.
+    /// </summary>
+    BeatmapWithdrawn,
+
+    /// <summary>
     /// The .osr holds no typing frames at all, so the run it describes was never recorded. Scores
     /// from before replay recording worked carry one of these: the file exists (and the row reads
     /// as having a replay) but there is nothing in it to re-derive from.
@@ -462,6 +474,7 @@ public sealed record RecalcResult(
                                      or SkipReason.EmptyReplay
                                      or SkipReason.BeatmapUnavailable
                                      or SkipReason.BeatmapReuploaded
+                                     or SkipReason.BeatmapWithdrawn
                                      or SkipReason.FailedRun;
 
     public bool Moves =>
@@ -1491,14 +1504,17 @@ public static class Recalculation
     /// tool could ever fix it. If the row's map still hashes to what the replay names, the package
     /// simply was not fetched (cold cache, unreachable site) and the sweep is INCOMPLETE rather than
     /// blocked. If it hashes to something else, the set was re-uploaded and the exact .osu the run
-    /// was judged on is gone for good.
+    /// was judged on is gone for good. If it hashes the same and the site hands it out to nobody, there
+    /// is nothing to fetch either.
     /// </summary>
     private static SkipReason MissingBeatmapReason(StoredScore stored, string? wantedHash)
         => !string.IsNullOrEmpty(stored.CurrentChecksumMd5)
            && !string.IsNullOrEmpty(wantedHash)
            && !string.Equals(stored.CurrentChecksumMd5, wantedHash, StringComparison.OrdinalIgnoreCase)
             ? SkipReason.BeatmapReuploaded
-            : SkipReason.BeatmapUnavailable;
+            : stored.MapServed
+                ? SkipReason.BeatmapUnavailable
+                : SkipReason.BeatmapWithdrawn;
 
     private static Dictionary<string, int> WithoutMistypes(IReadOnlyDictionary<string, int> counts)
     {
