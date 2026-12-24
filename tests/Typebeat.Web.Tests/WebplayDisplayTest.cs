@@ -2007,6 +2007,20 @@ public class WebplayDisplayTest
         });
     }
 
+    /// <summary>A hold's ticks raise the combo, so they count in its maximum too: seven cells, two hold tails and one tick.</summary>
+    [Test]
+    public void AFullComboWithHoldTicksIsPerfectToo()
+    {
+        var combo = Card(Harness(), "holds").GetProperty("cells").GetProperty("stats").EnumerateArray()
+            .Single(c => c.GetProperty("key").GetString() == "combo");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(combo.GetProperty("value").GetString(), Is.EqualTo("10 / 10"));
+            Assert.That(combo.GetProperty("perfect").GetBoolean(), Is.True);
+        });
+    }
+
     /// <summary>
     /// A FAILED run's card shows the JUDGED-only accuracy, which is what the desktop attaches to a
     /// failed score and the server stores. The fixture types "ab cd" clean, then leaves a 15-word line

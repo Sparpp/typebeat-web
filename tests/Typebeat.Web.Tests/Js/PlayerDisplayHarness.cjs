@@ -2148,6 +2148,18 @@ function holdEngineRun() {
     return { openedAt1000: openedAt1000, tails: tails, ticks: ticks };
 }
 
+// The results card of the same line with every key on time and both holds held to their ends.
+function holdCard() {
+    const engine = engineFor(build(holdOsu));
+    for (const [c, t] of [['s', 1000], ['o', 1500], [' ', 1800], ['l', 2000], ['o', 2200], ['n', 2400], ['g', 2600]]) {
+        engine.update(t);
+        engine.processKey(c, t);
+    }
+    engine.update(8000);
+    return { cells: D.resultCells(TB.computeScore(engine), {}) };
+}
+
 out.holds = holdDisplay();
+out.resultCard.holds = holdCard();
 
 process.stdout.write(JSON.stringify(out));

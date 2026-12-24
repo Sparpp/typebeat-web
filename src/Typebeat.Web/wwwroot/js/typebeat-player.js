@@ -2053,8 +2053,9 @@
     //    miss to the player, as it is on the desktop panel (TypeBeatRuleset's statistic mapping,
     //    backlog 213) and in the set page's score rows (ScoreRowModel's MissColumn). The separate
     //    'typos' figure is the other number, wrong KEYPRESSES (counts.mistypes, backlog 140).
-    //  - Max combo reads 'N / total' against maximumStatistics.great (one per typeable cell, the
-    //    most a run can reach), with the desktop ComboStatistic's PERFECT marker when they are equal.
+    //  - Max combo reads 'N / total' against the most a run can reach, one per typeable cell and hold
+    //    tail (maximumStatistics.great) and one per hold tick (large_tick_hit), with the desktop
+    //    ComboStatistic's PERFECT marker when they are equal.
     //  - A FAILED run shows the JUDGED-only accuracy (computeScore's accuracyJudged), which is what
     //    the desktop attaches to a failed score and what the server stores and the profile shows.
     //    The whole-map `accuracy` would read lower, since it charges every cell the fail left
@@ -2090,7 +2091,8 @@
         const m = meta || {};
         const counts = results.counts;
         const judgedOnly = !results.passed && typeof results.accuracyJudged === 'number';
-        const comboMax = results.maximumStatistics ? results.maximumStatistics.great : 0;
+        const most = results.maximumStatistics || {};
+        const comboMax = (most.great || 0) + (most.large_tick_hit || 0);
         const perfect = comboMax > 0 && results.maxCombo === comboMax;
         const hasStars = typeof m.stars === 'number' && isFinite(m.stars);
         return {
