@@ -78,8 +78,7 @@ const gapOsu = OSU_HEADER +
 function build(osu) { return TB.buildBeatmap(TB.parseLyricOsu(osu)); }
 
 // Every scenario in this file was authored on the skip-OFF arm (a mid-word space is a typo, typed
-// through, never a word skip). Since backlog 198 the engine DEFAULTS to skip-on, so the arm is
-// declared at each construction rather than inherited: these pins are about the display, and none
+// through, never a word skip), so the arm is declared at each construction rather than inherited: these pins are about the display, and none
 // of them means to exercise the skip.
 function engineFor(map) {
     const engine = new TB.TypingEngine(map);

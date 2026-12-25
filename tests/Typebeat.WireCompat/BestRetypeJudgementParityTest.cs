@@ -123,7 +123,7 @@ public class BestRetypeJudgementParityTest
         FirstCharTiming = true,
         WrongInputOnWordGaps = true,
         StrictSpaces = true,
-        SpaceSkipsWord = true,
+        SpaceSkipsWord = false,
         FletcherEnabled = true,
         FlexibleLineSnap = true,
         BoundedRush = true,

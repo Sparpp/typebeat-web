@@ -882,4 +882,28 @@ out.keyboard = {
     })
 };
 
+// ---- 8. the game's defaults a play here takes ----------------------------------------------------
+// The song is a second into "ab cd" while the player types 'a', a space inside the word and 'b' after it.
+out.defaults = (function () {
+    setCoarse(true);
+    const run = mount(abcdOsu, 'click');
+    const engine = run.api.engine;
+    advanceClockTo(run.api, 1000.3);
+    edit(run, S + 'a', 'insertText');
+    advanceClockTo(run.api, 1400.3);
+    edit(run, S + ' ', 'insertText');
+    advanceClockTo(run.api, 2200.3);
+    const row = findByClass(run.container, 'tb-line-cur');
+    const result = {
+        caret: engine.caretIndex,
+        states: engine.lines[0].cells.map(c => c.state),
+        bands: !!findByClass(row, 'tb-band'),
+        banded: !!findByClass(row, 'tb-sweep-banded'),
+        songCaret: Number(findByClass(run.container, 'tb-caret-sung').style.opacity || 0),
+        playerCaret: Number(findByClass(run.container, 'tb-caret-player').style.opacity || 0)
+    };
+    run.api.destroy();
+    return result;
+})();
+
 process.stdout.write(JSON.stringify(out));

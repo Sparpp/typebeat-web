@@ -339,6 +339,24 @@ public class PlayerSoftKeysTest
     }
 
     /// <summary>
+    /// The player has no settings, so a play takes a new install's: a space inside a word is one wrong character and gives up
+    /// nothing, the line under the lyrics has no pace colours, and the song's own place in it is not drawn.
+    /// </summary>
+    [Test]
+    public void APlayTakesTheGamesDefaults()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(num("defaults", "caret"), Is.EqualTo(2), "one character on, not at the end of the word");
+            Assert.That(keys("defaults", "states"), Is.EqualTo(new[] { "correct", "wrong", "untyped", "untyped", "untyped" }));
+            Assert.That(flag("defaults", "bands"), Is.False);
+            Assert.That(flag("defaults", "banded"), Is.False, "the plain rail stays");
+            Assert.That(at("defaults", "songCaret").GetDouble(), Is.Zero);
+            Assert.That(at("defaults", "playerCaret").GetDouble(), Is.GreaterThan(0), "the player's own caret is");
+        });
+    }
+
+    /// <summary>
     /// Backlog 513: a key routed through the soft path marks the run, which reaches onFinish as
     /// <c>results.mobile</c> (play.js sends it, the server stores the "MB" Mobile mark) and draws the
     /// badge on the results card. A run typed on physical keys alone is not marked, on a touch

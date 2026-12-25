@@ -489,8 +489,13 @@
     // THE SPACE ERROR DOT (backlog 316, the desktop's backlog 197 marker). A user setting on the
     // desktop that has shipped ON since PR 2 (TypeBeatRulesetConfigManager's SpaceErrorDots
     // default, pinned by ConfigDefaultsTest). /play has no settings surface, so it takes that
-    // shipped default unconditionally, the move backlogs 198 and 307 made for the engine settings.
+    // shipped default unconditionally, as the engine settings do.
     const SPACE_ERROR_DOTS_ENABLED = true;
+    // Two more of a new install's defaults (TypeBeatRulesetConfigManager), taken the same way, both off. ShowPaceColours:
+    // the line under the lyrics stays in its one neutral colour. SungCaretStyle, None: the song's own place in the line is
+    // not drawn, neither the caret nor the fill moving along that line; the syllable being sung still lights up.
+    const PACE_COLOURS_ENABLED = false;
+    const SONG_PLAYHEAD_ENABLED = false;
     // LyricLineDisplay.SPACE_ERROR_DOT_PULSE_MS / _SCALE: the bounce every typo landing on a gap
     // plays on that gap's dot, so a mashed space still acknowledges each press.
     const SPACE_ERROR_DOT_PULSE_MS = 150;
@@ -663,7 +668,8 @@
     // line breaks: a DEFAULT_MAX_CHANGE_PERCENT rise reaches the full error red, the same fall the
     // full slow green. The WHOLE-MAP mode (UnderlinePace.BuildBands, the pre-PR 3 draw, kept for the
     // mirror) ranks every band against the map: the middle half stays the neutral rail, the fast
-    // quartile shades red and the slow one green. All lift from 0.20 to 0.34 alpha. Display only;
+    // quartile shades red and the slow one green. All lift from 0.20 to 0.34 alpha. /play has the
+    // colours off (PACE_COLOURS_ENABLED); what is said of it here is what it draws with them on. Display only;
     // nothing judges, scores or submits off it. Pinned against all three C# builders in WireCompat.
     const PACE_NEUTRAL_ALPHA = 0.20;      // UnderlinePace.NEUTRAL_ALPHA
     const PACE_HUED_ALPHA = 0.34;         // UnderlinePace.HUED_ALPHA
@@ -2328,16 +2334,18 @@
         const artist = opts.artist || beatmap.artist || '';
 
         // The SONG's playhead, per line, precomputed once: independent of where the player is,
-        // which is the whole point (you can see yourself rushing or dragging against it).
+        // which is the whole point (you could see yourself rushing or dragging against it, and the
+        // syllable that lights up is read off it).
         const sungPoints = beatmap.lines.map(buildSungPoints);
         // The underline PACE HUE's bands (backlog 317, UnderlinePace), one array per line,
         // precomputed once beside the playhead: the colours are map constants, so no per-frame path
-        // may ever reach this. MAP-RELATIVE (the desktop's default since PR 5) when the host served
-        // the map's average WPM (opts.averageWpm, the diffs route's avg_wpm), and the RELATIVE mode
-        // otherwise, which is what /play drew before.
+        // may ever reach this. None while the colours are off (PACE_COLOURS_ENABLED). MAP-RELATIVE
+        // (the desktop's default since PR 5) when the host served the map's average WPM
+        // (opts.averageWpm, the diffs route's avg_wpm), and the RELATIVE mode otherwise.
         const averageWpm = opts.averageWpm;
-        const paceBands = typeof averageWpm === 'number' && isFinite(averageWpm) && averageWpm > 0
-            ? buildMapRelativePaceBands(beatmap.lines, sungPoints, averageWpm)
+        const averageKnown = typeof averageWpm === 'number' && isFinite(averageWpm) && averageWpm > 0;
+        const paceBands = !PACE_COLOURS_ENABLED ? []
+            : averageKnown ? buildMapRelativePaceBands(beatmap.lines, sungPoints, averageWpm)
             : buildPaceBands(beatmap.lines, sungPoints);
 
         // The skippable stretches of this map, computed once: the qualifying instrumental gaps
@@ -3719,6 +3727,7 @@
         }
 
         function updateSweeps(time, sungRow) {
+            if (!SONG_PLAYHEAD_ENABLED) return;
             if (sungRow) sweptLine = sungRow.index;
 
             for (const r of rows) {
@@ -3790,7 +3799,7 @@
 
             const moving = Math.abs(caretTarget - caretX) > CARET_MOVING_EPSILON;
             const playerFade = playerCaretFade(shown.player, time);
-            const sungFade = sungCaretFade(shown.sung, time);
+            const sungFade = sungCaretFade(SONG_PLAYHEAD_ENABLED && shown.sung, time);
             playerCaret.style.opacity = (playerFade * caretAlpha(time - lastTypedAt, moving, true)).toFixed(3);
             sungCaret.style.opacity = sungFade.toFixed(3);
         }
@@ -4537,6 +4546,8 @@
         spaceErrorDots,
         spaceErrorDotPulseScale,
         SPACE_ERROR_DOTS_ENABLED,
+        PACE_COLOURS_ENABLED,
+        SONG_PLAYHEAD_ENABLED,
         SPACE_ERROR_DOT_PULSE_MS,
         SPACE_ERROR_DOT_PULSE_SCALE,
         TYPO_SHAKE_MS,

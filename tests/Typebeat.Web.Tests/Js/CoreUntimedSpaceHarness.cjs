@@ -58,8 +58,8 @@ const SEALING = osu(4000);
 function started(source) {
     const engine = new TB.TypingEngine(TB.buildBeatmap(TB.parseLyricOsu(source)));
     // Every scenario in this file was authored on the skip-OFF arm (a mid-word space is a typo,
-    // typed through), so the arm is declared rather than inherited: since backlog 198 the engine
-    // DEFAULTS to skip-on, and these pins are about the untimed-space exemption, not the skip.
+    // typed through), so the arm is declared rather than inherited: these pins are about the
+    // untimed-space exemption, not the skip.
     engine.spaceSkipsWord = false;
     engine.breaks = 0;
     engine.onComboBroken = () => { engine.breaks++; };

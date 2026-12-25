@@ -3210,7 +3210,8 @@ a.pill:hover { color: var(--text); text-decoration: none; }
    Two 3px beams straddling a cell boundary, exactly as the client draws them: the PLAYER caret
    (accent) marks where you are and blinks while idle, the SUNG caret (song colour) marks where
    the vocal is. Both are moved by the player with a damped translateX off the audio clock, so
-   rushing or dragging shows up as the gap between them. */
+   rushing or dragging shows up as the gap between them. The song's is off, as in a new install
+   (SONG_PLAYHEAD_ENABLED in typebeat-player.js). */
 .tb-caret {
     position: absolute;
     left: 0;
@@ -3231,7 +3232,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 /* ---- sung sweep (LyricLineDisplay's underline) ----
    A faint full-line track with a fill that sweeps to the vocal position and a bright head.
    Every visible row draws its own, so a line that just sealed keeps its finished sweep while
-   the upcoming one starts empty. */
+   the upcoming one starts empty. Only the track shows while the song's playhead is off. */
 .tb-sweep {
     position: absolute;
     left: 0; right: 0;
