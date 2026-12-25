@@ -230,16 +230,17 @@ public static class ProfileQueries
              """,
             new { id, ownProfile, viewerId })).ToList();
 
-    public static async Task<List<BeatmapsetCardModel>> FavouritesAsync(NpgsqlConnection conn, long id, long viewerId, int limit)
+    /// <summary>The published maps a player has favourited, the latest first, for the profile's block and for the list of all of them.</summary>
+    public static async Task<List<BeatmapsetCardModel>> FavouritesAsync(NpgsqlConnection conn, long id, long viewerId, int limit, long offset = 0)
         => (await conn.QueryAsync<BeatmapsetCardModel>(
             $"""
              {BeatmapsetCardSql.Select}
              JOIN favourites fav ON fav.set_id = s.id AND fav.user_id = @id
              WHERE s.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)
              ORDER BY fav.created_at DESC, s.id DESC
-             LIMIT {limit}
+             LIMIT {limit} OFFSET @offset
              """,
-            new { id, viewerId })).ToList();
+            new { id, viewerId, offset })).ToList();
 
     /// <summary>Ranked plays and published sets, the counts the sitemap's profile query reads (backlog 418).</summary>
     public static Task<(long, long)> IndexableCountsAsync(NpgsqlConnection conn, long id)

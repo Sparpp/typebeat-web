@@ -394,7 +394,9 @@
             </div>
             @if (Model.HasMoreFavourites)
             {
-                <p class="profile-empty faint">latest @Model.Favourites.Count</p>
+                <div class="show-more">
+                    <a class="btn btn-ghost" href="/users/@Model.ProfileUser.Id/favourites">show all</a>
+                </div>
             }
         }
     </section>;
