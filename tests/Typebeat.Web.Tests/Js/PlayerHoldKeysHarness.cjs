@@ -82,7 +82,17 @@ const SCENARIOS = {
     shiftedCapital: [down(5000.2, 'Enter'), down(5999.6, 'Shift', { code: 'ShiftLeft' }), down(6000.2, 'O', { shift: true, code: 'KeyO' }), up(6100.4, 'Shift', { code: 'ShiftLeft' }), up(6400.3, 'O', { code: 'KeyO' }), down(6500.4, 'h')],
     // Holding through the next line's newline and onto its first letters: each key-down ends the
     // hold it finds, and a hand-off typed late closes nothing.
-    rolledOn: [down(1000.2, 'l'), down(1300.4, 'o'), down(1900.6, 'v'), down(1950.3, 'e'), down(2200.2, ' '), down(2300.3, 'm'), down(2600.2, 'e'), up(2700.6, 'v'), up(2990.1, 'e')]
+    rolledOn: [down(1000.2, 'l'), down(1300.4, 'o'), down(1900.6, 'v'), down(1950.3, 'e'), down(2200.2, ' '), down(2300.3, 'm'), down(2600.2, 'e'), up(2700.6, 'v'), up(2990.1, 'e')],
+    // A key that types nothing (the volume, a media key, Caps Lock, an arrow, a browser shortcut, a mark these
+    // lyrics do not ask for) leaves the hold down, and the release then lands in the Great slack.
+    keysThatTypeNothingDoNotRelease: [down(1000.2, 'l'), down(1300.4, 'o'), down(1350.2, 'AudioVolumeUp'), up(1380.2, 'AudioVolumeUp'),
+        down(1400.2, 'MediaPlayPause'), down(1450.2, 'CapsLock'), down(1500.2, 'ArrowUp'), down(1550.2, 'c', { ctrl: true }),
+        down(1600.2, ',', { code: 'Comma' }), up(1850.3, 'o')],
+    // One that types, the wrong letter included, and the spacebar end it.
+    aWrongLetterReleasesFirst: [down(1000.2, 'l'), down(1300.4, 'o'), down(1700.5, 'x'), up(1750.4, 'o')],
+    aSpaceReleasesFirst: [down(1000.2, 'l'), down(1300.4, 'o'), down(1700.5, ' '), up(1750.4, 'o')],
+    // Ctrl+Backspace ends a hold and takes the word.
+    wordBackspaceReleasesFirst: [down(1000.2, 'l'), down(1300.4, 'o'), down(1500.4, 'Backspace', { ctrl: true }), up(1600.2, 'o')]
 };
 
 function run(events) {
@@ -144,7 +154,7 @@ function run(events) {
 const out = {};
 for (const [name, events] of Object.entries(SCENARIOS)) {
     out[name] = Object.assign({
-        events: events.map(e => ({ type: e.type, t: e.t, key: e.key || null, code: e.code || null, repeat: !!e.repeat, shift: !!e.shiftKey }))
+        events: events.map(e => ({ type: e.type, t: e.t, key: e.key || null, code: e.code || null, repeat: !!e.repeat, shift: !!e.shiftKey, ctrl: !!e.ctrlKey }))
     }, run(events));
 }
 
