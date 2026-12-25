@@ -205,6 +205,59 @@ public class SetRankClassicMarkTest
     }
 
     /// <summary>
+    /// A map file that cannot be read in one pass gives no play the mark, which is for good: the next pass, with the file
+    /// back, judges them.
+    /// </summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task AMapFileThatCannotBeRead_LeavesThePlaysForTheNextPass(bool playedVersion)
+    {
+        var (setId, mapId) = await newRankedSetAsync();
+        long stale = await playAsync(mapId, $"unread stale {playedVersion}");
+        byte[] first = await osuShaAsync(setId);
+
+        await uploadAsync(setId, mapId, lyrics: retimed_lyrics);
+        await rankAsync(setId);
+        long current = await playAsync(mapId, $"unread current {playedVersion}");
+
+        string path = Path.Combine(fileRoot, StoreKeys.Blob(playedVersion ? first : await osuShaAsync(setId)));
+        Assert.That(File.Exists(path), Is.True);
+        File.Move(path, path + ".away");
+
+        var unread = await SetRankClassicMark.RunForSetAsync(db, fileStore, NullLogger.Instance, setId);
+        var waiting = await rowAsync(stale);
+
+        File.Move(path + ".away", path);
+
+        var read = await SetRankClassicMark.RunForSetAsync(db, fileStore, NullLogger.Instance, setId);
+        var marked = await rowAsync(stale);
+        var kept = await rowAsync(current);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(unread.Marked, Is.Zero);
+            Assert.That(unread.Report.Unread, Is.EqualTo(1));
+            Assert.That(HasClassic(waiting.ModsJson), Is.False);
+            Assert.That(waiting.TotalScore, Is.EqualTo(200_000));
+
+            Assert.That(read.Report.ChangedGameplay, Is.EqualTo(1));
+            Assert.That(HasClassic(marked.ModsJson), Is.True);
+            Assert.That(HasClassic(kept.ModsJson), Is.False);
+        });
+    }
+
+    private async Task<byte[]> osuShaAsync(long setId)
+    {
+        await using var conn = await db.OpenAsync();
+        return (await conn.ExecuteScalarAsync<byte[]>(
+            """
+            SELECT vf.sha256 FROM set_versions sv JOIN version_files vf ON vf.version_id = sv.id
+            WHERE sv.set_id = @setId AND vf.filename LIKE '%.osu' ORDER BY sv.version_no DESC LIMIT 1
+            """,
+            new { setId }))!;
+    }
+
+    /// <summary>
     /// Deleting an account keeps its scores, and with them the record of the version each was played on: a play on today's
     /// gameplay stays unmarked, one from before a gameplay change is marked for that change. Tokens without a score go.
     /// </summary>
