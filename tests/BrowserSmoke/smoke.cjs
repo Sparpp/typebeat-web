@@ -244,6 +244,8 @@ async function main() {
         }
         await until('autoplay to the results screen', s => s.screen === 'SoloResultsScreen', lengthMs + 90000);
         await shot('2-results');
+        if (await page.isVisible('#discord-invitation'))
+            throw new Error("the results of a replay: they came with the invitation, which is for a map of the player's own");
         await page.keyboard.press('Escape');
         await until('back to song select', s => s.screen === 'SoloSongSelect', 30000);
 
@@ -325,7 +327,16 @@ async function main() {
                 await sleep(50);
         }
         await untilLog('score submitted', /Score submission completed!/, /Score was not submitted[^\n]*|skipping score submission[^\n]*|Score submission cancelled[^\n]*/, lengthMs + 90000, playFrom);
+        await until('the results of the play', s => s.screen === 'SoloResultsScreen', 30000);
+        await page.waitForSelector('#discord-invitation', { state: 'visible', timeout: 10000 });
+        await sleep(3000);
         await shot('3-submitted');
+        steps.push({ step: 'the invitation with the first cleared map', seconds: Number(seconds()) });
+        note('the invitation with the first cleared map: ok');
+        await page.keyboard.press('Escape');
+        await until('leave the results', s => s.screen === 'SoloSongSelect', 30000);
+        if (await page.isVisible('#discord-invitation'))
+            throw new Error('leave the results: the invitation stayed');
 
         // The same set from a file takes the place of the site's. It is still the site's map, though this one was played.
         await call('AutomationImport', fs.readFileSync(env.SMOKE_FULL_PACKAGE).toString('base64'), 'smoke.osz');
@@ -411,7 +422,31 @@ async function main() {
         note('video not loaded: ok');
         await until('the set with a video to the results screen', s => s.screen === 'SoloResultsScreen', lengthMs + 90000);
 
-        // 12. A phone, whose own keyboard the game cannot read, gets the classic player, open on the same map.
+        // 12. The same profile on a Mac, in a browser that has stopped storing anything. The gestures that an earlier visit
+        // has on Ctrl move to Command, and the game says once that nothing is stored.
+        const refusing = "Your browser is not storing type!beat's data. Settings and scores on this computer are gone when you close the tab";
+        if ((await state()).notices.includes(refusing))
+            throw new Error('a browser that stores the data: the game says that it does not');
+        await sleep(4000); // everything so far is stored
+        const gestures = await call('AutomationGestures');
+        await page.addInitScript(() => {
+            Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+            IDBObjectStore.prototype.put = function() { this.transaction.abort(); };
+        });
+        await page.goto(`${base}/play`);
+        await until('the browser stores nothing', s => s.screen === 'MainMenu' && s.notices.includes(refusing), 180000);
+        await shot('5-nothing-stored');
+        await sleep(8000);
+        const told = (await state()).notices.filter(text => text === refusing).length;
+        if (told !== 1)
+            throw new Error(`the browser stores nothing: the game says so ${told} times`);
+        const onMac = await call('AutomationGestures');
+        if (gestures !== 'Control+BackSpace Control+A' || onMac !== 'Super+BackSpace Super+A')
+            throw new Error(`the gestures of a play on a Mac: ${gestures} became ${onMac}`);
+        steps.push({ step: 'the gestures of a play on a Mac', seconds: Number(seconds()) });
+        note('the gestures of a play on a Mac: ok');
+
+        // 13. A phone, whose own keyboard the game cannot read, gets the classic player, open on the same map.
         const phone = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
         const game = [];
         phone.on('request', request => {
@@ -421,7 +456,7 @@ async function main() {
         await phone.goto(`${base}/play?set=${setId}`, { waitUntil: 'commit' });
         await phone.waitForURL(url => url.searchParams.get('classic') === '1' && url.searchParams.get('set') === String(setId), { timeout: 30000 });
         await phone.waitForSelector('#tb-stage:not([hidden])', { timeout: 30000 });
-        await phone.screenshot({ path: path.join(out, '5-phone.png') });
+        await phone.screenshot({ path: path.join(out, '6-phone.png') });
         if (game.length)
             throw new Error(`classic player on a phone: the page also downloaded ${game.join(', ')}`);
         steps.push({ step: 'classic player on a phone', seconds: Number(seconds()) });

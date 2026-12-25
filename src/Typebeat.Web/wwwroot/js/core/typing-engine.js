@@ -176,14 +176,13 @@
             // costs exactly what it always cost and one the player returns to costs nothing beyond
             // the detour. There is no era switch here (the C# WordSkipRule), for the same reason
             // there is no ComboRestoreRule: the browser only ever plays LIVE.
-            // DEFAULTED ON since backlog 198, tracking the desktop's SHIPPED default (its config
-            // row, not the C# engine property, which stays off for replay decoding): the browser
-            // has no settings payload, so /play is permanently skip-on and the default path stays
-            // the desktop's default feel. If /play ever grows a toggle, this is the flag it sets,
-            // and it would ALSO have to travel in whatever the browser's equivalent of the replay
-            // CONFIG frame is (the desktop carries it as bit 1), because it changes how a recorded
-            // space is judged.
-            this.spaceSkipsWord = true;
+            // OFF, the desktop's SHIPPED default (TypeBeatRulesetConfigManager): the browser has no
+            // settings payload, so /play takes that default for every run, and a space inside a word
+            // is one wrong character. If /play ever grows a toggle, this is the flag it sets, and it
+            // would ALSO have to travel in whatever the browser's equivalent of the replay CONFIG
+            // frame is (the desktop carries it as bit 1), because it changes how a recorded space is
+            // judged.
+            this.spaceSkipsWord = false;
             // FLEXIBLE LINES (backlog 208): the player's caret is decoupled from the song's
             // playhead. Four behaviours, all confined to these two flags so the pinned path stays
             // byte-identical:
@@ -265,7 +264,7 @@
             // It is a desktop SETTING rather than a live-stack rule, and it has defaulted ON there
             // since PR 2 (TypeBeatRulesetConfigManager). The browser has no settings surface, so it
             // takes the desktop's SHIPPED default unconditionally, exactly as spaceSkipsWord does
-            // above (backlog 198). The C# ENGINE property stays FALSE by default, because that
+            // above. The C# ENGINE property stays FALSE by default, because that
             // engine must also re-derive every run stored with the automatic hand-over; so the
             // parity harnesses SET bit 14 on the CONFIG frames they feed (and ManualNewlines on the
             // bare engines they build), the treatment bits 2, 3, 4, 5, 6, 7, 8, 10, 11, 12 and 16
@@ -2212,9 +2211,9 @@
             // REJECTION is still the only outcome available to it on a freestyle slot, which is the
             // one cell backlog 184 left out of the type-through it opened to the space key: the slot
             // renders the character the player pressed, so a space typed into one would blank it
-            // rather than mark it (see spaceMayLand below). That is the skip-OFF arm, which /play
-            // never plays: spaceSkipsWord is on there (backlog 198), so the skip gate above has
-            // already taken a space on a freestyle slot as a word skip before it could get here.
+            // rather than mark it (see spaceMayLand below). With spaceSkipsWord on, the skip gate
+            // above has already taken a space on a freestyle slot as a word skip before it could
+            // get here.
             const matched = (cell.freestyle && c !== ' ') ||
                 (this.caseSensitive ? c === cell.expected : fold(c) === fold(cell.expected));
 
@@ -2231,12 +2230,11 @@
                 // but a wrong character and is treated as one, no differently from a wrong letter.
                 // The cell still renders its own expected character in the error red (cellGlyph in
                 // typebeat-player.js substitutes the typed char for GAPS only), which is what makes
-                // an invisible red space a non-problem. With spaceSkipsWord on the same press never
-                // arrives here: the skip gate above consumed it (except under Gatekeeper, where since
-                // PR 3 it falls through to the rejection below). /play is always on that arm
-                // (backlog 198), so spaceMayLand is false for every live browser press and this
-                // clause is the skip-OFF arm, kept for the mirror. A FREESTYLE slot is the one cell
-                // that keeps refusing the key, because it has no expected glyph to redden and would
+                // an invisible red space a non-problem. This is what every live browser press takes,
+                // /play playing with spaceSkipsWord off. With it on the same press never arrives here:
+                // the skip gate above consumed it (except under Gatekeeper, where since PR 3 it falls
+                // through to the rejection below). A FREESTYLE slot is the one cell that keeps
+                // refusing the key, because it has no expected glyph to redden and would
                 // render blank instead of wrong (backlog 50's promise: any character EXCEPT the
                 // word-advance key). The knock-on is deliberate: mid-word spaces stop feeding the
                 // mash-fail streak, because they no longer reach the rejection branch that grows it.
@@ -2302,10 +2300,9 @@
                     // Scoped to spaceSkipsWord because that is where the damage was: with the setting
                     // off, an advancing gap typo costs the player one cell, and with it on the next
                     // space fed the skip gate a spoiled gap and gave up a whole word. Every typo on a
-                    // LYRIC cell advances exactly as it always has, under both arms. The browser
-                    // takes the desktop's shipped default and runs with the setting ON (backlog 198),
-                    // so the park is LIVE on every /play run: a wrong letter on a word gap parks
-                    // here, and the fuzz sweep counts those presses as parkedGapTypos.
+                    // LYRIC cell advances exactly as it always has, under both arms. /play runs with
+                    // the setting OFF, so no live run parks here; the fuzz sweep plays both arms and
+                    // counts those presses as parkedGapTypos.
                     if (!(this.spaceSkipsWord && cell.expected === ' ')) {
                         this.caretIndex++;
                         this.autoSkipForward();
@@ -2369,9 +2366,9 @@
                 // GATEKEEPER (strict). Wrong key REJECTED: costs a keypress + combo + streak; caret
                 // unmoved. Unreachable from the browser for a letter, and since backlog 184 for a
                 // mid-word space too: the one case the default path still refuses above is the space
-                // KEY pressed on a FREESTYLE slot, and only on the skip-OFF arm. /play runs skip-ON
-                // (backlog 198), where the skip gate takes that space first, so no live /play press
-                // reaches this branch at all; it and its mash fail stay for the mirror.
+                // KEY pressed on a FREESTYLE slot, and only on the skip-OFF arm, which /play plays.
+                // So a player who mashes nothing but Space on a freestyle slot is the one live run
+                // the mash fail can end.
                 this.totalKeypresses++;
                 this.errorCount++;
                 this.consecutiveWrongKeys++;

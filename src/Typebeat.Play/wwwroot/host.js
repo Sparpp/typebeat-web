@@ -262,6 +262,10 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
     document.addEventListener('fullscreenchange', () => {
         win.FullscreenChanged(!!document.fullscreenElement);
+        // Escape ends full screen, and the game, whose pause key it is, never hears of it. Chrome and Edge hand it over as
+        // long as full screen lasts, and end that when it is held down. Other browsers cannot, and one may refuse.
+        if (document.fullscreenElement) navigator.keyboard?.lock?.(['Escape']).catch(() => { });
+        else navigator.keyboard?.unlock?.();
         if (document.getElementById('loading').hidden) {
             canvas.focus({ preventScroll: true });
             focusField();

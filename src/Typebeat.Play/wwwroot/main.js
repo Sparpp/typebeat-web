@@ -23,7 +23,8 @@ const status = loading.querySelector('.status');
 const bar = loading.querySelector('progress');
 const base = new URL('.', import.meta.url);
 
-function fail(error) {
+// The game did not start, or it ended while it was running.
+function fail(error, running = false) {
     console.error(error, error?.stack);
     loading.hidden = false;
     loading.classList.add('failed');
@@ -32,7 +33,7 @@ function fail(error) {
         classic.href = classicUrl;
         classic.hidden = false;
     }
-    status.textContent = `type!beat could not start. ${String(error?.message ?? error).split('\n')[0]}`;
+    status.textContent = `${running ? 'type!beat has stopped.' : 'type!beat could not start.'} ${String(error?.message ?? error).split('\n')[0]}`;
     bar.hidden = true;
 }
 
@@ -75,6 +76,22 @@ if (fullscreen && document.fullscreenEnabled) {
     fullscreen.hidden = false;
     fullscreen.onclick = () => document.documentElement.requestFullscreen().catch(console.warn);
 }
+
+// The invitation to the website's Discord comes with the results of the first map the player clears in this browser and goes
+// with them. The classic player has it as well (play.js), with the same note that it was shown.
+const invitation = document.getElementById('discord-invitation');
+function clearedMap(shown) {
+    if (!invitation) return;
+    invitation.hidden = true;
+    if (!shown) return;
+    try {
+        if (localStorage.getItem('tb_discord_nudged')) return;
+        localStorage.setItem('tb_discord_nudged', '1');
+    } catch { return; } // a browser that stores nothing would be asked every time
+    invitation.hidden = false;
+}
+// The game keeps the keyboard when the invitation is clicked.
+invitation?.addEventListener('mousedown', event => event.preventDefault());
 
 const query = new URLSearchParams(location.search);
 function id(key) {
@@ -140,7 +157,7 @@ try {
     const audio = createAudio(browser.WebAudio);
     const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard, files: browser.BrowserFiles });
 
-    runtime.setModuleImports('catalog', { songStatus });
+    runtime.setModuleImports('catalog', { songStatus, clearedMap });
     runtime.setModuleImports('session', session.imports);
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);
@@ -202,15 +219,17 @@ try {
     openSong(Typebeat.Play.Program, listed);
 
     const gameWindow = browser.BrowserWindow;
+    let running = false;
     let stopped = false;
     const run = () => {
         if (stopped) return;
         try {
             const scale = size();
             gameWindow.Frame(canvas.width, canvas.height, scale);
+            running = true;
         } catch (error) {
             stopped = true;
-            fail(error);
+            fail(error, running);
         }
     };
     const frame = () => {

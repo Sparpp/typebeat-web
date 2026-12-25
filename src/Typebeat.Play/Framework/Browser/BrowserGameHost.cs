@@ -53,6 +53,9 @@ namespace osu.Framework.Platform.Browser
         [JSImport("isMac", module)]
         private static partial bool isMac();
 
+        /// <summary>Whether the player's computer is a Mac. The game itself only knows that it runs in a browser (<see cref="RuntimeInfo.OS"/>).</summary>
+        public static bool IsMac => isMac();
+
         [JSImport("download", module)]
         private static partial void download(string name, [JSMarshalAs<JSType.MemoryView>] Span<byte> data);
 
@@ -98,7 +101,7 @@ namespace osu.Framework.Platform.Browser
         protected override ReadableKeyCombinationProvider CreateReadableKeyCombinationProvider() => new BrowserReadableKeyCombinationProvider();
 
         /// <summary>The shortcuts for text and lists that the player's system has: a Mac's are on Command.</summary>
-        public override IEnumerable<KeyBinding> PlatformKeyBindings => isMac() ? MacOSGameHost.KeyBindings : base.PlatformKeyBindings;
+        public override IEnumerable<KeyBinding> PlatformKeyBindings => IsMac ? MacOSGameHost.KeyBindings : base.PlatformKeyBindings;
 
         protected override IEnumerable<InputHandler> CreateAvailableInputHandlers() => new InputHandler[]
         {

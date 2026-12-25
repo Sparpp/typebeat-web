@@ -489,8 +489,13 @@
     // THE SPACE ERROR DOT (backlog 316, the desktop's backlog 197 marker). A user setting on the
     // desktop that has shipped ON since PR 2 (TypeBeatRulesetConfigManager's SpaceErrorDots
     // default, pinned by ConfigDefaultsTest). /play has no settings surface, so it takes that
-    // shipped default unconditionally, the move backlogs 198 and 307 made for the engine settings.
+    // shipped default unconditionally, as the engine settings do.
     const SPACE_ERROR_DOTS_ENABLED = true;
+    // Two more of a new install's defaults (TypeBeatRulesetConfigManager), taken the same way, both off. ShowPaceColours:
+    // the line under the lyrics stays in its one neutral colour. SungCaretStyle, None: the song's own place in the line is
+    // not drawn, neither the caret nor the fill moving along that line; the syllable being sung still lights up.
+    const PACE_COLOURS_ENABLED = false;
+    const SONG_PLAYHEAD_ENABLED = false;
     // LyricLineDisplay.SPACE_ERROR_DOT_PULSE_MS / _SCALE: the bounce every typo landing on a gap
     // plays on that gap's dot, so a mashed space still acknowledges each press.
     const SPACE_ERROR_DOT_PULSE_MS = 150;
@@ -663,7 +668,8 @@
     // line breaks: a DEFAULT_MAX_CHANGE_PERCENT rise reaches the full error red, the same fall the
     // full slow green. The WHOLE-MAP mode (UnderlinePace.BuildBands, the pre-PR 3 draw, kept for the
     // mirror) ranks every band against the map: the middle half stays the neutral rail, the fast
-    // quartile shades red and the slow one green. All lift from 0.20 to 0.34 alpha. Display only;
+    // quartile shades red and the slow one green. All lift from 0.20 to 0.34 alpha. /play has the
+    // colours off (PACE_COLOURS_ENABLED); what is said of it here is what it draws with them on. Display only;
     // nothing judges, scores or submits off it. Pinned against all three C# builders in WireCompat.
     const PACE_NEUTRAL_ALPHA = 0.20;      // UnderlinePace.NEUTRAL_ALPHA
     const PACE_HUED_ALPHA = 0.34;         // UnderlinePace.HUED_ALPHA
@@ -2246,6 +2252,8 @@
     //                            inSkippableInstrumental). A refused attempt is retried on every
     //                            tick, which is the desktop's Scheduler.AddOnce reschedule, so a
     //                            hide during the cooldown or a break still pauses once it can.
+    //   pauseWithoutOnScreenKeyboard   the phone app's: closing the on-screen keyboard pauses, in a
+    //                            break too (see watchSoftKeyboard).
     //   HotkeyRetryOverlay       hold ` for HOLD_TO_CONFIRM_MS (UIHoldActivationDelay's default):
     //   HotkeyExitOverlay        a fresh begin() / Ctrl+` for the same hold: quit. Both DISCARD
     //                            the run; neither ever reaches onFinish, so nothing is submitted
@@ -2326,16 +2334,18 @@
         const artist = opts.artist || beatmap.artist || '';
 
         // The SONG's playhead, per line, precomputed once: independent of where the player is,
-        // which is the whole point (you can see yourself rushing or dragging against it).
+        // which is the whole point (you could see yourself rushing or dragging against it, and the
+        // syllable that lights up is read off it).
         const sungPoints = beatmap.lines.map(buildSungPoints);
         // The underline PACE HUE's bands (backlog 317, UnderlinePace), one array per line,
         // precomputed once beside the playhead: the colours are map constants, so no per-frame path
-        // may ever reach this. MAP-RELATIVE (the desktop's default since PR 5) when the host served
-        // the map's average WPM (opts.averageWpm, the diffs route's avg_wpm), and the RELATIVE mode
-        // otherwise, which is what /play drew before.
+        // may ever reach this. None while the colours are off (PACE_COLOURS_ENABLED). MAP-RELATIVE
+        // (the desktop's default since PR 5) when the host served the map's average WPM
+        // (opts.averageWpm, the diffs route's avg_wpm), and the RELATIVE mode otherwise.
         const averageWpm = opts.averageWpm;
-        const paceBands = typeof averageWpm === 'number' && isFinite(averageWpm) && averageWpm > 0
-            ? buildMapRelativePaceBands(beatmap.lines, sungPoints, averageWpm)
+        const averageKnown = typeof averageWpm === 'number' && isFinite(averageWpm) && averageWpm > 0;
+        const paceBands = !PACE_COLOURS_ENABLED ? []
+            : averageKnown ? buildMapRelativePaceBands(beatmap.lines, sungPoints, averageWpm)
             : buildPaceBands(beatmap.lines, sungPoints);
 
         // The skippable stretches of this map, computed once: the qualifying instrumental gaps
@@ -2604,6 +2614,24 @@
         let softSyncTimer = 0;
         let softViewportFrame = 0;
         let softViewport = null;        // the visualViewport listened to, if any
+        let softKeyboardOpen = false;   // the on-screen keyboard has been seen over the page
+        let softKeyboardGone = false;   // it was closed during this play, which pauses as soon as a pause is possible
+        let softKeyboardWidth = 0;      // how wide the page was last: another width is a phone that was turned
+        let softKeyboardTurning = false; // it was turned a moment ago, and what shows says nothing yet
+        let softKeyboardSettlesAt = 0;  // until when the keyboard may still be on its way (performance.now())
+        let softKeyboardClosedAt = null; // since when it has been out of sight
+        let softKeyboardTimer = 0;
+        let pageTouchedAt = -Infinity;  // when a finger last touched the page (performance.now())
+
+        // How much of the page's height the on-screen keyboard covers at the least. The browser's own bars, and the strip an
+        // iPad shows for a connected keyboard, take less.
+        const SOFT_KEYBOARD_MIN_PX = 120;
+        // How long the keyboard may take to show once asked for, or to be back after the phone is turned (the app's keyboard_opens_within_ms).
+        const SOFT_KEYBOARD_SETTLE_MS = 1000;
+        // How long it is out of sight before it counts as closed: some keyboards go away for a moment to come back at another height.
+        const SOFT_KEYBOARD_CLOSED_MS = 150;
+        // How long after a finger left the page the field can still lose its focus to that touch.
+        const PAGE_TOUCH_MS = 500;
 
         // An input type that is not typing: a paste, a drop, a cut or an undo is never a keypress.
         const SOFT_IGNORED_INPUT_RE = /^(?:insertFromPaste|insertFromPasteAsQuotation|insertFromDrop|insertFromYank|deleteByCut|deleteByDrag|historyUndo|historyRedo)$/;
@@ -2615,11 +2643,13 @@
 
         function onRootPointerDown(e) { if (e && (e.pointerType === 'touch' || e.pointerType === 'pen')) touchSeen = true; }
         function onRootTouchStart() { touchSeen = true; }
+        function onPageTouch() { pageTouchedAt = performance.now(); }
 
         // A tap on the player during play (re)opens the keyboard: a field that is already focused
         // is blurred first, because focusing it again would not bring a dismissed keyboard back.
         function onRootClick() {
             if (!softField || !running || paused) return;
+            softKeyboardGone = false; // the player wants it back
             focusSoftField(true);
         }
 
@@ -2670,6 +2700,7 @@
                 try { softField.blur(); } catch (e) {}
                 softRefocusing = false;
             }
+            softKeyboardSettlesAt = performance.now() + SOFT_KEYBOARD_SETTLE_MS;
             try { softField.focus(); } catch (e) {}
         }
 
@@ -2700,11 +2731,16 @@
                 vv.addEventListener('scroll', onSoftViewportChange);
                 softViewport = vv;
             }
+            softKeyboardOpen = softKeyboardGone = softKeyboardTurning = false;
+            softKeyboardClosedAt = null;
+            if (softViewport) softKeyboardWidth = document.documentElement.clientWidth;
+            watchSoftKeyboard();
         }
 
         function stopSoftInput() {
             if (softSyncTimer) { clearTimeout(softSyncTimer); softSyncTimer = 0; }
             if (softViewportFrame) { cancelAnimationFrame(softViewportFrame); softViewportFrame = 0; }
+            if (softKeyboardTimer) { clearTimeout(softKeyboardTimer); softKeyboardTimer = 0; }
             if (softViewport && softViewport.removeEventListener) {
                 softViewport.removeEventListener('resize', onSoftViewportChange);
                 softViewport.removeEventListener('scroll', onSoftViewportChange);
@@ -2771,8 +2807,56 @@
             releaseSoftHold();
             if (softRefocusing || !running || paused) return;
             setTimeout(function () {
-                if (softField && running && !paused && document.activeElement !== softField) focusSoftField(false);
+                if (!softField || !running || paused || document.activeElement === softField) return;
+                if (keyboardTookFocusAway()) onSoftKeyboardClosed();
+                else focusSoftField(false);
             }, 0);
+        }
+
+        // THE KEYBOARD IS CLOSED. Nothing can be typed without it, so closing it during a play pauses, as in the phone
+        // app (Player.pauseWithoutOnScreenKeyboard). A page is not told of the keyboard, only of what shows above it: the
+        // visual viewport is lower than the page by the keyboard's height. A keyboard that was never seen (a connected one
+        // is used, or it floats) is never closed, one that changes its height stays open, and what shows while the phone is
+        // being turned is not looked at. Called whenever the viewport changes, and again by itself while it waits.
+        function watchSoftKeyboard() {
+            if (softKeyboardTimer) { clearTimeout(softKeyboardTimer); softKeyboardTimer = 0; }
+            if (!softViewport || !running || paused) return;
+            const page = document.documentElement;
+            const now = performance.now();
+            if (page.clientWidth !== softKeyboardWidth) {
+                softKeyboardWidth = page.clientWidth;
+                softKeyboardTurning = true;
+                softKeyboardSettlesAt = now + SOFT_KEYBOARD_SETTLE_MS;
+            }
+            const covered = page.clientHeight - softViewport.height * (softViewport.scale || 1) > SOFT_KEYBOARD_MIN_PX;
+            let until = softKeyboardSettlesAt;
+            if (!softKeyboardTurning) {
+                if (covered) { softKeyboardOpen = true; softKeyboardGone = false; softKeyboardClosedAt = null; }
+                if (covered || !softKeyboardOpen) return;
+                if (softKeyboardClosedAt === null) softKeyboardClosedAt = now;
+                until = Math.max(until, softKeyboardClosedAt + SOFT_KEYBOARD_CLOSED_MS);
+            }
+            if (now < until) softKeyboardTimer = setTimeout(watchSoftKeyboard, until - now);
+            else if (softKeyboardTurning) {
+                softKeyboardTurning = false;
+                softKeyboardOpen = covered;
+                softKeyboardClosedAt = null;
+            } else onSoftKeyboardClosed();
+        }
+
+        // An iPhone's keyboard has a button that closes it, which takes the field's focus. So does a touch on the page, but
+        // that is no wish to close it (and the field takes the focus back), nor is another window's or control's.
+        function keyboardTookFocusAway() {
+            const active = document.activeElement;
+            return softKeyboardOpen && !blurred && !document.hidden && (!active || active === document.body)
+                && performance.now() - pageTouchedAt > PAGE_TOUCH_MS;
+        }
+
+        function onSoftKeyboardClosed() {
+            softKeyboardOpen = false;
+            softKeyboardClosedAt = null;
+            softKeyboardGone = true; // the cooldown may refuse the pause now; every tick asks again (autoPauseWanted)
+            maybeAutoPause();
         }
 
         // The keyboard covers the bottom of the layout viewport without resizing it on most
@@ -2780,6 +2864,7 @@
         // the part of the page still showing: below the site's header, which stays at the top of the
         // page over the player and, wrapped on a small phone, covers half of what the keyboard leaves.
         function onSoftViewportChange() {
+            watchSoftKeyboard();
             if (softViewportFrame) return;
             softViewportFrame = requestAnimationFrame(function () {
                 softViewportFrame = 0;
@@ -2879,9 +2964,9 @@
             showStartGate('press space to start');
         }
 
-        // Whether focus loss (or the browser's own suspension) wants the run paused right now.
+        // Whether focus loss, a closed on-screen keyboard or the browser's own suspension wants the run paused right now.
         function autoPauseWanted() {
-            if (ctxInterrupted) return true;
+            if (ctxInterrupted || softKeyboardGone) return true;
             if (!(document.hidden || blurred)) return false;
             return !inSkippableInstrumental(gaps, introTarget, nowMs());
         }
@@ -2917,6 +3002,8 @@
             document.addEventListener('keydown', onKeyDown, true);
             document.addEventListener('keyup', onKeyUp, true);
             document.addEventListener('visibilitychange', onVisibilityChange);
+            document.addEventListener('pointerdown', onPageTouch, true);
+            document.addEventListener('pointerup', onPageTouch, true);
             window.addEventListener('blur', onBlur);
             window.addEventListener('focus', onFocus);
             window.addEventListener('beforeunload', onBeforeUnload);
@@ -2927,6 +3014,8 @@
             document.removeEventListener('keydown', onKeyDown, true);
             document.removeEventListener('keyup', onKeyUp, true);
             document.removeEventListener('visibilitychange', onVisibilityChange);
+            document.removeEventListener('pointerdown', onPageTouch, true);
+            document.removeEventListener('pointerup', onPageTouch, true);
             window.removeEventListener('blur', onBlur);
             window.removeEventListener('focus', onFocus);
             window.removeEventListener('beforeunload', onBeforeUnload);
@@ -3638,6 +3727,7 @@
         }
 
         function updateSweeps(time, sungRow) {
+            if (!SONG_PLAYHEAD_ENABLED) return;
             if (sungRow) sweptLine = sungRow.index;
 
             for (const r of rows) {
@@ -3709,7 +3799,7 @@
 
             const moving = Math.abs(caretTarget - caretX) > CARET_MOVING_EPSILON;
             const playerFade = playerCaretFade(shown.player, time);
-            const sungFade = sungCaretFade(shown.sung, time);
+            const sungFade = sungCaretFade(SONG_PLAYHEAD_ENABLED && shown.sung, time);
             playerCaret.style.opacity = (playerFade * caretAlpha(time - lastTypedAt, moving, true)).toFixed(3);
             sungCaret.style.opacity = sungFade.toFixed(3);
         }
@@ -4456,6 +4546,8 @@
         spaceErrorDots,
         spaceErrorDotPulseScale,
         SPACE_ERROR_DOTS_ENABLED,
+        PACE_COLOURS_ENABLED,
+        SONG_PLAYHEAD_ENABLED,
         SPACE_ERROR_DOT_PULSE_MS,
         SPACE_ERROR_DOT_PULSE_SCALE,
         TYPO_SHAKE_MS,
