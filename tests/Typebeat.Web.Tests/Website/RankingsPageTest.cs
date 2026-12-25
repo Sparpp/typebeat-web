@@ -378,8 +378,9 @@ public class RankingsPageTest
 
     /// <summary>
     /// The one-pass <see cref="PpRanking.StandingForUserAsync"/> a player's statistics are read from
-    /// gives what the separate board reads give, for every player: ties (which share a rank), more
-    /// than one country, the unknown country (no country rank), and players on no board at all.
+    /// gives what the separate board reads give, for every player: ties (one after the other, as on
+    /// the page), more than one country, the unknown country (no country rank), and players on no board
+    /// at all.
     /// </summary>
     [Test]
     public async Task Standing_AgreesWithTheSeparateBoardReads()
@@ -397,14 +398,19 @@ public class RankingsPageTest
         var ids = (await conn.QueryAsync<long>("SELECT id FROM users ORDER BY id")).ToList();
         long players = await PpRanking.RankedPlayerCountAsync(conn);
         int ranked = 0;
+        var globalRanks = new List<long>();
+        var scoreRanks = new List<long>();
 
         foreach (long id in ids)
         {
             var pp = await PpRanking.ForUserAsync(conn, id);
             var standing = await PpRanking.StandingForUserAsync(conn, id);
 
-            Assert.That(await GlobalRanking.RankedScoreForUserAsync(conn, id),
-                Is.EqualTo((await GlobalRanking.ForUserAsync(conn, id)).RankedScore), $"ranked score of {id}");
+            var score = await GlobalRanking.ForUserAsync(conn, id);
+            Assert.That(await GlobalRanking.RankedScoreForUserAsync(conn, id), Is.EqualTo(score.RankedScore), $"ranked score of {id}");
+
+            if (score.GlobalRank is { } scoreRank)
+                scoreRanks.Add(scoreRank);
 
             if (pp.GlobalRank is null)
             {
@@ -413,12 +419,15 @@ public class RankingsPageTest
             }
 
             ranked++;
+            globalRanks.Add(pp.GlobalRank.Value);
             Assert.That(standing, Is.EqualTo(new PpRanking.Standing(
                 pp.TotalPp, pp.GlobalRank.Value, await PpRanking.CountryRankForUserAsync(conn, id), players)), $"standing of {id}");
         }
 
         Assert.That(ranked, Is.EqualTo(players));
         Assert.That(ids, Has.Count.GreaterThan(ranked));
+        Assert.That(globalRanks.Order(), Is.EqualTo(Enumerable.Range(1, ranked)), "every rank once, ties included");
+        Assert.That(scoreRanks.Order(), Is.EqualTo(Enumerable.Range(1, scoreRanks.Count)), "by ranked score as well");
         Assert.That((await PpRanking.StandingForUserAsync(conn, topPlayId))!.Value.CountryRank, Is.Null);
     }
 

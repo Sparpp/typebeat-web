@@ -590,7 +590,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                                 u.country_code AS CountryCode,
                                 p.total_pp AS TotalPp,
                                 p.pp_play_count AS PpPlayCount,
-                                ROW_NUMBER() OVER (ORDER BY p.total_pp DESC, u.id ASC) AS BoardRank
+                                ROW_NUMBER() OVER (ORDER BY {PpRanking.BoardOrder("p")}) AS BoardRank
                          FROM ({PpRanking.PerUserTotalSql}) p
                          JOIN users u ON u.id = p.user_id
                      ) ranked

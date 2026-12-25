@@ -7,8 +7,8 @@ namespace Typebeat.Web.Scoring;
 /// The one CUMULATIVE-SCORE ranking definition, shared by the /rankings Score tab and the website
 /// profile stats card, so both agree on a player's score rank. A player's "ranked score" is the sum
 /// of their best score per RANKED map (a best-per-(user, beatmap) fold over ranked+passed scores on
-/// difficulties still in a set in status 'ranked'), and their rank is the dense_rank by that score among non-restricted,
-/// non-deleted users. Ties share a rank; a player with no qualifying score is unranked (null).
+/// difficulties still in a set in status 'ranked'), and their rank is their row by that score among non-restricted,
+/// non-deleted users, the older account first of two that tie (the order of the page's Score tab). A player with no qualifying score is unranked (null).
 ///
 /// <para>
 /// THIS IS NO LONGER THE MAIN GLOBAL RANKING (task 61). <see cref="PpRanking"/> is: /rankings leads
@@ -56,7 +56,7 @@ public static class GlobalRanking
     }
 
     /// <summary>
-    /// One user's ranked score + global rank. The dense_rank window is evaluated over every ranked
+    /// One user's ranked score + global rank. The window is evaluated over every ranked
     /// user before the row is filtered to <paramref name="userId"/>, so the rank is global. Returns
     /// <see cref="UserRanking.Unranked"/> when the user has no qualifying score.
     /// </summary>
@@ -68,7 +68,7 @@ public static class GlobalRanking
                  SELECT ranked_score AS RankedScore, global_rank AS GlobalRank, ranked_map_count AS RankedMapCount
                  FROM (
                      SELECT user_id, ranked_score, ranked_map_count,
-                            dense_rank() OVER (ORDER BY ranked_score DESC) AS global_rank
+                            row_number() OVER (ORDER BY ranked_score DESC, user_id ASC) AS global_rank
                      FROM ({PerUserCumulativeSql}) totals
                  ) ranked
                  WHERE user_id = @userId

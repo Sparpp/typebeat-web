@@ -3,6 +3,7 @@ using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Pages.Users;
+using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -85,7 +86,7 @@ public class ProfilePageTest
         await InsertScoreAsync(conn, starId, beatmapB, 100_000, 0.40, "F", passed: false);
 
         // rival's 900k on ranked map A tops star's cumulative ranked score (800k, map B is
-        // pending, so it does not count toward ranked score), making star global rank #2.
+        // pending, so it does not count toward ranked score).
         await InsertScoreAsync(conn, rivalId, beatmapA, 900_000, 0.97, "S");
 
         await conn.ExecuteAsync(
@@ -100,6 +101,9 @@ public class ProfilePageTest
         string html = await response.Content.ReadAsStringAsync();
         string rival = await WebsiteFixture.Client.GetStringAsync($"/users/{rivalId}");
 
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        long? scoreRank = (await GlobalRanking.ForUserAsync(conn, starId)).GlobalRank;
+
         Assert.Multiple(() =>
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -111,10 +115,12 @@ public class ProfilePageTest
             // Stats card: the headline rank is the PERFORMANCE one (task 78), and star has no
             // priced play at all (these fixtures insert scores directly, so pp stays at its column
             // default), which is the unranked-on-that-board case: 0pp. The cumulative-score rank,
-            // dense rank #2 because rival's 900k tops star's 800k, is a stat row. Then the totals
+            // behind rival's 900k and whoever else the shared database has above star's 800k, is a
+            // stat row. Then the totals
             // grid and computed accuracy (mean over per-map bests: (0.95 + 0.90) / 2).
             Assert.That(html, Does.Contain(">0pp<"));
-            Assert.That(html, Does.Contain(">#2<"));
+            Assert.That(scoreRank, Is.GreaterThan(1));
+            Assert.That(html, Does.Contain($">#{scoreRank}<"));
             Assert.That(html, Does.Contain("5,000,000"));
             Assert.That(html, Does.Contain(">42<"));
             Assert.That(html, Does.Contain("2h 0m"));

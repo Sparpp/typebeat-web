@@ -15,7 +15,7 @@ namespace Typebeat.Web.Scoring;
 /// advisory lock, and claims the UTC day in <c>rank_history_days</c> in the same transaction it
 /// writes the day's rows in, so the first pass of a day takes the snapshot and every later pass
 /// that day is a no-op. The rank is <see cref="PpRanking.PerUserTotalSql"/> ranked by the same
-/// <c>dense_rank() OVER (ORDER BY total_pp DESC)</c> <see cref="PpRanking.ForUserAsync"/> uses, so
+/// <see cref="PpRanking.BoardOrder"/> <see cref="PpRanking.ForUserAsync"/> uses, so
 /// a snapshot is exactly what the profile header would have shown at that instant. A player with
 /// no pp-earning play that day gets no row.
 /// </para>
@@ -75,7 +75,7 @@ public static class RankHistory
         int players = await conn.ExecuteAsync(new CommandDefinition(
             $"""
              INSERT INTO rank_history (user_id, day, rank)
-             SELECT totals.user_id, @day::date, (dense_rank() OVER (ORDER BY totals.total_pp DESC))::int
+             SELECT totals.user_id, @day::date, (row_number() OVER (ORDER BY {PpRanking.BoardOrder("totals")}))::int
              FROM ({PpRanking.PerUserTotalSql}) totals
              """,
             parameters, tx, cancellationToken: ct));

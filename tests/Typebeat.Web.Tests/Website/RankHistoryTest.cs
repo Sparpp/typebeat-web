@@ -102,6 +102,7 @@ public class RankHistoryTest
     {
         await using var conn = await dataSource.OpenConnectionAsync();
         long userId = await rankedPlayerAsync(conn, "rh daily", 1);
+        long equalId = await rankedPlayerAsync(conn, "rh daily equal", 1);
         await rankedPlayerAsync(conn, "rh daily rival", 2); // so the player is not rank 1 to begin with
         long rankBefore = (await PpRanking.ForUserAsync(conn, userId)).GlobalRank!.Value;
         long rankedPlayers = await PpRanking.RankedPlayerCountAsync(conn);
@@ -114,6 +115,7 @@ public class RankHistoryTest
 
         var rows = (await conn.QueryAsync<(DateOnly Day, int Rank)>(
             "SELECT day AS Day, rank AS Rank FROM rank_history WHERE user_id = @userId ORDER BY day", new { userId })).ToList();
+        int equalRank = await conn.ExecuteScalarAsync<int>("SELECT rank FROM rank_history WHERE user_id = @equalId", new { equalId });
         var takenAt = await conn.ExecuteScalarAsync<DateTime>("SELECT taken_at FROM rank_history_days WHERE day = '2001-03-04'");
 
         Assert.Multiple(() =>
@@ -126,6 +128,7 @@ public class RankHistoryTest
             Assert.That(rows, Has.Count.EqualTo(1));
             Assert.That(rows[0].Day, Is.EqualTo(new DateOnly(2001, 3, 4)));
             Assert.That(rows[0].Rank, Is.EqualTo(rankBefore), "the first pass's rank stands, the same rank global_rank showed then");
+            Assert.That(equalRank, Is.EqualTo(rankBefore + 1), "a player with the same pp is the next one, as on the rankings page");
             Assert.That(takenAt, Is.EqualTo(new DateTime(2001, 3, 4, 0, 30, 0)), "claimed by the first pass");
         });
 

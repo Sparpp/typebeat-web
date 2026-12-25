@@ -169,9 +169,20 @@ public static class PpRanking
     }
 
     /// <summary>
+    /// The board's order over <see cref="PerUserTotalSql"/>: most pp first, and of equal totals the older
+    /// account. It is the order of the /rankings page, so a rank stated anywhere is the row the page shows
+    /// the player on.
+    /// </summary>
+    public static string BoardOrder(string totals) => $"{totals}.total_pp DESC, {totals}.user_id ASC";
+
+    /// <summary>The comparison form of <see cref="BoardOrder"/>: whether the first row stands above the second.</summary>
+    private static string standsAbove(string row, string other)
+        => $"({row}.total_pp > {other}.total_pp OR ({row}.total_pp = {other}.total_pp AND {row}.user_id < {other}.user_id))";
+
+    /// <summary>
     /// <see cref="PerUserTotalSql"/> with each player's GLOBAL pp rank: columns <c>user_id</c>,
-    /// <c>total_pp</c>, <c>pp_play_count</c> and <c>global_rank</c> (bigint, dense, so ties share a
-    /// rank). The one definition of the rank, shared by <see cref="ForUserAsync"/> and the users
+    /// <c>total_pp</c>, <c>pp_play_count</c> and <c>global_rank</c> (bigint; no two players share one:
+    /// equal totals follow <see cref="BoardOrder"/>). The one definition of the rank, shared by <see cref="ForUserAsync"/> and the users
     /// batch (<c>UserEndpoints</c>, GET /api/v2/users?ids[]=) so the profile and a batch of users
     /// cannot disagree.
     ///
@@ -185,13 +196,13 @@ public static class PpRanking
     public static readonly string RankedTotalsSql =
         $"""
          SELECT user_id, total_pp, pp_play_count,
-                dense_rank() OVER (ORDER BY total_pp DESC) AS global_rank
+                row_number() OVER (ORDER BY {BoardOrder("totals")}) AS global_rank
          FROM ({PerUserTotalSql}) totals
          """;
 
     /// <summary>
-    /// One user's total pp + global pp rank. The dense_rank window is evaluated over every
-    /// pp-earning user before the row is filtered, so the rank is global; ties share a rank, and a
+    /// One user's total pp + global pp rank. The window is evaluated over every pp-earning user
+    /// before the row is filtered, so the rank is global. A
     /// player with no pp-earning play is unranked (null), matching
     /// <see cref="GlobalRanking.ForUserAsync"/>.
     /// </summary>
@@ -220,7 +231,7 @@ public static class PpRanking
     /// One user's <see cref="Standing"/>, from ONE pass over the board: the same answers as
     /// <see cref="ForUserAsync"/>, <see cref="CountryRankForUserAsync"/> and
     /// <see cref="RankedPlayerCountAsync"/>, which each fold every pp-earning play of every player.
-    /// The ranks count the DISTINCT totals above the player's, which is dense_rank. Null when the
+    /// The ranks count the players above, which is the same row number. Null when the
     /// player has no pp-earning play.
     /// </summary>
     public static async Task<Standing?> StandingForUserAsync(NpgsqlConnection conn, long userId, CancellationToken ct = default)
@@ -234,11 +245,11 @@ public static class PpRanking
                      JOIN users u ON u.id = totals.user_id
                  )
                  SELECT me.total_pp AS TotalPp,
-                        1 + (SELECT count(DISTINCT above.total_pp) FROM board above
-                             WHERE above.total_pp > me.total_pp) AS GlobalRank,
+                        1 + (SELECT count(*) FROM board above
+                             WHERE {standsAbove("above", "me")}) AS GlobalRank,
                         CASE WHEN me.country_code <> 'XX' THEN
-                            1 + (SELECT count(DISTINCT above.total_pp) FROM board above
-                                 WHERE above.total_pp > me.total_pp AND above.country_code = me.country_code)
+                            1 + (SELECT count(*) FROM board above
+                                 WHERE {standsAbove("above", "me")} AND above.country_code = me.country_code)
                         END AS CountryRank,
                         (SELECT count(*) FROM board) AS RankedPlayers
                  FROM board me
@@ -256,7 +267,7 @@ public static class PpRanking
 
     /// <summary>
     /// One user's pp rank among players of their own country: the same board and the same
-    /// dense_rank as <see cref="ForUserAsync"/>, partitioned by <c>users.country_code</c>. Null when
+    /// order as <see cref="ForUserAsync"/>, partitioned by <c>users.country_code</c>. Null when
     /// the player has no pp-earning play, or when their country is the unknown 'XX', which is not a
     /// country and so has no ranking to place anyone on.
     /// </summary>
@@ -267,7 +278,7 @@ public static class PpRanking
                  SELECT country_rank
                  FROM (
                      SELECT totals.user_id, u.country_code,
-                            dense_rank() OVER (PARTITION BY u.country_code ORDER BY totals.total_pp DESC) AS country_rank
+                            row_number() OVER (PARTITION BY u.country_code ORDER BY {BoardOrder("totals")}) AS country_rank
                      FROM ({PerUserTotalSql}) totals
                      JOIN users u ON u.id = totals.user_id
                  ) ranked
