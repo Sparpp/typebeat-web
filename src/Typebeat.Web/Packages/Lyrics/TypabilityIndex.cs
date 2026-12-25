@@ -17,8 +17,11 @@ public static class TypabilityIndex
     /// <summary>Calibrated strength of the ML typability effect for awkward/hard text (z &lt;= 0).</summary>
     public const double Strength = 0.65;
 
-    /// <summary>Gentler strength for easy text (z &gt; 0), reflecting the physical burst-speed ceiling on simple English lyrics.</summary>
-    public const double EasyStrength = 0.45;
+    /// <summary>
+    /// Gentler strength for easy text (z &gt; 0): simple English speeds players up by less than awkward text
+    /// slows them down. Calibrated from 34,915 QWERTY bests of 35 top TypeGG players on matched quotes.
+    /// </summary>
+    public const double EasyStrength = 0.58;
 
     /// <summary>Reference speed-variation scale per unit z.</summary>
     public const double Cv = 0.207038;

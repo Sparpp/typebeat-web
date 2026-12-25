@@ -73,7 +73,7 @@ public class LyricPaceTest
             // character floor (16) priced a map with no window holding that many at nothing. That
             // floor is gone at v25, so the green reading is back, and PR 43 (pace v28) lifts it from 0.9307
             // by its whole-map typability bonus (a negative mean z). The pace figures above do not move.
-            Assert.That(pace.DifficultyRating, Is.EqualTo(0.96220845166766023).Within(1e-9));
+            Assert.That(pace.DifficultyRating, Is.EqualTo(0.93550596192827318).Within(1e-9));
         });
     }
 
@@ -441,14 +441,14 @@ public class LyricPaceTest
         // 48.98), then the floor at v22 (the 16-character floor put the model's figure at 43.05,
         // below that average), and its model figure again since v23: the model did not move, but
         // the average fell to 36.55 once the five rests were charged, so 43.05 clears it. At v27 the
-        // scan moved onto the chunked axis's own windows: the peaked map reads 151.63 and the
-        // six-window map 39.98, which still clears its 36.55 average.
+        // scan moved onto the chunked axis's own windows: the peaked map read 151.63 and the
+        // six-window map 39.98 (153.89 and 40.58 since v36), which still clears its 36.55 average.
         Assert.Multiple(() =>
         {
-            Assert.That(LyricPace.Compute(twoPaceMap(6, 1000, 21000)).TargetWpm, Is.EqualTo(151.62801198400828).Within(1e-9));
-            Assert.That(modelTargetWpm(linesAtWindows(six_windows)), Is.EqualTo(39.981515597773289).Within(1e-9), "the model's own figure");
+            Assert.That(LyricPace.Compute(twoPaceMap(6, 1000, 21000)).TargetWpm, Is.EqualTo(153.89321531245355).Within(1e-9));
+            Assert.That(modelTargetWpm(linesAtWindows(six_windows)), Is.EqualTo(40.578808017711594).Within(1e-9), "the model's own figure");
             Assert.That(LyricPace.Compute(linesAtWindows(six_windows)).AverageWpm, Is.EqualTo(30 * 60000.0 / 9850 / 5).Within(1e-9), "the v23 average");
-            Assert.That(LyricPace.Compute(linesAtWindows(six_windows)).TargetWpm, Is.EqualTo(39.981515597773289).Within(1e-9),
+            Assert.That(LyricPace.Compute(linesAtWindows(six_windows)).TargetWpm, Is.EqualTo(40.578808017711594).Within(1e-9),
                 "published at the model's figure, which clears the average");
         });
     }
@@ -652,7 +652,7 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(2.0991660045376079).Within(1e-9), "the shipped (chunked) reading");
+            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(2.2879266091899684).Within(1e-9), "the shipped (chunked) reading");
 
             // The default argument IS the shipped axis, which is what makes every unqualified
             // Compute call in this file a chunked reading.
@@ -703,31 +703,23 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricPace.Compute([tooShort]).DifficultyRating, Is.EqualTo(4.2408927398687251).Within(1e-9), "1.0 s of singing is one fast burst");
-            Assert.That(LyricPace.Compute([longEnough]).DifficultyRating, Is.EqualTo(2.3244012304252477).Within(1e-9), "3 s of the same six words is a slow one");
+            Assert.That(LyricPace.Compute([tooShort]).DifficultyRating, Is.EqualTo(4.0350252919891689).Within(1e-9), "1.0 s of singing is one fast burst");
+            Assert.That(LyricPace.Compute([longEnough]).DifficultyRating, Is.EqualTo(2.2082122238924189).Within(1e-9), "3 s of the same six words is a slow one");
 
             // The ORDER is the part worth saying out loud: the short map outrates the long one,
             // where the envelope model had it at exactly nothing.
             Assert.That(LyricPace.Compute([tooShort]).DifficultyRating, Is.GreaterThan(LyricPace.Compute([longEnough]).DifficultyRating));
 
-            Assert.That(LyricPace.Compute([belowTheFloor]).DifficultyRating, Is.EqualTo(0.72041042871296201).Within(1e-9), "a sparse map now rates its own windows: the character floor is gone (PerformancePoints v25)");
+            Assert.That(LyricPace.Compute([belowTheFloor]).DifficultyRating, Is.EqualTo(0.67915459197976291).Within(1e-9), "a sparse map now rates its own windows: the character floor is gone (PerformancePoints v25)");
         });
     }
 
     /// <summary>
-    /// AN INTER-WORD SPACE IS A CELL (backlog 269) and it belongs to its LINE: a word whose
-    /// successor is on the same line carries the spacebar press after it, a word ending its line
-    /// does not. So the same words at the same times rate differently depending on whether the
-    /// author put them on one line or several, which is right, because across line breaks the
-    /// player really does type fewer keystrokes. Mirrors the game's test of the same name.
-    ///
-    /// <para>FOUR WORDS RATHER THAN TWO SINCE v22, exactly as the game's test moved: more cells make
-    /// the two layouts clearer to compare. One line of four carries 3 spaces over the same timeline
-    /// that four lines of one carry none, which is the whole of the difference between the two
-    /// ratings below. (The 16-character floor that once forced the longer fixture is gone, v25.)</para>
+    /// An inter-word space is a cell, and so is the line break that stands in for it, so the same four words at
+    /// the same times rate the same on one line as on four. Mirrors the game's test of the same name.
     /// </summary>
     [Test]
-    public void DifficultyRating_AnInterWordSpaceIsACellAndBelongsToItsLine()
+    public void DifficultyRating_AnInterWordSpaceAndALineBreakAreBothOneCell()
     {
         static LyricLine line(double start, double end, params (string Text, double Start, double End)[] words) => new()
         {
@@ -750,11 +742,8 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(oneLine), Is.EqualTo(2.1199807191856981).Within(1e-9), "23 cells: four words + the 3 spaces between them");
-            Assert.That(LyricDifficulty.Compute(fourLines), Is.EqualTo(1.8144651891518342).Within(1e-9), "20 cells: no space over a line break");
-
-            Assert.That(LyricDifficulty.Compute(oneLine), Is.GreaterThan(LyricDifficulty.Compute(fourLines)),
-                "the extra keystrokes have to be worth something, whatever the axis");
+            Assert.That(LyricDifficulty.Compute(oneLine), Is.EqualTo(2.0516503398794357).Within(1e-9), "23 cells: four words + the 3 spaces between them");
+            Assert.That(LyricDifficulty.Compute(fourLines), Is.EqualTo(LyricDifficulty.Compute(oneLine)).Within(1e-9), "23 cells: four words + the 3 line breaks between them");
         });
     }
 
@@ -775,9 +764,9 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(map, 0.75), Is.EqualTo(7.0942361340489963).Within(1e-9), "sr_ht");
-            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(9.1479110913862947).Within(1e-9), "difficulty_rating");
-            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(13.179254698759967).Within(1e-9), "sr_dt");
+            Assert.That(LyricDifficulty.Compute(map, 0.75), Is.EqualTo(7.137929723247205).Within(1e-9), "sr_ht");
+            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(9.1941810129222681).Within(1e-9), "difficulty_rating");
+            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(13.386451342803957).Within(1e-9), "sr_dt");
         });
     }
 
@@ -798,8 +787,8 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(8.495598923660129).Within(1e-9), "clear of 10 at 1.00x");
-            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(12.262476288702572).Within(1e-9), "under the old ceiling this read exactly 10.00");
+            Assert.That(LyricDifficulty.Compute(map), Is.EqualTo(8.7435406202517996).Within(1e-9), "clear of 10 at 1.00x");
+            Assert.That(LyricDifficulty.Compute(map, 1.50), Is.EqualTo(12.663362153293711).Within(1e-9), "under the old ceiling this read exactly 10.00");
         });
     }
 
@@ -850,10 +839,10 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sustainSr, Is.EqualTo(7.5554888464259227).Within(1e-9));
-            Assert.That(fourSr, Is.EqualTo(7.6737170704514606).Within(1e-9));
-            Assert.That(eightSr, Is.EqualTo(6.5766711397119941).Within(1e-9));
-            Assert.That(oneSr, Is.EqualTo(3.4689120083381799).Within(1e-9));
+            Assert.That(sustainSr, Is.EqualTo(7.4201015806851203).Within(1e-9));
+            Assert.That(fourSr, Is.EqualTo(7.5336093839690843).Within(1e-9));
+            Assert.That(eightSr, Is.EqualTo(6.5159534287531313).Within(1e-9));
+            Assert.That(oneSr, Is.EqualTo(3.3660028885266109).Within(1e-9));
 
             Assert.That(fourSr, Is.GreaterThan(sustainSr), "four 15 s sections now edge past the sustain, which the envelope had the other way round");
             Assert.That(sustainSr, Is.GreaterThan(eightSr), "and both beat the same pace split into eight bursts");
@@ -890,12 +879,12 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(bare, Is.EqualTo(7.5424118882210465).Within(1e-9));
-            Assert.That(withPadding, Is.EqualTo(7.5491256245416922).Within(1e-9));
+            Assert.That(bare, Is.EqualTo(7.4124529158730299).Within(1e-9));
+            Assert.That(withPadding, Is.EqualTo(7.4207841459693791).Within(1e-9));
 
             Assert.That(withPadding, Is.GreaterThan(bare), "easy padding is worth a little, never nothing");
-            Assert.That(withPadding / bare - 1, Is.EqualTo(0.000890).Within(5e-6),
-                "and a little means under a tenth of a percent");
+            Assert.That(withPadding / bare - 1, Is.EqualTo(0.001124).Within(5e-6),
+                "and a little means about a tenth of a percent");
         });
     }
 
@@ -923,9 +912,9 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(gapped), Is.EqualTo(7.7952763680100388).Within(1e-9));
-            Assert.That(LyricDifficulty.Compute(gapped, 1.50), Is.EqualTo(10.353777099943661).Within(1e-9), "sr_dt");
-            Assert.That(LyricDifficulty.Compute(denseHalf), Is.EqualTo(8.3514340204909026).Within(1e-9), "the dense half alone");
+            Assert.That(LyricDifficulty.Compute(gapped), Is.EqualTo(7.7891106186290058).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(gapped, 1.50), Is.EqualTo(10.432816748458045).Within(1e-9), "sr_dt");
+            Assert.That(LyricDifficulty.Compute(denseHalf), Is.EqualTo(8.3184932590932235).Within(1e-9), "the dense half alone");
 
             Assert.That(LyricDifficulty.Compute(gapped), Is.LessThan(LyricDifficulty.Compute(denseHalf)),
                 "the chunked axis charges for the easy tail behind the gap");
@@ -1546,14 +1535,14 @@ public class LyricPaceTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(LyricDifficulty.Compute(big), Is.EqualTo(17.680993873799345).Within(1e-9));
-            Assert.That(LyricDifficulty.Compute(big, 1.50), Is.EqualTo(25.844677637677709).Within(1e-9));
-            Assert.That(LyricDifficulty.Compute(realistic), Is.EqualTo(4.710041288520376).Within(1e-9));
-            Assert.That(LyricDifficulty.Compute(mid, 0.75), Is.EqualTo(7.0942361340489963).Within(1e-9));
-            Assert.That(LyricDifficulty.Compute(mid), Is.EqualTo(9.1479110913862947).Within(1e-9));
-            Assert.That(LyricDifficulty.Compute(mid, 1.50), Is.EqualTo(13.179254698759967).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(big), Is.EqualTo(18.309645878707425).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(big, 1.50), Is.EqualTo(26.780387935382112).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(realistic), Is.EqualTo(4.9762285025557267).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(mid, 0.75), Is.EqualTo(7.137929723247205).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(mid), Is.EqualTo(9.1941810129222681).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(mid, 1.50), Is.EqualTo(13.386451342803957).Within(1e-9));
             // No mark and no capital in the pool, so the Literate stream is the same stream.
-            Assert.That(LyricDifficulty.Compute(mid, 1, literate: true), Is.EqualTo(9.1479110913862947).Within(1e-9));
+            Assert.That(LyricDifficulty.Compute(mid, 1, literate: true), Is.EqualTo(9.1941810129222681).Within(1e-9));
         });
     }
 

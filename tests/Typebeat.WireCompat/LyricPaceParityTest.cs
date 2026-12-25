@@ -270,10 +270,10 @@ public class LyricPaceParityTest
             var (_, peaked) = TwoPaceTwinMaps(fastLines: 6);
             var (_, flat) = TwoPaceTwinMaps(fastLines: 0);
 
-            Assert.That(ServerDifficulty.TargetWpm(awkward), Is.EqualTo(128.68333131603856).Within(1e-9), "awkward");
-            Assert.That(ServerPace.Compute(awkward).TargetWpm, Is.EqualTo(128.68333131603856).Within(1e-9), "published unfloored");
-            Assert.That(ServerDifficulty.TargetWpm(peaked), Is.EqualTo(302.3166220351384).Within(1e-9), "peaked");
-            Assert.That(ServerDifficulty.TargetWpm(flat), Is.EqualTo(190.07195101954).Within(1e-9), "flat");
+            Assert.That(ServerDifficulty.TargetWpm(awkward), Is.EqualTo(131.92167729047847).Within(1e-9), "awkward");
+            Assert.That(ServerPace.Compute(awkward).TargetWpm, Is.EqualTo(131.92167729047847).Within(1e-9), "published unfloored");
+            Assert.That(ServerDifficulty.TargetWpm(peaked), Is.EqualTo(306.83299476546574).Within(1e-9), "peaked");
+            Assert.That(ServerDifficulty.TargetWpm(flat), Is.EqualTo(191.72364044101505).Within(1e-9), "flat");
             Assert.That(ServerPace.Compute(flat).TargetWpm, Is.EqualTo(ServerPace.Compute(flat).AverageWpm), "the flat map publishes its average");
             Assert.That(ServerPace.Compute(flat).TargetWpm, Is.EqualTo(205.71428571428572).Within(1e-9));
         });
@@ -671,8 +671,10 @@ public class LyricPaceParityTest
             // Both moved in PR 69: every map is rated again (pace 34, which also took back 31's half beats), the
             // pp dials are retuned and the memory mods read the map's unique text (pp 28).
             // Pace alone moved to 35 for the Japanese syllables a Polyglot play is typed in, as at 32.
-            Assert.That(ServerPace.VERSION, Is.EqualTo(35));
-            Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(28)); // pp:version
+            // Both moved in PR 73: every map is rated again (pace 36), and misses, the combo and Hard Rock are
+            // priced anew (pp 29).
+            Assert.That(ServerPace.VERSION, Is.EqualTo(36));
+            Assert.That(Typebeat.Web.Scoring.PerformancePoints.VERSION, Is.EqualTo(29)); // pp:version
         });
     }
 

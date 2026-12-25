@@ -203,7 +203,7 @@ public class RepriceReportTest
         {
             Assert.That(Length.Count(parsed.Lines, literate: false), Is.EqualTo(5), "ab + space + cd");
             Assert.That(Length.StarBonus(Length.Count(parsed.Lines, literate: false)), Is.EqualTo(0));
-            Assert.That(parsed.Pace.DifficultyRating, Is.EqualTo(0.96220845166766023).Within(1e-9));
+            Assert.That(parsed.Pace.DifficultyRating, Is.EqualTo(0.93550596192827318).Within(1e-9));
         });
     }
 
