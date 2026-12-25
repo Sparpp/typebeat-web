@@ -274,6 +274,11 @@ public class PackageIngestDbTest
             Assert.That(spaceless.Literate, Is.EqualTo(spaceless.Cells), "no marks, so the two streams agree here too");
         });
 
+        // 044_played_duration.sql: a play on a fresh upload gets the short-map cut from its first submission.
+        Assert.That(await conn.ExecuteScalarAsync<double?>("SELECT played_duration_s FROM beatmaps WHERE id = 1001"),
+            Is.EqualTo(PerformancePoints.PlayedDurationFor(
+                BeatmapPackageParser.ParseDifficulty("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: fixture_lyrics))).Lines, mods: null)).Within(1e-9));
+
         // Blobs + assembled package + covers exist in the store.
         foreach (var file in result.Files)
             Assert.That(await fileStore.BlobExistsAsync(file.Sha256), Is.True, $"blob for {file.Filename}");
@@ -826,7 +831,12 @@ public class PackageIngestDbTest
             Assert.That(row.PaceVersion, Is.EqualTo(LyricPace.VERSION), "the pace stamp did not have to move");
         });
 
-        // Idempotent: with both arms satisfied this row is no longer a candidate at all.
+        // The span the short-map cut reads has an arm of its own too.
+        await conn.ExecuteAsync("UPDATE beatmaps SET played_duration_s = NULL WHERE id = 1001");
+        await PaceBackfill.RunAsync(db, fileStore, NullLogger.Instance);
+        Assert.That(await conn.ExecuteScalarAsync<double?>("SELECT played_duration_s FROM beatmaps WHERE id = 1001"), Is.GreaterThan(0));
+
+        // Idempotent: with every arm satisfied this row is no longer a candidate at all.
         await PaceBackfill.RunAsync(db, fileStore, NullLogger.Instance);
 
         Assert.That(await conn.ExecuteScalarAsync<int>(
