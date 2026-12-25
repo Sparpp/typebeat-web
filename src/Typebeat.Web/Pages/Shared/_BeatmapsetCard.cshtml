@@ -71,7 +71,7 @@
                                 <span class="chip-star" data-diff-star style="--slot:@i;color:@Typebeat.Web.DifficultyColour.ForStars(stacked[i].Stars)">&#9733;</span>
                             }
                         </span>
-                        <span class="chip-rating" data-diff-rating>@BeatmapsetCardModel.FormatStars(top.Stars)</span>
+                        <span class="chip-rating" data-diff-rating>@CutNumber.Stars(top.Stars)</span>
                     </span>
                     <span class="chip-label chip-wpm" data-diff-wpm>@(top.Wpm is double topWpm ? BeatmapsetCardModel.FormatWpm(topWpm) + " WPM" : "")</span>
                     @if (Model.HasPolyglot)
@@ -86,7 +86,7 @@
             else
             {
             <span class="chip">
-                <span class="chip-value" style="color:@Typebeat.Web.DifficultyColour.ForStars(Model.Stars)">&#9733; @Model.Stars.ToString("0.0#", CultureInfo.InvariantCulture)</span>
+                <span class="chip-value" style="color:@Typebeat.Web.DifficultyColour.ForStars(Model.Stars)">&#9733; @CutNumber.Stars(Model.Stars)</span>
                 @* No chars/word here: the card has one line for stars and pace, and the word length
                    is context for the WPM rather than a headline. The title says which WPM this is:
                    the TARGET pace since backlog 272, which is what a player wants off a card (the

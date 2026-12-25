@@ -468,10 +468,6 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         return $"{(int)t.TotalMinutes}:{t.Seconds:00}";
     }
 
-    /// <summary>0..1 → "97.53%"; used for accuracy AND completion (both are stored as fractions).</summary>
-    public static string FormatPercent(double fraction)
-        => (fraction * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%";
-
     /// <summary>The client's ScoreRank strings; X is the perfect rank, shown as SS like the game.
     /// Delegates to <see cref="GradeDisplay"/>, the one mapping every grade surface reads.</summary>
     public static string GradeLabel(string rank) => GradeDisplay.Label(rank);

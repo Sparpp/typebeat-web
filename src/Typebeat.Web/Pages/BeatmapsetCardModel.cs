@@ -90,13 +90,13 @@ public sealed record BeatmapsetCardModel(
     /// <summary>
     /// What the stack button carries for card-diffs.js, one entry per live difficulty in stack
     /// order, every display string already formatted here so the script never re-derives a number
-    /// or a colour: the rating text ("0.0#", as the chip prints it), the WPM text (null when
+    /// or a colour: the rating text (as the chip prints it), the WPM text (null when
     /// unknown), the <see cref="DifficultyColour"/> tint and the button's aria-label.
     /// </summary>
     public string DiffsDataJson => System.Text.Json.JsonSerializer.Serialize(Diffs.Select(d => new
     {
         id = d.Id,
-        stars = FormatStars(d.Stars),
+        stars = CutNumber.Stars(d.Stars),
         wpm = d.Wpm is double w ? FormatWpm(w) : null,
         colour = DifficultyColour.ForStars(d.Stars),
         label = DiffLabel(d, Diffs.Count),
@@ -104,13 +104,10 @@ public sealed record BeatmapsetCardModel(
 
     /// <summary>The widest rating text across the difficulties, in characters: the stack button
     /// reserves it so a click never reflows the card.</summary>
-    public int StarsTextWidth => Diffs.Count == 0 ? 0 : Diffs.Max(d => FormatStars(d.Stars).Length);
+    public int StarsTextWidth => Diffs.Count == 0 ? 0 : Diffs.Max(d => CutNumber.Stars(d.Stars).Length);
 
     /// <summary>The widest WPM number across the difficulties, in characters (0 when none has one).</summary>
     public int WpmTextWidth => Diffs.Count == 0 ? 0 : Diffs.Max(d => d.Wpm is double w ? FormatWpm(w).Length : 0);
-
-    /// <summary>The chip's rating text: the same "0.0#" the one-difficulty chip prints.</summary>
-    public static string FormatStars(double stars) => stars.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>The chip's WPM number, whole words per minute.</summary>
     public static string FormatWpm(double wpm) => wpm.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
@@ -125,7 +122,7 @@ public sealed record BeatmapsetCardModel(
         // Said per difficulty, because the stack's label is what a screen reader hears as it
         // cycles, and Polyglot is available on the difficulties that carry originals, not the set.
         string polyglot = d.Polyglot ? ", Polyglot available" : string.Empty;
-        return $"{d.Name}: {FormatStars(d.Stars)} stars{pace}{polyglot}. {count} difficulties, click to cycle";
+        return $"{d.Name}: {CutNumber.Stars(d.Stars)} stars{pace}{polyglot}. {count} difficulties, click to cycle";
     }
 
     private static IReadOnlyList<CardDifficulty> ParseDiffs(string? json)

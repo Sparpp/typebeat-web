@@ -275,7 +275,7 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
                     name = d.Name,
                     lengthSeconds = d.LengthSeconds,
                     bpm = d.Bpm,
-                    stars = BeatmapsetCardModel.FormatStars(d.Stars),
+                    stars = CutNumber.Stars(d.Stars),
                     wpm = d.Wpm is double w ? BeatmapsetCardModel.FormatWpm(w) : null,
                     colour = DifficultyColour.ForStars(d.Stars),
                 }),

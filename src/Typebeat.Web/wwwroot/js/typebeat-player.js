@@ -2093,9 +2093,9 @@
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
         'September', 'October', 'November', 'December'];
 
-    // The site's "0.0#" star format, as play.js's formatStars draws the difficulty pills.
+    // The site's "0.0#" star format, cut and never rounded up, as play.js's formatStars draws the difficulty pills.
     function fmtStars(stars) {
-        const s = Number(stars || 0).toFixed(2);
+        const s = (Math.floor(Number(stars || 0) * 100 + 1e-9) / 100).toFixed(2);
         return s.charAt(s.length - 1) === '0' ? s.slice(0, -1) : s;
     }
 
