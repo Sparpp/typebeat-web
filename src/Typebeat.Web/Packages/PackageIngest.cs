@@ -69,20 +69,19 @@ public sealed class PackageIngest(
     private readonly PackageCache packages = packages ?? new PackageCache(db, fileStore);
 
     /// <summary>
-    /// The weighted search-vector expression. MUST stay in sync with the backfill UPDATE in
-    /// Data/Migrations/002_website_uploads.sql, and with refresh_search_of, which 096_search_follows_rename.sql
-    /// made and a newer migration would replace. Parameters: none beyond the row aliases
+    /// The weighted search-vector expression. MUST stay in sync with refresh_search_of, which
+    /// 101_search_folding.sql replaced last. Parameters: none beyond the row aliases
     /// (beatmapsets s, users u).
     /// </summary>
     public const string SearchVectorSql =
         """
-        setweight(to_tsvector('simple', coalesce(s.title, '')), 'A')
-        || setweight(to_tsvector('simple', coalesce(s.title_unicode, '')), 'A')
-        || setweight(to_tsvector('simple', coalesce(s.artist, '')), 'B')
-        || setweight(to_tsvector('simple', coalesce(s.artist_unicode, '')), 'B')
+        setweight(to_tsvector('simple', search_fold(s.title)), 'A')
+        || setweight(to_tsvector('simple', search_fold(coalesce(s.title_unicode, ''))), 'A')
+        || setweight(to_tsvector('simple', search_fold(s.artist)), 'B')
+        || setweight(to_tsvector('simple', search_fold(coalesce(s.artist_unicode, ''))), 'B')
         || setweight(to_tsvector('simple', coalesce(u.username::text, '')), 'C')
-        || setweight(to_tsvector('simple', coalesce(s.tags, '')), 'D')
-        || setweight(to_tsvector('simple', coalesce(s.source, '')), 'D')
+        || setweight(to_tsvector('simple', search_fold(s.tags)), 'D')
+        || setweight(to_tsvector('simple', search_fold(s.source)), 'D')
         """;
 
     public sealed record IngestResult(

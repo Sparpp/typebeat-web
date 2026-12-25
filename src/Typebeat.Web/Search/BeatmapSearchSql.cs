@@ -84,15 +84,20 @@ public static class BeatmapSearchSql
         // EXISTS below rather than the set-scoped clauses here.
         foreach (var f in query.TextFilters.Where(f => f.Field is not (FilterField.Lyrics or FilterField.Language)))
         {
-            string p = Next(f.Exact ? EscapeLike(f.Value) : "%" + EscapeLike(f.Value) + "%");
-            string In(string column) => Haystack(f.Exact ? $"translate({column}, '\"\u201C\u201D\u201E', '')" : column, f.Value);
+            string value = SearchFold.Fold(f.Value);
+            string p = Next(f.Exact ? EscapeLike(value) : "%" + EscapeLike(value) + "%");
+            string? words = f.WholeWords ? Next(SearchFold.WholeWords(value)) : null;
+            string Whole(string column) => $"translate(search_fold({column}), '\"\u201C\u201D\u201E', '') ILIKE @{p}";
             string clause = f.Field switch
             {
-                FilterField.Title => $"({In("s.title")} ILIKE @{p} OR {In("s.title_unicode")} ILIKE @{p})",
-                FilterField.Artist => $"({In("s.artist")} ILIKE @{p} OR {In("s.artist_unicode")} ILIKE @{p})",
-                FilterField.Creator => $"u.username::text ILIKE @{p}",
-                FilterField.Source => $"{In("s.source")} ILIKE @{p}",
-                FilterField.Tag => $"{In("s.tags")} ILIKE @{p}",
+                FilterField.Title when f.Exact => $"({Whole("s.title")} OR {Whole("s.title_unicode")})",
+                FilterField.Artist when f.Exact => $"({Whole("s.artist")} OR {Whole("s.artist_unicode")})",
+                FilterField.Source when f.Exact => Whole("s.source"),
+                FilterField.Title => Matches("s.title_folded", p, words),
+                FilterField.Artist => Matches("s.artist_folded", p, words),
+                FilterField.Creator => Matches("u.username::text", p, words),
+                FilterField.Source => Matches("s.source_folded", p, words),
+                FilterField.Tag => Matches("s.tags_folded", p, words),
                 _ => throw new ArgumentOutOfRangeException(nameof(query), f.Field, "not a text field"),
             };
             // An exclusion (the game's title!=foo) is the negation of the same match. COALESCE
@@ -104,11 +109,11 @@ public static class BeatmapSearchSql
         // Per-difficulty predicates collapse into one EXISTS so they apply to the SAME difficulty:
         // the numeric stats, and the lyrics haystack. A lyrics: value is split on whitespace and
         // EVERY word must appear somewhere in that difficulty's lyrics (one ILIKE per word, ANDed),
-        // so lyrics:"neon night" finds maps singing both words in any order.
+        // so lyrics:"neon night" finds maps singing both words in any order; in quotes, as whole words.
         var perDiff = query.NumericFilters.Where(n => !IsSetScoped(n.Field)).ToList();
         var lyricWords = query.TextFilters
             .Where(f => f.Field == FilterField.Lyrics)
-            .SelectMany(f => f.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .SelectMany(f => f.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(word => (Word: word, Whole: f.WholeWords)))
             .ToList();
 
         if (perDiff.Count > 0 || lyricWords.Count > 0)
@@ -120,11 +125,16 @@ public static class BeatmapSearchSql
             // Either script counts (backlog 332): a word matches when it appears in the romanised
             // lyrics every client types OR in the original script the map carries beside them
             // (beatmaps.lyrics_original, 039), so lyrics:"звезда" and lyrics:zvezda both find the
-            // same map. One parameter per word, read twice.
-            foreach (string word in lyricWords)
+            // same map. One parameter per word, read twice, but for a word with an accent: the romanised lyrics have none.
+            foreach (var (word, whole) in lyricWords)
             {
-                string p = Next("%" + EscapeLike(word) + "%");
-                inner.Append(" AND (b.lyrics ILIKE @").Append(p).Append(" OR ").Append(Haystack("b.lyrics_original", word)).Append(" ILIKE @").Append(p).Append(')');
+                (string Like, string? Words) Pattern(string text) => (Next("%" + EscapeLike(text) + "%"), whole ? Next(SearchFold.WholeWords(text)) : null);
+
+                string folded = SearchFold.Fold(word);
+                var original = Pattern(word);
+                var romanised = folded == word ? original : Pattern(folded);
+                inner.Append(" AND (").Append(Matches("b.lyrics", romanised.Like, romanised.Words))
+                     .Append(" OR ").Append(Matches(Haystack("b.lyrics_original", word), original.Like, original.Words)).Append(')');
             }
 
             sql.Append("\nAND EXISTS (SELECT 1 FROM beatmaps b WHERE b.set_id = s.id AND b.filename IS NOT NULL")
@@ -157,9 +167,16 @@ public static class BeatmapSearchSql
     }
 
     /// <summary>
-    /// A column that keeps its text as the mapper wrote it, with the apostrophes straight where
+    /// <paramref name="text"/> has the pattern of parameter <paramref name="like"/> in it, and as whole words when
+    /// <paramref name="words"/> names the parameter for that (<see cref="SearchFold.WholeWords"/>). The plain match goes first: it is the cheap one.
+    /// </summary>
+    internal static string Matches(string text, string like, string? words)
+        => words is null ? $"{text} ILIKE @{like}" : $"({text} ILIKE @{like} AND {text} ~* @{words})";
+
+    /// <summary>
+    /// The original lyrics, which keep their text as the mapper wrote it, with the apostrophes straight where
     /// <paramref name="value"/> has one: the parser hands it over straight, so either spelling finds either.
-    /// The romanised lyrics are stored straight already.
+    /// The romanised lyrics are stored straight already, and without accents.
     /// </summary>
     private static string Haystack(string column, string value)
         => value.Contains('\'') ? $"translate({column}, '\u2018\u2019', '''''')" : column;
