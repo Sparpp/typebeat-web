@@ -205,7 +205,8 @@ public static class ProfileQueries
                     s.artist_unicode AS ArtistUnicode,
                     CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                     mp.plays AS Plays,
-                    b.id     AS BeatmapId
+                    b.id     AS BeatmapId,
+                    b.version_name AS Version
              FROM ({ProfileScores.MostPlayedOfUserSql}) mp
              JOIN beatmaps b ON b.id = mp.beatmap_id
              JOIN beatmapsets s ON s.id = b.set_id

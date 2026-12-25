@@ -259,9 +259,17 @@
                                 <div class="cover-fallback" aria-hidden="true"></div>
                             }
                         </div>
-                        <a class="score-row__map" href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@mpTitle [@mpArtist]">
-                            @mpTitle <span class="score-row__artist">[@mpArtist]</span>
-                        </a>
+                        <div class="score-row__mapcol">
+                            <span class="score-row__titlerow">
+                                <a class="score-row__map" href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@mpTitle [@mpArtist]">
+                                    @mpTitle <span class="score-row__artist">[@mpArtist]</span>
+                                </a>
+                            </span>
+                            @if (!string.IsNullOrEmpty(row.Version))
+                            {
+                                <span class="score-row__diff">@row.Version</span>
+                            }
+                        </div>
                         <span class="score-row__plays">@row.Plays.ToString("N0", CultureInfo.InvariantCulture) @(row.Plays == 1 ? "play" : "plays")</span>
                     </div>
                 }
