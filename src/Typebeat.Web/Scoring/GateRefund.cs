@@ -193,8 +193,9 @@ public static class GateRefund
 
         // Candidates: unranked, passed, on a currently-ranked set (or a loved one, for a
         // Plan.LovedToo pass), with an anchored elapsed time, not already refunded by THIS pass,
-        // plus whatever the plan narrows to (and, for a scoped run, on the one set). Everything
-        // else is decided per row below.
+        // plus whatever the plan narrows to (and, for a scoped run, on the one set). Never one that
+        // was taken down (ScoreTakedowns), nor one of a restricted account, whose plays wait for the
+        // account to be let back in. Everything else is decided per row below.
         //
         // The token's beatmap_hash rides along for the version rule. A score has at most one token
         // (the PUT stamps score_id once), and the LIMIT keeps that true even for a hand-edited table.
@@ -224,6 +225,7 @@ public static class GateRefund
             FROM scores s
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
+            JOIN users u ON u.id = s.user_id
             LEFT JOIN builds bd ON bd.id = s.build_id
             LEFT JOIN LATERAL (SELECT beatmap_hash
                                FROM score_tokens
@@ -234,6 +236,8 @@ public static class GateRefund
               AND NOT s.discord_held
               AND s.passed
               AND s.started_at IS NOT NULL
+              AND NOT u.restricted
+              AND {ScoreTakedowns.None("s")}
               AND (bs.status = 'ranked' OR (@lovedToo AND bs.status = 'loved'))
               AND (@setId::bigint IS NULL OR b.set_id = @setId)
               AND {plan.CandidateFilterSql}

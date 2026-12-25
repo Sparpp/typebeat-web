@@ -39,9 +39,9 @@ try
         "list-builds"     => await ListBuilds(conn),
         "block-build"     => await SetBuildBlocked(conn, args, blocked: true),
         "unblock-build"   => await SetBuildBlocked(conn, args, blocked: false),
-        "unrank-build"    => await UnrankBuild(conn, args),
-        "unrank-score"    => await SetScoreRanked(conn, args, ranked: false),
-        "rerank-score"    => await SetScoreRanked(conn, args, ranked: true),
+        "unrank-build"    => await Takedowns.UnrankBuildAsync(conn, args, Console.Out, Console.Error),
+        "unrank-score"    => await Takedowns.SetRankedAsync(conn, args, ranked: false, Console.Out, Console.Error),
+        "rerank-score"    => await Takedowns.SetRankedAsync(conn, args, ranked: true, Console.Out, Console.Error),
         "restrict-user"   => await Restrictions.SetAsync(conn, args, restricted: true, Console.Out, Console.Error),
         "unrestrict-user" => await Restrictions.SetAsync(conn, args, restricted: false, Console.Out, Console.Error),
         "issue-token"     => await IssueToken(conn, args),
@@ -133,75 +133,6 @@ static async Task<int> SetBuildBlocked(NpgsqlConnection conn, string[] args, boo
         Console.WriteLine($"unblocked build '{versionHash}' (id {(long)build.id}).");
     }
 
-    return 0;
-}
-
-static async Task<int> UnrankBuild(NpgsqlConnection conn, string[] args)
-{
-    if (args.Length < 2)
-    {
-        Console.Error.WriteLine("usage: unrank-build <version_hash>");
-        return 1;
-    }
-
-    string versionHash = args[1];
-
-    var build = await conn.QuerySingleOrDefaultAsync(
-        "SELECT id AS id FROM builds WHERE version_hash = @versionHash",
-        new { versionHash });
-
-    if (build is null)
-    {
-        Console.Error.WriteLine($"error: no build with version_hash '{versionHash}'.");
-        return 1;
-    }
-
-    int affected = await conn.ExecuteAsync(
-        "UPDATE scores SET ranked = false, discord_held = false WHERE build_id = @id AND (ranked OR discord_held)",
-        new { id = (long)build.id });
-
-    Console.WriteLine($"unranked {affected} score(s) from build '{versionHash}' (id {(long)build.id}).");
-    return 0;
-}
-
-static async Task<int> SetScoreRanked(NpgsqlConnection conn, string[] args, bool ranked)
-{
-    if (args.Length < 2)
-    {
-        Console.Error.WriteLine($"usage: {args[0]} <score_id>");
-        return 1;
-    }
-
-    if (!long.TryParse(args[1], out long scoreId))
-    {
-        Console.Error.WriteLine($"error: score_id '{args[1]}' is not a valid number.");
-        return 1;
-    }
-
-    var score = await conn.QuerySingleOrDefaultAsync(
-        "SELECT ranked AS ranked, discord_held AS held FROM scores WHERE id = @scoreId",
-        new { scoreId });
-
-    if (score is null)
-    {
-        Console.Error.WriteLine($"error: no score with id {scoreId}.");
-        return 1;
-    }
-
-    bool before = (bool)score.ranked;
-
-    // A held play (waiting for its player to link a Discord account) is unranked for now; unranking it ends the wait.
-    if (before == ranked && !(bool)score.held)
-    {
-        Console.WriteLine($"score {scoreId} already ranked={ranked.ToString().ToLowerInvariant()}; no change.");
-        return 0;
-    }
-
-    await conn.ExecuteAsync(
-        "UPDATE scores SET ranked = @ranked, discord_held = false WHERE id = @scoreId",
-        new { ranked, scoreId });
-
-    Console.WriteLine($"score {scoreId}: ranked {before.ToString().ToLowerInvariant()} -> {ranked.ToString().ToLowerInvariant()}.");
     return 0;
 }
 
@@ -445,7 +376,7 @@ static void Usage()
           unrank-score <score_id>         mark a score unranked
           rerank-score <score_id>         mark a score ranked
           restrict-user <username> [reason]    restrict a user (unranks scores, revokes tokens)
-          unrestrict-user <username> [reason]  lift a user's restriction
+          unrestrict-user <username> [reason]  lift a user's restriction (ranks those scores again)
           discord-links <username>        the Discord accounts a user has linked, and which is current
           free-discord <discord_id>       let a Discord account be linked to another user
           discord-exempt <username> <on|off>  let a user off needing a linked Discord account

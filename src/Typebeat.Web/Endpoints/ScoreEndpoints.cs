@@ -582,6 +582,10 @@ public static class ScoreEndpoints
                 web = token.Web || user.WebClient,
             }, tx);
 
+        // Off the boards for good, whatever happens to its map later.
+        if (passed && !(recomputed.StatisticsValid && withinBounds))
+            await ScoreTakedowns.RecordAsync(conn, tx, scoreId, ScoreTakedowns.AT_SUBMIT);
+
         // Upsert user_stats, but ONLY for submissions that held up to the tamper checks. The same
         // invariants that withhold ranking must withhold aggregate accumulation, or a rejected
         // submission could still inflate profile hit counts / totals with client-controlled data.

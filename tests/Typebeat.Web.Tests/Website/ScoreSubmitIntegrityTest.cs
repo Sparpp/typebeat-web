@@ -86,6 +86,28 @@ public class ScoreSubmitIntegrityTest
         Assert.That(await rankedAsync((long)unknown["id"]!), Is.False);
     }
 
+    /// <summary>A play not accepted for the boards is written down as such, so that no later pass ranks it; any other unranked play is not.</summary>
+    [Test]
+    public async Task GameRoute_ATotalOutOfBounds_IsStoredUnranked_ForGood()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Bounds Song");
+
+        var over = await submitScoreAsync(beatmapId, checksum, totalScore: 1_900_000);
+        var unknown = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: [new { acronym = "ZZ" }]);
+
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+        var kept = (await conn.QueryAsync<(long, string)>(
+            "SELECT t.score_id, t.reason FROM score_takedowns t JOIN scores s ON s.id = t.score_id WHERE s.beatmap_id = @beatmapId", new { beatmapId })).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((bool)over["ranked"]!, Is.False);
+            Assert.That((bool)unknown["ranked"]!, Is.False);
+            Assert.That(kept, Is.EqualTo(new[] { ((long)over["id"]!, ScoreTakedowns.AT_SUBMIT) }));
+        });
+    }
+
     /// <summary>
     /// The rate mods exclude one another in the client, so no honest build sends two. Each ranks
     /// alone and their prices multiply: Double Time at 2.00x earns 1.46x, but claimed with Nightcore

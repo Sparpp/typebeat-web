@@ -69,6 +69,8 @@ public class SetRankRefundTest
     private long blockedBuildId;  // a blocked build
     private long browserId;       // a browser play: stored unranked by design, not by any gate
     private long tokenlessId;     // no score_tokens row: nothing names the version it was played on
+    private long takenDownId;     // a score_takedowns row: it was taken down
+    private long restrictedId;    // its player is restricted
 
     // Already ranked and already priced: never a candidate, and its pp stamp must not be reset.
     private long alreadyRankedId;
@@ -132,6 +134,17 @@ public class SetRankRefundTest
             blockedBuildId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: blockedBuild);
             browserId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: browserBuild);
             tokenlessId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId, withToken: false);
+
+            takenDownId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId);
+            await conn.ExecuteAsync("INSERT INTO score_takedowns (score_id, reason) VALUES (@takenDownId, 'at_submit')", new { takenDownId });
+
+            restrictedId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId);
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO users (username, email, password_hash, country_code, restricted) VALUES ('sat out', 'satout@example.com', 'x', 'US', true);
+                UPDATE scores SET user_id = (SELECT id FROM users WHERE username = 'sat out') WHERE id = @restrictedId;
+                """,
+                new { restrictedId });
 
             alreadyRankedId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId,
                 ranked: true, ppVersion: PerformancePoints.VERSION);
@@ -207,6 +220,8 @@ public class SetRankRefundTest
             (overCeilingId, "a total its own statistics cannot justify"),
             (blockedBuildId, "a blocked build"),
             (browserId, "a browser play, which carries no log the server could audit, honest as its account looks"),
+            (takenDownId, "taken down for good"),
+            (restrictedId, "the play of a restricted account"),
             (tokenlessId, "no token, so no evidence of which version it was played on (the version rule, backlog 352)"),
         };
 
