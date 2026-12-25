@@ -44,10 +44,10 @@ public static class ProfileQueries
         sc.ended_at, sc.mods::text AS mods, sc.replay_key IS NOT NULL AS has_replay
         """;
 
-    /// <summary>The unrestricted user with this name (case-insensitive: the parameter is cast to citext, since a bare text param makes Postgres pick text = text), or null.</summary>
+    /// <summary>The user with this name, neither restricted nor deleted (case-insensitive: the parameter is cast to citext, since a bare text param makes Postgres pick text = text), or null.</summary>
     public static Task<long?> IdByNameAsync(NpgsqlConnection conn, string name)
         => conn.ExecuteScalarAsync<long?>(
-            "SELECT id FROM users WHERE username = @name::citext AND NOT restricted",
+            "SELECT id FROM users WHERE username = @name::citext AND NOT restricted AND deleted_at IS NULL",
             new { name });
 
     public static Task<ProfileModel.UserHeader?> HeaderAsync(NpgsqlConnection conn, long id)

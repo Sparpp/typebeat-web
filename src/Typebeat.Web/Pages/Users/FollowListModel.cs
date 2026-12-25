@@ -44,7 +44,7 @@ public abstract class FollowListModel(Db db) : TypebeatPageModel
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
         var owner = await conn.QuerySingleOrDefaultAsync<ProfileRef>(
-            "SELECT id AS Id, username::text AS Username FROM users WHERE id = @id AND NOT restricted",
+            "SELECT id AS Id, username::text AS Username FROM users WHERE id = @id AND NOT restricted AND deleted_at IS NULL",
             new { id });
 
         if (owner is null)

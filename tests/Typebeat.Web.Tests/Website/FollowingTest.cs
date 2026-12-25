@@ -316,7 +316,7 @@ public class FollowingTest
     }
 
     [Test]
-    public async Task DeletedAccount_CountsForNothing_AndCanOnlyBeLetGo()
+    public async Task DeletedAccount_CountsForNothing_AndHasNoProfile()
     {
         await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
         await conn.OpenAsync();
@@ -354,29 +354,19 @@ public class FollowingTest
             Assert.That(watching, Does.Contain("Gone But Playable"), "their maps stay in the feed");
         });
 
-        // One never followed: no button, and a post from a stale page is refused.
-        string stranger = await client.GetStringAsync($"/users/{goneStrangerId}");
+        // Not by its number, its name or its lists; and a post from a page opened before is refused.
+        foreach (string path in new[] { $"/users/{goneId}", "/users/gone%20friend", $"/users/{goneId}/followers", $"/users/{goneId}/following", $"/api/v2/users/{goneId}/typebeat" })
+        {
+            using var page = await client.GetAsync(path);
+            Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), path);
+        }
+
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/");
         using var refused = await client.PostAsync($"/users/{goneStrangerId}?handler=Follow",
             new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }));
-        bool strangerFollowed = await HasFollowAsync(viewerId, goneStrangerId, "user");
 
-        // One followed before: the button is there to let go with, and then it is gone.
-        string before = await client.GetStringAsync($"/users/{goneId}");
-        string after = await PostToggleAsync(client, goneId, "Follow");
-        bool stillFollowed = await HasFollowAsync(viewerId, goneId, "user");
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(stranger, Does.Not.Contain("data-follow-btn"));
-            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(strangerFollowed, Is.False);
-
-            Assert.That(before, Does.Contain("data-follow-kind=\"user\""));
-            Assert.That(after, Does.Not.Contain("data-follow-kind=\"user\""));
-            Assert.That(after, Does.Contain("data-follow-kind=\"mapper\""), "still watched");
-            Assert.That(stillFollowed, Is.False);
-        });
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await HasFollowAsync(viewerId, goneStrangerId, "user"), Is.False);
     }
 
     // ---- counts + list pages ----

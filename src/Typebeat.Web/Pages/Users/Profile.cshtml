@@ -73,35 +73,28 @@
             <div class="profile-header__actions">
                 @if (Model.CurrentUser is not null)
                 {
-                    @* A deleted account can only be let go of. *@
-                    @if (!Model.ProfileUser.Deleted || Model.FollowState.ViewerFollows)
-                    {
-                        <form class="js-follow-form" method="post" asp-page="/Users/Profile"
-                              asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Follow">
-                            <input type="hidden" name="returnUrl" value="@followReturnUrl" />
-                            <button type="submit" class="btn btn-small @(Model.FollowState.ViewerFollows ? "btn-ghost is-on" : "btn-primary")"
-                                    data-follow-btn data-follow-kind="user"
-                                    name="on" value="@(Model.FollowState.ViewerFollows ? "false" : "true")">
-                                @(Model.FollowState.ViewerFollows ? "following" : "follow")
-                            </button>
-                        </form>
-                    }
-                    @if (!Model.ProfileUser.Deleted || Model.FollowState.ViewerWatches)
-                    {
-                        <form class="js-follow-form" method="post" asp-page="/Users/Profile"
-                              asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Watch">
-                            <input type="hidden" name="returnUrl" value="@followReturnUrl" />
-                            <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
-                                    data-follow-btn data-follow-kind="mapper"
-                                    name="on" value="@(Model.FollowState.ViewerWatches ? "false" : "true")"
-                                    title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
-                                    aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
-                                <span aria-hidden="true">&#128276;</span>
-                            </button>
-                        </form>
-                    }
+                    <form class="js-follow-form" method="post" asp-page="/Users/Profile"
+                          asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Follow">
+                        <input type="hidden" name="returnUrl" value="@followReturnUrl" />
+                        <button type="submit" class="btn btn-small @(Model.FollowState.ViewerFollows ? "btn-ghost is-on" : "btn-primary")"
+                                data-follow-btn data-follow-kind="user"
+                                name="on" value="@(Model.FollowState.ViewerFollows ? "false" : "true")">
+                            @(Model.FollowState.ViewerFollows ? "following" : "follow")
+                        </button>
+                    </form>
+                    <form class="js-follow-form" method="post" asp-page="/Users/Profile"
+                          asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Watch">
+                        <input type="hidden" name="returnUrl" value="@followReturnUrl" />
+                        <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
+                                data-follow-btn data-follow-kind="mapper"
+                                name="on" value="@(Model.FollowState.ViewerWatches ? "false" : "true")"
+                                title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
+                                aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
+                            <span aria-hidden="true">&#128276;</span>
+                        </button>
+                    </form>
                 }
-                else if (!Model.ProfileUser.Deleted)
+                else
                 {
                     <a class="btn btn-primary btn-small" href="/login" title="Sign in to follow">follow</a>
                     <a class="bell-btn" href="/login" title="Sign in" aria-label="Sign in">

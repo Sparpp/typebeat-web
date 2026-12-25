@@ -190,8 +190,8 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
         var user = await ProfileQueries.HeaderAsync(conn, id);
 
         // Restricted profiles are hidden like their scores are (mirrors the auth layer, where
-        // restricted users read as signed out).
-        if (user is null || user.Restricted)
+        // restricted users read as signed out). A deleted account has none, as in the game.
+        if (user is null || user.Restricted || user.Deleted)
             return NotFound();
 
         ProfileUser = user;
