@@ -563,6 +563,12 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         public double? PeakCpm { get; init; }
 
         /// <summary>
+        /// The peak as it is shown: never below the average, as in the game (its ApplyPeakFloor). The peak is
+        /// measured over a longer stretch than a very short map has, so the stored one can be lower.
+        /// </summary>
+        public double? ShownPeakWpm => PeakWpm is double peak && Wpm is double average ? Math.Max(peak, average) : PeakWpm;
+
+        /// <summary>
         /// The pace to sustain: the average WPM across the fastest fifth of the map's lyric lines of
         /// at least three words (033_target_wpm.sql, LyricPace v18, the eligibility floor added in
         /// v20). NULL until the v18 sweep reaches the row, so the

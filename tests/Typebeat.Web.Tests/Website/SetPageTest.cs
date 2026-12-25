@@ -7,6 +7,7 @@ using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Pages;
+using Typebeat.Web.Pages.Beatmapsets;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 
@@ -255,6 +256,15 @@ public class SetPageTest
             Assert.That(html, Does.Contain("height:41.96%"));
         });
     }
+
+    [Test]
+    public void ShownPeak_IsNeverBelowTheAverage()
+        => Assert.Multiple(() =>
+        {
+            Assert.That(new SetModel.DiffStats { PeakWpm = 58, Wpm = 62 }.ShownPeakWpm, Is.EqualTo(62));
+            Assert.That(new SetModel.DiffStats { PeakWpm = 90, Wpm = 62 }.ShownPeakWpm, Is.EqualTo(90));
+            Assert.That(new SetModel.DiffStats { Wpm = 62 }.ShownPeakWpm, Is.Null);
+        });
 
     [Test]
     public async Task WpmTab_DegradesToANote_WhenTheDifficultyHasNoCurve()

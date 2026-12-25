@@ -255,7 +255,7 @@
                        fifth of its lyric lines of three words or more, which is the one worth aiming
                        at; and what it asks on the whole. Peak is missing on any row the v11 backfill
                        has not reached, target on any the v18 one has not. *@
-                    @if (Model.Diff.PeakWpm is double peakWpm)
+                    @if (Model.Diff.ShownPeakWpm is double peakWpm)
                     {
                         <div class="stat-row"><span class="stat-row__label">Peak WPM</span><span class="stat-row__value">@peakWpm.ToString("0", CultureInfo.InvariantCulture)</span></div>
                     }
@@ -311,7 +311,7 @@
                            viewBox scaled down to fit would print is too small to read. Same
                            colour, peak emphasis and hover-title idiom as the shared bar chart. *@
                         <div class="wpm-graph" role="img"
-                             aria-label="typing pace across the map, peaking at @(Model.Diff.PeakWpm?.ToString("0", CultureInfo.InvariantCulture)) WPM">
+                             aria-label="typing pace across the map, peaking at @(Model.Diff.ShownPeakWpm?.ToString("0", CultureInfo.InvariantCulture)) WPM">
                             @foreach (var bar in Model.Diff.PaceBars)
                             {
                                 if (bar.IsEmpty)
@@ -325,7 +325,7 @@
                             }
                         </div>
                         <div class="wpm-graph__axis faint"><span>first word</span><span>last word</span></div>
-                        @if (Model.Diff.PeakWpm is double graphPeak)
+                        @if (Model.Diff.ShownPeakWpm is double graphPeak)
                         {
                             <div class="stat-row"><span class="stat-row__label">Peak WPM</span><span class="stat-row__value">@graphPeak.ToString("0", CultureInfo.InvariantCulture)</span></div>
                         }
