@@ -163,7 +163,7 @@ public sealed class VerifyModel(
     private static string remainingHint(int attemptsRemaining)
         => attemptsRemaining > 0
             ? $"That code is incorrect or has expired. You have {attemptsRemaining} attempt{(attemptsRemaining == 1 ? "" : "s")} left"
-            : "That code is incorrect or has expired. Your next incorrect attempt will require a new code";
+            : "That code is incorrect or has expired";
 
     // Fails closed: restricted users are treated as non-existent here (no session is ever minted
     // for them), matching the bearer/cookie auth paths.
