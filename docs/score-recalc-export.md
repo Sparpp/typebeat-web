@@ -83,7 +83,12 @@ Keyed by score id as a string. Every field is optional; supply what you can.
     "sr_literate": 3.90,
     "sr_literate_dt": 5.02,
     "sr_literate_ht": 2.81,
-    "ratings": { "version": 2, "cells": { "none/plain/1.00": { "sr": 4.31, "dc": 212 } } }
+    "ratings": { "version": 2, "cells": { "none/plain/1.00": { "sr": 4.31, "dc": 212 } } },
+    "played_duration_s": 94.2,
+    "status": "ranked",
+    "language": "english",
+    "mods": [{ "acronym": "CL" }],
+    "total_score": 871203
   }
 }
 ```
@@ -97,14 +102,17 @@ Keyed by score id as a string. Every field is optional; supply what you can.
 | `stars` | same as `stars.json`, per score rather than per hash; takes precedence when both are present. |
 | `sr_dt`, `sr_ht`, `sr_literate`, `sr_literate_dt`, `sr_literate_ht` | the map's converted star ratings, for the detail file. |
 | `ratings` | the pp AFTER column. The map's whole rating matrix (`beatmaps.ratings`), as JSON or as text. Without it a play reads `no price`. |
+| `played_duration_s`, `status`, `language` | the rest of what the pp AFTER column takes from the map and its set: a short map is worth less, a loved one nothing, and the language decides on Polyglot. Without them a play is priced as on a long ranked map of no known language. |
+| `mods`, `total_score` | the row's own mods and total. They differ from the replay's on a play the server gave the Classic mark (`CL`, 5 percent off the total), and without them that play is reported as if it had no mark. |
 
 The straight SQL for it:
 
 ```sql
 SELECT s.id, s.pp, s.ranked, s.passed, s.beatmap_id, s.user_id,
        b.difficulty_rating AS stars, b.sr_dt, b.sr_ht,
-       b.sr_literate, b.sr_literate_dt, b.sr_literate_ht, b.ratings
-FROM scores s JOIN beatmaps b ON b.id = s.beatmap_id
+       b.sr_literate, b.sr_literate_dt, b.sr_literate_ht, b.ratings,
+       b.played_duration_s, bs.status, bs.language, s.mods, s.total_score
+FROM scores s JOIN beatmaps b ON b.id = s.beatmap_id JOIN beatmapsets bs ON bs.id = b.set_id
 WHERE s.ruleset_id = 0;
 ```
 

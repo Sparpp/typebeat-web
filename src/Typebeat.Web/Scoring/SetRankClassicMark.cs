@@ -264,7 +264,7 @@ public static class SetRankClassicMark
             if (dryRun)
                 continue;
 
-            long repriced = RepricedTotal(row);
+            long repriced = RepricedTotal(row.TotalScore);
             string markedMods = AppendClassic(row.ModsJson);
 
             await using var tx = await conn.BeginTransactionAsync(ct);
@@ -325,14 +325,17 @@ public static class SetRankClassicMark
         return new Outcome(marked, new Report(missing, noMatch, changed, kept, unread));
     }
 
+    /// <summary>Whether a stored stack carries the mark.</summary>
+    public static bool IsMarked(IEnumerable<ScoreMod> mods) => mods.Any(m => string.Equals(m.Acronym, ClassicAcronym, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// The repriced stored total, 0.95x, rounded the way the client rounds a modded total
     /// (<c>Math.Round</c> with <see cref="MidpointRounding.AwayFromZero"/>, so a 0.5 rounds up rather
     /// than to even). No ceiling re-check is needed: the mark only lowers a total (see the ceiling
     /// paragraph on the class).
     /// </summary>
-    private static long RepricedTotal(Candidate row)
-        => (long)Math.Round(row.TotalScore * Penalty, MidpointRounding.AwayFromZero);
+    public static long RepricedTotal(long total)
+        => (long)Math.Round(total * Penalty, MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// The stored mods blob with "CL" appended: a JSON array of <c>{"acronym":"CL"}</c>, matching

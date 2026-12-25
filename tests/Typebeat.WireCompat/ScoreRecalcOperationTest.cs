@@ -90,6 +90,8 @@ public class ScoreRecalcOperationTest
 
         var now = (await loadAsync(conn, untouched, unrankedByHand, marked, repriced, released, unrankedByPolicy, markedBeforePolicy)).ToDictionary(s => s.ScoreId);
 
+        var takenDown = await conn.QueryAsync<long>("SELECT score_id FROM score_takedowns WHERE score_id = ANY(@ids) AND reason = 'by_hand'", new { ids = now.Keys.ToArray() });
+
         Assert.Multiple(() =>
         {
             Assert.That(written, Is.EqualTo(2));
@@ -98,6 +100,7 @@ public class ScoreRecalcOperationTest
             Assert.That(now[untouched].TotalScore, Is.EqualTo(2000), "a row nobody touched is written");
             Assert.That(now[untouched].Ranked, Is.True);
             Assert.That(now[unrankedByPolicy].Ranked, Is.False);
+            Assert.That(takenDown, Is.EqualTo(new[] { unrankedByPolicy }), "only what this apply took off a board is remembered as taken down");
 
             Assert.That(now[unrankedByHand].Ranked, Is.False, "an unrank stands");
             Assert.That(now[released].Ranked, Is.True, "a released play keeps the place it was given");
@@ -387,7 +390,7 @@ public class ScoreRecalcOperationTest
         new Dictionary<string, int> { ["great"] = 10 }, new Dictionary<string, int> { ["great"] = 10 },
         10, 2000, 1, 1, "X", true, true, stored.Ranked, 7, true, RecalcMode.Supersede);
 
-    private static async Task<List<StoredScore>> loadAsync(NpgsqlConnection conn, params long[] ids)
+    internal static async Task<List<StoredScore>> loadAsync(NpgsqlConnection conn, params long[] ids)
     {
         string[] args = ["supersede-report", .. ids.SelectMany(id => new[] { "--score", id.ToString() })];
         Assert.That(Cli.Options.TryParse(args, out var options, out string error), Is.True, error);

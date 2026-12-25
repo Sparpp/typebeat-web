@@ -9,6 +9,9 @@ namespace Typebeat.Web.Scoring;
 /// </summary>
 public static class ScoreTakedowns
 {
+    /// <summary>Taken down by hand with the admin tool or score-recalc.</summary>
+    public const string BY_HAND = "by_hand";
+
     /// <summary>Not accepted for the boards when it was submitted.</summary>
     public const string AT_SUBMIT = "at_submit";
 

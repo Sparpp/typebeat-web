@@ -72,7 +72,13 @@ public sealed record StoredScore(
     // Whether the site hands this map out to anybody: its set is published and the difficulty is still
     // in it (beatmaps.filename is only set on those). True for an offline score, which has no beatmap
     // row to say otherwise.
-    bool MapServed = true)
+    bool MapServed = true,
+    // What else a price is made of (Scoring/PerformancePoints.ForScore): beatmaps.played_duration_s, the
+    // status of the set, as a play on a loved one is worth no pp, and its language. Null when not known,
+    // which prices as PpBackfill does on a map that is not measured yet and as on a ranked set.
+    double? PlayedDurationS = null,
+    string? SetStatus = null,
+    string? SetLanguage = null)
 {
     /// <summary>
     /// Whether this row was judged on a LADDER THIS CODE NO LONGER HAS, i.e. whether reproducing it
@@ -1331,7 +1337,16 @@ public static class Recalculation
 
         // 3. Everything the server derives from the statistics, through the server's own contract,
         //    following ScoreEndpoints.SubmitScore step for step.
-        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, newRule.MaxCombo);
+        var storedMods = ScoreMods.Parse(stored.ModsJson);
+        var ratings = BeatmapRatings.Parse(stored.Ratings);
+
+        // A Japanese Polyglot play's combo grows by each character's minimum inputs, which its maximum
+        // statistics do not say: the map does (PolyglotSummary.ComboMaximum).
+        int? comboMaximum = PerformancePoints.IsPolyglot(storedMods)
+            ? ratings?.Polyglot?.ComboMaximum(PerformancePoints.IsLiterate(storedMods))
+            : null;
+
+        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, newRule.MaxCombo, comboMaximum);
 
         // THE CEILING IS PRICED FROM THE ROW'S STORED MODS, and it bounds a total the re-derivation
         // computed from the REPLAY's mod list, so the two sources have to be kept in mind together
@@ -1349,7 +1364,12 @@ public static class Recalculation
         //
         // An acronym the table does not know at all falls to UNKNOWN_MOD_MULTIPLIER = 2.0, which is
         // an UPPER bound, so an unrecognised mod also errs loose rather than tight.
-        double modMultiplier = ModMultiplier.MaxForStack(ScoreMods.Parse(stored.ModsJson).Select(m => ((string?)m.Acronym, m.Rate)));
+        //
+        // THE CLASSIC MARK is not in the replay: the server put it on the row afterwards and took 5
+        // percent off the total then (SetRankClassicMark). So the run is bounded without it, and the
+        // total it comes to is reduced the same way.
+        bool marked = SetRankClassicMark.IsMarked(storedMods);
+        double modMultiplier = ModMultiplier.MaxForStack(storedMods.Where(m => !SetRankClassicMark.IsMarked([m])).Select(m => ((string?)m.Acronym, m.Rate)));
         long modCeiling = ModMultiplier.TotalScoreCeiling(newRule.TotalScoreWithoutMods, modMultiplier);
 
         bool withinBounds = ScoringContract.TotalScoreWithinBounds(newRule.TotalScoreWithoutMods, recomputed)
@@ -1360,7 +1380,8 @@ public static class Recalculation
         double accuracy = fullyJudged ? recomputed.Accuracy : recomputed.JudgedAccuracy;
 
         // Reproduce: base score times the multiplier this row was actually priced with (see above),
-        // which is exactly newRule.TotalScore whenever the multiplier has not been retuned since.
+        // which is exactly newRule.TotalScore whenever the multiplier has not been retuned since. The
+        // Classic mark's 5 percent is already in it.
         //
         // Supersede: newRule.TotalScore as the score processor produced it, i.e. TODAY's multiplier.
         // A superseded row has to be a score today's client could put on the wire, and carrying a
@@ -1368,13 +1389,15 @@ public static class Recalculation
         // cannot use the recovered ratio: that ratio is only a multiplier when the two totals came
         // off the same ladder, which under a supersede sweep is exactly what is not true.
         long multiplied = mode == RecalcMode.Supersede
-            ? newRule.TotalScore
+            ? reduced(newRule.TotalScore)
             : (long)Math.Round(newRule.TotalScoreWithoutMods * storedMultiplier, MidpointRounding.AwayFromZero);
 
-        long totalScore = withinBounds ? multiplied : recomputed.TotalScoreCeiling;
+        long totalScore = withinBounds ? multiplied : reduced(recomputed.TotalScoreCeiling);
+
+        long reduced(long total) => marked ? SetRankClassicMark.RepricedTotal(total) : total;
 
         double appliedMultiplier = mode == RecalcMode.Supersede
-            ? (newRule.TotalScoreWithoutMods > 0 ? (double)newRule.TotalScore / newRule.TotalScoreWithoutMods : 1)
+            ? (newRule.TotalScoreWithoutMods > 0 ? (double)multiplied / newRule.TotalScoreWithoutMods : 1)
             : storedMultiplier;
 
         int maxCombo = Math.Clamp(newRule.MaxCombo, 0, recomputed.TheoreticalMaxCombo);
@@ -1384,28 +1407,37 @@ public static class Recalculation
         // submission) are not re-derivable from a replay, so a row that was unranked for one of them
         // must not be handed its rank back by this tool; a row whose statistics stop being valid,
         // or whose total stops being justifiable, must lose it.
-        bool ranked = stored.Ranked && recomputed.StatisticsValid && withinBounds && fullyJudged;
+        bool holds = recomputed.StatisticsValid && withinBounds && fullyJudged;
+        bool ranked = stored.Ranked && holds;
+
+        // Only a ranked set's plays are worth pp. A ranked play keeps its price while its set is off the
+        // rankings, as PpBackfill has it, and a held one has a price before it counts.
+        bool earnsPp(bool isRanked, bool isHeld) => (isRanked && stored.SetStatus != "loved") || (isHeld && stored.SetStatus == "ranked");
 
         // What the OLD statistics are worth under today's formula: the baseline the rule change is
         // measured against, independent of any drift the stored pp already carried.
-        var oldRecomputed = ScoringContract.Recompute(oldStatistics, WireCounts.From(oldRule.MaximumStatistics), oldRule.MaxCombo);
+        var oldRecomputed = ScoringContract.Recompute(oldStatistics, WireCounts.From(oldRule.MaximumStatistics), oldRule.MaxCombo, comboMaximum);
         double oldAccuracy = oldRecomputed.AccuracyProgress >= 1 ? oldRecomputed.Accuracy : oldRecomputed.JudgedAccuracy;
 
         var (oldPp, _) = PerformancePoints.ForScore(
-            stored.Ranked,
-            ScoreMods.Parse(stored.ModsJson),
+            earnsPp(stored.Ranked, stored.DiscordHeld),
+            storedMods,
             PerformancePoints.CountNotes(preMistypeEra && !backfillMistypes ? WithoutMistypes(oldStatistics) : oldStatistics),
             oldAccuracy,
             oldRule.MaxCombo,
-            BeatmapRatings.Parse(stored.Ratings));
+            ratings,
+            stored.PlayedDurationS ?? double.PositiveInfinity,
+            stored.SetLanguage);
 
         var (pp, ppSettled) = PerformancePoints.ForScore(
-            ranked,
-            ScoreMods.Parse(stored.ModsJson),
+            earnsPp(ranked, stored.DiscordHeld && holds),
+            storedMods,
             PerformancePoints.CountNotes(statistics),
             accuracy,
             maxCombo,
-            BeatmapRatings.Parse(stored.Ratings));
+            ratings,
+            stored.PlayedDurationS ?? double.PositiveInfinity,
+            stored.SetLanguage);
 
         return new RecalcResult(
             stored,

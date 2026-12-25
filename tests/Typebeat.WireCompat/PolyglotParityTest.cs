@@ -73,7 +73,7 @@ public class PolyglotParityTest
     ];
 
     /// <summary>A Latin map with national letters (French, German, Polish forms) and a typographic apostrophe.</summary>
-    private static ClientLine[] latin() =>
+    internal static ClientLine[] latin() =>
     [
         line("Ca va bien", 1000, 3000, null, unit("Ca", 1000, 1500, "Ça"), unit("va", 1500, 2000), unit("bien", 2000, 2800)),
         line("Grusse aus Koln", 3000, 5000, "Grüße aus Köln",
@@ -89,7 +89,7 @@ public class PolyglotParityTest
     /// spelling only the dictionary can read, a Latin word inside a Japanese line, words the dictionary
     /// joins across the mapper's own cut, and a long vowel whose romaji carries punctuation.
     /// </summary>
-    private static ClientLine[] japanese() =>
+    internal static ClientLine[] japanese() =>
     [
         line("kimi ga suki", 1000, 3200, "君がすき",
             unit("kimi", 1000, 1700, "君"), unit("ga", 1700, 2100, "が"), unit("suki", 2100, 3000, "すき")),
@@ -130,7 +130,7 @@ public class PolyglotParityTest
         ("japanese", japanese(), BeatmapLanguage.Japanese),
     ];
 
-    private static string encode(ClientLine[] lines, BeatmapLanguage language)
+    internal static string encode(ClientLine[] lines, BeatmapLanguage language)
     {
         var beatmap = new Beatmap();
         beatmap.BeatmapInfo.Ruleset = new TypeBeatRuleset().RulesetInfo;
@@ -150,7 +150,7 @@ public class PolyglotParityTest
         return sb.ToString();
     }
 
-    private static Beatmap clientDecode(string osu)
+    internal static Beatmap clientDecode(string osu)
     {
         LyricBeatmapDecoder.Register();
 
@@ -162,9 +162,9 @@ public class PolyglotParityTest
     private static IReadOnlyList<ClientLine> clientLines(Beatmap beatmap)
         => beatmap.HitObjects.OfType<TypeBeatHitObject>().OrderBy(h => h.LineIndex).Select(h => h.Line).ToArray();
 
-    private static ParsedDifficulty serverParse(string osu) => BeatmapPackageParser.ParseDifficulty("map.osu", Encoding.UTF8.GetBytes(osu));
+    internal static ParsedDifficulty serverParse(string osu) => BeatmapPackageParser.ParseDifficulty("map.osu", Encoding.UTF8.GetBytes(osu));
 
-    private static IBeatmap playable(Beatmap decoded, IReadOnlyList<Mod> mods)
+    internal static IBeatmap playable(Beatmap decoded, IReadOnlyList<Mod> mods)
         => new FlatWorkingBeatmap(decoded).GetPlayableBeatmap(new TypeBeatRuleset().RulesetInfo, mods);
 
     private static string? clientLanguage(Beatmap decoded) => TypeBeatModPolyglot.LanguageFor(playable(decoded, []));

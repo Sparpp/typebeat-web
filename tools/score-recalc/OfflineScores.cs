@@ -24,9 +24,11 @@ namespace Typebeat.Tools.ScoreRecalc;
 /// enough to decide on. It is a plain JSON object keyed by score id, and every field is optional:
 /// <c>pp</c> (so the report can show pp before as well as after), <c>ranked</c> and <c>passed</c>
 /// (so a failed or already-unranked row is not silently treated as a live leaderboard entry),
-/// <c>beatmap_id</c> and <c>user_id</c> (so the leaderboard-impact section can group), and
-/// <c>ratings</c>, the map's rating matrix, which is the only thing pp is priced from: a row without it
-/// is reported as having no price. The star columns (<c>stars</c>, <c>sr_dt</c> and the rest) are
+/// <c>beatmap_id</c> and <c>user_id</c> (so the leaderboard-impact section can group),
+/// <c>ratings</c>, the map's rating matrix, which is what pp is priced from: a row without it
+/// is reported as having no price, <c>played_duration_s</c>, <c>status</c> and <c>language</c>, the
+/// rest of what the price takes from the map, and <c>mods</c> and <c>total_score</c>, which differ from
+/// the replay's on a play the server gave the Classic mark. The star columns (<c>stars</c>, <c>sr_dt</c> and the rest) are
 /// still read, for the detail file. Nothing in it is a secret and
 /// none of it is a replay, so exporting it is the least-privilege way to hand a sweep over.</para>
 ///
@@ -69,7 +71,7 @@ public static class OfflineScores
                 ScoreId: scoreId,
                 BeatmapId: row?.BeatmapId ?? 0,
                 SetId: 0,
-                TotalScore: info.TotalScore,
+                TotalScore: row?.TotalScore ?? info.TotalScore,
                 Accuracy: info.Accuracy,
                 Completion: TypeBeatScoreProcessor.ComputeCompletion(info),
                 MaxCombo: info.MaxCombo,
@@ -81,7 +83,7 @@ public static class OfflineScores
                 HasReplay: true,
                 StatisticsJson: WireCounts.Serialize(WireCounts.From(info.Statistics)),
                 MaximumStatisticsJson: WireCounts.Serialize(WireCounts.From(info.MaximumStatistics)),
-                ModsJson: SerializeMods(info),
+                ModsJson: AsText(row?.Mods) ?? SerializeMods(info),
                 Pp: row?.Pp ?? 0,
                 PpKnown: row?.Pp is not null,
                 BaseStars: row?.Stars ?? stars.GetValueOrDefault(hash),
@@ -95,7 +97,10 @@ public static class OfflineScores
                 // conservative direction: it is the case supersede-apply refuses to write around.
                 CurrentChecksumMd5: string.Empty,
                 UserId: row?.UserId ?? 0,
-                Ratings: row?.RatingsJson));
+                Ratings: AsText(row?.Ratings),
+                PlayedDurationS: row?.PlayedDurationS,
+                SetStatus: row?.Status,
+                SetLanguage: row?.Language));
         }
 
         return scores;
@@ -116,16 +121,20 @@ public static class OfflineScores
         [JsonProperty("sr_literate_dt")] public double? SrLiterateDt { get; set; }
         [JsonProperty("sr_literate_ht")] public double? SrLiterateHt { get; set; }
         [JsonProperty("ratings")] public JToken? Ratings { get; set; }
-
-        /// <summary>The matrix as the column holds it, whether the export wrote it as JSON or as text.</summary>
-        [JsonIgnore]
-        public string? RatingsJson => Ratings switch
-        {
-            null or { Type: JTokenType.Null } => null,
-            { Type: JTokenType.String } => (string?)Ratings,
-            _ => Ratings.ToString(Formatting.None),
-        };
+        [JsonProperty("played_duration_s")] public double? PlayedDurationS { get; set; }
+        [JsonProperty("status")] public string? Status { get; set; }
+        [JsonProperty("language")] public string? Language { get; set; }
+        [JsonProperty("mods")] public JToken? Mods { get; set; }
+        [JsonProperty("total_score")] public long? TotalScore { get; set; }
     }
+
+    /// <summary>A jsonb column as the database holds it, whether the export wrote it as JSON or as text.</summary>
+    private static string? AsText(JToken? column) => column switch
+    {
+        null or { Type: JTokenType.Null } => null,
+        { Type: JTokenType.String } => (string?)column,
+        _ => column.ToString(Formatting.None),
+    };
 
     private static Dictionary<long, SuppliedRow> LoadSuppliedRows(string? file)
     {

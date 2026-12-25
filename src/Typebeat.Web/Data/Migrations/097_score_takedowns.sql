@@ -4,7 +4,8 @@
 -- tell one taken down on purpose from one that only waited for its map, and ranked both. A play with a row here is left alone by them.
 --
 -- reason:
---   by_hand       taken down with the admin tool (unrank-score, unrank-build). Stays until rerank-score.
+--   by_hand       taken down with the admin tool (unrank-score, unrank-build) or by score-recalc. Stays until
+--                 rerank-score.
 --   at_submit     not accepted for the boards when it was submitted. Stays until rerank-score.
 --   with_account  taken down together with its account. Goes, and the play is ranked again, when the account is let back in.
 --   old_lyrics    a Polyglot play on original lyrics the map no longer has. Stays until rerank-score.

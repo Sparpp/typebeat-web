@@ -3,6 +3,7 @@ using Dapper;
 using Newtonsoft.Json;
 using Npgsql;
 using Typebeat.Tools.ScoreRecalc;
+using Typebeat.Web.Scoring;
 
 // typebeat-web score recalculation (backlog 114, then 136 and 142).
 //
@@ -344,7 +345,10 @@ internal static class Cli
                     s.discord_held               AS DiscordHeld,
                     s.pp_version::int            AS PpVersion,
                     bs.status IN {Typebeat.Web.Endpoints.BeatmapsetEndpoints.PublishedSql}
-                      AND b.filename IS NOT NULL AS MapServed
+                      AND b.filename IS NOT NULL AS MapServed,
+                    b.played_duration_s          AS PlayedDurationS,
+                    bs.status                    AS SetStatus,
+                    bs.language                  AS SetLanguage
              FROM scores s
              JOIN beatmaps b ON b.id = s.beatmap_id
              JOIN beatmapsets bs ON bs.id = b.set_id
@@ -478,6 +482,9 @@ internal static class Cli
     /// <para><c>pp_version</c> is stamped only when the price is settled, exactly as
     /// <c>PpBackfill</c> does: an unsettled row keeps version 0 so the next boot reprices it once
     /// its map has a rate star rating.</para>
+    ///
+    /// <para>A row that loses its place here is remembered as taken down (<c>score_takedowns</c>), or the
+    /// next start of the site could rank it again.</para>
     /// </summary>
     internal static async Task<(int Written, IReadOnlyList<long> Changed)> ApplyAsync(NpgsqlConnection conn, WritePlan plan, CancellationToken ct)
     {
@@ -511,6 +518,8 @@ internal static class Cli
 
             if (rows == 0)
                 changed.Add(r.Stored.ScoreId);
+            else
+                await ScoreTakedowns.RecordAsync(conn, tx, r.Stored.ScoreId, ScoreTakedowns.BY_HAND);
         }
 
         foreach (var r in plan.Rejudged)
@@ -550,6 +559,8 @@ internal static class Cli
 
             if (rows == 0)
                 changed.Add(r.Stored.ScoreId);
+            else if (r.Stored.Ranked && !r.NewRanked)
+                await ScoreTakedowns.RecordAsync(conn, tx, r.Stored.ScoreId, ScoreTakedowns.BY_HAND);
         }
 
         await tx.CommitAsync(ct);
