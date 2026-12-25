@@ -60,6 +60,13 @@ public class BrowserClientTest
     }
 
     [Test]
+    public void Page_SaysWhetherTheGameDidNotStartOrHasStopped()
+    {
+        var result = JsHarness.Run("PlayPageHarness.cjs");
+        Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
+    }
+
+    [Test]
     public void Host_HandsTheGameKeysButtonsAndTextAsThePlayerMeansThem()
     {
         var result = JsHarness.Run("PlayHostHarness.cjs");

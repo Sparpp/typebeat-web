@@ -23,7 +23,8 @@ const status = loading.querySelector('.status');
 const bar = loading.querySelector('progress');
 const base = new URL('.', import.meta.url);
 
-function fail(error) {
+// The game did not start, or it ended while it was running.
+function fail(error, running = false) {
     console.error(error, error?.stack);
     loading.hidden = false;
     loading.classList.add('failed');
@@ -32,7 +33,7 @@ function fail(error) {
         classic.href = classicUrl;
         classic.hidden = false;
     }
-    status.textContent = `type!beat could not start. ${String(error?.message ?? error).split('\n')[0]}`;
+    status.textContent = `${running ? 'type!beat has stopped.' : 'type!beat could not start.'} ${String(error?.message ?? error).split('\n')[0]}`;
     bar.hidden = true;
 }
 
@@ -202,15 +203,17 @@ try {
     openSong(Typebeat.Play.Program, listed);
 
     const gameWindow = browser.BrowserWindow;
+    let running = false;
     let stopped = false;
     const run = () => {
         if (stopped) return;
         try {
             const scale = size();
             gameWindow.Frame(canvas.width, canvas.height, scale);
+            running = true;
         } catch (error) {
             stopped = true;
-            fail(error);
+            fail(error, running);
         }
     };
     const frame = () => {
