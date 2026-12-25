@@ -130,7 +130,7 @@ public static class SettingsQueries
         -- The names it went by before (090_account_history.sql). The rename below adds none.
         DELETE FROM username_history      WHERE user_id = @id;
 
-        -- Difficulties of other people's maps (102_map_collaborators.sql). An accepted row is only
+        -- Difficulties of other people's maps (103_map_collaborators.sql). An accepted row is only
         -- ended, as everywhere else.
         DELETE FROM beatmap_collaborators WHERE user_id = @id AND accepted_at IS NULL;
         UPDATE beatmap_collaborators SET ended_at = now() WHERE user_id = @id AND ended_at IS NULL;

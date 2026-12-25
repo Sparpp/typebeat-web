@@ -1,4 +1,4 @@
--- typebeat-web migration 102: map collaborators, players the owner of a map gave one of its difficulties to.
+-- typebeat-web migration 103: map collaborators, players the owner of a map gave one of its difficulties to.
 --
 -- A row is an invite until accepted_at is set, and gives its player the difficulty until ended_at. An unaccepted
 -- one is deleted; an accepted one is only ended, since whoever had a difficulty may never judge that map.

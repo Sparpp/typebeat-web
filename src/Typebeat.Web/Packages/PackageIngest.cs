@@ -71,7 +71,7 @@ public sealed class PackageIngest(
 
     /// <summary>
     /// The set's search text, for an UPDATE of beatmapsets aliased s. The expression is
-    /// beatmapset_search_vector in Data/Migrations/102_map_collaborators.sql.
+    /// beatmapset_search_vector in Data/Migrations/103_map_collaborators.sql.
     /// </summary>
     public const string SearchVectorSql = "beatmapset_search_vector(s.id)";
 
@@ -434,7 +434,7 @@ public sealed class PackageIngest(
                      peak_wpm, peak_cpm, target_wpm, wpm_curve, gameplay_fingerprint, freestyle_cell_count,
                      ratings, lyric_font, lyrics_original, judged_cells, judged_cells_literate, judged_cells_version,
                      hit_length_s, hit_length_version, uses_word_objects, judged_cells_shorthand, judged_cells_shorthand_literate,
-                     judged_cells_spaceless, judged_cells_spaceless_literate, gate_span_s, holds_under_100ms, played_duration_s)
+                     judged_cells_spaceless, judged_cells_spaceless_literate, gate_span_s, holds_under_100ms, played_duration_s, escaped_marks)
                 VALUES
                     (@id, @setId, @versionName, 0, @checksumMd5, @totalLengthS, @drainLengthS,
                      @difficultyRating, @filename, @wordCount, @charCount, @wpm, @paceVersion, @skippableS, @lyrics,
@@ -442,7 +442,7 @@ public sealed class PackageIngest(
                      @peakWpm, @peakCpm, @targetWpm, @wpmCurve, @gameplayFingerprint, @freestyleCellCount,
                      @ratings::jsonb, @lyricFont, @lyricsOriginal, @judgedCells, @judgedCellsLiterate, @judgedCellsVersion,
                      @hitLengthS, @hitLengthVersion, @usesWordObjects, @judgedCellsShorthand, @judgedCellsShorthandLiterate,
-                     @judgedCellsSpaceless, @judgedCellsSpacelessLiterate, @gateSpanS, @holdsUnder100Ms, @playedDurationS)
+                     @judgedCellsSpaceless, @judgedCellsSpacelessLiterate, @gateSpanS, @holdsUnder100Ms, @playedDurationS, @escapedMarks)
                 ON CONFLICT (id) DO UPDATE
                 SET set_id = EXCLUDED.set_id,
                     version_name = EXCLUDED.version_name,
@@ -483,7 +483,8 @@ public sealed class PackageIngest(
                     judged_cells_spaceless_literate = EXCLUDED.judged_cells_spaceless_literate,
                     gate_span_s = EXCLUDED.gate_span_s,
                     holds_under_100ms = EXCLUDED.holds_under_100ms,
-                    played_duration_s = EXCLUDED.played_duration_s;
+                    played_duration_s = EXCLUDED.played_duration_s,
+                    escaped_marks = EXCLUDED.escaped_marks;
 
                 -- A re-upload can move this difficulty's star ratings, and the stored per-score pp
                 -- is a function of them, so hand every score set on this map back to PpBackfill
@@ -590,6 +591,7 @@ public sealed class PackageIngest(
                     holdsUnder100Ms = diff.HoldsUnder100Ms,
                     // The short-map cut's input (044_played_duration.sql), as PaceBackfill measures it.
                     playedDurationS = PerformancePoints.PlayedDurationFor(diff.Lines, mods: null),
+                    escapedMarks = diff.HasEscapedMarks,
                 });
         }
 
@@ -634,7 +636,7 @@ public sealed class PackageIngest(
 
         await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct, onlyDifficulties?.ToArray());
 
-        // ---- everyone else on the map is told (102_map_collaborators.sql). published_at comes last: the
+        // ---- everyone else on the map is told (103_map_collaborators.sql). published_at comes last: the
         //      game's feed allows only a short time from it to the commit (MapReviews.ActivitySettle). ----
 
         await Notifications.FanOutCollaboratorUploadAsync(conn, setId, uploaderId, ct);

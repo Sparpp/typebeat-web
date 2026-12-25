@@ -178,7 +178,8 @@ namespace Typebeat.Web.Packages.Lyrics
                     double end = cell + 1 < typing.Cells.Count ? typing.Cells[cell + 1].TargetTime : typing.Source.SingEndTime;
                     if (current.Expected != ' ')
                         segments.Add((inputs.Count, 1, current.TargetTime, end));
-                    char key = forPace && Typeability.IsPolyglotPunctuation(current.Expected) ? 'a' : proxy(current.Expected, language);
+                    char c = literate ? typing.Source.RawText[cell] : current.Expected; // the cell of an escaped mark no longer says it is one
+                    char key = forPace && Typeability.IsPolyglotPunctuation(c) ? 'a' : proxy(c, language);
                     inputs.Add((key, current.TargetTime, end));
 
                     if (!forPace)
@@ -195,7 +196,7 @@ namespace Typebeat.Web.Packages.Lyrics
                                 ensureTypSpace();
                                 lastWord = null;
                             }
-                            appendLatinTypability(current.Expected, language, typDef, typLit);
+                            appendLatinTypability(c, language, typDef, typLit);
                         }
                     }
                     continue;
@@ -317,7 +318,7 @@ namespace Typebeat.Web.Packages.Lyrics
         // letters and direct national-layout accents are native keys. ë accepts plain e in gameplay, so has no composition cost.
         internal static int CompositionInputs(char c, string? language = null)
         {
-            if (c <= 127 || c is 'ë' or 'Ë'
+            if (Typeability.ToPlain(c) <= 127 || c is 'ë' or 'Ë'
                 || PolyglotRatingSupport.IsNativeLetter(c, language)
                 || !char.IsLetter(c) && !Typeability.IsPolyglotPunctuation(c))
                 return 0;
@@ -435,7 +436,7 @@ namespace Typebeat.Web.Packages.Lyrics
                 }
 
                 char mark = Typeability.FoldTypographic(c);
-                char litMark = Typeability.IsPunctuation(mark) ? mark : '.';
+                char litMark = Typeability.IsPunctuation(mark) ? Typeability.ToPlain(mark) : '.';
                 typLit.Append(litMark);
                 origLit.Append(litMark);
             }

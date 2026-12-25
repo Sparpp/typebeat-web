@@ -84,6 +84,7 @@ public static class TypabilityIndex
     public static bool TryScore(string line, out Score score)
     {
         score = default;
+        line = Typeability.ToPlain(line); // a stand-in reads as its mark
 
         if (!TypabilityModel.TryScore(line, out TypabilityModel.Reading reading))
             return false;

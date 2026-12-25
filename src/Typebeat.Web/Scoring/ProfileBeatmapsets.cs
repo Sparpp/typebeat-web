@@ -12,7 +12,7 @@ namespace Typebeat.Web.Scoring;
 ///
 /// <para>
 /// Six of the client's seven subsections have data here: favourites (the favourites table), guest (other
-/// people's public sets with a difficulty the player accepted, 102_map_collaborators.sql) and the
+/// people's public sets with a difficulty the player accepted, 103_map_collaborators.sql) and the
 /// owner's own sets by status (ranked, loved, pending, graveyard). The client's "Graveyarded"
 /// subsection is this server's 'unranked' status, the same mapping the listing search's graveyard
 /// category uses. Its "Pending" subsection lists 'pending' AND 'wip' sets, as osu-web's does (the

@@ -32,7 +32,7 @@ public static class Notifications
     /// <see cref="BeatmapsetComments.FanOutCommentAsync"/> inside the insert's transaction.</summary>
     public const string MapCommentKind = "map_comment";
 
-    /// <summary>The owner of a map invited this user to one of its difficulties (102_map_collaborators.sql).
+    /// <summary>The owner of a map invited this user to one of its difficulties (103_map_collaborators.sql).
     /// actor = the owner, set = the set. Written by <see cref="Collaborators.InviteAsync"/>.</summary>
     public const string CollaboratorInviteKind = "collaborator_invite";
 

@@ -8,7 +8,7 @@ using Typebeat.Web.Packages;
 namespace Typebeat.Web.Social;
 
 /// <summary>
-/// Players the owner of a map gave a difficulty to (102_map_collaborators.sql). An open row is an invite until
+/// Players the owner of a map gave a difficulty to (103_map_collaborators.sql). An open row is an invite until
 /// accepted. Rights rest while the difficulty is off the map.
 /// </summary>
 public static class Collaborators
