@@ -403,7 +403,7 @@ public static class ScoreEndpoints
         // A Japanese Polyglot play's combo grows by each character's minimum romaji inputs, not by its
         // judged inputs, so its ceiling is the map's minimum-input combo (ScoringContract.Recompute).
         var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, submission.MaxCombo,
-            polyglotSummary is { Japanese: true } japaneseSummary ? japaneseSummary.For(literate).Combo : null);
+            polyglotSummary?.ComboMaximum(literate));
         double modMultiplier = ModMultiplier.MaxForStack(mods.Select(m => ((string?)m.Acronym, m.SpeedChange)));
         long modCeiling = ModMultiplier.TotalScoreCeiling(submission.TotalScoreWithoutMods, modMultiplier);
 

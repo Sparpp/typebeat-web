@@ -221,7 +221,8 @@ public static class GateRefund
                    t.beatmap_hash                                    AS playedHash,
                    bd.version_hash                                   AS buildHash,
                    b.gate_span_s                                     AS gateSpanS,
-                   s.ended_at                                        AS endedAt
+                   s.ended_at                                        AS endedAt,
+                   CASE WHEN s.mods @> @polyglot::jsonb THEN b.ratings::text END AS polyglotRatingsJson
             FROM scores s
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
@@ -244,7 +245,7 @@ public static class GateRefund
               AND {plan.CandidateFilterSql}
               {alreadyRefunded}
             """,
-            new { migration = plan.MigrationKey, setId, lovedToo = plan.LovedToo })).ToList();
+            new { migration = plan.MigrationKey, setId, lovedToo = plan.LovedToo, polyglot = """[{"acronym":"PG"}]""" })).ToList();
 
         if (candidates.Count == 0)
             return 0;
@@ -355,7 +356,11 @@ public static class GateRefund
 
         var statistics = ParseCounts(row.StatisticsJson);
         var maximumStatistics = ParseCounts(row.MaximumStatisticsJson);
-        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, row.MaxCombo);
+
+        // A Japanese Polyglot play is held to the map's own combo, as it is when it is submitted.
+        bool literate = row.Mods.Any(m => m.Acronym == PerformancePoints.LITERATE_ACRONYM);
+        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, row.MaxCombo,
+            BeatmapRatings.Parse(row.PolyglotRatingsJson)?.Polyglot?.ComboMaximum(literate));
 
         if (!recomputed.StatisticsValid)
             return false;
@@ -382,7 +387,8 @@ public static class GateRefund
     /// columns from <c>SetId</c> feed <see cref="PlayedVersionRule"/>: which difficulty and set, the
     /// checksum and version that are current, and the .osu hash the play's token was issued for (null
     /// when the score has no token). <c>BuildHash</c> is the play's build <c>version_hash</c> (null
-    /// with no build), which is how a browser play is told apart.
+    /// with no build), which is how a browser play is told apart. <c>PolyglotRatingsJson</c> is the
+    /// map's rating matrix, for a Polyglot play only.
     /// </summary>
     public sealed record CandidateRow(
         long ScoreId,
@@ -403,7 +409,8 @@ public static class GateRefund
         string? PlayedHash,
         string? BuildHash = null,
         double? GateSpanS = null,
-        DateTime? EndedAt = null)
+        DateTime? EndedAt = null,
+        string? PolyglotRatingsJson = null)
     {
         private IReadOnlyList<StoredMod>? parsedMods;
 

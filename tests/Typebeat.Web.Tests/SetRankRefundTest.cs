@@ -181,6 +181,43 @@ public class SetRankRefundTest
         });
     }
 
+    /// <summary>
+    /// A Japanese Polyglot play typed in kana has fewer judgements than its map has combo. Its combo is held to the map's, as
+    /// at submission; one above that is not carried, and neither is the same combo without Polyglot.
+    /// </summary>
+    [Test]
+    public async Task AJapanesePolyglotPlayTypedInKana_IsRankedWithItsMap()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        long mapId = await insertBeatmapAsync(conn, await insertSetAsync(conn, "Kana On A Waiting Map", "ranked"));
+        long buildId = await conn.ExecuteScalarAsync<long>("SELECT id FROM builds WHERE version_hash = 'clean-build'");
+        int combo = PolyglotScoringTest.JapaneseRatings.Polyglot!.Plain.Combo;
+        Assert.That(combo, Is.GreaterThan(10), "the seeded plays have ten judgements");
+
+        await conn.ExecuteAsync("UPDATE beatmaps SET ratings = @ratings::jsonb WHERE id = @mapId", new { mapId, ratings = PolyglotScoringTest.JapaneseRatings.ToJson() });
+
+        async Task<long> play(string mods, int maxCombo)
+        {
+            long id = await insertScoreAsync(conn, mapId, elapsed: 95, buildId: buildId, modsJson: mods);
+            await conn.ExecuteAsync("UPDATE scores SET max_combo = @maxCombo WHERE id = @id", new { id, maxCombo });
+            return id;
+        }
+
+        long kana = await play("""[{"acronym":"PG"}]""", combo);
+        long over = await play("""[{"acronym":"PG"}]""", combo + 1);
+        long plain = await play("[]", combo);
+
+        await SetRankRefund.RunAsync(new Db(dataSource), fileStore, NullLogger.Instance);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(await rankedOf(conn, kana), Is.True);
+            Assert.That(await rankedOf(conn, over), Is.False);
+            Assert.That(await rankedOf(conn, plain), Is.False);
+        });
+    }
+
     [Test]
     public async Task ARefundedRow_IsStampedBackToPpVersionZero()
     {
