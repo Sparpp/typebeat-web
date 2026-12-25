@@ -504,6 +504,25 @@ const SCRIPTED = [
         }
     },
     {
+        // A backspace back up into the finished line stays there: the second one, a while later, erases
+        // its last letter, which is typed again.
+        name: 'scripted/automatic/backIntoAFinishedLine', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const typed = typeLine(bm, 0, 0);
+            const at = bm.lines[0].cells[2].holdEnd + 20;
+            return typed.keys.concat([[at, BS], [at + 200, BS], [at + 300, bm.lines[0].cells[2].expected]], typeRange(bm, 1, 0, 3, at + 340).keys);
+        }
+    },
+    {
+        // And typing on leaves it: a space closes the line, and the letters after it are the next one's.
+        name: 'scripted/automatic/typedOnFromAFinishedLine', fixture: 'crossLine', manualNewlines: false,
+        keys(bm) {
+            const typed = typeLine(bm, 0, 0);
+            const at = bm.lines[0].cells[2].holdEnd + 20;
+            return typed.keys.concat([[at, BS], [at + 200, ' ']], typeRange(bm, 1, 0, 3, at + 240).keys);
+        }
+    },
+    {
         // The paused word: the letter held up to the rest hands off to nothing, the letter after
         // the rest opens its own hold.
         name: 'scripted/holdsEitherSideOfARest', fixture: 'pausedHold',

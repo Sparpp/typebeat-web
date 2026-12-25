@@ -121,6 +121,7 @@ public class KeyHandlerOrderLiveParityTest
         // Backlog 347, the first bit of the SECOND CONFIG flags word: the browser takes it unconditionally.
         RushCapCostsAccuracy = true,
         InputEra2 = true,
+        InputEra3 = true,
         AuthoredSyllablesOnly = true,
         AlignSubdivisionTargets = true,
         // EARLY FINISH (bit 4 of the second CONFIG flags word, the 0x01 CONFIG_EXTENDED carrier):

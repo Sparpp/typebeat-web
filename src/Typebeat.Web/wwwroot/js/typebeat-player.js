@@ -1654,10 +1654,11 @@
 
     // HOLDS (TypeBeatPlayfield.KeyHandler's #region Holds). A correct press of a HELD cell opens a
     // hold in the engine, and the PHYSICAL key behind that press is remembered: its key-up ends the
-    // hold (TypingEngine.ProcessRelease), and so does any OTHER key going down first (OnKeyDown's
-    // release ahead of routing), as its own release at that key's instant. Modifiers never end one
-    // (Shift for a capital; Windows reports AltGr as Ctrl plus Alt), and neither does a key's OS
-    // repeat. The key is identified by e.code, which a keyup reports exactly as its keydown did
+    // hold (TypingEngine.ProcessRelease), and so does any OTHER key going down first that types or
+    // that the play uses (endsAHold; OnKeyDown's release ahead of routing), as its own release at
+    // that key's instant. Modifiers never end one (Shift for a capital; Windows reports AltGr as Ctrl
+    // plus Alt), and neither does a key's OS repeat, a volume or media key, Caps Lock or a browser
+    // shortcut. The key is identified by e.code, which a keyup reports exactly as its keydown did
     // whatever the layout, and by e.key only where a browser leaves code empty.
     //
     // The state lives on the host (host.holdState, made on first use) so the router stays pure over
@@ -1675,6 +1676,16 @@
 
     function isModifierKey(e) {
         return MODIFIER_KEYS.has(e.key) || /^(Shift|Control|Alt|Meta|OS)(Left|Right)$/.test(typeof e.code === 'string' ? e.code : '');
+    }
+
+    // TypeBeatKeyGate.EndsAHold: whether a press that is no modifier ends the hold another key keeps
+    // open. The desktop asks its layout what a key would type; the browser is told what it did type,
+    // except for a soft key's or an IME's, whose text only follows.
+    function endsAHold(e) {
+        if (isWordGesture(e) || e.key === 'Backspace' || e.key === 'Enter' || isImeKeyDown(e)) return true;
+
+        const chord = !!(e.ctrlKey || e.altKey || e.metaKey);
+        return (!chord || isTypingChord(e)) && keyToChars(e, chord) !== '';
     }
 
     function holdStateOf(host) {
@@ -1722,9 +1733,10 @@
         const pressTime = roundHalfEven(host.now());
 
         // ANOTHER KEY GOING DOWN ENDS A HOLD FIRST (OnKeyDown, ahead of the key gate and of every
-        // branch below, chords and gestures included): any non-modifier, non-repeat key that is not
-        // the held key itself releases the hold at this press's instant, before the press is routed.
-        if (engine.activeHold !== null && !e.repeat && physicalKeyOf(e) !== holdStateOf(host).key && !isModifierKey(e)) {
+        // branch below, gestures included): any non-modifier, non-repeat key that is not the held key
+        // itself, and that types or that the play uses (endsAHold), releases the hold at this press's
+        // instant, before the press is routed.
+        if (engine.activeHold !== null && !e.repeat && physicalKeyOf(e) !== holdStateOf(host).key && !isModifierKey(e) && endsAHold(e)) {
             releaseHeldKey(host, pressTime);
         }
 
@@ -1785,14 +1797,16 @@
         // for BOTH widths, exactly as on the desktop: this branch returns above the e.repeat
         // guard, so holding either erases.
         //
-        // CTRL takes the whole word. A live SELECTION takes precedence over either width: an
+        // CTRL takes the whole word, and with no word before the caret on its line it is a plain
+        // backspace, which goes back up a line. A live SELECTION takes precedence over either width: an
         // erase key over one collapses it and types nothing, which is the same mass erase a
         // letter would do before landing.
         if (e.key === 'Backspace') {
             e.preventDefault();
             if (!engine.allowWrongInput && !host.getSelection()) return;
             if (!collapseSelection(host)) {
-                if (wordGesture) eraseBackTo(engine, engine.wordBackspaceTarget);
+                const target = wordGesture ? engine.wordBackspaceTarget : engine.caretIndex;
+                if (engine.caretIndex > target) eraseBackTo(engine, target);
                 else engine.processBackspace();
             }
             return;

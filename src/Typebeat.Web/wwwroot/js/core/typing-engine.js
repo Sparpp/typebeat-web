@@ -89,6 +89,7 @@
                 }
             }
             this.activeLineIndex = -1;
+            this.steppedBackInto = -1;
             this.caretIndex = 0;
             this.nextSealIndex = 0;
             // TypingEngine.lineAbandoned. Which lines the player WALKED OUT OF with a line skip
@@ -633,9 +634,11 @@
             let snapped = false;
 
             // A hold still down on the finished line keeps the caret on it (see caretWaitsOnHold):
-            // the snap resumes once the hold is let go or completes.
+            // the snap resumes once the hold is let go or completes. A line the player went back up
+            // into keeps it as well (see caretStaysOnFinishedLine).
             while (this.activeLineIndex >= 0
                    && this.isLineComplete(this.activeLineIndex)
+                   && !this.caretStaysOnFinishedLine
                    && !this.holdOpenOn(this.activeLineIndex)
                    && this.activeLineIndex + 1 < this.lines.length
                    && time >= this.entryOpensAt(this.activeLineIndex + 1)) {
@@ -708,7 +711,7 @@
         // newline always lands, and the line it lands on waits greyed and untypeable
         // (awaitingEntry) until its window opens.
         rollForwardManually(time) {
-            if (!this.manualNewlines || !this.fletcherEnabled || this.finished || this.activeLineIndex < 0) return false;
+            if (!this.playerClosesTheLine || !this.fletcherEnabled || this.finished || this.activeLineIndex < 0) return false;
             if (this.caretIndex < this.lines[this.activeLineIndex].cells.length) return false;
             if (this.activeLineIndex + 1 >= this.lines.length) return false;
 
@@ -1667,7 +1670,9 @@
         // pacing a syllable out beats bursting it at the window's edge. The early side is
         // byte-identical to the span rule (a press before the start already answered that distance),
         // only the late side tightens, and the stretch exclusion above still wins, so a stretch cell
-        // that opens a group stays on its own character target.
+        // that opens a group stays on its own character target. Such a first cell that is HELD, from
+        // later than the span's start, is judged on its hold's start, where it is shown due (the
+        // third input era, TypingEngine.InputEra3).
         //
         // No era arm here, unlike the C#. The desktop engine defaults to CLASSIC on all three axes
         // and turns the span rule (CONFIG frame flags bit 2), the stretch narrowing (bit 6) and the
@@ -1700,7 +1705,7 @@
 
                 // The precedence is the C#'s: the stretch exclusion above, then the group's opening
                 // cell, then the span's own edges.
-                if (cellIndex === group.startCell) return time - group.startTime;
+                if (cellIndex === group.startCell) return time - Math.max(group.startTime, line.cells[cellIndex].holdStart ?? group.startTime);
 
                 if (time < group.startTime) return time - group.startTime;
                 if (time > group.endTime) return time - group.endTime;
@@ -2089,7 +2094,7 @@
                 // with NO window gate on the press, and the window then refuses the CHARACTER
                 // exactly as it refuses every other press on a line that has not opened yet: the
                 // move is reported (true) and the player types the letter again when it does.
-                if (this.newlineOnTypedLetter && this.manualNewlines && this.fletcherEnabled
+                if (((this.newlineOnTypedLetter && this.manualNewlines) || this.caretStaysOnFinishedLine) && this.fletcherEnabled
                     && this.activeLineIndex + 1 < this.lines.length
                     && this.typedNewlineMatchesAfterFreestyle(line, c)
                     && this.rollForwardManually(time)) {
@@ -2676,6 +2681,17 @@
             return this.caretIndex < cells.length && cells[this.caretIndex].state === 'wrong';
         }
 
+        // TypingEngine.CaretStaysOnFinishedLine (InputEra3), with manualNewlines off: the caret stands
+        // on a finished line a backspace went back up into (steppedBackInto), and time does not move
+        // it off. The line's seal still hands the player on, and so do the keys that do it under
+        // manualNewlines (playerClosesTheLine). Never on /play, which has manualNewlines on.
+        get caretStaysOnFinishedLine() {
+            return this.steppedBackInto >= 0 && this.steppedBackInto === this.activeLineIndex;
+        }
+
+        // TypingEngine.PlayerClosesTheLine.
+        get playerClosesTheLine() { return this.manualNewlines || this.caretStaysOnFinishedLine; }
+
         processBackspace() {
             if (this.finished || this.activeLineIndex < 0) return false;
 
@@ -2706,11 +2722,14 @@
 
                 if (previous >= this.nextSealIndex) {
                     this.stepBackIntoLine(previous);
+                    this.steppedBackInto = !this.manualNewlines && this.isLineComplete(previous) ? previous : -1;
                     return true;
                 }
 
                 return false;
             }
+
+            this.steppedBackInto = -1;
 
             const cells = this.lines[this.activeLineIndex].cells;
 
