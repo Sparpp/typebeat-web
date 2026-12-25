@@ -90,7 +90,9 @@ public static class SyntheticPackage
         int? beatDivisor = null,
         IReadOnlyList<string>? timingPoints = null,
         // The map's own volume, [Metadata] AudioGain, written only when it is not 1.
-        double audioGain = 1)
+        double audioGain = 1,
+        // The editor's bookmarks, [Editor] Bookmarks, written only when there are some.
+        string? bookmarks = null)
     {
         var sb = new StringBuilder();
 
@@ -159,10 +161,13 @@ public static class SyntheticPackage
 
         sb.Append('\n');
 
-        if (beatDivisor != null)
+        if (beatDivisor != null || bookmarks != null)
         {
             sb.Append("[Editor]\n");
-            sb.Append($"BeatDivisor: {beatDivisor}\n");
+            if (bookmarks != null)
+                sb.Append($"Bookmarks: {bookmarks}\n");
+            if (beatDivisor != null)
+                sb.Append($"BeatDivisor: {beatDivisor}\n");
             sb.Append('\n');
         }
 
