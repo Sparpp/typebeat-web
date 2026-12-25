@@ -96,8 +96,9 @@
                 }
                 else
                 {
-                    <a class="btn btn-primary btn-small" href="/login" title="Sign in to follow">follow</a>
-                    <a class="bell-btn" href="/login" title="Sign in" aria-label="Sign in">
+                    string signIn = "/login" + ReturnAddress.QueryFor($"/users/{Model.ProfileUser.Id}");
+                    <a class="btn btn-primary btn-small" href="@signIn" title="Sign in to follow">follow</a>
+                    <a class="bell-btn" href="@signIn" title="Sign in" aria-label="Sign in">
                         <span aria-hidden="true">&#128276;</span>
                     </a>
                 }

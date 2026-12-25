@@ -237,7 +237,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public async Task<IActionResult> OnPostFavouriteAsync(long id, string? returnUrl, bool? on)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor(Url.IsLocalUrl(returnUrl) ? returnUrl : $"/beatmapsets/{id}");
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
@@ -263,8 +263,8 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     }
 
     /// <summary>
-    /// A text sent after the session has ended: signing in comes back to the page it was written on, where
-    /// kept-text.js puts it back in its box.
+    /// Something sent after the session has ended: signing in comes back to the page it was sent from, where
+    /// kept-text.js puts a text back in its box.
     /// </summary>
     private RedirectResult signInFor(string page) => Redirect("/login" + ReturnAddress.QueryFor(page));
 

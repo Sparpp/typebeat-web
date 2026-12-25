@@ -432,8 +432,26 @@ public class SetPageTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
+            Assert.That(response.RequestMessage!.RequestUri!.PathAndQuery, Is.EqualTo($"/login?return=%2Fbeatmapsets%2F{setId}"));
             Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
+        });
+    }
+
+    /// <summary>Every link that asks a guest to sign in for something on a page names that page (PlaySessionTest signs in by one).</summary>
+    [Test]
+    public async Task AGuestsSignInLinks_LeadBackToThePageTheyAreOn()
+    {
+        long setId = PublicSiteSeed.LeaderboardSetId;
+        string setPage = await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{setId}?board=unranked");
+        string listing = await WebsiteFixture.Client.GetStringAsync("/beatmapsets?s=new");
+        string profile = await WebsiteFixture.Client.GetStringAsync($"/users/{WebsiteFixture.SeededUserId}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(setPage, Does.Contain($"href=\"/login?return=%2Fbeatmapsets%2F{setId}%3Fboard%3Dunranked\" title=\"Sign in to favourite\""));
+            Assert.That(setPage, Does.Contain($"href=\"/login?return=%2Fbeatmapsets%2F{setId}%3Fboard%3Dunranked%23comments\" title=\"Sign in to comment\""));
+            Assert.That(listing, Does.Contain("href=\"/login?return=%2Fbeatmapsets%3Fs%3Dnew\" title=\"Sign in to favourite\""));
+            Assert.That(profile, Does.Contain($"href=\"/login?return=%2Fusers%2F{WebsiteFixture.SeededUserId}\" title=\"Sign in to follow\""));
         });
     }
 

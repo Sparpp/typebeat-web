@@ -1,7 +1,7 @@
 @using System.Globalization
 @model BeatmapsetCardModel
 @{
-    // Where the favourite POST sends the user back to (listing page keeps its query string).
+    // Where the favourite POST, or a guest's sign-in, sends the user back to (listing page keeps its query string).
     string returnUrl = Context.Request.Path + Context.Request.QueryString;
     var sessionUser = Context.SessionUser();
     bool preferOriginal = sessionUser?.PreferOriginalMetadata ?? false;
@@ -120,7 +120,7 @@
         }
         else
         {
-            <a class="rail-btn" href="/login" title="Sign in to favourite" aria-label="Sign in to favourite">&#9825;</a>
+            <a class="rail-btn" href="/login@(ReturnAddress.QueryFor(returnUrl))" title="Sign in to favourite" aria-label="Sign in to favourite">&#9825;</a>
         }
         @if (playMode)
         {

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
+using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Scoring;
@@ -550,7 +551,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
 
     /// <summary>
     /// Shared body of the two toggles. Mirrors the favourite button on the set page: signed-out
-    /// posts bounce to /login, a fetch()-driven submit gets JSON back so the header updates in
+    /// posts bounce to /login (which leads back here), a fetch()-driven submit gets JSON back so the header updates in
     /// place, and a plain form submit redirects for the no-JS path.
     ///
     /// The route parameter is the page's <c>{idOrName}</c>, but only the numeric id form is
@@ -563,7 +564,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     private async Task<IActionResult> toggleFollowAsync(string idOrName, string kind, string? returnUrl, bool? wanted)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return Redirect("/login" + ReturnAddress.QueryFor(Url.IsLocalUrl(returnUrl) ? returnUrl : null));
 
         if (!long.TryParse(idOrName, NumberStyles.None, CultureInfo.InvariantCulture, out long targetId))
             return NotFound();
