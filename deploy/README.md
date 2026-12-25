@@ -753,7 +753,7 @@ by hand, and keep `VACUUM FULL` for a maintenance window.
 dryrun, and an unrecognised value still means dryrun, never on). A stored replay is
 KEPT when any of these holds: it is among the player's top `TYPEBEAT_REPLAY_KEEP_TOP_N` (3) plays on
 that beatmap on its board (ranked and unranked separately, passed plays first, then the board
-order); it is pinned; it was uploaded within `TYPEBEAT_REPLAY_KEEP_DAYS` (30); someone else watched
+order); it is the player's best pp play on that beatmap; it is pinned; it was uploaded within `TYPEBEAT_REPLAY_KEEP_DAYS` (30); someone else watched
 it within `TYPEBEAT_REPLAY_KEEP_VIEWED_DAYS` (90). Everything else is pruned: the object is deleted,
 `replay_key` nulled and `scores.replay_pruned_at` stamped (migration 042); the score row itself is
 untouched and a later re-upload clears the stamp. `TYPEBEAT_REPLAY_SOFT_CAP_GB` (10) only warns; a
