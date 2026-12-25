@@ -87,6 +87,9 @@ const assert = require('node:assert/strict');
     page.key('KeyA', 'a', { metaKey: true });
     page.key('ShiftLeft', 'Shift', { metaKey: true });
     assert.deepEqual(page.take(), [['KeyEvent', 7, true], ['KeyEvent', A, true], ['KeyEvent', A, false], ['KeyEvent', 1, true]]);
+    // Its shortcuts of a play are the game's, not the browser's.
+    for (const [code, key] of [['KeyA', 'a'], ['Backspace', 'Backspace']])
+        assert.equal(page.key(code, key, { metaKey: true }).defaultPrevented, true);
 
     // In full screen the game gets Escape, where the browser hands it over. One that refuses, or cannot, changes nothing.
     page = open();

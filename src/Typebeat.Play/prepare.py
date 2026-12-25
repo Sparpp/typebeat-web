@@ -1150,6 +1150,11 @@ patch(client / 'Graphics/ScreenshotManager.cs', '                case GlobalActi
                 case GlobalAction.TakeScreenshot:
 ''')
 
+# Erasing a word and selecting back to a typo are on Command on a Mac by default. A visit from before that has them on Ctrl
+# in its library (see MacKeyBindings.cs).
+patch(rules / 'TypeBeatRuleset.cs', 'RecoveryGestureModifierFor(RuntimeInfo.OS)',
+      'RecoveryGestureModifierFor(osu.Framework.Platform.Browser.BrowserGameHost.IsMac ? RuntimeInfo.Platform.macOS : RuntimeInfo.OS)')
+
 # With no video played (see "Beatmap videos" above), a video in the set is no backdrop for the stage.
 patch(rules / 'UI/StageBackdrop.cs', 'StoryboardVideo video => storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,',
       f'StoryboardVideo video => !{browser_anywhere} && storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,')

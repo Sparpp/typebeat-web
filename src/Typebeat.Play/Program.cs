@@ -150,6 +150,7 @@ public partial class BrowserGame : OsuGame
                 Schedule(() => Notifications.Post(new SimpleNotification { Text = "Your browser is not storing type!beat's data. Settings and scores on this computer are gone when you close the tab" }));
         }, true);
         UserPlayingState.BindValueChanged(state => BrowserStorage.Held = state.NewValue == LocalUserPlayingState.Playing, true);
+        MacKeyBindings.Move(Dependencies.Get<RealmAccess>());
         BrowserLibrary.Status = Program.SongStatus;
         BrowserLibrary.Attach(Scheduler, RulesetStore.GetRuleset("typebeat")!, Dependencies.Get<RealmAccess>(), BeatmapManager,
             Dependencies.Get<BeatmapDifficultyCache>(), Environment.GetEnvironmentVariable("TYPEBEAT_API_URL") ?? string.Empty);
