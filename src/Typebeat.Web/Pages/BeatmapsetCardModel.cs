@@ -296,7 +296,7 @@ public static class BeatmapsetCardSql
                        'id', b.id,
                        'name', b.version_name,
                        'stars', b.difficulty_rating,
-                       'lengthSeconds', coalesce(b.total_length_s, 0),
+                       'lengthSeconds', coalesce(b.drain_length_s, 0),
                        'bpm', coalesce(s.bpm, 0),
                        'wpm', coalesce(b.target_wpm, b.wpm::double precision),
                        -- 039_lyrics_original.sql (backlog 332): the difficulty carries its original

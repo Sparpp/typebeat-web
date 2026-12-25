@@ -725,23 +725,27 @@ public static class ScoreEndpoints
     }
 
     // ---------------------------------------------------------------------------------------------
-    // GET: beatmap leaderboard (global, best-per-user). GetScoresRequest.cs:46-59.
-    // mode / mods[] are ignored, and so is type for a signed-in caller (always global; a guest's
-    // type is read, below); limit is capped at 50.
+    // GET: beatmap leaderboard (best-per-user). GetScoresRequest.cs:46-59.
+    // mode / mods[] are ignored; limit is capped at 50. type=friend is the board of the players the
+    // caller follows and the caller; every other type is the global one for a signed-in caller (a
+    // guest's type is read, below).
     // The wire shape is the same whichever board a map serves (see the status switch below); the
     // client tells them apart from the beatmap status it already holds, plus each row's "ranked".
     //
     // Optional auth (backlog 406). A guest gets the GLOBAL board with no user_score. A guest asking
     // for a personal scope (country, friend, team) gets an EMPTY board, 200: it has no country or
-    // friends to filter by, and a 401 would log a signed-in client out (APIAccess). A signed-in
-    // caller is unchanged, every scope still answering the global board.
+    // friends to filter by, and a 401 would log a signed-in client out (APIAccess).
     // ---------------------------------------------------------------------------------------------
     private static async Task<IResult> Leaderboard(long beatmapId, HttpContext ctx, Db db)
     {
         var user = await ctx.ResolveBearerAsync();
 
-        if (user is null && !IsGlobalScope(ctx.Request.Query["type"].ToString()))
+        string type = ctx.Request.Query["type"].ToString();
+
+        if (user is null && !IsGlobalScope(type))
             return WireJson.Ok(new ScoresCollectionWire { ScoreCount = 0, Scores = [], UserScore = null });
+
+        long? friendsOf = string.Equals(type, "friend", StringComparison.OrdinalIgnoreCase) ? user?.Id : null;
 
         int limit = 50;
         if (int.TryParse(ctx.Request.Query["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int requested))
@@ -753,13 +757,17 @@ public static class ScoreEndpoints
         // caller on this host, and the game fetches it once per beatmap selected, so a busy map
         // would otherwise run the same three queries for every player scrolling past it. It is
         // memoised for CacheEviction.BoardMemoTtl (5 s) and dropped by every score submit, replay
-        // upload and rank change; the caller's own row and position below stay live.
+        // upload and rank change; the caller's own row and position below stay live. A friend board
+        // is one caller's own, so it is read each time.
         var eviction = ctx.RequestServices.GetRequiredService<CacheEviction>();
         string memoKey = eviction.BoardKey(beatmapId, limit, ctx.Request);
+        BoardSlice? slice = null;
 
-        if (!eviction.Memo.TryGetValue(memoKey, out BoardSlice? slice) || slice is null)
+        if (friendsOf is not null)
+            slice = await readBoardSliceAsync(conn, ctx, beatmapId, limit, friendsOf);
+        else if (!eviction.Memo.TryGetValue(memoKey, out slice) || slice is null)
         {
-            slice = await readBoardSliceAsync(conn, ctx, beatmapId, limit);
+            slice = await readBoardSliceAsync(conn, ctx, beatmapId, limit, friendsOf: null);
             eviction.Memo.Set(memoKey, slice, CacheEviction.BoardMemoTtl);
         }
 
@@ -772,7 +780,7 @@ public static class ScoreEndpoints
         if (user is null)
             return WireJson.Ok(new ScoresCollectionWire { ScoreCount = scoreCount, Scores = scores, UserScore = null });
 
-        // The caller's own best score + its global position, if they have one.
+        // The caller's own best score + its position on this board, if they have one.
         var callerBest = await conn.QuerySingleOrDefaultAsync<LeaderboardRow>(
             $"""
             SELECT s.id                 AS scoreId,
@@ -801,7 +809,7 @@ public static class ScoreEndpoints
         ScoreWithPositionWire? userScore = null;
         if (callerBest is not null)
         {
-            int position = await PositionOf(conn, null, beatmapId, callerBest.TotalScore, callerBest.ScoreId, wantRanked);
+            int position = await PositionOf(conn, null, beatmapId, callerBest.TotalScore, callerBest.ScoreId, wantRanked, friendsOf);
             userScore = new ScoreWithPositionWire { Position = position, Score = ToSoloScoreWire(ctx, callerBest, beatmapId, wantRanked, slice.AwardsPp) };
         }
 
@@ -822,7 +830,7 @@ public static class ScoreEndpoints
     /// </summary>
     private sealed record BoardSlice(bool? WantRanked, List<SoloScoreWire> Scores, int ScoreCount, bool AwardsPp);
 
-    private static async Task<BoardSlice> readBoardSliceAsync(Npgsql.NpgsqlConnection conn, HttpContext ctx, long beatmapId, int limit)
+    private static async Task<BoardSlice> readBoardSliceAsync(Npgsql.NpgsqlConnection conn, HttpContext ctx, long beatmapId, int limit, long? friendsOf)
     {
         // Which board this map serves is decided by its set's CURRENT status, re-read here (never
         // trusted from the stored scores.ranked flags) so the reviewer's Rank/Unrank lever stays
@@ -891,20 +899,20 @@ public static class ScoreEndpoints
                        u.username, u.country_code, u.avatar_key, s.pp
                 FROM scores s
                 JOIN users u ON u.id = s.user_id
-                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}
+                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}{AndFriendOrSelf("s", friendsOf)}
                 ORDER BY s.user_id, {BeatmapLeaderboard.Order("s")}
             ) best
             ORDER BY {BeatmapLeaderboard.Order("best")}
             LIMIT @limit
             """,
-            new { beatmapId, limit, wantRanked })).ToList();
+            new { beatmapId, limit, wantRanked, friendsOf })).ToList();
 
         var scores = rows.Select(r => ToSoloScoreWire(ctx, r, beatmapId, wantRanked, awardsPp)).ToList();
 
         // Total distinct participants (osu-web's score_count reflects the full board, not the page).
         int scoreCount = await conn.ExecuteScalarAsync<int>(
-            $"SELECT COUNT(DISTINCT user_id) FROM scores WHERE beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("scores")}",
-            new { beatmapId, wantRanked });
+            $"SELECT COUNT(DISTINCT user_id) FROM scores WHERE beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("scores")}{AndFriendOrSelf("scores", friendsOf)}",
+            new { beatmapId, wantRanked, friendsOf });
 
         return new BoardSlice(wantRanked, scores, scoreCount, awardsPp);
     }
@@ -921,11 +929,21 @@ public static class ScoreEndpoints
         => string.IsNullOrEmpty(type) || string.Equals(type, "global", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// A friend board's condition on its rows: the player is the one bound to <c>@friendsOf</c>, or one they follow, the
+    /// same relation the game's friends list is made of (<see cref="FriendEndpoints"/>). Nothing for the global board.
+    /// </summary>
+    private static string AndFriendOrSelf(string score, long? friendsOf)
+        => friendsOf is null
+            ? string.Empty
+            : $" AND ({score}.user_id = @friendsOf OR {score}.user_id IN (SELECT f.followee_id FROM user_follows f WHERE f.follower_id = @friendsOf AND f.kind = 'user'))";
+
+    /// <summary>
     /// 1-based rank of a (total_score, scoreId) among distinct users' best scores on one board:
     /// the ranked board when <paramref name="wantRanked"/>, the unranked board otherwise. The two
-    /// are counted separately, so an unranked play is never positioned against ranked ones.
+    /// are counted separately, so an unranked play is never positioned against ranked ones. With
+    /// <paramref name="friendsOf"/>, only among that player and those they follow.
     /// </summary>
-    private static async Task<int> PositionOf(System.Data.Common.DbConnection conn, System.Data.Common.DbTransaction? tx, long beatmapId, long totalScore, long scoreId, bool wantRanked)
+    private static async Task<int> PositionOf(System.Data.Common.DbConnection conn, System.Data.Common.DbTransaction? tx, long beatmapId, long totalScore, long scoreId, bool wantRanked, long? friendsOf = null)
     {
         return await conn.ExecuteScalarAsync<int>(
             $"""
@@ -933,12 +951,12 @@ public static class ScoreEndpoints
             FROM (
                 SELECT DISTINCT ON (s.user_id) s.user_id, s.total_score, s.id
                 FROM scores s
-                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}
+                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}{AndFriendOrSelf("s", friendsOf)}
                 ORDER BY s.user_id, {BeatmapLeaderboard.Order("s")}
             ) b
             WHERE {BeatmapLeaderboard.Outranks("b")}
             """,
-            new { beatmapId, totalScore, scoreId, wantRanked }, tx);
+            new { beatmapId, totalScore, scoreId, wantRanked, friendsOf }, tx);
     }
 
     /// <summary>

@@ -65,7 +65,7 @@ public static class SetQueries
             """
             SELECT b.id                    AS Id,
                    b.version_name          AS Name,
-                   b.total_length_s        AS TotalLengthS,
+                   b.drain_length_s        AS TotalLengthS,
                    b.word_count            AS WordCount,
                    b.char_count            AS CharCount,
                    b.wpm::double precision AS Wpm,

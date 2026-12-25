@@ -767,7 +767,7 @@ public class BeatmapSearchQueryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sql, Does.Contain("(b.total_length_s > @op0 AND b.total_length_s < @op1)"));
+            Assert.That(sql, Does.Contain("(b.drain_length_s > @op0 AND b.drain_length_s < @op1)"));
             Assert.That(param["op0"], Is.EqualTo(90.0));
             Assert.That(param["op1"], Is.EqualTo(150.0));
             Assert.That(sql, Does.Contain("(s.bpm > @op2 AND s.bpm < @op3)"));

@@ -43,7 +43,7 @@ public static class BeatmapSearchSql
         // difficulty is simply invisible to target: rather than being matched on a stand-in.
         FilterField.TargetWpm => "b.target_wpm",
         FilterField.Freestyle => "b.freestyle_percentage",
-        FilterField.Length => "b.total_length_s",
+        FilterField.Length => "b.drain_length_s",
         _ => throw new ArgumentOutOfRangeException(nameof(field), field, "not a per-difficulty numeric field"),
     };
 

@@ -294,7 +294,7 @@ public static class RoomEndpoints
                    i.required_mods::text AS requiredMods, i.allowed_mods::text AS allowedMods, i.freestyle, i.expired, i.playlist_order AS playlistOrder, i.played_at AS playedAt,
                    i.star_rating AS starRating,
                    b.set_id AS setId, b.checksum_md5 AS checksum, b.difficulty_rating AS difficultyRating,
-                   b.total_length_s AS totalLengthSeconds, COALESCE(b.hit_length_s, b.drain_length_s) AS hitLengthSeconds,
+                   b.drain_length_s AS totalLengthSeconds, COALESCE(b.hit_length_s, b.drain_length_s) AS hitLengthSeconds,
                    b.version_name AS version, {MetadataDisplay.RomanizedSql("bs", "title")} AS title, {MetadataDisplay.RomanizedSql("bs", "artist")} AS artist, bs.status AS setStatus, bs.owner_id AS setOwnerId,
                    bs.cover_key AS coverKey, bs.submitted_at AS submittedAt, bs.updated_at AS updatedAt,
                    cu.username AS creator, bs.ranked_date AS rankedDate

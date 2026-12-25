@@ -68,6 +68,41 @@ public class VocalsStemWireTest
             await dataSource.DisposeAsync();
     }
 
+    /// <summary>What a copy is compared with, so that a difficulty added to the set is offered to it.</summary>
+    [Test]
+    public async Task Lookup_NamesTheSetsDifficulties_WithoutOneTheMapperTookOut()
+    {
+        long added, takenOut;
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        {
+            added = await insertDifficultyAsync(conn, "added.osu");
+            takenOut = await insertDifficultyAsync(conn, null);
+        }
+
+        var one = await getObjectAsync($"/api/v2/beatmaps/lookup?checksum={plainChecksum}");
+        var batch = await getObjectAsync($"/api/v2/beatmaps?ids[]={plainBeatmapId}");
+        var set = await getObjectAsync($"/api/v2/beatmapsets/{plainSetId}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ids(one["beatmapset"]!["beatmap_ids"]!), Is.EqualTo(new[] { plainBeatmapId, added }));
+            Assert.That(ids(batch["beatmaps"]![0]!["beatmapset"]!["beatmap_ids"]!), Is.EqualTo(new[] { plainBeatmapId, added }));
+            Assert.That(set["beatmaps"]!.Select(b => (long)b["id"]!), Is.EquivalentTo(new[] { plainBeatmapId, added }), "the set's own list says the same");
+            Assert.That(ids(one["beatmapset"]!["beatmap_ids"]!), Does.Not.Contain(takenOut));
+        });
+
+        static long[] ids(JToken list) => list.Select(id => (long)id).ToArray();
+
+        static Task<long> insertDifficultyAsync(NpgsqlConnection conn, string? filename) => conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@plainSetId, 'another', @checksum, 60, 0, 4.0, @filename)
+            RETURNING id
+            """,
+            new { plainSetId, filename, checksum = Guid.NewGuid().ToString("N") });
+    }
+
     [Test]
     public async Task LookupByChecksum_ReportsTheStemFlag()
     {

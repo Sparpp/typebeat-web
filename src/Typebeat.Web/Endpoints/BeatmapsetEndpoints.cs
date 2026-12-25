@@ -197,7 +197,7 @@ public static class BeatmapsetEndpoints
             SELECT id                AS id,
                    ruleset_id        AS rulesetId,
                    checksum_md5      AS checksum,
-                   total_length_s    AS totalLengthSeconds,
+                   drain_length_s    AS totalLengthSeconds,
                    COALESCE(hit_length_s, drain_length_s) AS hitLengthSeconds,
                    difficulty_rating AS difficultyRating,
                    version_name      AS version,
