@@ -216,15 +216,13 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
             comments.RemoveAt(BeatmapsetComments.PageSize);
         Comments = comments;
 
-        // Backlog 418: the stats are the selected difficulty's, the one the stats box shows.
         string title = Set.DisplayTitle(preferOriginal: false), artist = Set.DisplayArtist(preferOriginal: false);
-        ViewData["Title"] = $"{Seo.ShortArtist(artist)} - {title}";
-        ViewData["MetaDescription"] = Seo.SetDescription(
-            title, artist, Set.Creator, Diff?.Stars, Diff?.TotalLengthS, Diff?.TargetWpm);
-        // On the canonical origin, like the canonical itself, rather than whatever host served
-        // the request (backlog 417).
-        if (Set.CoverKey is not null)
-            ViewData["OgImage"] = $"{Seo.CANONICAL_ORIGIN}/{Set.CoverKey}/cover.jpg";
+        var preview = PreviewOf(Set, Diff, named: requestedDiff != 0);
+        ViewData["Title"] = preview.Title;
+        ViewData["MetaDescription"] = preview.Description;
+        ViewData["OgImage"] = preview.Image;
+        if (requestedDiff != 0)
+            ViewData["ShareUrl"] = $"{Seo.CANONICAL_ORIGIN}/beatmapsets/{id}?diff={requestedDiff.ToString(CultureInfo.InvariantCulture)}";
         // The length is the selected difficulty's, the one the stats box shows.
         ViewData["JsonLd"] = Seo.MusicRecordingJsonLd(
             Seo.CanonicalUrl($"/beatmapsets/{id}"), title, artist, ViewData["OgImage"] as string,
@@ -461,6 +459,21 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     }
 
     // ---- display helpers ----
+
+    /// <summary>
+    /// What a link to a map is shown as, here and on /play: the song, the stats of the difficulty the page shows
+    /// (backlog 418) and the picture, and the difficulty's name when the link <paramref name="named"/> it.
+    /// </summary>
+    public static (string Title, string Description, string? Image) PreviewOf(SetDetails set, DiffStats? diff, bool named)
+    {
+        string title = set.DisplayTitle(preferOriginal: false), artist = set.DisplayArtist(preferOriginal: false);
+
+        return ($"{Seo.ShortArtist(artist)} - {title}" + (named && diff is not null ? $" [{diff.Name}]" : string.Empty),
+            Seo.SetDescription(title, artist, set.Creator, diff?.Stars, diff?.TotalLengthS, diff?.TargetWpm),
+            // On the canonical origin, like the canonical itself, rather than whatever host served
+            // the request (backlog 417).
+            set.CoverKey is null ? null : $"{Seo.CANONICAL_ORIGIN}/{set.CoverKey}/cover.jpg");
+    }
 
     public static string FormatLength(double seconds)
     {

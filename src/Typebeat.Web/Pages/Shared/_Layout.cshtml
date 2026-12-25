@@ -22,6 +22,10 @@
     // Only the default's size is known, so only it declares one (backlog 417).
     string? ownShareImage = ViewData["OgImage"] as string;
     string shareImage = ownShareImage ?? Seo.DEFAULT_OG_IMAGE;
+    // A link that opens one thing on a page (a song on /play, one difficulty of a map) is shared as that.
+    string shareTitle = ViewData["ShareTitle"] as string ?? fullTitle;
+    string shareDescription = ViewData["ShareDescription"] as string ?? metaDescription;
+    string shareUrl = ViewData["ShareUrl"] as string ?? canonicalUrl;
     Seo.JsonLd? jsonLd = ViewData["JsonLd"] as Seo.JsonLd;
 }
 <!DOCTYPE html>
@@ -54,9 +58,9 @@
     }
     <meta property="og:site_name" content="type!beat" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="@fullTitle" />
-    <meta property="og:description" content="@metaDescription" />
-    <meta property="og:url" content="@canonicalUrl" />
+    <meta property="og:title" content="@shareTitle" />
+    <meta property="og:description" content="@shareDescription" />
+    <meta property="og:url" content="@shareUrl" />
     <meta property="og:image" content="@shareImage" />
     @if (ownShareImage is null)
     {
@@ -64,8 +68,8 @@
         <meta property="og:image:height" content="@Seo.DEFAULT_OG_IMAGE_HEIGHT" />
     }
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="@fullTitle" />
-    <meta name="twitter:description" content="@metaDescription" />
+    <meta name="twitter:title" content="@shareTitle" />
+    <meta name="twitter:description" content="@shareDescription" />
     <meta name="twitter:image" content="@shareImage" />
     @if (jsonLd is not null)
     {
