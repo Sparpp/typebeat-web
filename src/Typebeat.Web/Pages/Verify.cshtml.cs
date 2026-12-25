@@ -32,6 +32,9 @@ public sealed class VerifyModel(
 
     public string MaskedEmail { get; private set; } = string.Empty;
 
+    /// <summary>Whether there is a code to enter. None is sent once the hour's codes are used up.</summary>
+    public bool CodeSent { get; private set; }
+
     public string? Error { get; private set; }
     public string? Status { get; private set; }
 
@@ -50,6 +53,7 @@ public sealed class VerifyModel(
 
         Purpose = pending.Purpose;
         MaskedEmail = EmailCodeFlow.Mask(user.Email);
+        CodeSent = await codes.HasLiveCodeAsync(pending.UserId, pending.Purpose, HttpContext.RequestAborted);
 
         // The outcome of a resend, carried across its redirect (see OnPostResendAsync).
         Status = TempData[StatusKey] as string;
@@ -75,6 +79,7 @@ public sealed class VerifyModel(
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
             Error = CodeRefusal(result);
+            CodeSent = result.Status == EmailCodeService.VerifyStatus.Burned || result.AttemptsRemaining > 0;
             return Page();
         }
 
