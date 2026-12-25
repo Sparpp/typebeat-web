@@ -13,6 +13,7 @@ using typebeat.Game.Database;
 using typebeat.Game.Online;
 using typebeat.Game.Online.API;
 using typebeat.Game.Overlays;
+using typebeat.Game.Overlays.Notifications;
 using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.ImportLyrics;
 using typebeat.Game.Screens.Play;
@@ -143,6 +144,11 @@ public partial class BrowserGame : OsuGame
                 BrowserUnavailable.Notify();
             }
         };
+        BrowserStorage.Refusing.BindValueChanged(refusing =>
+        {
+            if (refusing.NewValue)
+                Schedule(() => Notifications.Post(new SimpleNotification { Text = "Your browser is not storing type!beat's data. Settings and scores on this computer are gone when you close the tab" }));
+        }, true);
         UserPlayingState.BindValueChanged(state => BrowserStorage.Held = state.NewValue == LocalUserPlayingState.Playing, true);
         BrowserLibrary.Status = Program.SongStatus;
         BrowserLibrary.Attach(Scheduler, RulesetStore.GetRuleset("typebeat")!, Dependencies.Get<RealmAccess>(), BeatmapManager,

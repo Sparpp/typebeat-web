@@ -32,6 +32,7 @@ export async function openStorage() {
         console.warn('Game file storage unavailable', error);
         return {
             restore(host) {
+                host.StoresNothing();
                 prefs.restore(host.Restore, new Set());
                 return { count: 0, bytes: 0 };
             },
@@ -45,6 +46,7 @@ export async function openStorage() {
     let pending = 0;
     let connecting;
     let game;
+    const refused = new Set(); // the files whose last write failed
 
     // The browser can close the database under the open page. It is opened again then, but not made anew: when it is gone,
     // the visitor cleared it, and the files that were still to be written would be half of a library.
@@ -119,9 +121,13 @@ export async function openStorage() {
                     transaction.onabort = () => reject(transaction.error);
                     transaction.objectStore(store).put(data, path);
                 }))
-                    .then(() => cache.committed(path, data), error => {
+                    .then(() => {
+                        refused.delete(path);
+                        cache.committed(path, data);
+                    }, error => {
                         console.error(`Could not save ${path}`, error);
-                        game.NotStored(path);
+                        game.NotStored(path, refused.has(path));
+                        refused.add(path);
                     })
                     .finally(() => { pending--; });
             },

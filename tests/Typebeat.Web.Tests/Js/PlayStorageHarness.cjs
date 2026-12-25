@@ -82,7 +82,12 @@ function browser() {
         .replace('./preferences.js', url(read('preferences.js')))));
 
     const refused = [];
-    const host = { Restore() {}, SetDeferred() {}, Release: () => false, NotStored: file => refused.push(file) };
+    const again = []; // of those, whether the write before had failed as well
+    let nothing = 0;
+    const host = {
+        Restore() {}, SetDeferred() {}, Release: () => false,
+        NotStored(file, repeated) { refused.push(file); again.push(repeated); }, StoresNothing() { nothing++; },
+    };
     const errors = [];
     console.error = (...message) => errors.push(message.join(' '));
     console.warn = () => {};
@@ -97,6 +102,7 @@ function browser() {
     none.imports.storeFile(song, view('song'));
     none.imports.deleteFile(song);
     assert.match(decodeURIComponent(document.cookie), /"AudioOffset":"-12.0"/);
+    assert.equal(nothing, 1); // which the game tells the player
 
     const state = browser();
     const storage = await openStorage();
@@ -119,6 +125,7 @@ function browser() {
     await settled();
     assert.deepEqual([...state.files.keys()], [game]);
     assert.equal(storage.pending, 0);
+    assert.equal(nothing, 1);
 
     // No space left: the game hears which file it still has to save.
     state.refuse = true;
@@ -131,6 +138,18 @@ function browser() {
     await settled();
     assert.equal(new TextDecoder().decode(state.files.get(song)), 'song');
     assert.deepEqual(refused, [song]);
+
+    // It also hears whether that is the second time in a row. One that was stored in between starts anew.
+    state.refuse = true;
+    for (let i = 0; i < 2; i++) {
+        storage.imports.storeFile(song, view('song'));
+        await settled();
+    }
+    assert.deepEqual(again, [false, false, true]);
+    state.refuse = false;
+    storage.imports.storeFile(song, view('song'));
+    await settled();
+    refused.splice(1);
 
     // The browser drops the open connection. What follows is written in order to a new one.
     state.open = false;
