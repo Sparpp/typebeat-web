@@ -131,8 +131,7 @@ public static class ScoreSubmission
         => int.TryParse(apiVersion, NumberStyles.Integer, CultureInfo.InvariantCulture, out int version) && version >= ANY_LENGTH_HOLDS_API_VERSION;
 
     /// <summary>The first release, as its x-api-version, that reads escaped marks; earlier builds drop one.</summary>
-    // Placeholder: set to the first release that reads escapes.
-    public const int ESCAPED_MARKS_API_VERSION = 99999999;
+    public const int ESCAPED_MARKS_API_VERSION = 20261225;
 
     /// <summary>Whether a game build sending <paramref name="apiVersion"/> as its x-api-version reads escaped marks.</summary>
     public static bool ReadsEscapedMarks(string? apiVersion)
