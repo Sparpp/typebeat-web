@@ -30,7 +30,7 @@ public class PerformancePointsTest
     /// full combo. Independently evaluated, so a refactor that looks right and prices wrong fails
     /// here rather than passing every structural assertion below.
     /// </summary>
-    private const double reference_pp = 154.520329; // pp[f.compute(4, 500, 0, 0.9, 500, difficult=500)]
+    private const double reference_pp = 164.077873; // pp[f.compute(4, 500, 0, 0.9, 500, difficult=500)]
 
     [Test]
     public void Compute_MatchesAnIndependentlyEvaluatedReferencePlay()
@@ -122,29 +122,18 @@ public class PerformancePointsTest
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Cleanliness, over the map's DIFFICULT CHARACTERS (v22). A give-up run must collapse to
-    // nothing, and it now collapses ALL the way: the combo bonus is a percentage of the price rather
-    // than an amount beside it, so a zeroed price stays zero however long the run was.
+    // Misses, over the map's DIFFICULT CHARACTERS (v29). A give-up run must collapse to nothing, and
+    // the combo bonus is a percentage of the price, so a zeroed price stays zero however long the run was.
     // ---------------------------------------------------------------------------------------------
 
     [Test]
-    public void Compute_GiveUpRunCollapsesToExactlyZero()
+    public void Compute_GiveUpRunCollapsesTowardsZero()
     {
-        // 1000 notes on a 4-star map with 1000 difficult characters, 900 of them missed: exactly the
-        // shape the miss term exists to kill. The missed fraction is 0.9, so the base is
-        // 1 - 0.9^1.2 = 0.1188 and the term is 0.1188^15.5, about 5e-15, which is then
-        // multiplied by a timing term of exactly 0 (10% accuracy is under the floor).
-        //
-        // IT IS AN EXACT ZERO SINCE v22, WHERE v21 LEFT 0.375 pp BEHIND. The combo bonus used to be
-        // ADDED to the clamped product, so a run of 10 still collected its share; it is a PERCENTAGE
-        // of the price now, and a price of zero has no percentage.
-        double giveUp = PerformancePoints.Compute(4, notes: 1000, difficultCharacters: 1000, misses: 900, accuracy: 0.1, maxCombo: 10, mods: no_mods);
+        // 1000 notes on a 4-star map, 900 of them missed: exactly the shape the guard on the missed share
+        // exists to kill. Accuracy is held at the reference play's, so only the misses can be what does it.
+        double giveUp = PerformancePoints.Compute(4, notes: 1000, difficultCharacters: 1000, misses: 900, accuracy: 0.9, maxCombo: 10, mods: no_mods);
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(giveUp, Is.Zero, "a price zeroed by the play cannot keep a consolation bonus");
-            Assert.That(giveUp, Is.LessThan(reference_pp / 100));
-        });
+        Assert.That(giveUp, Is.GreaterThan(0).And.LessThan(reference_pp / 100));
     }
 
     [Test]
@@ -182,45 +171,29 @@ public class PerformancePointsTest
     }
 
     [Test]
-    public void Compute_TheSameMissRateCostsTheSameShareOnEveryMap()
+    public void Compute_ZeroMissesAreNeutralAndTheSameMissesCostLessWithMoreHardTyping()
     {
-        // WHY THE PENALTY IS CALIBRATED IN FRACTIONS (v22). The count used to carry the power over a
-        // plain note count, so the cliff moved with map size and the same miss RATE cost a long map
-        // far more than a short one. It is the missed FRACTION now, so the share of the core price a
-        // play keeps is a pure function of the rate, identical at every map size.
-        //
-        // Measured at no combo, so the bonus (which DOES scale with length) is exactly 0 on both
-        // sides and the comparison is the cleanliness term alone.
-        foreach (double rate in new[] { 0.01, 0.05, 0.10, 0.25 })
+        Assert.Multiple(() =>
         {
-            double? share = null;
-
-            foreach (int difficult in new[] { 100, 500, 2000, 10000 })
-            {
-                int misses = (int)Math.Round(rate * difficult);
-                double spotless = PerformancePoints.Compute(4, 20000, difficult, 0, 0.9, 0, no_mods);
-                double kept = PerformancePoints.Compute(4, 20000, difficult, misses, 0.9, 0, no_mods) / spotless;
-
-                share ??= kept;
-                Assert.That(kept, Is.EqualTo(share!.Value).Within(1e-9), $"miss rate {rate} at {difficult} difficult characters");
-            }
-        }
+            Assert.That(PerformancePoints.MissMultiplier(200, 0), Is.EqualTo(1), "neutral on a short map");
+            Assert.That(PerformancePoints.MissMultiplier(1000, 0), Is.EqualTo(1), "and on a long one: no hidden length bonus");
+            Assert.That(PerformancePoints.MissMultiplier(2000, 10), Is.GreaterThan(PerformancePoints.MissMultiplier(500, 10)));
+            Assert.That(PerformancePoints.MissMultiplier(double.NaN, 1), Is.Zero);
+            Assert.That(PerformancePoints.MissMultiplier(100, -5), Is.EqualTo(1));
+        });
     }
 
-    [TestCase(0.01, 0.940043)] // pp[f.miss_term(1000, 10, 1000)]
-    [TestCase(0.02, 0.867260)] // pp[f.miss_term(1000, 20, 1000)]
-    [TestCase(0.05, 0.649439)] // pp[f.miss_term(1000, 50, 1000)]
-    [TestCase(0.10, 0.364146)] // pp[f.miss_term(1000, 100, 1000)]
-    [TestCase(0.25, 0.038545)] // pp[f.miss_term(1000, 250, 1000)]
-    [TestCase(0.50, 0.000142)] // pp[f.miss_term(1000, 500, 1000)]
-    public void Compute_TheCleanlinessCurveIsTheCalibratedOne(double missRate, double expectedShare)
+    [TestCase(10, 0.850577)] // pp[f.miss_term(1000, 10, 1000)]
+    [TestCase(20, 0.764353)] // pp[f.miss_term(1000, 20, 1000)]
+    [TestCase(50, 0.605123)] // pp[f.miss_term(1000, 50, 1000)]
+    [TestCase(100, 0.444038)] // pp[f.miss_term(1000, 100, 1000)]
+    [TestCase(250, 0.187917)] // pp[f.miss_term(1000, 250, 1000)]
+    [TestCase(500, 0.033532)] // pp[f.miss_term(1000, 500, 1000)]
+    public void Compute_TheMissCurveIsTheCalibratedOne(int misses, double expectedShare)
     {
-        // The live curve, quoted at six rates so a retune of either dial is unmistakable rather than
-        // merely red. count_power (1.2) bends the fraction, buying a grace region at low miss rates
-        // and a steeper fall near the top.
-        const int difficult = 1000;
-        double spotless = PerformancePoints.Compute(4, 2000, difficult, 0, 1.0, 0, no_mods);
-        double kept = PerformancePoints.Compute(4, 2000, difficult, (int)Math.Round(missRate * difficult), 1.0, 0, no_mods);
+        // The live curve, quoted at six counts so a retune of any dial is unmistakable rather than merely red.
+        double spotless = PerformancePoints.Compute(4, 2000, 1000, 0, 1.0, 0, no_mods);
+        double kept = PerformancePoints.Compute(4, 2000, 1000, misses, 1.0, 0, no_mods);
 
         Assert.Multiple(() =>
         {
@@ -228,7 +201,7 @@ public class PerformancePointsTest
 
             // And the shape spelled out, so the numbers above are checkable rather than recorded.
             Assert.That(kept / spotless,
-                Is.EqualTo(Math.Pow(Math.Max(0, 1 - Math.Pow(missRate, 1.2)), 15.5000)).Within(1e-9)); // pp:const count_power=1.2 miss_exponent=15.5000
+                Is.EqualTo(Math.Pow(8.0 / (misses + 8.0), 0.15) * Math.Pow(1 - misses / 1000.0, 4.0)).Within(1e-9)); // pp:const miss_forgiveness=8.0*2 miss_power=0.15 miss_guard=4.0
         });
     }
 
@@ -238,7 +211,7 @@ public class PerformancePointsTest
         // The point of judging misses against the DIFFICULT characters rather than the cells: two
         // maps of the same length and rating, one whose difficulty is spread over all 500 cells and
         // one whose peak passages hold only 100 of them. The same single miss costs the second map
-        // five times the fraction, and therefore far more pp.
+        // five times the fraction, and therefore more pp.
         double spread = PerformancePoints.Compute(4, 500, 500, 5, 0.9, 0, no_mods);
         double concentrated = PerformancePoints.Compute(4, 500, 100, 5, 0.9, 0, no_mods);
 
@@ -246,24 +219,22 @@ public class PerformancePointsTest
         {
             Assert.That(concentrated, Is.LessThan(spread));
 
-            // Both are the same play but for the count, so the ratio is exactly the two cleanliness
-            // terms and nothing else.
+            // Both are the same play but for the count, so the ratio is exactly the two guards
+            // on the missed share and nothing else.
             Assert.That(concentrated / spread,
-                Is.EqualTo(Math.Pow(Math.Max(0, 1 - Math.Pow(5 / 100.0, 1.2)), 15.5) // pp:const count_power=1.2 miss_exponent=15.5
-                           / Math.Pow(Math.Max(0, 1 - Math.Pow(5 / 500.0, 1.2)), 15.5)).Within(1e-9)); // pp:const count_power=1.2 miss_exponent=15.5
+                Is.EqualTo(Math.Pow(1 - 5 / 100.0, 4.0) / Math.Pow(1 - 5 / 500.0, 4.0)).Within(1e-9)); // pp:const miss_guard=4.0*2
         });
     }
 
     [Test]
-    public void Compute_MissesDominateAccuracyAndCombo()
+    public void Compute_MissingATenthOfTheMapCostsMoreThanLooseTiming()
     {
-        // Same map, same length, same difficult-character count. A sloppy-but-complete play beats a
-        // high-accuracy play that dropped 5% of the map's difficult characters, which is what the
-        // miss exponent is for.
-        double sloppyButClean = PerformancePoints.Compute(4, 500, 500, misses: 0, accuracy: 0.85, maxCombo: 500, mods: no_mods);
-        double accurateButMissy = PerformancePoints.Compute(4, 500, 500, misses: 25, accuracy: 0.93, maxCombo: 350, mods: no_mods);
+        // Same map, same length: a loose but complete play beats a tighter one that dropped a tenth of the
+        // difficult characters. At 5% dropped the tighter play wins, so this is close to where the two meet.
+        double looseButClean = PerformancePoints.Compute(4, 500, 500, misses: 0, accuracy: 0.85, maxCombo: 500, mods: no_mods);
+        double tightButMissy = PerformancePoints.Compute(4, 500, 500, misses: 50, accuracy: 0.93, maxCombo: 350, mods: no_mods);
 
-        Assert.That(sloppyButClean, Is.GreaterThan(accurateButMissy));
+        Assert.That(looseButClean, Is.GreaterThan(tightButMissy));
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -282,7 +253,7 @@ public class PerformancePointsTest
         {
             double perfect = PerformancePoints.Compute(stars, 500, 500, 0, 1.0, maxCombo: 0, mods: no_mods);
 
-            Assert.That(perfect, Is.EqualTo(11.75 * Math.Pow(stars, 2.20)), $"stars={stars}"); // pp:const scale=11.75 sr_exponent=2.20
+            Assert.That(perfect, Is.EqualTo(12.15 * Math.Pow(stars, 2.20)), $"stars={stars}"); // pp:const scale=12.15 sr_exponent=2.20
         }
     }
 
@@ -331,7 +302,7 @@ public class PerformancePointsTest
         // the one the knee would break: a play at accuracy exactly acc_knee is NOT worth half of
         // what it would be without a knee.
         double onTheOldKnee = PerformancePoints.Compute(4, 500, 500, 0, 0.80, maxCombo: 0, mods: no_mods);
-        double curveAlone = 11.75 * Math.Pow(4, 2.20) * expCurve((0.80 - 0.5) / 0.5); // pp:const scale=11.75 sr_exponent=2.20 acc_floor=0.5*2
+        double curveAlone = 12.15 * Math.Pow(4, 2.20) * expCurve((0.80 - 0.5) / 0.5); // pp:const scale=12.15 sr_exponent=2.20 acc_floor=0.5*2
 
         Assert.Multiple(() =>
         {
@@ -345,8 +316,7 @@ public class PerformancePointsTest
         => (Math.Exp(2.10 * t) - 1) / (Math.Exp(2.10) - 1); // pp:const acc_steepness=2.10*2
 
     // ---------------------------------------------------------------------------------------------
-    // The combo bonus: a PERCENTAGE of the price, capped, scaled by the map's length, with a kicker
-    // for a spotless full combo (v22).
+    // The combo bonus: 5% of the price times the share of the map held in one run, at every length (v29).
     // ---------------------------------------------------------------------------------------------
 
     [Test]
@@ -364,55 +334,25 @@ public class PerformancePointsTest
 
         Assert.Multiple(() =>
         {
-            // 1000 cells earns a 3% ceiling at combo_bonus_at_200_cells = 0.6 percent per 200,
-            // and half the map collects half of it. Spelled as the 3% rather than as the
-            // constant, because the derivation is what the assertion is about.
-            Assert.That(halfRun / noRun, Is.EqualTo(1 + 0.03 * 0.5).Within(1e-12));
+            Assert.That(halfRun / noRun, Is.EqualTo(1 + 0.05 * 0.5).Within(1e-12)); // pp:const combo_bonus=0.05
             Assert.That(harderHalfRun / harder, Is.EqualTo(halfRun / noRun).Within(1e-12),
                 "the same percentage on a harder map, which an additive bonus could not be");
         });
     }
 
-    [TestCase(100, 0.3)]
-    [TestCase(200, 0.6)]
-    [TestCase(400, 1.2)]
-    [TestCase(1000, 3.0)]
-    [TestCase(2000, 6.0)] // pp:const combo_bonus_cap=6.0
-    [TestCase(5000, 6.0)] // pp:const combo_bonus_cap=6.0
-    [TestCase(20000, 6.0)] // pp:const combo_bonus_cap=6.0
-    public void Compute_TheComboCeilingIsAStraightLineThroughTheOriginUntilItCaps(int notes, double expectedPercent)
+    [TestCase(100)]
+    [TestCase(2000)]
+    [TestCase(20000)]
+    public void Compute_AFullComboPaysTheSameShareAtEveryLengthAndNothingOnTop(int notes)
     {
-        // The ceiling a map's LENGTH earns: combo_bonus_at_200_cells percent at 200 cells on a line
-        // through the origin, and combo_bonus_cap from 2000 cells up. Measured one cell short of a
-        // full combo, because a FULL one takes the spotless kicker on top and would be measuring two
-        // things at once.
         double noRun = PerformancePoints.Compute(4, notes, notes, 0, 0.9, maxCombo: 0, mods: no_mods);
-        double nearlyAll = PerformancePoints.Compute(4, notes, notes, 0, 0.9, notes - 1, no_mods);
-
-        Assert.That(nearlyAll / noRun,
-            Is.EqualTo(1 + expectedPercent / 100.0 * (notes - 1.0) / notes).Within(1e-12),
-            $"notes={notes}");
-    }
-
-    [Test]
-    public void Compute_ASpotlessFullComboTakesTheKickerAndOneCellShortDoesNot()
-    {
-        // THE KICKER IS A CLIFF, deliberately: it is worth combo_bonus_perfect times the ceiling and
-        // it needs BOTH halves, every cell in one run AND nothing dropped. A 2000-cell map therefore
-        // pays +9% for 2000/2000 and just under +6% for 1999/2000, and a play that held the whole
-        // map in one run while dropping a cell somewhere cannot (the two are mutually exclusive on a
-        // real play, and the count clamp makes them so here too).
-        double noRun = PerformancePoints.Compute(4, 2000, 2000, 0, 0.9, 0, no_mods);
-        double full = PerformancePoints.Compute(4, 2000, 2000, 0, 0.9, 2000, no_mods);
-        double oneShort = PerformancePoints.Compute(4, 2000, 2000, 0, 0.9, 1999, no_mods);
+        double full = PerformancePoints.Compute(4, notes, notes, 0, 0.9, notes, no_mods);
+        double oneShort = PerformancePoints.Compute(4, notes, notes, 0, 0.9, notes - 1, no_mods);
 
         Assert.Multiple(() =>
         {
-            // 2000 cells is where combo_bonus_cap (6 percent) takes over, and a spotless full
-            // combo multiplies that ceiling by combo_bonus_perfect (1.5), so 1.09.
-            Assert.That(full / noRun, Is.EqualTo(1.09).Within(1e-12));
-            Assert.That(oneShort / noRun, Is.EqualTo(1.05997).Within(1e-12));
-            Assert.That(full / oneShort, Is.GreaterThan(1.025), "the kicker is a real step, not a rounding");
+            Assert.That(full / noRun, Is.EqualTo(1 + 0.05).Within(1e-12)); // pp:const combo_bonus=0.05
+            Assert.That(oneShort / noRun, Is.EqualTo(1 + 0.05 * (notes - 1.0) / notes).Within(1e-12)); // pp:const combo_bonus=0.05
         });
     }
 
@@ -465,15 +405,15 @@ public class PerformancePointsTest
     [Test]
     public void Compute_OneNoteIsNoLongerDiscountedForBeingOneNote()
     {
-        // A single perfect note on a 5-star map, priced purely by its rating, accuracy and the
-        // tiny combo ceiling one cell earns. The inversion against the reference play is deliberate
+        // A single perfect note on a 5-star map, priced purely by its rating, accuracy and
+        // full combo. The inversion against the reference play is deliberate
         // and is not reachable: pp is a pure function over primitives and this feeds it a rating no
         // one-cell map could carry, since the star rating is what knows how long a map is.
         double pp = PerformancePoints.Compute(5, notes: 1, difficultCharacters: 1, misses: 0, accuracy: 1, maxCombo: 1, mods: no_mods);
 
         Assert.Multiple(() =>
         {
-            Assert.That(pp, Is.EqualTo(405.313826).Within(1e-5)); // pp[f.compute(5, 1, 0, 1, 1, difficult=1)]
+            Assert.That(pp, Is.EqualTo(440.047529).Within(1e-5)); // pp[f.compute(5, 1, 0, 1, 1, difficult=1)]
             Assert.That(pp, Is.GreaterThan(reference_pp));
         });
     }
@@ -546,19 +486,11 @@ public class PerformancePointsTest
     public void Compute_IgnoreHitInflationWouldChangeTheAnswer()
     {
         // The reason CountNotes has to exclude it. Line containers are one ignore_hit per LINE, so a
-        // 400-note map with 60 lines would read as 460 "notes". The count sits under the combo
-        // ceiling, the combo RATIO and Flashlight's bonus, and on a spotless play the visible
-        // casualty is the combo: a genuine full combo would stop reading as one, so the kicker is
-        // lost as well as part of the ratio.
-        double fullCombo = PerformancePoints.Compute(4, 400, 400, 0, 0.85, 400, no_mods);
-        double inflated = PerformancePoints.Compute(4, 460, 460, 0, 0.85, 400, no_mods);
+        // 400-note map with 60 lines would read as 460 "notes" and a full combo would stop counting as one.
+        double honest = PerformancePoints.Compute(4, 400, 400, 0, 0.85, 400, no_mods);
+        double inflated = PerformancePoints.Compute(4, 460, 400, 0, 0.85, 400, no_mods);
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(inflated, Is.LessThan(fullCombo));
-            Assert.That((fullCombo - inflated) / fullCombo, Is.GreaterThan(0.005),
-                "counting the line containers would cost a full combo its kicker and part of its ratio");
-        });
+        Assert.That(inflated, Is.LessThan(honest * 0.995));
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -713,30 +645,30 @@ public class PerformancePointsTest
     /// EASY AND HARD ROCK ARE NOT WHAT THEY WERE. Both mods move the engine's own windows, and since
     /// the difficulty rework the STAR RATING prices the intervals a press may land in, so each is a
     /// JUDGEMENT ARM of the rating (<see cref="PerformancePoints.JudgementArmFor"/>) and the flat
-    /// term here is only for what is LEFT: Easy keeps 0.85, and since v28 Hard Rock adds 1.08.
+    /// term here is only for what is LEFT: Easy keeps 0.85, and since v29 Hard Rock is in the rating alone.
     /// </summary>
     [Test]
-    public void ModMultiplier_EasyTrimsAndHardRockAddsWhatTheirArmsLeave()
+    public void ModMultiplier_EasyTrimsAndHardRockIsNeutral()
     {
         Assert.Multiple(() =>
         {
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("EZ", null)], 300), Is.EqualTo(0.85).Within(1e-12)); // pp[f.easy_multiplier]
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("ez", null)], 300), Is.EqualTo(0.85).Within(1e-12)); // pp[f.easy_multiplier]
-            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null)], 300), Is.EqualTo(1.08).Within(1e-12)); // pp[f.hard_rock_multiplier]
-            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("hr", null)], 300), Is.EqualTo(1.08).Within(1e-12)); // pp[f.hard_rock_multiplier]
+            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null)], 300), Is.EqualTo(1.0).Within(1e-12)); // pp[f.hard_rock_multiplier]
+            Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("hr", null)], 300), Is.EqualTo(1.0).Within(1e-12)); // pp[f.hard_rock_multiplier]
 
             // Stacks with the other flat multipliers, and a duplicated acronym is applied once.
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("EZ", null), new ScoreMod("NF", null)], 300),
                 Is.EqualTo(0.765).Within(1e-12)); // pp[f.mod_multiplier(["EZ", "NF"], 300)]
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null), new ScoreMod("NF", null)], 300),
-                Is.EqualTo(0.9720000000000001).Within(1e-12)); // pp[f.mod_multiplier(["HR", "NF"], 300)]
+                Is.EqualTo(0.9).Within(1e-12)); // pp[f.mod_multiplier(["HR", "NF"], 300)]
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("EZ", null), new ScoreMod("EZ", null)], 300),
                 Is.EqualTo(0.85).Within(1e-12)); // pp[f.easy_multiplier]
 
             // The client makes Easy and Hard Rock mutually exclusive, so a row carrying both is
             // tamper-shaped; it is priced as the product rather than guessed at.
             Assert.That(PerformancePoints.ModMultiplier([new ScoreMod("HR", null), new ScoreMod("EZ", null)], 300),
-                Is.EqualTo(0.85 * 1.08).Within(1e-12)); // pp:const easy_multiplier=0.85 hard_rock_multiplier=1.08
+                Is.EqualTo(0.85 * 1.0).Within(1e-12)); // pp:const easy_multiplier=0.85 hard_rock_multiplier=1.0
         });
     }
 
@@ -792,7 +724,7 @@ public class PerformancePointsTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(bare, Is.EqualTo(41.720032).Within(1e-5)); // pp[f.compute(3, 300, 5, 0.8, 250, difficult=300)]
+            Assert.That(bare, Is.EqualTo(43.470398).Within(1e-5)); // pp[f.compute(3, 300, 5, 0.8, 250, difficult=300)]
 
             foreach ((string acronym, double multiplier) in new[] { ("NF", 0.90), ("FT", 0.90), ("EZ", 0.85) }) // pp:const no_fail_multiplier=0.90*2 easy_multiplier=0.85
             {
@@ -805,7 +737,7 @@ public class PerformancePointsTest
             Assert.That(PerformancePoints.Compute(3, 300, 300, 5, 0.8, 250, [new ScoreMod("LT", null)]),
                 Is.EqualTo(bare).Within(1e-9));
             Assert.That(PerformancePoints.Compute(3, 300, 300, 5, 0.8, 250, [new ScoreMod("HR", null)]),
-                Is.EqualTo(bare * 1.08).Within(1e-9)); // pp:const hard_rock_multiplier=1.08
+                Is.EqualTo(bare * 1.0).Within(1e-9)); // pp:const hard_rock_multiplier=1.0
             Assert.That(PerformancePoints.Compute(3, 300, 300, 5, 0.8, 250, [new ScoreMod("FL", null)]),
                 Is.EqualTo(bare * PerformancePoints.FlashlightMultiplier(300)).Within(1e-9));
         });
@@ -819,7 +751,7 @@ public class PerformancePointsTest
     public void Compute_ATypoCostsExactlyNothing()
     {
         // A wrong keypress the player recovered from is free since v22: the price is the rating,
-        // cleanliness, timing, mods and the combo bonus alone. The parameter stays on the signature
+        // misses, timing, mods and the combo bonus alone. The parameter stays on the signature
         // so every call site that passes a count reads unchanged, and this is what it now means.
         double clean = PerformancePoints.Compute(4, 500, 500, 0, 0.9, 500, no_mods, typos: 0);
 
@@ -1484,7 +1416,7 @@ public class PerformancePointsTest
         // whose cell is missing stays pending rather than being priced with a zeroed
         // difficult-character count. If this moves, so do the game's PerformancePoints.VERSION and
         // docs/pp.md.
-        Assert.That(PerformancePoints.VERSION, Is.EqualTo(28)); // pp:version
+        Assert.That(PerformancePoints.VERSION, Is.EqualTo(29)); // pp:version
     }
 
     [Test]

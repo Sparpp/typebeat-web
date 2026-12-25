@@ -17,20 +17,20 @@ Per play:
 
 ```
 pp = C · SR_eff^2.20
-       · max(0, 1 − (miss/difficult)^1.2)^15.5          # cleanliness, over DIFFICULT characters
+       · missMultiplier(miss, difficult)                # misses, over DIFFICULT characters
        · accShare(acc) · knee(acc)                      # accuracy (timing quality)
        · modMult                                        # NOT for DT/HT; rate lives in SR_eff only
-       · (1 + comboBonus)                               # combo bonus, a FRACTION of the price
+       · (1 + 0.05 · maxcombo/comboMax)                 # combo bonus, a FRACTION of the price
        · shortMapMultiplier(playedSeconds)              # 0.40 to 1 below one minute
 
 accShare(acc) = expCurve((acc − 0.5) / (1 − 0.5))       # 0 at or below the floor, 1 at a perfect play
 expCurve(t)   = (e^(2.10·t) − 1) / (e^2.10 − 1)         # or t itself at a steepness of 0
 knee(acc)     = 1                                       # acc_knee_width is 0: the knee is OFF
-comboBonus    = min(6, comboMax/200 · 0.6)/100 · maxcombo/comboMax · (1.5 on a spotless full combo)
+missMultiplier(m, dc) = (8/(m + 8))^0.15 · max(0, 1 − m/dc)^4   # exactly 1 at no misses
 comboMax      = cells, or a Japanese Polyglot play's minimum-romaji full combo (v27)
 shortMapMultiplier(d) = 1 − 0.60 · (1 − clamp(d/60, 0, 1))^2    # 0.40 at 0 s, 0.85 at 30 s, 1 from 60 s on
 
-C = 11.75     # global scale constant, does not affect ranking order
+C = 12.15     # global scale constant, does not affect ranking order
 ```
 
 Factor by factor, in descending priority:
@@ -42,42 +42,34 @@ Factor by factor, in descending priority:
   rates is eighteen readings, `beatmaps.ratings` (034_ratings_matrix.sql). The client recomputes the
   one it needs from the beatmap it has loaded.
 * **`difficult`**: the map's DIFFICULT CHARACTERS at that same (arm, stream, rate), i.e.
-  `LyricDifficulty.ModelResult.DifficultCharacters`, which on the shipped axis
-  (`LyricDifficulty.Live`, `EnduranceAxis.Chunked`) is the chunked axis's `LengthCharacters`: every
-  chunk's weighted characters, counted in full where the chunk's strain is at or above the map's own
-  score and with falling credit below it. It is a property of the MAP, not of the play, and it
+  `LyricDifficulty.ModelResult.DifficultCharacters`: every character weighted by how hard its part of the
+  map is, `1.51 · Σ characters · (strain/score)^4` since the v29 amendment, so an easy opening buys
+  almost no extra room for misses. It is a property of the MAP, not of the play, and it
   travels in the same stored cell as the rating because a price needs both. A play whose cell is not
   stored yet is PENDING, exactly as an unfilled `sr_dt` has been since backlog 90.
-* **cleanliness^15.5**: cells the play did not type right. Since the backlog-213 amendment that
-  is `miss + good`, i.e. a cell nobody finished PLUS one finished with the wrong character and never
-  corrected; before it, `miss` alone. Since the v22 amendment the count is measured as a FRACTION of
-  the map's DIFFICULT CHARACTERS rather than as a raw count over the plain note count, so the same
-  miss RATE costs the same share of the core price on every map, where the old shape made the cliff
-  move with map size. `count_power` (1.2) is the power the fraction carries and `miss_exponent`
-  (15.5, raised from 13.5134 at v28) the power the base carries. A 5% miss rate keeps 0.649 of the
-  core price, 10% keeps 0.364, 25% keeps 0.039 and half the difficult characters keeps 0.00014. The base
-  reaches zero only when EVERY difficult character was missed; the `max(0, ...)` is still
-  load-bearing, because misses are cells and a map has fewer difficult characters than cells, so the
-  fraction really can exceed 1 and a fractional power on a negative base is not a real number. A map
-  with NO difficult characters cannot absorb a miss at all: any dropped cell zeroes the term rather
-  than producing 0/0.
+* **missMultiplier(miss, difficult)**: cells the play did not type right. Since the backlog-213
+  amendment that is `miss + good`, i.e. a cell nobody finished PLUS one finished with the wrong
+  character and never corrected; before it, `miss` alone. Two factors since the v29 amendment. The first,
+  `(miss_forgiveness/(m + miss_forgiveness))^miss_power` (8 and 0.15), charges the first misses gently
+  and is exactly 1 at none, on a map of any length. The second, `(1 − m/dc)^miss_guard` (4), falls
+  steeply once a large share of the difficult characters was missed. With 950 difficult characters, 10
+  misses keep 85% of the price, 50 keep 60% and 100 keep 43%. The clamp at 0 is load-bearing, because a
+  play can miss more cells than its map has difficult characters. A map with NO difficult characters
+  cannot absorb a miss at all: any dropped cell zeroes the term rather than producing 0/0.
 * **THERE IS NO TYPO TERM** since the v22 amendment. A wrong keypress the play RECOVERED from costs
-  exactly nothing: the price is the rating, cleanliness, timing, the mods and the combo bonus alone.
+  exactly nothing: the price is the rating, misses, timing, the mods and the combo bonus alone.
   The COUNT is still derived (`typos = max(0, combo_break - good)`, backlog 213) and still travels on
   the wire, because the surfaces that display a typo count read it and because an UNCORRECTED typo is
   still folded into the miss count and priced as harshly as ever. The parameter stays on both
   mirrors' `Compute` signatures, defaulted, so every call site reads unchanged.
-* **`count_power`** is where a rebalance of the miss penalty is made, rather than `miss_exponent`:
-  at 1 the calibrated half-point is a plain miss RATE, and above it the curve buys a grace region at
-  low miss rates and falls more steeply near the top. It stands at 1.2.
 * **Length**: NOT A FACTOR HERE, since the backlog-152 amendment. pp carried the standard osu log
   bonus `max(0.1, 1 + 0.50·log10(notes/100))` through v15; length is now priced by the STAR RATING
   instead. Since backlog 273 `LyricDifficulty` has no separate length term at all: length counts
   only through the chunked axis's saturating length bonus (its `LengthCharacters`, worth at most
-  `chunk_length_bonus`, 15%), so pp still sees a long map only through `SR_eff`, where the old term
+  `chunk_length_bonus`, 14%), so pp still sees a long map only through `SR_eff`, where the old term
   paid up to 1.70x. Two length terms
   would double count, so pp keeps none. `notes` itself is
-  still load-bearing: both penalty terms, the combo ratio and FL all read it.
+  still load-bearing: the clamp on misses, the combo ratio and FL all read it.
 * **accShare(acc)**: a NORMALISED EXPONENTIAL above a FLOOR since the v23 amendment, replacing
   `acc^accuracy_exponent`. Accuracy is rescaled onto `[acc_floor, 1]` and run through
   `(e^(k·t) − 1)/(e^k − 1)`, which pins both ends for every steepness: the floor is exactly where
@@ -93,21 +85,13 @@ Factor by factor, in descending priority:
   exponential above already does the shaping the knee was added for. The position is written as 0 as
   well, which is inert either way. Both constants are kept declared so a retune is a value change
   rather than a code change.
-* **(1 + comboBonus)**: a PERCENTAGE OF THE PRICE since the v22 amendment, where backlog 270 had
-  made it a number of pp added beside one. The ceiling is a straight line through the origin worth
-  `combo_bonus_at_200_cells` (0.6) percent at 200 cells, capped at `combo_bonus_cap` (6.0) percent
-  from 2000 cells up, times the share of the map the longest run held, times `combo_bonus_perfect`
-  (1.5) when the play was SPOTLESS and held the whole map in one run. So a 2000-cell map pays +9%
-  for 2000/2000 and just under +6% for 1999/2000, and a 400-cell map pays at most +1.8%.
+* **(1 + 0.05 · maxcombo/comboMax)**: a PERCENTAGE OF THE PRICE since the v22 amendment, where backlog
+  270 had made it a number of pp added beside one. Since the v29 amendment it is `combo_bonus` (5%) times
+  the share of the map the longest run held, on a map of any length: the star rating already pays for
+  length, and a full combo gets nothing on top.
   * WHY A PERCENTAGE. As an amount the bonus was worth the same number of pp on a play that earned
     150 and on one the miss term had zeroed, so a give-up run that happened to hold a short streak
-    still collected something. As a percentage a price zeroed by misses stays zero, and the mod
-    multiplier scales the bonus along with everything else it multiplies, which is the opposite of
-    v21's placement and is what the version bump records.
-  * WHY IT SCALES WITH LENGTH. A flat pp amount is worth far more on a short map than a long one
-    relative to what the map is worth, and a full combo on a two-minute map is a different
-    achievement from a full combo on eight bars. The ceiling grows with the note count instead, on a
-    line through the origin, so the reward is proportional to what was held together.
+    still collected something. As a percentage a price zeroed by misses stays zero.
   * IT IS DELIBERATELY NOT GATED BY ACCURACY, and the consequence is recorded rather than
     overlooked. Since backlog 199 a badly-timed hit (the right character struck outside the
     outermost Meh window) EXTENDS the run rather than breaking it, so combo does not break on an
@@ -120,7 +104,7 @@ Factor by factor, in descending priority:
     mirrors and read by nothing. They are the record of what v21 priced, and they are what lets the
     retune tool tell a mirror one generation behind from a mirror that is simply broken.
 * **shortMapMultiplier(playedSeconds)**: a CUT on a short map, applied last, after the combo bonus
-  (`core · (1 + comboBonus) · shortMapMultiplier`). It is a quadratic ease-out: a play whose
+  (the last factor above). It is a quadratic ease-out: a play whose
   lyric is 0 s long keeps 40% of its price, one 30 s long keeps 85%, and from 60 s up the factor is
   exactly 1, joining the full-length price with zero slope. `playedSeconds` is the first-to-last
   PLAYABLE unit span of the map (instrumental breaks inside the mapped lyrics count; leading audio,
@@ -146,7 +130,7 @@ Factor by factor, in descending priority:
   `perfect` is on the list only for those four-tier rows, and no play judged today can produce
   one. **The backlog-213 amendment does NOT change this**: `good` stays in `notes`, because the
   cell is one cell of the map however it was typed.
-* `miss = miss + good` from `statistics`, the cleanliness term's count, since the backlog-213
+* `miss = miss + good` from `statistics`, the count the miss multiplier reads, since the backlog-213
   amendment. Read straight off the `miss` key before it.
 * `typos = max(0, combo_break - good)` from `statistics`, derived exactly as it always was and
   PRICED BY NOTHING since the v22 amendment. Read straight off `combo_break` before backlog 213. The
@@ -155,7 +139,7 @@ Factor by factor, in descending priority:
 * `difficult` is the map's DIFFICULT-CHARACTER count at the play's (arm, stream, rate), read off
   `beatmaps.ratings` server-side and computed from the loaded beatmap client-side. It is NOT derived
   from the score row and never can be: it is a property of the map. 0 means "no such reading", and
-  any miss then zeroes the cleanliness term rather than falling back to the cell count; on the server
+  any miss then zeroes the price rather than falling back to the cell count; on the server
   that state is unreachable, because a play whose cell is missing is left PENDING instead of priced.
 * `maxcombo` is the stored `max_combo`; the theoretical max equals `notes` for a typing map.
 
@@ -214,13 +198,13 @@ stored `ranked = false` and therefore earn no pp.
   being true then. The flat term is what the PP Sandbox charges for what is LEFT after the arm, at
   its live dial. Its score multiplier is osu's 0.5x for a difficulty reduction, the same value No
   Fail carries; the pp value is separate.
-* **HR** (Hard Rock): a JUDGEMENT ARM of SR_eff, and flat × 1.08 since v28 (neutral from v22). Since
+* **HR** (Hard Rock): a JUDGEMENT ARM of SR_eff and nothing else: the flat multiplier is 1.0 (it was 1.08 at v28). Since
   backlog 264 the mod judges under the classic per-character point-target rule at the same 1.0x
   windows as an unmodded play (a stored replay from before that change still resolves under the
   halved ladder, carried by the replay's own CONFIG frame). Those point targets are exactly what the
-  rework's rhythm arm reads, so the play is rated against the matrix's `hr` cell. The flat 1.08 is for
-  what the arm does not see: measured over players' own plays on the same map with and without the
-  mod, Hard Rock costs about 7% accuracy beyond what the rating pays for. It used to be a flat × 1.25
+  rework's rhythm arm reads, so the play is rated against the matrix's `hr` cell. Since v29 that
+  cell also carries what the flat 1.08 paid for, by the share of timing windows the mod adds to the map:
+  none on a map already timed per character, and none on Japanese characters typed under Polyglot. It used to be a flat × 1.25
   against Easy's 0.75. Its score multiplier is a
   separate 1.10x, chosen so the fattest reachable ranked stack stays under the server's 2.0 stack
   cap.
@@ -1605,6 +1589,35 @@ repeats the same few lines no longer pays a memory mod as if every line were new
 STORAGE. Each cell of `beatmaps.ratings` gains `uc` beside `sr` and `dc`. No column is added, so there is
 no migration. A cell written before this change has no `uc` and prices those two mods on the note count
 until the pace sweep, which runs first at boot, rates the map again.
+
+WHAT REPRICES. Everything: both the ratings and the constants moved. Both sweeps run at the next boot, in
+either order, as at v24.
+
+## Amendment (2026-12-25): misses against the hard parts of a map, one combo bonus (PR 73, v29)
+
+THE RATINGS. The game's difficulty calculator moves to version 21 and `LyricPace.VERSION` to 36, so every
+map is rated again. A line break costs one character, unless the pause after it is longer than 1.8 seconds,
+and how easy a word is to type is read across it, so splitting a lyric over more lines no longer changes
+its rating. Easy text, repeated text, the length bonus and hard parts late in a map are weighed again. The
+end of a hold merges with the next key gradually, so speeding a map up no longer drops its rating at one
+point. Hard Rock adds stars by the share of timing windows it adds, and none on Japanese characters typed
+under Polyglot, whose judging it does not change.
+
+THE FORMULA. Two terms are replaced and two dials move:
+
+| term | v28 | v29 |
+| --- | --- | --- |
+| misses | `max(0, 1 − (m/dc)^1.2)^15.5` | `(8/(m + 8))^0.15 · max(0, 1 − m/dc)^4` |
+| combo | up to 6% by length, times 1.5 on a spotless full combo | 5% times the share held in one run |
+| `scale` | 11.75 | 12.15 |
+| `hard_rock_multiplier` | 1.08 | 1.0 (it is in the stars) |
+
+DIFFICULT CHARACTERS (`dc`) change with it: every character counts by the fourth power of its strain against
+the map's score, times 1.51, where v28 counted a character in full at or above the score with falling credit
+below it. The count is about twice as large on a typical map, so many misses cost much less than before while
+a few cost about the same. On a map whose hard part is short, it can be larger than the map's length.
+
+STORAGE. None: `dc` is written again in the same cell of `beatmaps.ratings`.
 
 WHAT REPRICES. Everything: both the ratings and the constants moved. Both sweeps run at the next boot, in
 either order, as at v24.
