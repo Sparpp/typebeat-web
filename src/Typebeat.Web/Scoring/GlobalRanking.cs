@@ -7,7 +7,7 @@ namespace Typebeat.Web.Scoring;
 /// The one CUMULATIVE-SCORE ranking definition, shared by the /rankings Score tab and the website
 /// profile stats card, so both agree on a player's score rank. A player's "ranked score" is the sum
 /// of their best score per RANKED map (a best-per-(user, beatmap) fold over ranked+passed scores on
-/// sets in status 'ranked'), and their rank is the dense_rank by that score among non-restricted,
+/// difficulties still in a set in status 'ranked'), and their rank is the dense_rank by that score among non-restricted,
 /// non-deleted users. Ties share a rank; a player with no qualifying score is unranked (null).
 ///
 /// <para>
@@ -32,8 +32,8 @@ public static class GlobalRanking
     /// appear. Embed as a subquery: it is the single source of truth for the metric.
     /// <c>ix_scores_ranked_total</c> (092_ranked_score_index.sql) holds every column it reads from the plays.
     /// </summary>
-    public const string PerUserCumulativeSql =
-        """
+    public static readonly string PerUserCumulativeSql =
+        $"""
         SELECT best.user_id,
                SUM(best.total_score)::bigint AS ranked_score,
                COUNT(*)::bigint              AS ranked_map_count
@@ -42,7 +42,7 @@ public static class GlobalRanking
             FROM scores s
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
-            WHERE s.ranked AND s.passed AND bs.status = 'ranked'
+            WHERE s.ranked AND s.passed AND bs.status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
             ORDER BY s.user_id, s.beatmap_id, s.total_score DESC, s.id ASC
         ) best
         JOIN users u ON u.id = best.user_id

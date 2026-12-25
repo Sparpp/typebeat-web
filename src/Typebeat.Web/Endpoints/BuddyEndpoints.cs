@@ -498,6 +498,8 @@ public static class BuddyEndpoints
               AND s.passed
               AND bs.status IN ('ranked', 'pending', 'unranked', 'loved')
               AND s.ranked = (bs.status IN ('ranked', 'loved'))
+              -- A difficulty taken out of its set has no board either.
+              AND {BeatmapLeaderboard.Live("b")}
               -- Never announce a restricted or deleted account's play.
               AND NOT u.restricted
               AND u.deleted_at IS NULL

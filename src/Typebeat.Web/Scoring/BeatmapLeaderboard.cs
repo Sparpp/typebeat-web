@@ -32,6 +32,9 @@ namespace Typebeat.Web.Scoring;
 /// A loved set's board is ranked but earns no pp: its plays store ranked with pp 0, and the game's
 /// board sends no pp for any of its rows. First places stay confined to 'ranked' sets
 /// (<see cref="FirstPlacesOfUserSql"/>), as do the pp and ranked-score rankings.</item>
+/// <item>A DIFFICULTY THE MAPPER HAS TAKEN OUT of its set has no board, and no play on it counts anywhere
+/// (<see cref="Live"/>), whenever it was made. Decided at read time as well: the rows stay as they are, and
+/// count again if a later upload brings the difficulty back.</item>
 /// <item>A player is represented by their BEST play on the board, one row each
 /// (<c>DISTINCT ON (user_id)</c> in <see cref="Order"/>).</item>
 /// <item>The board sorts by total score descending, and a tie is broken by the EARLIER submission
@@ -108,6 +111,18 @@ public static class BeatmapLeaderboard
     };
 
     /// <summary>
+    /// The difficulty is in its set now. One the mapper has taken out keeps its row and its plays but loses
+    /// its filename (<c>PackageIngest</c>), and gets it back if a later upload brings it back.
+    /// </summary>
+    public static string Live(string beatmap) => $"{beatmap}.filename IS NOT NULL";
+
+    /// <summary>
+    /// The status that decides a map's board (<see cref="BoardFor"/>) and whether its plays rank and earn pp:
+    /// its set's current one, or NULL for a difficulty that is not in the set now.
+    /// </summary>
+    public static string BoardStatus(string beatmap, string set) => $"CASE WHEN {Live(beatmap)} THEN {set}.status END";
+
+    /// <summary>
     /// The board's ordering: highest total score first, the EARLIER submission (lower id) winning a
     /// tie. Used both to fold a player's plays down to their best (as the tail of a
     /// <c>DISTINCT ON (user_id)</c> ordering) and to sort the folded rows into the board.
@@ -178,7 +193,7 @@ public static class BeatmapLeaderboard
              JOIN beatmaps bm ON bm.id = mine.beatmap_id
              JOIN beatmapsets bset ON bset.id = bm.set_id
              WHERE mine.user_id = @id AND {PlayQualifies("mine", "true")}
-               AND bset.status = 'ranked'
+               AND bset.status = 'ranked' AND {Live("bm")}
          ) candidate
          CROSS JOIN LATERAL (
              SELECT sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.completion, sc.accuracy,

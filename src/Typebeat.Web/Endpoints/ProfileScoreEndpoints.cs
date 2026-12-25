@@ -227,7 +227,7 @@ public static class ProfileScoreEndpoints
         """
         b.id AS BeatmapId, b.set_id AS SetId, b.ruleset_id AS RulesetId, b.checksum_md5 AS Checksum,
         b.total_length_s AS TotalLengthS, COALESCE(b.hit_length_s, b.drain_length_s) AS HitLengthS,
-        b.difficulty_rating AS DifficultyRating, b.version_name AS Version,
+        b.difficulty_rating AS DifficultyRating, b.version_name AS Version, b.filename IS NOT NULL AS Live,
         s.owner_id AS OwnerId, s.title AS Title, s.artist AS Artist,
         s.title_unicode AS TitleUnicode, s.artist_unicode AS ArtistUnicode,
         s.cover_key AS CoverKey, s.status AS Status, s.explicit AS Explicit,
@@ -259,7 +259,8 @@ public static class ProfileScoreEndpoints
             // PpRanking's eligibility rule, not a second opinion: a stored 0 means custom-rate or
             // not-yet-priced, both of which that board excludes, so it goes on the wire as "no pp"
             // rather than as the number 0. Paired with Processed = true the client renders a dash.
-            Pp = r.Pp > 0 ? r.Pp : null,
+            // Nor does a play on a difficulty that is no longer in its set have any.
+            Pp = r.Live && r.Pp > 0 ? r.Pp : null,
             HasReplay = r.HasReplay,
             Ranked = r.Ranked,
             Preserve = true,
@@ -322,6 +323,7 @@ public static class ProfileScoreEndpoints
         public double HitLengthS { get; set; }
         public double DifficultyRating { get; set; }
         public string Version { get; set; } = string.Empty;
+        public bool Live { get; set; }
         public long OwnerId { get; set; }
         public string Title { get; set; } = string.Empty;
         public string Artist { get; set; } = string.Empty;

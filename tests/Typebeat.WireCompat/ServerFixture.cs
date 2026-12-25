@@ -213,8 +213,8 @@ public class ServerFixture
         SeededBeatmapId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO beatmaps
-                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, ratings)
-            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, @ratings::jsonb)
+                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename, ratings)
+            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, 'map.osu', @ratings::jsonb)
             RETURNING id
             """,
             new { setId = SeededBeatmapSetId, checksum = SeedChecksum, ratings = SeededRatings });
@@ -224,8 +224,8 @@ public class ServerFixture
         Md5SeededBeatmapId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO beatmaps
-                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, ratings)
-            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, @ratings::jsonb)
+                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename, ratings)
+            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, 'map.osu', @ratings::jsonb)
             RETURNING id
             """,
             new { setId = SeededBeatmapSetId, checksum = OsuFileChecksum, ratings = SeededRatings });

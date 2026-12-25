@@ -309,10 +309,11 @@ public static class ScoreEndpoints
         // A score ranks only on a reviewer-approved set (ranked or loved). Plays on pending maps
         // are accepted and stored (they show in the player's own history) but never reach the
         // ranked board, and the status is re-read here, not trusted from token time, so a set
-        // removed or un-ranked mid-play resolves against its current state.
+        // removed or un-ranked mid-play resolves against its current state. A difficulty the mapper has
+        // taken out has no status here, so a play with an old copy of it never ranks either.
         string? setStatus = await conn.ExecuteScalarAsync<string?>(
-            """
-            SELECT bs.status
+            $"""
+            SELECT {BeatmapLeaderboard.BoardStatus("b", "bs")}
             FROM beatmaps b JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId
             """,
@@ -828,14 +829,14 @@ public static class ScoreEndpoints
         //                             so this is "everything typed here, none of it counting"; a
         //                             set's ranked-era rows stay buried after an un-rank, which is
         //                             what the website's Unranked tab shows too.
-        //  - anything else          → no board (hidden, wip, removed, or no such beatmap; a
-        //                             WIP map has none, as on osu! and in the game client).
+        //  - anything else          → no board (hidden, wip, removed, no such beatmap, or one the
+        //                             mapper has taken out of its set; a WIP map has none, as on osu! and in the game client).
         //
         // A ranked map's board is therefore byte-identical to what it was before unranked boards
         // (or loved sets) existed: an unranked row can never cross onto it, in either direction.
         string? setStatus = await conn.ExecuteScalarAsync<string?>(
-            """
-            SELECT bs.status
+            $"""
+            SELECT {BeatmapLeaderboard.BoardStatus("b", "bs")}
             FROM beatmaps b JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId
             """,

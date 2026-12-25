@@ -19,7 +19,7 @@ namespace Typebeat.Web.Scoring;
 /// </para>
 ///
 /// <para>
-/// A released play ranks only if its set has a ranked board now, its build is not blocked, it was not
+/// A released play ranks only if its map has a ranked board now, its build is not blocked, it was not
 /// taken down (<see cref="ScoreTakedowns"/>) and it was played on the map as it is now. Any other is just let go, and the boot sweep judges it with the rest
 /// (<see cref="SetRankRefund"/>).
 /// </para>
@@ -38,7 +38,7 @@ public sealed class HeldScores(Db db, DiscordRequirement requirement, CacheEvict
             $"""
             WITH due AS (
                 SELECT s.id, s.user_id, s.beatmap_id, b.set_id,
-                       bs.status IN ('ranked', 'loved')
+                       bs.status IN ('ranked', 'loved') AND {BeatmapLeaderboard.Live("b")}
                          AND NOT COALESCE(bd.blocked, false)
                          AND {ScoreTakedowns.None("s")}
                          AND EXISTS (SELECT 1 FROM score_tokens t WHERE t.score_id = s.id AND t.beatmap_hash = b.checksum_md5) AS ranks

@@ -330,7 +330,7 @@ internal static class RepriceCli
                  JOIN beatmapsets bs ON bs.id = b.set_id
                  JOIN users u ON u.id = s.user_id
                  WHERE {BeatmapLeaderboard.PlayQualifies("s", "true")}
-                   AND bs.status = 'ranked'
+                   AND bs.status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
                    AND NOT u.restricted AND u.deleted_at IS NULL
                  """,
                 cancellationToken: ct))).ToHashSet();

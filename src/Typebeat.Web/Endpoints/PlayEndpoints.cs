@@ -491,8 +491,8 @@ public static class PlayEndpoints
 
         // Re-read set status NOW: a set un-ranked mid-play must resolve against its current state.
         string? setStatus = await conn.ExecuteScalarAsync<string?>(
-            """
-            SELECT bs.status
+            $"""
+            SELECT {BeatmapLeaderboard.BoardStatus("b", "bs")}
             FROM beatmaps b JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId
             """,

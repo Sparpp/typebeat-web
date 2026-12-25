@@ -251,7 +251,7 @@ public static class RoomEndpoints
                    s.statistics::text AS statisticsJson, s.maximum_statistics::text AS maximumStatisticsJson,
                    s.mods::text AS modsJson, s.replay_key IS NOT NULL AS hasReplay, s.passed AS passed,
                    s.ranked AS ranked, s.pp AS pp, s.pp_version::int AS ppVersion, s.beatmap_id AS beatmapId,
-                   bs.status = 'ranked' AS setAwardsPp, u.username AS username, u.country_code AS countryCode,
+                   bs.status = 'ranked' AND b.filename IS NOT NULL AS setAwardsPp, u.username AS username, u.country_code AS countryCode,
                    u.avatar_key AS avatarKey
             FROM multiplayer_score_links l
             JOIN scores s ON s.id = l.score_id

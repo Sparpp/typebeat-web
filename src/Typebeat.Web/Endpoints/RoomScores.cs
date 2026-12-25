@@ -34,7 +34,7 @@ internal static class RoomScores
                    s.pp                       AS pp,
                    s.pp_version::int          AS ppVersion,
                    s.beatmap_id               AS beatmapId,
-                   bs.status = 'ranked'       AS setAwardsPp,
+                   bs.status = 'ranked' AND b.filename IS NOT NULL AS setAwardsPp,
                    u.username                 AS username,
                    u.country_code             AS countryCode,
                    u.avatar_key               AS avatarKey

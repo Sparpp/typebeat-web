@@ -194,7 +194,7 @@ public static class GateRefund
         // Candidates: unranked, passed, on a currently-ranked set (or a loved one, for a
         // Plan.LovedToo pass), with an anchored elapsed time, not already refunded by THIS pass,
         // plus whatever the plan narrows to (and, for a scoped run, on the one set). Never one that
-        // was taken down (ScoreTakedowns), nor one of a restricted account, whose plays wait for the
+        // was taken down (ScoreTakedowns) or whose difficulty is no longer in its set, nor one of a restricted account, whose plays wait for the
         // account to be let back in. Everything else is decided per row below.
         //
         // The token's beatmap_hash rides along for the version rule. A score has at most one token
@@ -238,6 +238,7 @@ public static class GateRefund
               AND s.started_at IS NOT NULL
               AND NOT u.restricted
               AND {ScoreTakedowns.None("s")}
+              AND {BeatmapLeaderboard.Live("b")}
               AND (bs.status = 'ranked' OR (@lovedToo AND bs.status = 'loved'))
               AND (@setId::bigint IS NULL OR b.set_id = @setId)
               AND {plan.CandidateFilterSql}

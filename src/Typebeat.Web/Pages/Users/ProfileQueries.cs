@@ -96,7 +96,8 @@ public static class ProfileQueries
             FROM (
                 SELECT DISTINCT ON (sc.beatmap_id) sc.rank, sc.accuracy
                 FROM scores sc
-                WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
+                JOIN beatmaps b ON b.id = sc.beatmap_id
+                WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")} AND {BeatmapLeaderboard.Live("b")}
                 ORDER BY sc.beatmap_id, {BeatmapLeaderboard.Order("sc")}
             ) best
             GROUP BY best.rank

@@ -109,8 +109,8 @@ internal static class RealtimeHarness
         return await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO beatmaps
-                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5)
+                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, 'map.osu')
             RETURNING id
             """,
             new { setId, checksum = Guid.NewGuid().ToString("N") });
@@ -125,8 +125,8 @@ internal static class RealtimeHarness
         return await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO beatmaps
-                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            SELECT set_id, @version, 0, @checksum, 60, 30, 2.5 FROM beatmaps WHERE id = @beatmapId
+                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            SELECT set_id, @version, 0, @checksum, 60, 30, 2.5, 'map.osu' FROM beatmaps WHERE id = @beatmapId
             RETURNING id
             """,
             new { beatmapId, version, checksum = Guid.NewGuid().ToString("N") });

@@ -109,6 +109,30 @@ public class ScoreSubmitIntegrityTest
     }
 
     /// <summary>
+    /// A difficulty the mapper has taken out of a map that has a ranked board: nobody can get it any more, so a play with
+    /// an old copy of it is stored but ranks nowhere, and the difficulty has no board.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_ADifficultyNoLongerInItsSet_IsStoredUnranked_AndHasNoBoard()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Taken Out Song");
+        var before = await submitScoreAsync(beatmapId, checksum, totalScore: 900_000);
+
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync("UPDATE beatmaps SET filename = NULL WHERE id = @beatmapId", new { beatmapId });
+
+        var after = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((bool)before["ranked"]!, Is.True);
+            Assert.That((bool)after["ranked"]!, Is.False);
+            Assert.That((JArray)(await getLeaderboardAsync(beatmapId))["scores"]!, Is.Empty);
+        });
+    }
+
+    /// <summary>
     /// The rate mods exclude one another in the client, so no honest build sends two. Each ranks
     /// alone and their prices multiply: Double Time at 2.00x earns 1.46x, but claimed with Nightcore
     /// too it would board at the 2.0x stack cap.

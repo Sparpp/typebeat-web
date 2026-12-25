@@ -95,7 +95,8 @@ public static class ProfileScores
     ///
     /// <para>
     /// The join to <c>beatmaps</c> is here only to reach <c>set_id</c> (and, through it, the set's
-    /// status for the loved exclusion), and is aliased <c>bm</c>/<c>bms</c> rather than
+    /// status for the loved exclusion) and to leave out a difficulty that is not in its set now
+    /// (<see cref="BeatmapLeaderboard.Live"/>), and is aliased <c>bm</c>/<c>bms</c> rather than
     /// <c>b</c>/<c>s</c> because every caller joins its own <c>beatmaps b</c> outside this
     /// subquery for display columns. The tie-break is unchanged (<c>pp DESC</c> then
     /// <see cref="BeatmapLeaderboard.Order"/>), so a song whose difficulties are all 0pp still
@@ -116,7 +117,7 @@ public static class ProfileScores
          JOIN beatmaps bm ON bm.id = sc.beatmap_id
          JOIN beatmapsets bms ON bms.id = bm.set_id
          WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
-           AND bms.status <> 'loved'
+           AND bms.status <> 'loved' AND {BeatmapLeaderboard.Live("bm")}
          ORDER BY bm.set_id, sc.pp DESC, {BeatmapLeaderboard.Order("sc")}
          """;
 
