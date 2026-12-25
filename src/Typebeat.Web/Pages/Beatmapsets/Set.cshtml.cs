@@ -315,9 +315,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        int changed = await SetQueries.UpdateDescriptionAsync(conn, id, description, CurrentUser.Id, CurrentUser.CanReviewMaps);
-
-        if (changed == 0)
+        if (!await SetQueries.UpdateDescriptionAsync(conn, id, description, CurrentUser.Id, CurrentUser.CanReviewMaps, HttpContext.RequestAborted))
             return NotFound();
 
         return Redirect($"/beatmapsets/{id}?saved=description");
