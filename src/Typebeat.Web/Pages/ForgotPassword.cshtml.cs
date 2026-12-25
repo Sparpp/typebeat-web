@@ -37,7 +37,7 @@ public sealed class ForgotPasswordModel(
 
     public string? Error { get; private set; }
 
-    // Shown to a signed-in visitor too: Settings only sets a first password, so this is where one is changed.
+    // Shown to a signed-in visitor too: Settings sends one here to change their password.
     public void OnGet()
     {
     }

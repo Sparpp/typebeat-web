@@ -70,6 +70,7 @@ public class AccountSettingsTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(html, Does.Contain("handler=Avatar"));
+            Assert.That(html, Does.Contain("href=\"/forgot-password\">Change password</a>"));
         });
     }
 
