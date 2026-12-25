@@ -20,7 +20,7 @@ public static class WordObjectsValidation
                 if (unit.Objects.IsEmpty)
                     continue;
 
-                string at = $"line {l + 1}, word \"{unit.Text}\"";
+                string at = $"line {l + 1}, word \"{Typeability.Escape(unit.Text)}\"";
 
                 var rests = HeldWord.RestsOf(unit);
                 WordHold? previous = null;

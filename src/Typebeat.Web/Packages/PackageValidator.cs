@@ -189,7 +189,7 @@ public static class PackageValidator
             {
                 throw new PackageValidationException(
                     $"\"{diff.Filename}\" has {diff.UnromanisedWords.Count} word(s) with no romanisation: "
-                    + string.Join(", ", diff.UnromanisedWords.Distinct().Take(5)));
+                    + string.Join(", ", diff.UnromanisedWords.Distinct().Take(5).Select(Typeability.Escape)));
             }
         }
     }

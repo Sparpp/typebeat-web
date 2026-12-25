@@ -130,6 +130,14 @@ public static class ScoreSubmission
     public static bool PlaysHoldsUnder100Ms(string? apiVersion)
         => int.TryParse(apiVersion, NumberStyles.Integer, CultureInfo.InvariantCulture, out int version) && version >= ANY_LENGTH_HOLDS_API_VERSION;
 
+    /// <summary>The first release, as its x-api-version, that reads escaped marks; earlier builds drop one.</summary>
+    // Placeholder: set to the first release that reads escapes.
+    public const int ESCAPED_MARKS_API_VERSION = 99999999;
+
+    /// <summary>Whether a game build sending <paramref name="apiVersion"/> as its x-api-version reads escaped marks.</summary>
+    public static bool ReadsEscapedMarks(string? apiVersion)
+        => int.TryParse(apiVersion, NumberStyles.Integer, CultureInfo.InvariantCulture, out int version) && version >= ESCAPED_MARKS_API_VERSION;
+
     /// <summary>
     /// The error both routes answer a refused <see cref="MaximumMatchesMap"/> with (422, as the other
     /// submit refusals). Both clients print a submit error's text to the player.

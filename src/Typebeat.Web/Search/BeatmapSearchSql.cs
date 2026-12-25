@@ -133,8 +133,18 @@ public static class BeatmapSearchSql
                 string folded = SearchFold.Fold(word);
                 var original = Pattern(word);
                 var romanised = folded == word ? original : Pattern(folded);
-                inner.Append(" AND (").Append(Matches("b.lyrics", romanised.Like, romanised.Words))
-                     .Append(" OR ").Append(Matches(Haystack("b.lyrics_original", word), original.Like, original.Words)).Append(')');
+                string lyrics = "b.lyrics", originals = Haystack("b.lyrics_original", word);
+
+                // The columns keep an escaped mark as its stand-in, so a word with such a mark reads them as plain.
+                if (word.Any(Typeability.ESCAPABLE.Contains))
+                {
+                    string from = Next(string.Concat(Typeability.ESCAPABLE.Select(Typeability.ToStandIn))), to = Next(Typeability.ESCAPABLE);
+                    lyrics = $"translate({lyrics}, @{from}, @{to})";
+                    originals = $"translate({originals}, @{from}, @{to})";
+                }
+
+                inner.Append(" AND (").Append(Matches(lyrics, romanised.Like, romanised.Words))
+                     .Append(" OR ").Append(Matches(originals, original.Like, original.Words)).Append(')');
             }
 
             sql.Append("\nAND EXISTS (SELECT 1 FROM beatmaps b WHERE b.set_id = s.id AND b.filename IS NOT NULL")

@@ -10,7 +10,7 @@
     'use strict';
 
     const {
-        isFreestyle, isPunctuation, isCell, fold, stripBackingVocals, typeableCount, normalize,
+        isFreestyle, isPunctuation, toPlain, isCell, fold, stripBackingVocals, typeableCount, normalize,
         projectDefault, toDefaultStream, FALLBACK_FORMAT_VERSION, LITERAL_BRACKETS_FROM_VERSION,
         DEFAULT_AUDIO_GAIN, clamp, isSyllabifiable, splitPoints
     } = parts;
@@ -745,7 +745,7 @@
             const extends_ = i < cells.length
                 && cellSyllable[i] >= 0
                 && cellSyllable[i] === cellSyllable[runStart]
-                && fold(cells[i].expected) === fold(cells[runStart].expected);
+                && sameChar(cells[i], cells[runStart]);
 
             if (extends_) continue;
 
@@ -766,8 +766,6 @@
     // character timing. A divider that merely STARTS a run ("hey|yyyy", one 'y' on the far side) is
     // not that shape, and its run stays char-timed.
     function subdividedRun(cells, cellSyllable, start, end) {
-        const sameChar = (a, b) => fold(a.expected) === fold(b.expected);
-
         if (start > 0
             && cellSyllable[start - 1] >= 0
             && cellSyllable[start - 1] !== cellSyllable[start]
@@ -781,15 +779,17 @@
             && sameRunLength(cells, cellSyllable, end, 1) >= STRETCH_RUN_LENGTH;
     }
 
+    // A plain '&' and a freestyle slot expect the same char but are not the same key.
+    function sameChar(a, b) { return a.freestyle === b.freestyle && fold(a.expected) === fold(b.expected); }
+
     // How many cells of the same folded character run from `index` in `direction` while staying
     // inside that cell's OWN group (mirrors TypingLine.sameRunLength).
     function sameRunLength(cells, cellSyllable, index, direction) {
         const group = cellSyllable[index];
-        const expected = fold(cells[index].expected);
         let count = 0;
 
         for (let i = index; i >= 0 && i < cells.length && cellSyllable[i] === group; i += direction) {
-            if (fold(cells[i].expected) !== expected) break;
+            if (!sameChar(cells[i], cells[index])) break;
             count++;
         }
 
@@ -1533,7 +1533,7 @@
     // and fitted into the line's window once it is known.
     const EMPTY_BACKING = Object.freeze([]);
 
-    /// BackingVocals.CleanText: trimmed, inner whitespace collapsed to single spaces, controls dropped.
+    /// BackingVocals.CleanText: plain, trimmed, inner whitespace collapsed to single spaces, controls dropped.
     function cleanBackingText(text) {
         if (typeof text !== 'string') return '';
         let out = '';
@@ -1545,7 +1545,7 @@
             space = false;
             out += ch;
         }
-        return out;
+        return toPlain(out);
     }
 
     function readBacking(array) {
@@ -1874,7 +1874,7 @@
 
     function newCell(expected, target, typeable) {
         return {
-            expected: expected,
+            expected: toPlain(expected), // an escaped mark is held plain
             target: target,
             // Normally true: every char of the default stream is typeable, and under Literate every
             // authored char is. False only for a char outside both the typeable surface and the
@@ -1884,7 +1884,8 @@
             // pressed lands in typedChar and stays on screen. Judgement is otherwise a completely
             // normal typeable cell (same windows, points, combo, completion), and a space is
             // rejected exactly as a wrong key on any other cell is. Mirrors TypingCell.IsFreestyle,
-            // which is (IsTypeable && marker) and so is exactly this here.
+            // which is (IsTypeable && marker) and so is exactly this here: read from the stored char, so
+            // the plain '&' of an escape is none.
             freestyle: isFreestyle(expected),
             // HOLDS (TypingCell.HoldStart / HoldEnd / HoldTickTimes / HandsOffFrom, set by
             // applyWordObjects and fixed for the life of the beatmap). A HELD cell carries the span

@@ -28,7 +28,7 @@ namespace Typebeat.Web.Packages.Lyrics
 
         internal TypingCell(char expected, bool isTypeable, double targetTime)
         {
-            Expected = expected;
+            Expected = Typeability.ToPlain(expected);
             IsTypeable = isTypeable;
             TargetTime = targetTime;
         }
@@ -69,7 +69,7 @@ namespace Typebeat.Web.Packages.Lyrics
         private bool japaneseWordTiming = true;
         private bool japaneseCharacterTiming;
 
-        internal JapaneseInputPlan? JapaneseInput => japanese ? japaneseInput ??= JapaneseInputPlan.Create(DisplayText, japaneseAuthoredLine, japaneseWordTiming, era3: true, characterTiming: japaneseCharacterTiming) : null;
+        internal JapaneseInputPlan? JapaneseInput => japanese ? japaneseInput ??= JapaneseInputPlan.Create(DisplayText, japaneseAuthoredLine, japaneseWordTiming, era3: true, characterTiming: japaneseCharacterTiming, literate: rawCellIndices == null) : null;
 
         private TypingLine(LyricLine source, IReadOnlyList<TypingCell> cells, int[]? rawCellIndices)
         {

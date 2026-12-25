@@ -179,11 +179,15 @@ public static class ScoreEndpoints
             "SELECT id, blocked FROM builds WHERE version_hash = @versionHash",
             new { versionHash });
 
-        // Builds before ANY_LENGTH_HOLDS_API_VERSION ignore holds under 100 ms (088). The browser game
-        // plays them whatever version it names: it never ran without them, and names its source's date.
+        // Builds before ANY_LENGTH_HOLDS_API_VERSION ignore holds under 100 ms (088), and builds before
+        // ESCAPED_MARKS_API_VERSION drop escaped marks (102). The browser game reads both whatever version
+        // it names: it never ran without short holds, and its game pin moves with the deploy that adds 102.
+        string apiVersion = ctx.Request.Headers["x-api-version"].ToString();
+
         if (build.Blocked
-            || (!user.WebClient && !ScoreSubmission.PlaysHoldsUnder100Ms(ctx.Request.Headers["x-api-version"].ToString())
-                && await conn.ExecuteScalarAsync<bool>("SELECT holds_under_100ms FROM beatmaps WHERE id = @beatmapId", new { beatmapId })))
+            || (!user.WebClient && await conn.ExecuteScalarAsync<bool>(
+                "SELECT (holds_under_100ms AND NOT @playsHolds) OR (escaped_marks AND NOT @readsEscapes) FROM beatmaps WHERE id = @beatmapId",
+                new { beatmapId, playsHolds = ScoreSubmission.PlaysHoldsUnder100Ms(apiVersion), readsEscapes = ScoreSubmission.ReadsEscapedMarks(apiVersion) })))
             return WireJson.Error(status_unprocessable, "outdated client");
 
         long tokenId = await conn.ExecuteScalarAsync<long>(

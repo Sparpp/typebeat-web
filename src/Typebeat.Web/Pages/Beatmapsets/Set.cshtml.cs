@@ -8,6 +8,7 @@ using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Packages.Lyrics;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Social;
 using Typebeat.Web.Songs;
@@ -578,7 +579,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         public int? CharCount { get; init; }
         public double? Wpm { get; init; }
         public double Stars { get; init; }
-        public string Lyrics { get; init; } = string.Empty;
+        public string Lyrics { get; init => field = Typeability.ToPlain(value); } = string.Empty; // the column holds stand-ins
         public double? PeakWpm { get; init; }
         public double? PeakCpm { get; init; }
 
@@ -612,7 +613,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         /// difficulty with originals is one the desktop client's Polyglot mod can play (ranked since
         /// PR 43, local only on a Chinese or Korean map).
         /// </summary>
-        public string LyricsOriginal { get; init; } = string.Empty;
+        public string LyricsOriginal { get; init => field = Typeability.ToPlain(value); } = string.Empty;
 
         /// <summary>Whether this difficulty carries originals, so Polyglot is available on it.</summary>
         public bool HasOriginals => LyricsOriginal.Length > 0;

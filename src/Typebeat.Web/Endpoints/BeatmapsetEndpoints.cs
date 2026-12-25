@@ -4,6 +4,7 @@ using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Packages.Lyrics;
 using Typebeat.Web.Wire;
 
 namespace Typebeat.Web.Endpoints;
@@ -302,8 +303,8 @@ public static class BeatmapsetEndpoints
                 PeakWpm = b.PeakWpm,
                 WpmCurve = b.WpmCurve as float[],
                 LyricFont = b.LyricFont,
-                Lyrics = b.Lyrics,
-                LyricsOriginal = b.LyricsOriginal,
+                Lyrics = b.Lyrics is { } lyrics ? Typeability.ToPlain(lyrics) : null,
+                LyricsOriginal = b.LyricsOriginal is { } originals ? Typeability.ToPlain(originals) : null,
                 Beatmapset = null, // the outer object is the set; no back-reference.
             }).ToList(),
         });

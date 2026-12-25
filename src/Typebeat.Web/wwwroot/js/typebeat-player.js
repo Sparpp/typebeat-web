@@ -1495,9 +1495,9 @@
     const NON_SPACING_MARK_RE = /^\p{Mn}$/u;
 
     // TextInputFold.Typeable: a typeable char (Typeability.IsTypeable: a-z, A-Z, 0-9 and space), or
-    // a supported mark when punctuation is set.
+    // a supported mark when punctuation is set. A stand-in is a stored mark, never a key.
     function typedCharIsTypeable(c, punctuation) {
-        return c === ' ' || KEY_RE.test(c) || (!!punctuation && Core.isPunctuation(c));
+        return c === ' ' || KEY_RE.test(c) || (!!punctuation && Core.isPunctuation(c) && !Core.isStandIn(c));
     }
 
     function foldTyped(committed, punctuation) {

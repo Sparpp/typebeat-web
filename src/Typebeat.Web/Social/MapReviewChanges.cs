@@ -266,7 +266,7 @@ public static class MapReviewChanges
         public int? BoundaryIndex { get; set; }
 
         [JsonProperty("wordText")]
-        public string? WordText { get; set; }
+        public string? WordText { get; set => field = value == null ? null : Packages.Lyrics.Typeability.Escape(value); } // shown as is
 
         /// <summary>The time of the flagged spot: a word's start, end or cut, or a line's start.</summary>
         [JsonProperty("anchorMs")]
@@ -285,7 +285,7 @@ public static class MapReviewChanges
         public int? TargetCount { get; set; }
 
         [JsonProperty("targetSplit")]
-        public string? TargetSplit { get; set; }
+        public string? TargetSplit { get; set => field = value == null ? null : Packages.Lyrics.Typeability.Escape(value); }
 
         /// <summary>The reviewer's note, or their comment on a timing flag.</summary>
         [JsonProperty("text")]
