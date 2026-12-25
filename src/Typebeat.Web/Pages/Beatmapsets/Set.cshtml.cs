@@ -3,6 +3,7 @@ using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Newtonsoft.Json.Linq;
+using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
@@ -23,6 +24,7 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// POST handlers: Favourite (toggle + denormalized counter bump), Report (reports table),
 /// Description (owner/reviewer edit of the set's plain-text description), Comment and
 /// DeleteComment (the comments section below the lyrics, backlog 295),
+/// Invite, Accept and EndCollaborator (the players its difficulties are given to),
 /// and the reviewer-only Rank/Unrank pair (pending ⇄ ranked; a Rank also carries the set's honest
 /// pending-era plays onto its board and prices its loved-era ones in the same request, backlog 352)
 /// and Love/Unlove pair (pending|wip|unranked → loved → intended_status). A 'wip' set cannot be
@@ -40,7 +42,7 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// policy itself counts only the Report POST.</para>
 /// </summary>
 [EnableRateLimiting(RateLimits.Report)]
-public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion deletion, SongReview songs) : TypebeatPageModel
+public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion deletion, SongReview songs, IConfiguration config) : TypebeatPageModel
 {
     public long MetadataRevision { get; private set; }
     public int PackageRevision { get; private set; }
@@ -110,6 +112,24 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     /// the boundary (its UPDATE carries the same predicate); this is just honesty about it.</summary>
     public bool CanEditDescription
         => CurrentUser is not null && (CurrentUser.Id == Set.OwnerId || CurrentUser.CanReviewMaps);
+
+    /// <summary>What this viewer may see of the set's collaborators: its owner all of them, anyone else their own rows.</summary>
+    public IReadOnlyList<Collaborators.Row> CollaboratorRows { get; private set; } = [];
+
+    /// <summary>Whether this reviewer worked on the map, so may not judge it (<see cref="Collaborators.InvolvedSql"/>).</summary>
+    public bool Involved { get; private set; }
+
+    /// <summary>Why the invite just posted was refused.</summary>
+    public string? InviteError { get; private set; }
+
+    // What the refused invite asked for, filled back in so a retry goes to the same difficulty.
+    public long InviteBeatmapId { get; private set; }
+    public string? InviteUsername { get; private set; }
+
+    /// <summary>Who the selected difficulty is "mapped by" besides the set's mapper.</summary>
+    public IReadOnlyList<Collaborators.Row> DiffMappers { get; private set; } = [];
+
+    public bool CanInvite => Diffs.Count > 0 && Collaborators.MayInvite(config, Set.OwnerId, Set.Status, CurrentUser?.Id);
 
     /// <summary>Whether the delete form takes the report form's place: the mapper, on a map they may still delete.</summary>
     public bool CanDelete => CurrentUser?.Id == Set.OwnerId && BeatmapsetDeletion.IsDeletable(Set.Status);
@@ -193,6 +213,15 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         Diff = Diffs.FirstOrDefault(d => d.Id == diff) ?? Diffs.FirstOrDefault();
         requestedDiff = diff != 0 && Diff?.Id == diff ? diff : 0;
 
+        var collaborators = await Collaborators.ListAsync(conn, id, HttpContext.RequestAborted);
+        DiffMappers = collaborators.Where(r => r.Credited && r.BeatmapId == Diff?.Id).ToList();
+
+        if (CurrentUser is not null)
+        {
+            CollaboratorRows = collaborators.Where(r => isOwner || r.UserId == CurrentUser.Id).ToList();
+            Involved = CurrentUser.CanReviewMaps && await Collaborators.IsInvolvedAsync(conn, id, CurrentUser.Id, null, HttpContext.RequestAborted);
+        }
+
         // Per-difficulty leaderboard: best passed score per user on the SELECTED beatmap (each
         // difficulty has its own board), with the same eligibility and ordering the game-facing
         // endpoint in ScoreEndpoints reads, both built from BeatmapLeaderboard so they cannot
@@ -206,7 +235,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (Set.Status is "ranked" or "loved" && Diff is not null)
             Scores = await SetQueries.BoardAsync(conn, Diff.Id, wantRanked);
 
-        if (SongReview.MayChange(CurrentUser, Set.OwnerId) && Endpoints.BeatmapsetEndpoints.IsPublished(Set.Status))
+        if (SongReview.MayChange(CurrentUser, Involved) && Endpoints.BeatmapsetEndpoints.IsPublished(Set.Status))
             Song = await songs.LoadAsync(conn, id, song, HttpContext.RequestAborted);
 
         // The comments section (below the lyrics): live rows by non-delisted authors, oldest
@@ -324,6 +353,66 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
             return NotFound();
 
         return Redirect($"/beatmapsets/{id}?saved=description");
+    }
+
+    // ---- collaborators (the owner, and the players concerned) ----
+
+    /// <summary>Invites a player to a difficulty. A refusal is shown on the page, with nothing stored.</summary>
+    public async Task<IActionResult> OnPostInviteAsync(long id, long beatmapId, string? username)
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
+        {
+            if (await MapReviews.FindSetAsync(conn, id, null, forShare: false, HttpContext.RequestAborted) is not { } set
+                || !Collaborators.MayInvite(config, set.OwnerId, set.Status, CurrentUser.Id))
+                return NotFound();
+
+            InviteError = await Collaborators.InviteAsync(conn, id, beatmapId, CurrentUser.Id, username ?? string.Empty, HttpContext.RequestAborted);
+        }
+
+        if (InviteError is null)
+            return Redirect($"/beatmapsets/{id}#collaborators");
+
+        InviteBeatmapId = beatmapId;
+        InviteUsername = username;
+        return await OnGetAsync(id);
+    }
+
+    public async Task<IActionResult> OnPostAcceptAsync(long id, long beatmapId)
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
+
+        bool changed = await Collaborators.AcceptAsync(conn, id, beatmapId, CurrentUser.Id, HttpContext.RequestAborted);
+        return await toCollaboratorsAsync(conn, id, CurrentUser.Id, changed);
+    }
+
+    /// <summary>Decline and Leave (the player), Cancel and Remove (the owner): <see cref="Collaborators.EndAsync"/> decides who may.</summary>
+    public async Task<IActionResult> OnPostEndCollaboratorAsync(long id, long beatmapId, long userId)
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
+
+        bool changed = await Collaborators.EndAsync(conn, id, beatmapId, userId, CurrentUser.Id, HttpContext.RequestAborted);
+        return await toCollaboratorsAsync(conn, id, userId, changed);
+    }
+
+    /// <summary>Leads to the box also when nothing changed, as after a second click. The page decides who may see it.</summary>
+    private async Task<IActionResult> toCollaboratorsAsync(NpgsqlConnection conn, long id, long userId, bool changed)
+    {
+        if (changed)
+        {
+            long ownerId = await conn.ExecuteScalarAsync<long>("SELECT owner_id FROM beatmapsets WHERE id=@id", new { id });
+            await HttpContext.RequestServices.GetRequiredService<CacheEviction>().AfterSetChangedAsync(id, ownerId, userId);
+        }
+
+        return Redirect($"/beatmapsets/{id}#collaborators");
     }
 
     // ---- comments ----

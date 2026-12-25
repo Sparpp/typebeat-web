@@ -373,6 +373,20 @@
                 </div>
             }
         }
+        @if (Model.GuestMaps.Count > 0)
+        {
+            <h3 class="card-title">Guest difficulties</h3>
+            <div class="card-grid">
+                @foreach (var set in Model.GuestMaps)
+                {
+                    <partial name="_BeatmapsetCard" model="set" />
+                }
+            </div>
+            @if (Model.HasMoreGuestMaps)
+            {
+                <p class="profile-empty faint">latest @Model.GuestMaps.Count</p>
+            }
+        }
     </section>;
 
     blocks[ProfileSections.Favourites] = @<section class="profile-section" id="favourites" data-section-id="@ProfileSections.Favourites">

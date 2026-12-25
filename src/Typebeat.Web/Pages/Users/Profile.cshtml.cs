@@ -151,6 +151,9 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     public IReadOnlyList<BeatmapsetCardModel> Maps { get; private set; } = [];
     public bool HasMoreMaps { get; private set; }
 
+    public IReadOnlyList<BeatmapsetCardModel> GuestMaps { get; private set; } = [];
+    public bool HasMoreGuestMaps { get; private set; }
+
     public IReadOnlyList<BeatmapsetCardModel> Favourites { get; private set; } = [];
     public bool HasMoreFavourites { get; private set; }
 
@@ -438,6 +441,13 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
         if (HasMoreMaps)
             maps.RemoveAt(card_section_size);
         Maps = maps;
+
+        var guestMaps = await ProfileQueries.GuestMapsAsync(conn, id, viewerId, card_section_size + 1);
+
+        HasMoreGuestMaps = guestMaps.Count > card_section_size;
+        if (HasMoreGuestMaps)
+            guestMaps.RemoveAt(card_section_size);
+        GuestMaps = guestMaps;
 
         // Restricted mappers' sets are delisted site-wide; they drop out of favourite walls too
         // (their "mapped by" link would 404 for every viewer).

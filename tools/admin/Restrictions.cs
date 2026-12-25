@@ -6,6 +6,7 @@ namespace Typebeat.Tools.Admin;
 /// <summary>
 /// <c>restrict-user</c> and <c>unrestrict-user</c>. The database records each change by itself
 /// (migration 090, <c>restriction_history</c>); the optional reason goes there with it.
+/// The search text of the maps the user has a difficulty of follows the flag.
 /// </summary>
 public static class Restrictions
 {
@@ -44,9 +45,23 @@ public static class Restrictions
                 """,
                 new { userId }, tx);
 
+        const string collaborated =
+            """
+            SELECT b.set_id FROM beatmap_collaborators c JOIN beatmaps b ON b.id = c.beatmap_id
+            WHERE c.user_id = @userId
+            """;
+
+        // Locked before the rebuild reads them, as in the site's Collaborators.
+        await conn.ExecuteAsync(
+            $"SELECT 1 FROM beatmapsets WHERE id IN ({collaborated}) ORDER BY id FOR NO KEY UPDATE", new { userId }, tx);
+
         // Restricting: the database writes down which plays were ranked (migration 097) before they are unranked below. Lifting: it ranks them again.
         await conn.ExecuteAsync("SELECT set_config('typebeat.reason', @reason, true)", new { reason }, tx);
         await conn.ExecuteAsync("UPDATE users SET restricted = @restricted WHERE id = @userId", new { restricted, userId }, tx);
+
+        // Maps are not found by the name of a restricted collaborator.
+        await conn.ExecuteAsync(
+            $"UPDATE beatmapsets s SET search = beatmapset_search_vector(s.id) WHERE s.id IN ({collaborated})", new { userId }, tx);
 
         if (restricted)
         {

@@ -105,6 +105,11 @@ public sealed class APIBeatmapResponse
     [JsonProperty("lyrics_original", NullValueHandling = NullValueHandling.Ignore)]
     public string? LyricsOriginal { get; init; }
 
+    // The players this difficulty was given to, the set overlay's "mapped by" for it. Set GET only, and only
+    // on a given difficulty: the client reads an absent key as the set's owner's.
+    [JsonProperty("owners", NullValueHandling = NullValueHandling.Ignore)]
+    public IReadOnlyList<BeatmapOwnerWire>? Owners { get; init; }
+
     // Nullable: beatmaps nested inside a beatmapset response omit the back-reference, KEY AND
     // ALL (osu-web's shape; NullValueHandling.Ignore overrides the settings-level Include so
     // null never reaches the wire). The lookup endpoint always sets it.
@@ -130,6 +135,10 @@ public sealed class APIBeatmapSetResponse
 
     [JsonProperty("package_revision", NullValueHandling = NullValueHandling.Ignore)]
     public int? PackageRevision { get; init; }
+
+    // Lookup routes only: SetFileManifest.DigestOf the version package_revision numbers.
+    [JsonProperty("files_digest", NullValueHandling = NullValueHandling.Ignore)]
+    public string? FilesDigest { get; init; }
 
     [JsonProperty("id")]
     public required int Id { get; init; }
@@ -299,12 +308,21 @@ public sealed class APIBeatmapSetResponse
     [JsonProperty("availability")]
     public BeatmapsetAvailability Availability => new() { DownloadDisabled = !HasPackage };
 
+    // Everyone an `owners` names, once each: the client takes the names it draws from here. Omitted with them.
+    [JsonProperty("related_users", NullValueHandling = NullValueHandling.Ignore)]
+    public IReadOnlyList<BeatmapOwnerWire>? RelatedUsers { get; init; }
+
     // Null on the nested-inside-a-beatmap variant (lookup), where the key must be OMITTED:
     // the client's APIBeatmapSet.Beatmaps defaults to an empty array and an explicit JSON null
     // would overwrite it with null under Newtonsoft. The set GET emits the real list.
     [JsonProperty("beatmaps", NullValueHandling = NullValueHandling.Ignore)]
     public IReadOnlyList<APIBeatmapResponse>? Beatmaps { get; init; }
 }
+
+/// <summary>APIBeatmap.BeatmapOwner, and all of an APIUser the overlay's "mapped by" link reads.</summary>
+public sealed record BeatmapOwnerWire(
+    [property: JsonProperty("id")] long Id,
+    [property: JsonProperty("username")] string Username);
 
 /// <summary>BeatmapSetOnlineAvailability: whether the set can be downloaded.</summary>
 public sealed class BeatmapsetAvailability

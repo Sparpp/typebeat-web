@@ -71,6 +71,10 @@ public sealed class BssPutBeatmapSetResponse
 
     [JsonProperty("files")]
     public required IReadOnlyList<BssFileWire> Files { get; init; }
+
+    /// <summary>The difficulties a collaborator may change. Only in the answer to one, never in the owner's.</summary>
+    [JsonProperty("your_beatmap_ids", NullValueHandling = NullValueHandling.Ignore)]
+    public IReadOnlyList<long>? YourBeatmapIds { get; init; }
 }
 
 /// <summary>One latest-version manifest entry; the client hash-diffs its export against these.</summary>

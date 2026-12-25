@@ -19,8 +19,8 @@ namespace Typebeat.Web.Search;
 /// unfinished last one, and the AND across the words keeps it narrow. One-character words stay
 /// whole-lexeme only, since <c>a:*</c> would match most of the catalogue.</item>
 /// <item><b>Substring</b> (tier 2): the text as a case-insensitive fragment of title, artist (both
-/// scripts), tags, source or mapper name, so mid-word fragments (<c>cula</c>) and original-script
-/// titles the <c>simple</c> parser splits oddly still match. In quotes it is whole words in this layer too
+/// scripts), tags, source or mapper name (the owner's or a collaborator's), so mid-word fragments (<c>cula</c>) and
+/// original-script titles the <c>simple</c> parser splits oddly still match. In quotes it is whole words in this layer too
 /// (<c>"rap"</c> leaves out trap), and the typo layer has nothing to say. Of several words each may be a fragment of
 /// another of these, as in the game's song select: a title without spaces is one lexeme, and
 /// <c>駆ける yoasobi</c> means 夜に駆ける by YOASOBI.</item>
@@ -301,8 +301,13 @@ public static class FreeTextSearch
     {
         string? whole = words is null ? null : param_prefix + words;
         string[] columns = ["s.title_folded", "s.artist_folded", "s.tags_folded", "s.source_folded", "u.username::text"];
-        return "(" + string.Join(" OR ", columns.Select(column => BeatmapSearchSql.Matches(column, param_prefix + name, whole))) + ")";
+        return "(" + string.Join(" OR ", columns.Select(column => BeatmapSearchSql.Matches(column, param_prefix + name, whole))
+                                                .Append(CollaboratorNameMatches(param_prefix + name, whole))) + ")";
     }
+
+    /// <summary>A collaborator's name matches, as <see cref="BeatmapSearchSql.Matches"/> has it. Uncorrelated, so it runs once a query.</summary>
+    internal static string CollaboratorNameMatches(string name, string? words)
+        => $"s.id IN (SELECT n.set_id FROM beatmapset_collaborator_names n WHERE {BeatmapSearchSql.Matches("n.username", name, words)})";
 }
 
 /// <param name="Where">The literal match: a parenthesised boolean expression to AND into the WHERE

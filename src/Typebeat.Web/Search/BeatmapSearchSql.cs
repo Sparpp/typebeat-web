@@ -95,7 +95,7 @@ public static class BeatmapSearchSql
                 FilterField.Source when f.Exact => Whole("s.source"),
                 FilterField.Title => Matches("s.title_folded", p, words),
                 FilterField.Artist => Matches("s.artist_folded", p, words),
-                FilterField.Creator => Matches("u.username::text", p, words),
+                FilterField.Creator => $"({Matches("u.username::text", p, words)} OR {FreeTextSearch.CollaboratorNameMatches(p, words)})",
                 FilterField.Source => Matches("s.source_folded", p, words),
                 FilterField.Tag => Matches("s.tags_folded", p, words),
                 _ => throw new ArgumentOutOfRangeException(nameof(query), f.Field, "not a text field"),

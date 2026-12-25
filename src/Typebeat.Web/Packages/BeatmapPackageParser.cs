@@ -304,6 +304,7 @@ public static class BeatmapPackageParser
         string lyricFont = string.Empty, lyricFontFile = string.Empty;
         long? beatmapId = null, beatmapSetId = null;
         string? background = null, video = null;
+        int videoOffset = 0;
         double? bpm = null;
         var timing = new SortedDictionary<double, double>();
 
@@ -388,8 +389,11 @@ public static class BeatmapPackageParser
 
                     if (type is "0" or "Background")
                         background ??= eventFilename;
-                    else if (type is "1" or "Video")
-                        video ??= eventFilename;
+                    else if (type is "1" or "Video" && video == null)
+                    {
+                        video = eventFilename;
+                        _ = int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out videoOffset);
+                    }
 
                     break;
                 }
@@ -451,6 +455,7 @@ public static class BeatmapPackageParser
 
         return new ParsedDifficulty
         {
+            IsPlain = CollaboratorUpload.IsPlain(lines),
             Languages = languageList,
             Filename = filename,
             ChecksumMd5 = checksumMd5,
@@ -472,6 +477,7 @@ public static class BeatmapPackageParser
             BeatmapSetId = beatmapSetId,
             BackgroundFilename = background,
             VideoFilename = video,
+            VideoOffset = videoOffset,
             Bpm = bpm,
             BeatLengthAt = beatLengthAt,
             LyricSectionLines = lyricLines,

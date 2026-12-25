@@ -10,11 +10,11 @@
     string displayTitle = Model.Set.DisplayTitle(preferOriginal);
     string displayArtist = Model.Set.DisplayArtist(preferOriginal);
 
-    // The handler refuses a reviewer's own set (OnPostRank/OnPostUnrank 404 it, admins exempt),
+    // The handler refuses a set the reviewer worked on (OnPostRank/OnPostUnrank 404 it, admins exempt),
     // so the strip must not offer a button that cannot work. The guard is the boundary; this is
     // just honesty about it.
     bool canReview = Model.CurrentUser?.CanReviewMaps == true
-                     && (Model.CurrentUser.IsAdmin || Model.CurrentUser.Id != Model.Set.OwnerId);
+                     && (Model.CurrentUser.IsAdmin || !Model.Involved);
 }
 <section class="set-header @(Model.Set.CoverUrl is null ? "set-header--nocover" : "")" style="@coverStyle">
     <div class="set-header__scrim">
@@ -283,6 +283,17 @@
                     }
                 </div>
             }
+            @if (Model.DiffMappers.Count > 0)
+            {
+                <p class="set-stats__mappers faint">
+                    mapped by
+                    @for (int i = 0; i < Model.DiffMappers.Count; i++)
+                    {
+                        var mapper = Model.DiffMappers[i];
+                        <a href="/users/@mapper.UserId">@mapper.Username</a>@(i == Model.DiffMappers.Count - 1 ? "" : i == Model.DiffMappers.Count - 2 ? " and" : ",")
+                    }
+                </p>
+            }
             @if (Model.Diff is not null)
             {
                 <div class="stat-panel stat-panel--stats">
@@ -432,6 +443,52 @@
                 </div>
                 <button type="submit" class="btn btn-ghost btn-small">Save description</button>
             </form>
+        </details>
+    }
+    @if (Model.CanInvite || Model.CollaboratorRows.Count > 0)
+    {
+        @* The owner sees everybody, an invited player or collaborator only themselves; anyone else gets no box.
+           The handlers check each action again. *@
+        <details class="description-box" id="collaborators" @(Model.CollaboratorRows.Count > 0 || Model.InviteError is not null ? "open" : null)>
+            <summary>Collaborators</summary>
+            @foreach (var row in Model.CollaboratorRows)
+            {
+                bool own = row.UserId == Model.CurrentUser!.Id;
+                <form class="review-controls" method="post" asp-page-handler="EndCollaborator" asp-route-id="@Model.Set.Id">
+                    <input type="hidden" name="beatmapId" value="@row.BeatmapId" />
+                    <input type="hidden" name="userId" value="@row.UserId" />
+                    <span><strong>@row.Difficulty</strong>@(row.OnMap ? "" : " (not on the map at the moment)")</span>
+                    <span><a href="/users/@row.UserId">@row.Username</a>@(row.Accepted ? "" : " (invited)")</span>
+                    @if (own && !row.Accepted && row.OnMap)
+                    {
+                        <button type="submit" class="btn btn-primary btn-small" asp-page-handler="Accept" asp-route-id="@Model.Set.Id">Accept</button>
+                    }
+                    <button type="submit" class="btn btn-ghost btn-small">@(own ? row.Accepted ? "Leave" : "Decline" : row.Accepted ? "Remove" : "Cancel")</button>
+                </form>
+            }
+            @if (Model.InviteError is not null)
+            {
+                <p class="description-box__error">@Model.InviteError</p>
+            }
+            @if (Model.CanInvite)
+            {
+                <form method="post" asp-page-handler="Invite" asp-route-id="@Model.Set.Id" asp-fragment="collaborators">
+                    <div class="field">
+                        <label for="collaborator-difficulty">Difficulty</label>
+                        <select class="input" id="collaborator-difficulty" name="beatmapId">
+                            @foreach (var difficulty in Model.Diffs)
+                            {
+                                <option value="@difficulty.Id" selected="@(difficulty.Id == Model.InviteBeatmapId)">@difficulty.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="collaborator-username">Username</label>
+                        <input class="input" id="collaborator-username" name="username" autocomplete="off" value="@Model.InviteUsername" required />
+                    </div>
+                    <button type="submit" class="btn btn-ghost btn-small">Invite</button>
+                </form>
+            }
         </details>
     }
     @if (Model.Set.TagList.Any() || Model.Set.Source.Length > 0 || Model.Set.LanguageChips.Count > 0)

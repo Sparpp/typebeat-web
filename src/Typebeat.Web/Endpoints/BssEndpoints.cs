@@ -17,6 +17,7 @@ using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Realtime.Metadata;
 using Typebeat.Web.Songs;
+using Typebeat.Web.Social;
 using Typebeat.Web.Storage;
 using Typebeat.Web.Wire;
 
@@ -36,7 +37,9 @@ namespace Typebeat.Web.Endpoints;
 ///    overlay applied, then the same Parse → Validate → Ingest → 204.
 ///
 /// Errors follow the upstream contract: 422 <c>{"error": "..."}</c> for invariants (WireJson),
-/// 403 for ownership, 404 for a missing set. Auth is the existing bearer token; submission
+/// 403 for ownership (422 for whoever has or had a difficulty of the set, since the game signs the
+/// player out on a 403), 404 for a missing set, 412 only for a submit of a map others work on that does
+/// not come from its current version (<c>X-Base-Version</c>). Auth is the existing bearer token; submission
 /// additionally requires <c>users.verified_at</c>, set self-service by completing email
 /// verification (any website sign-in / signup code), NOT by a manual admin lever. Ranking (not
 /// submission) is the role-gated action.
@@ -67,7 +70,9 @@ namespace Typebeat.Web.Endpoints;
 ///    allocation time, so PackageIngest's explicit-id upserts can never outrun the sequence;
 ///  - the upload/patch routes run their whole tail (rebuild-base read → parse → validate →
 ///    version cut → artifact publication) inside PackageIngest's per-set ingest scope
-///    (pg_advisory_xact_lock), so concurrent submissions to one set fully serialize.
+///    (pg_advisory_xact_lock), so concurrent submissions to one set fully serialize;
+///  - a collaborator (<see cref="Collaborators"/>) submits by the same requests. Their first one
+///    writes nothing, and their upload may only change what <see cref="CollaboratorUpload"/> allows.
 /// </summary>
 public static class BssEndpoints
 {
@@ -110,6 +115,12 @@ public static class BssEndpoints
 
     private const string verification_required_message =
         "Verify your email on typebeat.sh first";
+
+    /// <summary>
+    /// The version the submitted copy came from, 0 if the game can't tell; absent from games older than map
+    /// collaborators. Read on the create PUT, both upload routes and a session's complete.
+    /// </summary>
+    private const string base_version_header = "X-Base-Version";
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -178,8 +189,13 @@ public static class BssEndpoints
 
         if (request.BeatmapsetId is long existingId)
         {
-            if (await loadOwnedSetForSubmissionAsync(conn, existingId, user) is { } error)
+            var (error, given) = await loadSetForSubmissionAsync(conn, existingId, user);
+
+            if (error != null)
                 return error;
+
+            if (given != null)
+                return await putAsCollaboratorAsync(ctx, conn, ingest, existingId, request, given);
 
             var existingIds = (await conn.QueryAsync<long>(
                 "SELECT id FROM beatmaps WHERE set_id = @existingId", new { existingId })).ToHashSet();
@@ -256,6 +272,12 @@ public static class BssEndpoints
                 // A 'loved' set keeps its recorded intent too: the wizard prefills Pending for it, and
                 // overwriting would put a creator-opted-out ('unranked') map in the review queue on Unlove.
                 // A 'ranked' set is never self-demoted here (reviewer-only); 'removed' is unreachable.
+                // A map others work on takes no copy of an older version. Asked under the row lock above, which an
+                // accept and an upload need too.
+                if (await Collaborators.ChecksVersionAsync(conn, setId, tx, ctx.RequestAborted)
+                    && await versionRefusalAsync(ctx, conn, setId) is { } refusal)
+                    return refusal;
+
                 string? statusAfter = await conn.ExecuteScalarAsync<string?>(
                     """
                     UPDATE beatmapsets
@@ -344,6 +366,31 @@ public static class BssEndpoints
         }
     }
 
+    /// <summary>
+    /// A collaborator's first request. Writes nothing and reads without a lock: the upload is checked again.
+    /// </summary>
+    private static async Task<IResult> putAsCollaboratorAsync(
+        HttpContext ctx, NpgsqlConnection conn, PackageIngest ingest, long setId, BssPutRequest request, long[] given)
+    {
+        if (await versionRefusalAsync(ctx, conn, setId) is { } refusal)
+            return refusal;
+
+        if (request.BeatmapsToCreate > 0)
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "Only the map's owner can add difficulties");
+
+        var live = await conn.QueryAsync<long>(
+            "SELECT id FROM beatmaps WHERE set_id = @setId AND filename IS NOT NULL ORDER BY id", new { setId });
+        var files = await ingest.GetLatestVersionFilesAsync(setId, ctx.RequestAborted);
+
+        return WireJson.Ok(new BssPutBeatmapSetResponse
+        {
+            BeatmapsetId = setId,
+            BeatmapIds = live.ToList(),
+            Files = files.Select(f => new BssFileWire { Filename = f.Filename, Sha2Hash = f.Sha256Hex }).ToList(),
+            YourBeatmapIds = given,
+        });
+    }
+
     // ---------------------------------------------------------------------------------------------
     // PUT /bss/beatmapsets/{id}: full package upload (single "beatmapArchive" file part).
     // ---------------------------------------------------------------------------------------------
@@ -410,7 +457,7 @@ public static class BssEndpoints
         // Enter the per-set critical section only now that the body is fully buffered.
         await using var scope = await ingest.BeginSetScopeAsync(setId, ctx.RequestAborted);
 
-        return await parseValidateIngestAsync(buffer, setId, user, ingest, scope, "full", logger, ctx.RequestServices.GetRequiredService<CacheEviction>(), ctx.RequestAborted);
+        return await parseValidateIngestAsync(buffer, setId, ctx, user, ingest, scope, "full", logger);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -533,7 +580,7 @@ public static class BssEndpoints
             }
         }
 
-        return await parseValidateIngestAsync(buffer, setId, user, ingest, scope, "patch", logger, ctx.RequestServices.GetRequiredService<CacheEviction>(), ctx.RequestAborted);
+        return await parseValidateIngestAsync(buffer, setId, ctx, user, ingest, scope, "patch", logger);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -546,7 +593,7 @@ public static class BssEndpoints
 
     /// <summary>
     /// POST /bss/beatmapsets/{id}/upload-sessions: declare a payload and get a session to send it
-    /// in. Gated on a verified account owning a submittable set, but deliberately NOT on the
+    /// in. Gated on a verified account that may submit the set, but deliberately NOT on the
     /// upload rate limiter: a session is not an upload, and a client that has to resume one after
     /// a network failure must not burn a slot doing it. The limiter is consumed at complete.
     /// </summary>
@@ -582,7 +629,7 @@ public static class BssEndpoints
             if (await discordRefusalAsync(ctx, conn, user) is { } discordError)
                 return discordError;
 
-            if (await loadOwnedSetForSubmissionAsync(conn, setId, user) is { } error)
+            if ((await loadSetForSubmissionAsync(conn, setId, user)).Refusal is { } error)
                 return error;
         }
 
@@ -862,7 +909,10 @@ public static class BssEndpoints
     private static IResult? sweepRefusal(StartupSweepGate sweeps)
         => sweeps.IngestOpen ? null : sweeps.IngestRefusal();
 
-    /// <summary>Common gate for both upload routes: rate limit, verified account, owned live set.</summary>
+    /// <summary>
+    /// Common gate for both upload routes. Runs before the ingest scope opens, so no version is dated before its
+    /// uploader accepted (<see cref="MapReviews.RoundSql"/>).
+    /// </summary>
     private static async Task<IResult?> gateUploadAsync(HttpContext ctx, Db db, long setId, AuthedUser user)
     {
         if (!upload_limiter.Allow(user.Id.ToString()))
@@ -873,7 +923,7 @@ public static class BssEndpoints
         if (!await isVerifiedAsync(conn, user.Id))
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, verification_required_message);
 
-        return await discordRefusalAsync(ctx, conn, user) ?? await loadOwnedSetForSubmissionAsync(conn, setId, user);
+        return await discordRefusalAsync(ctx, conn, user) ?? (await loadSetForSubmissionAsync(conn, setId, user)).Refusal;
     }
 
     /// <summary>422 for an account that has to link a Discord account before it uploads, null otherwise.</summary>
@@ -882,52 +932,151 @@ public static class BssEndpoints
             ? WireJson.Error(StatusCodes.Status422UnprocessableEntity, DiscordRequirement.SIGN_IN_MESSAGE)
             : null;
 
-    /// <summary>404 unknown set, 403 not the owner, 422 taken down or deleted; null when submittable.</summary>
-    private static async Task<IResult?> loadOwnedSetForSubmissionAsync(NpgsqlConnection conn, long setId, AuthedUser user)
+    /// <summary>
+    /// Refusal: 404 unknown set, 403 somebody else's, 422 taken down or deleted, or not a collaborator's to submit
+    /// just now; null when submittable. Given: the live difficulties a collaborator accepted, null for the owner.
+    /// </summary>
+    private static async Task<(IResult? Refusal, long[]? Given)> loadSetForSubmissionAsync(NpgsqlConnection conn, long setId, AuthedUser user)
     {
         var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
             "SELECT owner_id AS OwnerId, status AS Status FROM beatmapsets WHERE id = @setId",
             new { setId });
 
         if (set is not { } row)
-            return WireJson.Error(StatusCodes.Status404NotFound, "beatmapset not found");
+            return (WireJson.Error(StatusCodes.Status404NotFound, "beatmapset not found"), null);
+
+        long[]? given = null;
 
         if (row.OwnerId != user.Id)
-            return WireJson.Error(StatusCodes.Status403Forbidden, "You do not own this beatmap set");
+        {
+            given = await Collaborators.GivenToAsync(conn, setId, user.Id, null, CancellationToken.None);
+
+            if (given.Length == 0)
+                return (await nothingGivenRefusalAsync(conn, setId, user), null);
+        }
 
         // A takedown ('removed', e.g. DMCA) is final from the submission side: re-uploading must
         // not resurrect the set (only the publish flip from 'hidden' ever changes status here).
         if (row.Status == "removed")
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map was removed");
+            return (WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map was removed"), null);
 
         // Deleted by its mapper (backlog 533): only an administrator's restore brings it back.
         if (row.Status == "deleted")
-            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map was deleted");
+            return (WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map was deleted"), null);
 
-        return null;
+        if (given != null && row.Status is not ("wip" or "pending" or "unranked"))
+            return (WireJson.Error(StatusCodes.Status422UnprocessableEntity, $"Only the owner can update a {row.Status} map"), null);
+
+        return (null, given);
+    }
+
+    /// <summary>For somebody who neither owns the set nor has a live difficulty of it. See the class doc for the 422.</summary>
+    private static async Task<IResult> nothingGivenRefusalAsync(NpgsqlConnection conn, long setId, AuthedUser user)
+    {
+        var has = await conn.QuerySingleAsync<(bool? Open, bool? Accepted)>(
+            """
+            SELECT bool_or(c.ended_at IS NULL), bool_or(c.ended_at IS NULL AND c.accepted_at IS NOT NULL)
+            FROM beatmap_collaborators c
+            JOIN beatmaps b ON b.id = c.beatmap_id
+            WHERE b.set_id = @setId AND c.user_id = @userId
+            """,
+            new { setId, userId = user.Id });
+
+        string? message = has switch
+        {
+            (null, _) => null,
+            (_, true) => "None of your difficulties is on this map at the moment.",
+            (true, _) => "Accept the invite on the map's page first.",
+            _ => "You are not a collaborator on this map any more.",
+        };
+
+        return message == null
+            ? WireJson.Error(StatusCodes.Status403Forbidden, "You do not own this beatmap set")
+            : WireJson.Error(StatusCodes.Status422UnprocessableEntity, message);
+    }
+
+    /// <summary>
+    /// 412 when the request's copy is not from the current version, 422 when the game is too old to say, else null.
+    /// Only for a map <see cref="Collaborators.ChecksVersionAsync"/> holds for.
+    /// </summary>
+    private static async Task<IResult?> versionRefusalAsync(HttpContext ctx, NpgsqlConnection conn, long setId)
+    {
+        if (!ctx.Request.Headers.TryGetValue(base_version_header, out var header))
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, "This map has collaborators. Update the game to submit it.");
+
+        int current = await conn.ExecuteScalarAsync<int>("SELECT current_version FROM beatmapsets WHERE id = @setId", new { setId });
+
+        return int.TryParse(header.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out int from) && from == current
+            ? null
+            : WireJson.Error(StatusCodes.Status412PreconditionFailed, "Someone uploaded a newer version of this map. Get the latest version first.");
     }
 
     /// <summary>
     /// The tail both upload routes share, running entirely inside the caller's per-set ingest
-    /// scope: Parse → Validate (422 on invariant violations) → IngestAsync with the SAME
-    /// seekable stream. Diff-liveness refresh, the publish flip and all artifact publication
+    /// scope: a collaborator's rights → Parse → the version check (412, only on a map others work on) →
+    /// what a collaborator may change → Validate (422 on invariant violations) → IngestAsync with the
+    /// SAME seekable stream. Diff-liveness refresh, the publish flip and all artifact publication
     /// happen inside <see cref="PackageIngest.IngestAsync"/>'s transaction; nothing a version needs runs
     /// after the commit, so a crash at any point leaves either the whole new version or none of it.
     /// </summary>
     private static async Task<IResult> parseValidateIngestAsync(
-        Stream package, long setId, AuthedUser user, PackageIngest ingest, PackageIngest.SetScope scope,
-        string route, ILogger logger, CacheEviction eviction, CancellationToken ct)
+        Stream package, long setId, HttpContext ctx, AuthedUser user, PackageIngest ingest, PackageIngest.SetScope scope,
+        string route, ILogger logger)
     {
+        long ownerId = await scope.Connection.ExecuteScalarAsync<long>("SELECT owner_id FROM beatmapsets WHERE id = @setId", new { setId });
+        IReadOnlySet<long>? given = null;
+
+        if (ownerId != user.Id)
+        {
+            // The gate's answer again, under the lock that ends a player's rights: nothing lands after they are taken off.
+            await scope.Connection.ExecuteAsync("SELECT 1 FROM beatmapsets WHERE id = @setId FOR NO KEY UPDATE", new { setId });
+            var (rightsRefusal, accepted) = await loadSetForSubmissionAsync(scope.Connection, setId, user);
+
+            if (rightsRefusal != null)
+            {
+                logger.LogWarning("Set {SetId}: {Route} upload rejected for user {UserId}, it is not theirs to submit any more.", setId, route, user.Id);
+                return rightsRefusal;
+            }
+
+            given = accepted?.ToHashSet();
+        }
+
+        // Again, now under the scope's lock: another upload may have landed since the first request.
+        var refusal = await Collaborators.ChecksVersionAsync(scope.Connection, setId, scope.Transaction, ctx.RequestAborted)
+            ? await versionRefusalAsync(ctx, scope.Connection, setId)
+            : null;
+
         // Read under the scope's lock: the snapshot validation pins embedded ids against.
         long[] allocatedIds = (await scope.Connection.QueryAsync<long>(
             "SELECT id FROM beatmaps WHERE set_id = @setId", new { setId })).ToArray();
 
         ParsedPackage parsed;
+        IReadOnlySet<long>? changed = null;
 
         try
         {
             parsed = BeatmapPackageParser.Parse(package);
-            PackageValidator.Validate(parsed, setId, allocatedIds, user.Username);
+            var online = refusal != null || given != null ? await ingest.GetLatestVersionFilesAsync(scope, setId) : [];
+
+            // What is online already passes whatever its number, or a retry would be refused for its own upload.
+            if (refusal != null && !online.Select(f => (f.Filename, f.Sha256Hex)).ToHashSet().SetEquals(parsed.Files.Select(f => (f.Filename, f.Sha256Hex))))
+            {
+                logger.LogWarning("Set {SetId}: {Route} upload rejected for user {UserId}, it does not come from the current version.", setId, route, user.Id);
+                return refusal;
+            }
+
+            if (given != null)
+            {
+                var (own, usedElsewhere) = await CollaboratorUpload.ReadOnlineAsync(
+                    ctx.RequestServices.GetRequiredService<IFileStore>(), online, given, ctx.RequestAborted);
+
+                if (CollaboratorUpload.Refusal(online, own, parsed, given, usedElsewhere) is { } notTheirs)
+                    throw new PackageValidationException(notTheirs);
+
+                changed = CollaboratorUpload.Changed(online, parsed, given);
+            }
+
+            PackageValidator.Validate(parsed, setId, allocatedIds, given == null ? user.Username : null);
         }
         catch (PackageValidationException e)
         {
@@ -939,7 +1088,8 @@ public static class BssEndpoints
         // As soon as the version is committed (publish flip included) every cached read of the set, the
         // listing, the landing strip, the owner's profile and the lookup memo goes (backlog 366): the
         // change feed already sends players to look the set up, and the bucket copy can take a while.
-        await ingest.IngestAsync(scope, package, parsed, setId, user.Id, ct, () => eviction.AfterSetChangedAsync(setId, user.Id));
+        await ingest.IngestAsync(scope, package, parsed, setId, user.Id, ctx.RequestAborted,
+            () => ctx.RequestServices.GetRequiredService<CacheEviction>().AfterSetChangedAsync(setId, user.Id, ownerId), changed);
 
         return Results.NoContent();
     }

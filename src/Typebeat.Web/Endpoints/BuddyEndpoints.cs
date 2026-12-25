@@ -173,8 +173,8 @@ public static class BuddyEndpoints
     ///
     /// <para>A flag counts when its owner marked it fixed or won't fix, on any round of the set; a withdrawn flag, an
     /// open one and a flag of a deleted review never do. A contributor is judged NOW: not a map reviewer, not an
-    /// admin, not the set's owner, and not restricted or deleted (the site-wide delisting convention, so staff are
-    /// never pointed at an account they could not promote).</para>
+    /// admin, not somebody who worked on the set (<see cref="Collaborators.InvolvedSql"/>), and not restricted or
+    /// deleted (the site-wide delisting convention, so staff are never pointed at an account they could not promote).</para>
     ///
     /// <para><see cref="ReviewContributorRow.PreviousRankedContributions"/> counts the OTHER sets with at least one of
     /// the contributor's answered flags that were ranked by an earlier rank event than this one, read from the same
@@ -228,12 +228,11 @@ public static class BuddyEndpoints
                                       AND pm.action = 'rank'
                                       AND pm.id < ev.event_id
                                       AND ps.status = 'ranked'
-                                      AND ps.owner_id <> o.reviewer_id)) AS PreviousRankedContributions
+                                      AND NOT {Collaborators.InvolvedSql("o.reviewer_id", "ps.id")})) AS PreviousRankedContributions
             FROM ev
-            JOIN answered a     ON a.set_id = ev.set_id
-            JOIN beatmapsets bs ON bs.id = ev.set_id
-            JOIN users u        ON u.id = a.reviewer_id
-            WHERE u.id <> bs.owner_id
+            JOIN answered a ON a.set_id = ev.set_id
+            JOIN users u    ON u.id = a.reviewer_id
+            WHERE NOT {Collaborators.InvolvedSql("u.id", "ev.set_id")}
               AND NOT u.map_reviewer
               AND NOT u.is_admin
               AND NOT u.restricted

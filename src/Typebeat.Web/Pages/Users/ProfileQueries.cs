@@ -230,6 +230,17 @@ public static class ProfileQueries
              """,
             new { id, ownProfile, viewerId })).ToList();
 
+    /// <summary>Other people's maps with a difficulty this player accepted, the game profile's "guest" list.</summary>
+    public static async Task<List<BeatmapsetCardModel>> GuestMapsAsync(NpgsqlConnection conn, long id, long viewerId, int limit)
+        => (await conn.QueryAsync<BeatmapsetCardModel>(
+            $"""
+             {BeatmapsetCardSql.Select}
+             WHERE {ProfileBeatmapsets.WhereFor("guest")}
+             {ProfileBeatmapsets.OrderFor("guest")}
+             LIMIT {limit}
+             """,
+            new { id, viewerId })).ToList();
+
     /// <summary>The published maps a player has favourited, the latest first, for the profile's block and for the list of all of them.</summary>
     public static async Task<List<BeatmapsetCardModel>> FavouritesAsync(NpgsqlConnection conn, long id, long viewerId, int limit, long offset = 0)
         => (await conn.QueryAsync<BeatmapsetCardModel>(

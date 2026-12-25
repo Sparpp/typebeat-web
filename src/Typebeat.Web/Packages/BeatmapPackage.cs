@@ -74,12 +74,18 @@ public sealed class ParsedDifficulty
     /// </summary>
     public IReadOnlyList<string> Languages { get; init; } = [];
 
+    /// <summary>Whether the game can only read the file as it was read here (<see cref="CollaboratorUpload.IsPlain"/>).</summary>
+    public bool IsPlain { get; init; }
+
     public long? BeatmapId { get; init; }
     public long? BeatmapSetId { get; init; }
 
     // [Events]
     public string? BackgroundFilename { get; init; }
     public string? VideoFilename { get; init; }
+
+    /// <summary>When the video starts against the song, ms.</summary>
+    public int VideoOffset { get; init; }
 
     /// <summary>From the first uninherited [TimingPoints] entry (60000 / beatLength); null when absent.</summary>
     public double? Bpm { get; init; }

@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Endpoints;
 
 namespace Typebeat.Web.Scoring;
 
@@ -10,14 +11,14 @@ namespace Typebeat.Web.Scoring;
 /// <see cref="ProfileScores"/> rule: a heading that disagrees with the list under it is a wrong number.
 ///
 /// <para>
-/// Five of the client's seven subsections have data here: favourites (the favourites table) and the
+/// Six of the client's seven subsections have data here: favourites (the favourites table), guest (other
+/// people's public sets with a difficulty the player accepted, 102_map_collaborators.sql) and the
 /// owner's own sets by status (ranked, loved, pending, graveyard). The client's "Graveyarded"
 /// subsection is this server's 'unranked' status, the same mapping the listing search's graveyard
 /// category uses. Its "Pending" subsection lists 'pending' AND 'wip' sets, as osu-web's does (the
 /// client has no WIP subsection, and its listing's matching category is "Pending &amp; WIP"), so a
-/// WIP map is not missing from its own mapper's profile. Guest and nominated have nothing behind
-/// them (one owner per set, no nomination step), so they are not served and their counts stay
-/// absent (0).
+/// WIP map is not missing from its own mapper's profile. Nominated has nothing behind it (no
+/// nomination step), so it is not served and its count stays absent (0).
 /// </para>
 ///
 /// <para>
@@ -35,6 +36,11 @@ public static class ProfileBeatmapsets
 
     private const string owned_pending_where = "s.owner_id = @id AND s.status IN ('pending', 'wip')";
 
+    // EXISTS, so a set is listed once however many of its difficulties are theirs.
+    private const string guest_where =
+        "EXISTS (SELECT 1 FROM beatmapset_collaborator_names c WHERE c.set_id = s.id AND c.user_id = @id)"
+        + " AND s.status IN " + BeatmapsetEndpoints.PublishedSql + " AND NOT u.restricted";
+
     /// <summary>The WHERE for one subsection, or null for a type this server has no data for.</summary>
     public static string? WhereFor(string type) => type switch
     {
@@ -43,6 +49,7 @@ public static class ProfileBeatmapsets
         "loved" => ownedWhere("loved"),
         "pending" => owned_pending_where,
         "graveyard" => ownedWhere("unranked"),
+        "guest" => guest_where,
         _ => null,
     };
 
@@ -62,9 +69,10 @@ public static class ProfileBeatmapsets
                  (SELECT count(*) FROM beatmapsets s WHERE {ownedWhere("ranked")})::int AS Ranked,
                  (SELECT count(*) FROM beatmapsets s WHERE {ownedWhere("loved")})::int AS Loved,
                  (SELECT count(*) FROM beatmapsets s WHERE {owned_pending_where})::int AS Pending,
-                 (SELECT count(*) FROM beatmapsets s WHERE {ownedWhere("unranked")})::int AS Graveyard
+                 (SELECT count(*) FROM beatmapsets s WHERE {ownedWhere("unranked")})::int AS Graveyard,
+                 (SELECT count(*) FROM beatmapsets s JOIN users u ON u.id = s.owner_id WHERE {guest_where})::int AS Guest
              """,
             new { id = userId }, cancellationToken: ct));
 
-    public sealed record BeatmapsetCounts(int Favourite, int Ranked, int Loved, int Pending, int Graveyard);
+    public sealed record BeatmapsetCounts(int Favourite, int Ranked, int Loved, int Pending, int Graveyard, int Guest);
 }

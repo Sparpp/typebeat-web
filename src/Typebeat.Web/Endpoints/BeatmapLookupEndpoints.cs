@@ -232,12 +232,15 @@ public static class BeatmapLookupEndpoints
                 FileManifest = set.FileManifest,
                 HasVocalsStem = hasVocalsStem,
                 BeatmapIds = set.BeatmapIds,
+                // Which online version the game's local copy is: it compares the digest, then keeps the number.
+                PackageRevision = set.VersionNo,
+                FilesDigest = set.FilesDigest,
             },
         };
     }
 
-    /// <summary>What the set a difficulty was found in holds now: its tracked files, and its difficulties.</summary>
-    private sealed record SetContents(string FileManifest, int[] BeatmapIds);
+    /// <summary>What the set a difficulty was found in holds now: its tracked files, its difficulties, and which version that is.</summary>
+    private sealed record SetContents(string FileManifest, int[] BeatmapIds, int? VersionNo, string? FilesDigest);
 
     private static async Task<SetContents> contentsAsync(Db db, long setId, CancellationToken ct)
     {
@@ -248,7 +251,7 @@ public static class BeatmapLookupEndpoints
         // only the row): a stem attach cuts a new version, and this must read the live version every
         // time rather than a memoised one. Follows beatmapsets.current_version (the version the
         // download route serves), so an unpublished cut cannot report a file the client would not get.
-        string manifest = await SetFileManifest.CurrentVersionAsync(db, setId, ct);
+        var (manifest, versionNo, filesDigest) = await SetFileManifest.CurrentVersionAsync(db, setId, ct);
 
         // The difficulties the set GET lists. A copy without one of them is out of date, though every
         // difficulty it does have still matches.
@@ -256,7 +259,7 @@ public static class BeatmapLookupEndpoints
         var ids = await conn.QueryAsync<long>(new CommandDefinition(
             "SELECT id FROM beatmaps WHERE set_id = @setId AND filename IS NOT NULL ORDER BY id", new { setId }, cancellationToken: ct));
 
-        return new SetContents(manifest, ids.Select(id => (int)id).ToArray());
+        return new SetContents(manifest, ids.Select(id => (int)id).ToArray(), versionNo, filesDigest);
     }
 
     // Published sets only ('pending', 'wip', 'unranked', 'ranked' or 'loved'). The predicate is completed by the caller

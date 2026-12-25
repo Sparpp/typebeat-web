@@ -46,7 +46,7 @@ public sealed class BeatmapsetReview(
 
     public enum Outcome
     {
-        /// <summary>Not a reviewer, a reviewer acting on their own set, or no such set.</summary>
+        /// <summary>Not a reviewer, a reviewer acting on a set they worked on, or no such set.</summary>
         NotFound,
 
         /// <summary>A rank while the startup sweeps are still running: nothing was changed.</summary>
@@ -64,7 +64,7 @@ public sealed class BeatmapsetReview(
 
     /// <summary>
     /// Applies <paramref name="transition"/> to set <paramref name="id"/> for <paramref name="actor"/>.
-    /// <see cref="Outcome.NotFound"/> for non-reviewers, and for a reviewer acting on their OWN set;
+    /// <see cref="Outcome.NotFound"/> for non-reviewers, and for a reviewer acting on a set they worked on;
     /// the same nothing-to-see answer the buttons' absence gives them. <paramref name="seenVersion"/> is
     /// the <c>current_version</c> the reviewer judged, null when it does not matter or is not known.
     /// </summary>
@@ -80,14 +80,15 @@ public sealed class BeatmapsetReview(
         await using var conn = await db.OpenAsync(ct);
 
         // Review is someone else's judgement: a map_reviewer may not rank or unrank a set they
-        // own. The exemption is by ROLE and not by name, so an administrator (who can already
+        // worked on. The exemption is by ROLE and not by name, so an administrator (who can already
         // reach every other moderation lever) may still flip their own set.
         // This lookup doubles as the existence check the changed == 0 branch below used to run
         // as a second query: owner_id is NOT NULL, so a null here means there is no such set.
-        var owner = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
-            "SELECT owner_id, status FROM beatmapsets WHERE id = @id", new { id });
+        var owner = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status, bool Involved)?>(
+            $"SELECT owner_id, status, {Collaborators.InvolvedSql("@actorId", "@id")} FROM beatmapsets WHERE id = @id",
+            new { id, actorId = actor.Id });
 
-        if (owner is null || (owner.Value.OwnerId == actor.Id && !actor.IsAdmin))
+        if (owner is null || (owner.Value.Involved && !actor.IsAdmin))
             return Outcome.NotFound;
 
         long ownerId = owner.Value.OwnerId;

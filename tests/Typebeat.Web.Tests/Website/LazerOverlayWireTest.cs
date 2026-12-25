@@ -192,7 +192,6 @@ public class LazerOverlayWireTest
         });
     }
 
-    [TestCase("guest")]
     [TestCase("nominated")]
     public async Task UserBeatmapsets_TypesWithNoDataHere_404(string type)
     {

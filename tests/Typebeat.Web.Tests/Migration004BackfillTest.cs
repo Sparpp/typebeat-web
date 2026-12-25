@@ -228,6 +228,7 @@ public class Migration004BackfillTest
             "099_songs.sql",
             "100_ranked_date.sql",
             "101_search_folding.sql",
+            "102_map_collaborators.sql",
         }));
     }
 

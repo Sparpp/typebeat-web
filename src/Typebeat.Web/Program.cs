@@ -428,6 +428,7 @@ ProfileScoreEndpoints.Map(app);
 ProfileBeatmapsetEndpoints.Map(app);
 CommentEndpoints.Map(app);
 MapReviewEndpoints.Map(app);
+CollaboratorEndpoints.Map(app);
 VersionHistoryEndpoints.Map(app);
 FriendEndpoints.Map(app);
 StubEndpoints.Map(app);

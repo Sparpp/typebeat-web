@@ -22,7 +22,8 @@ namespace Typebeat.Web.Ops;
 ///
 /// <para>
 /// Never deleted: staff, restricted accounts (the restriction and its evidence stay), accounts exempted by
-/// hand from linking, and mappers, meaning the owner of any published map.
+/// hand from linking, and mappers, meaning the owner of any published map and whoever has accepted a
+/// difficulty of one.
 /// </para>
 ///
 /// <para>
@@ -50,6 +51,8 @@ public static class InactiveAccounts
          AND NOT {DiscordRequirement.SATISFIED_SQL}
          AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.user_id = u.id AND s.ended_at >= @cutoff)
          AND NOT EXISTS (SELECT 1 FROM beatmapsets m WHERE m.owner_id = u.id AND m.status IN {BeatmapsetEndpoints.PublishedSql})
+         AND NOT EXISTS (SELECT 1 FROM beatmap_collaborators c JOIN beatmaps b ON b.id = c.beatmap_id JOIN beatmapsets m ON m.id = b.set_id
+                         WHERE c.user_id = u.id AND c.accepted_at IS NOT NULL AND c.ended_at IS NULL AND m.status IN {BeatmapsetEndpoints.PublishedSql})
          -- A play waiting for its price (Packages/PpBackfill.cs) leaves the pp total too low to judge by.
          AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.user_id = u.id AND s.ranked AND s.pp_version < @ppVersion)
          """;

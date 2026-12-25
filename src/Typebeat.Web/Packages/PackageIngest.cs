@@ -70,20 +70,10 @@ public sealed class PackageIngest(
     private readonly PackageCache packages = packages ?? new PackageCache(db, fileStore);
 
     /// <summary>
-    /// The weighted search-vector expression. MUST stay in sync with refresh_search_of, which
-    /// 101_search_folding.sql replaced last. Parameters: none beyond the row aliases
-    /// (beatmapsets s, users u).
+    /// The set's search text, for an UPDATE of beatmapsets aliased s. The expression is
+    /// beatmapset_search_vector in Data/Migrations/102_map_collaborators.sql.
     /// </summary>
-    public const string SearchVectorSql =
-        """
-        setweight(to_tsvector('simple', search_fold(s.title)), 'A')
-        || setweight(to_tsvector('simple', search_fold(coalesce(s.title_unicode, ''))), 'A')
-        || setweight(to_tsvector('simple', search_fold(s.artist)), 'B')
-        || setweight(to_tsvector('simple', search_fold(coalesce(s.artist_unicode, ''))), 'B')
-        || setweight(to_tsvector('simple', coalesce(u.username::text, '')), 'C')
-        || setweight(to_tsvector('simple', search_fold(s.tags)), 'D')
-        || setweight(to_tsvector('simple', search_fold(s.source)), 'D')
-        """;
+    public const string SearchVectorSql = "beatmapset_search_vector(s.id)";
 
     public sealed record IngestResult(
         long SetId,
@@ -166,6 +156,10 @@ public sealed class PackageIngest(
     /// <paramref name="onCommitted"/> runs right after the commit, before the work that follows it. That
     /// work goes on when <paramref name="ct"/> is cancelled: the version is out, whoever is still listening.
     /// </summary>
+    /// <param name="onlyDifficulties">
+    /// The difficulties a collaborator's upload changed (<see cref="CollaboratorUpload.Changed"/>): only their rows are
+    /// written, and the set keeps its metadata, covers and preview. Null for the owner's upload.
+    /// </param>
     public async Task<IngestResult> IngestAsync(
         SetScope scope,
         Stream packageStream,
@@ -173,7 +167,8 @@ public sealed class PackageIngest(
         long setId,
         long uploaderId,
         CancellationToken ct = default,
-        Func<Task>? onCommitted = null)
+        Func<Task>? onCommitted = null,
+        IReadOnlySet<long>? onlyDifficulties = null)
     {
         var conn = scope.Connection;
 
@@ -329,13 +324,22 @@ public sealed class PackageIngest(
                 new { versionId, sha256 = file.Sha256, filename = file.Filename });
         }
 
-        // ---- set metadata (package-driven; recon result.bss.metadata_rules) + search vector. ----
-
-        // The validator holds these alike in every difficulty; the rest are up to each one (SetValues).
-        var primary = package.Difficulties[0];
+        // ---- set metadata (package-driven; recon result.bss.metadata_rules). ----
 
         var previousDifficulties = await readPreviousDifficultiesAsync(currentFiles, ct);
-        var setValues = new SetValues(package, latest != null, previousDifficulties, currentFiles);
+
+        // Only difficulties the owner has not given away speak for the set. With all given away, they still
+        // supply the details and the preview, and the cover stays.
+        long[] given = onlyDifficulties == null ? await Collaborators.GivenOrRestingAsync(conn, setId, scope.Transaction, ct) : [];
+        var own = package.Difficulties.Where(d => !given.Contains(d.BeatmapId!.Value)).ToList();
+        var speaking = own.Count > 0 ? own : package.Difficulties;
+
+        // The validator holds these alike in every difficulty; the rest are up to each one (SetValues).
+        var primary = speaking[0];
+
+        var setValues = new SetValues(
+            speaking, package.Files, latest != null,
+            own.Count > 0 ? previousDifficulties.Where(p => !given.Contains(p.Key)).ToDictionary() : previousDifficulties, currentFiles);
         var titleUnicodeFrom = setValues.SourceOf((d, _) => d.TitleUnicode);
         var artistUnicodeFrom = setValues.SourceOf((d, _) => d.ArtistUnicode);
         var languagesFrom = setValues.SourceOf((d, _) => string.Join(',', d.Languages));
@@ -357,12 +361,16 @@ public sealed class PackageIngest(
                           ?? setValues.SourceOf((d, files) => (findFile(files, d.AudioFilename)?.Sha256Hex, d.PreviewTime, d.AudioGain))
                           ?? (set.Value.PreviewKey == null ? primary : null);
 
-        (string coverStatus, string? coverKey) = coverFrom == null ? ("unchanged", null) : await generateCoversAsync(package, coverFrom, setId, versionNo, ct);
-        (string previewStatus, string? previewKey) = previewFrom == null ? ("unchanged", null) : await generatePreviewAsync(package, previewFrom, setId, ct);
+        (string coverStatus, string? coverKey) = coverFrom == null || onlyDifficulties != null ? ("unchanged", null) : await generateCoversAsync(package, own, coverFrom, setId, versionNo, ct);
+        (string previewStatus, string? previewKey) = previewFrom == null || onlyDifficulties != null ? ("unchanged", null) : await generatePreviewAsync(package, previewFrom, setId, ct);
 
         // The status is read here and not at the start: this update waits for a review being saved and
         // holds back the next one, so a map ranked while its upload was stored is still demoted below.
-        string status = await conn.QuerySingleAsync<string>(
+        string status = onlyDifficulties != null
+            ? await conn.QuerySingleAsync<string>(
+                "UPDATE beatmapsets SET current_version = @versionNo, updated_at = now() WHERE id = @setId RETURNING status",
+                new { setId, versionNo })
+            : await conn.QuerySingleAsync<string>(
             """
             UPDATE beatmapsets
             SET title = @title,
@@ -411,20 +419,9 @@ public sealed class PackageIngest(
                 versionNo,
             });
 
-        // Search vector in a SECOND statement: SET expressions read the row's PRE-update values,
-        // so folding this into the UPDATE above would index the previous metadata.
-        await conn.ExecuteAsync(
-            $"""
-             UPDATE beatmapsets s
-             SET search = {SearchVectorSql}
-             FROM users u
-             WHERE u.id = s.owner_id AND s.id = @setId
-             """,
-            new { setId });
-
         // ---- upsert beatmap rows by their allocated ids. ----
 
-        foreach (var diff in package.Difficulties)
+        foreach (var diff in package.Difficulties.Where(d => onlyDifficulties?.Contains(d.BeatmapId!.Value) ?? true))
         {
             var judged = JudgedCells.ForMap(diff.LyricSectionLines, diff.Lines);
 
@@ -635,7 +632,15 @@ public sealed class PackageIngest(
         // ---- the owner's answers to this map's reviews: the reviewers are told now that the version
         //      carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
 
-        await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct);
+        await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct, onlyDifficulties?.ToArray());
+
+        // ---- everyone else on the map is told (102_map_collaborators.sql). published_at comes last: the
+        //      game's feed allows only a short time from it to the commit (MapReviews.ActivitySettle). ----
+
+        await Notifications.FanOutCollaboratorUploadAsync(conn, setId, uploaderId, ct);
+
+        await conn.ExecuteAsync(
+            "UPDATE set_versions SET published_at = clock_timestamp() WHERE id = @versionId", new { versionId });
 
         // ---- the song the map is of (099_songs.sql): found by its words and names, unless the
         //      mapper picked one or an earlier upload got one. ----
@@ -1043,6 +1048,11 @@ public sealed class PackageIngest(
             "UPDATE beatmaps SET filename = NULL, gameplay_fingerprint = NULL WHERE set_id = @setId AND id <> ALL(@liveIds)",
             new { setId, liveIds });
 
+        // After the metadata and the liveness above: the search text reads both.
+        await conn.ExecuteAsync(
+            $"UPDATE beatmapsets s SET search = {SearchVectorSql} WHERE s.id = @setId",
+            new { setId });
+
         // Publication is never ranked: leaderboards stay locked until a map reviewer (or admin)
         // promotes the set from the website (migration 005). The published status is the creator's
         // wizard choice: 'wip' (still being worked on, migration 059), 'pending' (awaiting review)
@@ -1105,7 +1115,11 @@ public sealed class PackageIngest(
     /// upload changed that value in counts. The order of the archive says nothing: a patch lists the changed
     /// files last.
     /// </summary>
-    private sealed class SetValues(ParsedPackage package, bool isUpdate, IReadOnlyDictionary<long, ParsedDifficulty> previous, IReadOnlyList<PackageFileEntry> previousFiles)
+    /// <param name="difficulties">Those that speak for the set.</param>
+    /// <param name="previous">The same of the version being replaced.</param>
+    private sealed class SetValues(
+        IReadOnlyList<ParsedDifficulty> difficulties, IReadOnlyList<PackageFileEntry> files, bool isUpdate,
+        IReadOnlyDictionary<long, ParsedDifficulty> previous, IReadOnlyList<PackageFileEntry> previousFiles)
     {
         /// <summary>
         /// Null when the difficulties differ and this upload changed the value in none of them: the set keeps the
@@ -1113,22 +1127,22 @@ public sealed class PackageIngest(
         /// </summary>
         public ParsedDifficulty? SourceOf<T>(Func<ParsedDifficulty, IReadOnlyList<PackageFileEntry>, T> valueIn)
         {
-            var first = package.Difficulties[0];
+            var first = difficulties[0];
 
-            if (!isUpdate || package.Difficulties.All(d => Equals(valueIn(d, package.Files), valueIn(first, package.Files))))
+            if (!isUpdate || difficulties.All(d => Equals(valueIn(d, files), valueIn(first, files))))
                 return first;
 
-            bool valueWentAway = previous.Any(p => package.Difficulties.All(d =>
-                d.BeatmapId != p.Key && !Equals(valueIn(p.Value, previousFiles), valueIn(d, package.Files))));
+            bool valueWentAway = previous.Any(p => difficulties.All(d =>
+                d.BeatmapId != p.Key && !Equals(valueIn(p.Value, previousFiles), valueIn(d, files))));
 
             return ChangedIn(valueIn) ?? (valueWentAway ? first : null);
         }
 
         /// <summary>The first difficulty this upload changed the value in, if any.</summary>
         public ParsedDifficulty? ChangedIn<T>(Func<ParsedDifficulty, IReadOnlyList<PackageFileEntry>, T> valueIn)
-            => package.Difficulties.FirstOrDefault(d =>
+            => difficulties.FirstOrDefault(d =>
                 previous.TryGetValue(d.BeatmapId!.Value, out var before)
-                && !Equals(valueIn(before, previousFiles), valueIn(d, package.Files)));
+                && !Equals(valueIn(before, previousFiles), valueIn(d, files)));
     }
 
     /// <summary>
@@ -1161,13 +1175,16 @@ public sealed class PackageIngest(
 
     /// <summary>The key is null when no cover was made.</summary>
     private async Task<(string Status, string? Key)> generateCoversAsync(
-        ParsedPackage package, ParsedDifficulty primary, long setId, int versionNo, CancellationToken ct)
+        ParsedPackage package, IReadOnlyList<ParsedDifficulty> own, ParsedDifficulty primary, long setId, int versionNo, CancellationToken ct)
     {
+        if (own.Count == 0)
+            return ("kept", null);
+
         var background = findFile(package.Files, primary.BackgroundFilename)
-                         ?? package.Difficulties.Select(d => findFile(package.Files, d.BackgroundFilename)).FirstOrDefault(f => f != null);
+                         ?? own.Select(d => findFile(package.Files, d.BackgroundFilename)).FirstOrDefault(f => f != null);
 
         if (background == null)
-            return ("no_background", null);
+            return (own.Count < package.Difficulties.Count ? "kept" : "no_background", null);
 
         try
         {
