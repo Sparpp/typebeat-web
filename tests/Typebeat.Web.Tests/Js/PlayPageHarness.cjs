@@ -1,5 +1,5 @@
 // Runs the browser client's main.js with everything it loads replaced by the least it needs, to see what the page says
-// of a game that does not start and of one that ends while it runs. The replacements sit beside a copy of the script.
+// of a game that does not start and of one that ends while it runs, and when it shows its invitation. The replacements sit beside a copy of the script.
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
@@ -34,7 +34,8 @@ async function open(folder, game = {}) {
     const loading = new Element();
     const canvas = new Element();
     const status = loading.querySelector('.status');
-    const page = { loading, status, said: () => status.textContent, imports: {} };
+    const invitation = Object.assign(new Element(), { hidden: true });
+    const page = { loading, status, invitation, said: () => status.textContent, imports: {} };
     let frames = 0;
     let queued = [];
 
@@ -47,7 +48,7 @@ async function open(folder, game = {}) {
     global.setInterval = () => 0;
     global.document = Object.assign(new EventTarget(), {
         body: new Element(), documentElement: new Element(), visibilityState: 'visible',
-        getElementById: () => null,
+        getElementById: id => id === 'discord-invitation' ? invitation : null,
         querySelector: selector => selector === '#loading' ? loading : canvas,
     });
     const program = {
@@ -107,6 +108,27 @@ async function open(folder, game = {}) {
         assert.equal(page.said(), 'type!beat has stopped. Out of memory in frame 3');
         assert.equal(page.loading.hidden, false);
         assert(page.loading.classes.has('failed'));
+
+        // The invitation comes with the results of the first cleared map and goes with them. It is asked once in a browser.
+        const kept = new Map();
+        global.localStorage = { getItem: key => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, String(value)); } };
+        page = await open(folder);
+        const { clearedMap } = page.imports.catalog;
+        assert.equal(page.invitation.hidden, true);
+        clearedMap(true);
+        assert.equal(page.invitation.hidden, false);
+        assert.deepEqual([...kept], [['tb_discord_nudged', '1']]); // the classic player's note (play.js)
+        clearedMap(false);
+        assert.equal(page.invitation.hidden, true);
+        clearedMap(true);
+        assert.equal(page.invitation.hidden, true);
+
+        // Where nothing can be noted down, nothing is asked.
+        kept.clear();
+        global.localStorage = { getItem: () => null, setItem() { throw new Error('denied'); } };
+        page = await open(folder);
+        page.imports.catalog.clearedMap(true);
+        assert.equal(page.invitation.hidden, true);
     } finally {
         fs.rmSync(folder, { recursive: true, force: true });
     }

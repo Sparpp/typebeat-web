@@ -24,6 +24,11 @@
         </div>
     </div>
     <div id="song-status" role="status" hidden></div>
+    @* The classic player's invitation after the first cleared map, with its words. main.js decides when it shows. *@
+    <div id="discord-invitation" hidden>
+        <span class="tb-result-nudge-text">Join the Discord</span>
+        <a class="tb-btn tb-btn-discord" href="@SiteLinks.DISCORD_INVITE" target="_blank" rel="noopener">join discord</a>
+    </div>
     <script type="module" src="~/client/main.js" asp-append-version="true"></script>
     return;
 }

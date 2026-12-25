@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
@@ -60,7 +61,7 @@ public class BrowserClientTest
     }
 
     [Test]
-    public void Page_SaysWhetherTheGameDidNotStartOrHasStopped()
+    public void Page_SaysWhetherTheGameDidNotStartOrHasStopped_AndInvitesOnce()
     {
         var result = JsHarness.Run("PlayPageHarness.cjs");
         Assert.That(result.GetProperty("ok").GetBoolean(), Is.True);
@@ -110,6 +111,9 @@ public class BrowserClientTest
         Assert.That(html, Does.Not.Contain("start-game"));
         foreach (var link in new[] { "/play", "/beatmapsets", "/rankings", "/download" })
             Assert.That(html, Does.Contain($"href=\"{link}\""));
+
+        // The invitation is there from the start and hidden; main.js shows it (see PlayPageHarness.cjs).
+        Assert.That(html, Does.Match($"<div id=\"discord-invitation\" hidden>[^/]*Join the Discord</span>\\s*<a [^>]*href=\"{Regex.Escape(SiteLinks.DISCORD_INVITE)}\""));
 
         foreach (string name in new[] { "sockets.js", "library.js", "song-cache.js", "preferences.js", "session.js", "logo.png", "menu-background-4.jpg", "_framework/dotnet.js", "packs/char.bin.pack", "packs/matrix.bin.pack", "packs/sys.dic.pack", "packs/unk.dic.pack" })
         {

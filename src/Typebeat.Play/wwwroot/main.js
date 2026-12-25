@@ -77,6 +77,22 @@ if (fullscreen && document.fullscreenEnabled) {
     fullscreen.onclick = () => document.documentElement.requestFullscreen().catch(console.warn);
 }
 
+// The invitation to the website's Discord comes with the results of the first map the player clears in this browser and goes
+// with them. The classic player has it as well (play.js), with the same note that it was shown.
+const invitation = document.getElementById('discord-invitation');
+function clearedMap(shown) {
+    if (!invitation) return;
+    invitation.hidden = true;
+    if (!shown) return;
+    try {
+        if (localStorage.getItem('tb_discord_nudged')) return;
+        localStorage.setItem('tb_discord_nudged', '1');
+    } catch { return; } // a browser that stores nothing would be asked every time
+    invitation.hidden = false;
+}
+// The game keeps the keyboard when the invitation is clicked.
+invitation?.addEventListener('mousedown', event => event.preventDefault());
+
 const query = new URLSearchParams(location.search);
 function id(key) {
     const value = query.get(key);
@@ -141,7 +157,7 @@ try {
     const audio = createAudio(browser.WebAudio);
     const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard, files: browser.BrowserFiles });
 
-    runtime.setModuleImports('catalog', { songStatus });
+    runtime.setModuleImports('catalog', { songStatus, clearedMap });
     runtime.setModuleImports('session', session.imports);
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);
