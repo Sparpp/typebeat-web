@@ -5,7 +5,10 @@ namespace Typebeat.Web.Packages;
 /// unsupported format, corrupt bytes, or a header declaring more pixels than
 /// <see cref="CoverGenerator.MaxSourcePixels"/>. Thrown by
 /// <see cref="CoverGenerator.LoadWithinBudgetAsync"/>, so every caller handles all four the same
-/// way (the settings page shows its "not a readable image" form error, the ingest records the
-/// cover as failed).
+/// way (the settings page shows a form error, the ingest records the cover as failed).
 /// </summary>
-public sealed class UnreadableImageException(string message) : Exception(message);
+public sealed class UnreadableImageException(string message, bool tooManyPixels = false) : Exception(message)
+{
+    /// <summary>True for a picture above the pixel budget, whatever its format.</summary>
+    public bool TooManyPixels => tooManyPixels;
+}

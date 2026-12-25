@@ -103,8 +103,7 @@ public class SessionVerificationTest
             Assert.That((string?)JObject.Parse(wrongBody)["error"], Is.EqualTo("That code is incorrect or has expired. You have 4 attempts left"));
 
             Assert.That(expiredResponse.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That((string?)JObject.Parse(expiredBody)["error"],
-                Is.EqualTo("That code is incorrect or has expired. Your next incorrect attempt will require a new code"));
+            Assert.That((string?)JObject.Parse(expiredBody)["error"], Is.EqualTo("That code is incorrect or has expired"));
 
             Assert.That(await isVerifiedAsync(email), Is.False);
         });

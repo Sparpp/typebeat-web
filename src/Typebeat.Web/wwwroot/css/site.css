@@ -2564,7 +2564,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     font-weight: 700;
 }
 
-.score-row__map:hover { color: var(--violet-bright); }
+a.score-row__map:hover { color: var(--violet-bright); }
 
 .score-row__artist {
     color: var(--text-muted);
@@ -2757,7 +2757,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
         .score-row__thumb { order: -2; }
         .score-row__mapcol { order: -1; flex-basis: calc(100% - 40px - 2 * var(--space-2) - var(--pin-width, 0px)); }
         .score-row__pinform { order: -1; width: var(--pin-width); justify-content: flex-end; }
-        .score-row > .score-row__map { flex: 1 1 0; }
+        .score-row__mapcol:has(+ .score-row__plays) { flex-basis: 0; }
         .score-row__replay { min-width: 0; margin-left: auto; }
     }
 }
@@ -2770,7 +2770,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     .score-row__thumb { order: -2; }
     .score-row__mapcol { order: -1; flex-basis: calc(100% - 40px - 2 * var(--space-2) - var(--pin-width, 0px)); }
     .score-row__pinform { order: -1; width: var(--pin-width); justify-content: flex-end; }
-    .score-row > .score-row__map { flex: 1 1 0; }
+    .score-row__mapcol:has(+ .score-row__plays) { flex-basis: 0; }
     .score-row__replay { min-width: 0; margin-left: auto; }
 }
 

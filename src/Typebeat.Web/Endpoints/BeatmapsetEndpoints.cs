@@ -175,7 +175,8 @@ public static class BeatmapsetEndpoints
                    EXISTS (SELECT 1 FROM set_versions v WHERE v.set_id = s.id AND v.package_key IS NOT NULL) AS hasPackage,
                    u.country_code::text AS creatorCountryCode,
                    u.avatar_key      AS creatorAvatarKey,
-                   array_to_string(s.languages, ',') AS languages
+                   array_to_string(s.languages, ',') AS languages,
+                   s.ranked_date     AS rankedDate
             FROM beatmapsets s
             JOIN users u ON u.id = s.owner_id
             WHERE s.id = @setId
@@ -255,8 +256,7 @@ public static class BeatmapsetEndpoints
             User = UserWire.Compact(urlBase, set.OwnerId, set.Creator, set.CreatorCountryCode, set.CreatorAvatarKey),
             Covers = BeatmapCovers.FromCoverKey(urlBase, set.CoverKey),
             SubmittedDate = set.SubmittedAt,
-            // No dedicated ranked-date column; updated_at is the same anchor the lookup uses.
-            RankedDate = set.Status is "ranked" or "loved" ? set.UpdatedAt : null,
+            RankedDate = set.RankedDate,
             LastUpdated = set.UpdatedAt,
             MetadataRevision = set.MetadataRevision,
             PackageRevision = set.PackageRevision,
@@ -400,7 +400,8 @@ public static class BeatmapsetEndpoints
         string CreatorCountryCode,
         string? CreatorAvatarKey,
         // backlog 472. Appended last: Dapper matches this positional record's constructor by column order.
-        string Languages);
+        string Languages,
+        DateTime? RankedDate);
 
     private sealed record BeatmapRow(
         long Id,

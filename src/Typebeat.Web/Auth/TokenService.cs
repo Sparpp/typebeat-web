@@ -216,6 +216,7 @@ public sealed class TokenService(Db db)
               AND t.revoked_at IS NULL
               AND t.access_expires_at > now()
               AND (t.web_session OR NOT @webSessionOnly)
+              AND u.deleted_at IS NULL
             """,
             (found, replaced) => (found, replaced),
             new { hash, webSessionOnly }, splitOn: "replaces")).SingleOrDefault();

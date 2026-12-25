@@ -74,7 +74,7 @@
                 }
                 else
                 {
-                    <a class="icon-btn fav-heart" href="/login" title="Sign in to favourite" aria-label="Sign in to favourite">
+                    <a class="icon-btn fav-heart" href="/login@(ReturnAddress.QueryFor(Model.BuildUrl()))" title="Sign in to favourite" aria-label="Sign in to favourite">
                         <svg class="icon-btn__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20.5s-7.4-4.5-9.4-9C1.2 8.2 3.2 4.5 6.8 4.5c2.1 0 3.6 1.2 5.2 3 1.6-1.8 3.1-3 5.2-3 3.6 0 5.6 3.7 4.2 7-2 4.5-9.4 9-9.4 9z"/></svg>
                     </a>
                 }
@@ -232,7 +232,7 @@
                            href="@Model.DiffUrl(d.Id)" aria-current="@(d.Id == Model.Diff?.Id ? "true" : null)"
                            style="--diff-colour:@Typebeat.Web.DifficultyColour.ForStars(d.Stars)"
                            title="@d.Name">
-                            <span class="diff-pill__star">&#9733; @d.Stars.ToString("0.0#", CultureInfo.InvariantCulture)</span>
+                            <span class="diff-pill__star">&#9733; @CutNumber.Stars(d.Stars)</span>
                             <span class="diff-pill__name">@d.Name</span>
                         </a>
                     }
@@ -255,7 +255,7 @@
                        fifth of its lyric lines of three words or more, which is the one worth aiming
                        at; and what it asks on the whole. Peak is missing on any row the v11 backfill
                        has not reached, target on any the v18 one has not. *@
-                    @if (Model.Diff.PeakWpm is double peakWpm)
+                    @if (Model.Diff.ShownPeakWpm is double peakWpm)
                     {
                         <div class="stat-row"><span class="stat-row__label">Peak WPM</span><span class="stat-row__value">@peakWpm.ToString("0", CultureInfo.InvariantCulture)</span></div>
                     }
@@ -297,9 +297,9 @@
                     }
                     <div class="stat-row">
                         <span class="stat-row__label">Stars</span>
-                        <span class="stat-row__value" style="color:@DifficultyColour.ForStars(Model.Diff.Stars)">&#9733; @Model.Diff.Stars.ToString("0.0#", CultureInfo.InvariantCulture)</span>
+                        <span class="stat-row__value" style="color:@DifficultyColour.ForStars(Model.Diff.Stars)">&#9733; @CutNumber.Stars(Model.Diff.Stars)</span>
                     </div>
-                    <div class="meter" role="img" aria-label="difficulty @Model.Diff.Stars.ToString("0.0#", CultureInfo.InvariantCulture) of 10 stars">
+                    <div class="meter" role="img" aria-label="difficulty @CutNumber.Stars(Model.Diff.Stars) of 10 stars">
                         <div class="meter__fill" style="width:@Math.Clamp(Model.Diff.Stars / 10 * 100, 0, 100).ToString("0.#", CultureInfo.InvariantCulture)%;background:@DifficultyColour.ForStars(Model.Diff.Stars)"></div>
                     </div>
                 </div>
@@ -311,7 +311,7 @@
                            viewBox scaled down to fit would print is too small to read. Same
                            colour, peak emphasis and hover-title idiom as the shared bar chart. *@
                         <div class="wpm-graph" role="img"
-                             aria-label="typing pace across the map, peaking at @(Model.Diff.PeakWpm?.ToString("0", CultureInfo.InvariantCulture)) WPM">
+                             aria-label="typing pace across the map, peaking at @(Model.Diff.ShownPeakWpm?.ToString("0", CultureInfo.InvariantCulture)) WPM">
                             @foreach (var bar in Model.Diff.PaceBars)
                             {
                                 if (bar.IsEmpty)
@@ -325,7 +325,7 @@
                             }
                         </div>
                         <div class="wpm-graph__axis faint"><span>first word</span><span>last word</span></div>
-                        @if (Model.Diff.PeakWpm is double graphPeak)
+                        @if (Model.Diff.ShownPeakWpm is double graphPeak)
                         {
                             <div class="stat-row"><span class="stat-row__label">Peak WPM</span><span class="stat-row__value">@graphPeak.ToString("0", CultureInfo.InvariantCulture)</span></div>
                         }
@@ -471,8 +471,8 @@
             </div>
             <div class="podium__stats">
                 <div class="podium-stat"><span class="podium-stat__label">Total score</span><span class="podium-stat__value">@top.TotalScore.ToString("N0", CultureInfo.InvariantCulture)</span></div>
-                <div class="podium-stat"><span class="podium-stat__label">Completion</span><span class="podium-stat__value">@SetModel.FormatPercent(top.Completion)</span></div>
-                <div class="podium-stat"><span class="podium-stat__label">Accuracy</span><span class="podium-stat__value">@SetModel.FormatPercent(top.Accuracy)</span></div>
+                <div class="podium-stat"><span class="podium-stat__label">Completion</span><span class="podium-stat__value">@CutNumber.Percent(top.Completion)</span></div>
+                <div class="podium-stat"><span class="podium-stat__label">Accuracy</span><span class="podium-stat__value">@CutNumber.Percent(top.Accuracy)</span></div>
                 <div class="podium-stat"><span class="podium-stat__label">Max combo</span><span class="podium-stat__value">@top.MaxCombo.ToString("N0", CultureInfo.InvariantCulture)x</span></div>
                 <div class="podium-stat"><span class="podium-stat__label">Great</span><span class="podium-stat__value">@top.Great</span></div>
                 <div class="podium-stat"><span class="podium-stat__label">Ok</span><span class="podium-stat__value">@top.Ok</span></div>
@@ -530,9 +530,9 @@
                     <tr>
                         <td class="num">#@(i + 1)</td>
                         <td><span class="grade @SetModel.GradeClass(score.Rank)">@SetModel.GradeLabel(score.Rank)</span></td>
-                        <td class="num">@SetModel.FormatPercent(score.Completion)</td>
+                        <td class="num">@CutNumber.Percent(score.Completion)</td>
                         <td class="num">@score.TotalScore.ToString("N0", CultureInfo.InvariantCulture)</td>
-                        <td class="num">@SetModel.FormatPercent(score.Accuracy)</td>
+                        <td class="num">@CutNumber.Percent(score.Accuracy)</td>
                         <td class="player-cell"><span class="player-cell__who"><partial name="_Flag" model="score.CountryCode" /><a href="/users/@score.UserId">@score.Username</a></span></td>
                         <td class="num">@score.MaxCombo.ToString("N0", CultureInfo.InvariantCulture)x</td>
                         <td class="num">@score.Great</td>
@@ -659,7 +659,7 @@
     }
     else
     {
-        <a class="btn btn-ghost" href="/login" title="Sign in to comment">Sign in to comment</a>
+        <a class="btn btn-ghost" href="/login@(ReturnAddress.QueryFor(Model.BuildUrl() + "#comments"))" title="Sign in to comment">Sign in to comment</a>
     }
 </section>
 

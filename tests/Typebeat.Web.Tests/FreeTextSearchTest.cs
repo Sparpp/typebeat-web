@@ -63,24 +63,25 @@ public class FreeTextSearchTest
             Assert.That(words, Is.EqualTo(new[] { "heart" }));
             Assert.That(p.TierSql, Does.Contain("phraseto_tsquery('simple', @ft_p0)"));
             Assert.That(p.Parameters["ft_p0"], Is.EqualTo("washing machine"));
-            // Quote marks are syntax, so the fragment drops them; the phrase's words still get a
-            // typo probe each.
-            Assert.That(p.Parameters["ft_like"], Is.EqualTo("%Washing Machine heart%"));
-            Assert.That(p.Parameters.Where(kv => kv.Key.StartsWith("ft_t")).Select(kv => kv.Value),
-                Is.EquivalentTo(new[] { "heart", "washing", "machine" }));
+            // A part of a word is not what quotes ask for, nor a word that only resembles it.
+            Assert.That(p.Parameters["ft_s0"], Is.EqualTo("%Washing Machine%"));
+            Assert.That(p.Parameters["ft_s0w"], Is.EqualTo(@"\yWashing\ Machine\y"));
+            Assert.That(p.Where, Does.Contain("s.title_folded ~* @ft_s0w").And.Not.Contain("@ft_like"));
+            Assert.That(p.TypoWhere, Is.Null);
+            Assert.That(FreeTextSearch.Build("\"Washing Mach")!.Parameters["ft_s0w"], Is.EqualTo(@"\yWashing\ Mach"), "still being typed");
         });
     }
 
     [Test]
     public void EachOfSeveralWords_MayBeAFragmentOfAnotherColumn()
     {
-        var p = FreeTextSearch.Build("\u99c6\u3051\u308b AC/DC \"two  words\" a \u591c")!;
+        var p = FreeTextSearch.Build("\u99c6\u3051\u308b AC/DC two a \u591c")!;
 
         Assert.Multiple(() =>
         {
             Assert.That(p.Parameters.Where(kv => kv.Key.StartsWith("ft_s")).OrderBy(kv => kv.Key).Select(kv => kv.Value),
-                Is.EqualTo(new[] { "%\u99c6\u3051\u308b%", "%AC/DC%", "%two words%", "a", "%\u591c%" }));
-            Assert.That(p.Where, Does.Contain("s.artist ILIKE @ft_s1"));
+                Is.EqualTo(new[] { "%\u99c6\u3051\u308b%", "%AC/DC%", "%two%", "a", "%\u591c%" }));
+            Assert.That(p.Where, Does.Contain("s.artist_folded ILIKE @ft_s1"));
             Assert.That(p.Where, Does.Contain("s.search @@ plainto_tsquery('simple', @ft_s3)"), "a single letter is a fragment of nearly everything");
             Assert.That(p.Where, Does.Contain("ILIKE @ft_like"), "the whole text in one column still counts");
 
@@ -142,8 +143,8 @@ public class FreeTextSearchTest
             Assert.That(p.Parameters["ft_t1"], Is.EqualTo("machin"));
             Assert.That(p.Parameters.ContainsKey("ft_t2"), Is.False, "a one-letter word has no trigrams worth matching");
             Assert.That(p.TypoWhere, Is.EqualTo(
-                "((word_similarity(@ft_t0, s.title) > 0.4::real OR word_similarity(@ft_t0, s.artist) > 0.4::real)\n"
-                + " AND (word_similarity(@ft_t1, s.title) > 0.4::real OR word_similarity(@ft_t1, s.artist) > 0.4::real))"));
+                "((word_similarity(@ft_t0, search_fold(s.title)) > 0.4::real OR word_similarity(@ft_t0, search_fold(s.artist)) > 0.4::real)\n"
+                + " AND (word_similarity(@ft_t1, search_fold(s.title)) > 0.4::real OR word_similarity(@ft_t1, search_fold(s.artist)) > 0.4::real))"));
             // The literal predicate never carries the typo layer: it is a fallback, not a union.
             Assert.That(p.Where, Does.Not.Contain("word_similarity"));
         });
@@ -182,9 +183,12 @@ public class FreeTextSearchTest
         const string hostile = "x');DROP_TABLE_users;-- \"select pg_sleep\" ':*|!";
         var p = FreeTextSearch.Build(hostile)!;
 
+        // Quotes have no typo layer, so that one is read from the same text without them.
+        string typo = FreeTextSearch.Build(hostile.Replace("\"", string.Empty))!.TypoWhere!;
+
         Assert.Multiple(() =>
         {
-            foreach (string sql in new[] { p.Where, p.TierSql!, p.TypoWhere! })
+            foreach (string sql in new[] { p.Where, p.TierSql!, typo })
             {
                 Assert.That(sql, Does.Not.Contain("DROP"));
                 Assert.That(sql, Does.Not.Contain("drop"));

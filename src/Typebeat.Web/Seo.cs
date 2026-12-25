@@ -336,7 +336,7 @@ public static class Seo
         if (artist.Length > 0)
             text.Append(" by ").Append(artist);
         if (stars is > 0)
-            text.Append(", ").Append(stars.Value.ToString("0.0#", CultureInfo.InvariantCulture)).Append('★');
+            text.Append(", ").Append(CutNumber.Stars(stars.Value)).Append('★');
         text.Append(", mapped by ").Append(creator);
 
         string sep = ". ";

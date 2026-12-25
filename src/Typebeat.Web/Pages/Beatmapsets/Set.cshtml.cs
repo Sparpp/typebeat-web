@@ -216,15 +216,13 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
             comments.RemoveAt(BeatmapsetComments.PageSize);
         Comments = comments;
 
-        // Backlog 418: the stats are the selected difficulty's, the one the stats box shows.
         string title = Set.DisplayTitle(preferOriginal: false), artist = Set.DisplayArtist(preferOriginal: false);
-        ViewData["Title"] = $"{Seo.ShortArtist(artist)} - {title}";
-        ViewData["MetaDescription"] = Seo.SetDescription(
-            title, artist, Set.Creator, Diff?.Stars, Diff?.TotalLengthS, Diff?.TargetWpm);
-        // On the canonical origin, like the canonical itself, rather than whatever host served
-        // the request (backlog 417).
-        if (Set.CoverKey is not null)
-            ViewData["OgImage"] = $"{Seo.CANONICAL_ORIGIN}/{Set.CoverKey}/cover.jpg";
+        var preview = PreviewOf(Set, Diff, named: requestedDiff != 0);
+        ViewData["Title"] = preview.Title;
+        ViewData["MetaDescription"] = preview.Description;
+        ViewData["OgImage"] = preview.Image;
+        if (requestedDiff != 0)
+            ViewData["ShareUrl"] = $"{Seo.CANONICAL_ORIGIN}/beatmapsets/{id}?diff={requestedDiff.ToString(CultureInfo.InvariantCulture)}";
         // The length is the selected difficulty's, the one the stats box shows.
         ViewData["JsonLd"] = Seo.MusicRecordingJsonLd(
             Seo.CanonicalUrl($"/beatmapsets/{id}"), title, artist, ViewData["OgImage"] as string,
@@ -237,7 +235,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public async Task<IActionResult> OnPostFavouriteAsync(long id, string? returnUrl, bool? on)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor(Url.IsLocalUrl(returnUrl) ? returnUrl : $"/beatmapsets/{id}");
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
@@ -263,8 +261,8 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     }
 
     /// <summary>
-    /// A text sent after the session has ended: signing in comes back to the page it was written on, where
-    /// kept-text.js puts it back in its box.
+    /// Something sent after the session has ended: signing in comes back to the page it was sent from, where
+    /// kept-text.js puts a text back in its box.
     /// </summary>
     private RedirectResult signInFor(string page) => Redirect("/login" + ReturnAddress.QueryFor(page));
 
@@ -317,9 +315,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        int changed = await SetQueries.UpdateDescriptionAsync(conn, id, description, CurrentUser.Id, CurrentUser.CanReviewMaps);
-
-        if (changed == 0)
+        if (!await SetQueries.UpdateDescriptionAsync(conn, id, description, CurrentUser.Id, CurrentUser.CanReviewMaps, HttpContext.RequestAborted))
             return NotFound();
 
         return Redirect($"/beatmapsets/{id}?saved=description");
@@ -462,15 +458,26 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
     // ---- display helpers ----
 
+    /// <summary>
+    /// What a link to a map is shown as, here and on /play: the song, the stats of the difficulty the page shows
+    /// (backlog 418) and the picture, and the difficulty's name when the link <paramref name="named"/> it.
+    /// </summary>
+    public static (string Title, string Description, string? Image) PreviewOf(SetDetails set, DiffStats? diff, bool named)
+    {
+        string title = set.DisplayTitle(preferOriginal: false), artist = set.DisplayArtist(preferOriginal: false);
+
+        return ($"{Seo.ShortArtist(artist)} - {title}" + (named && diff is not null ? $" [{diff.Name}]" : string.Empty),
+            Seo.SetDescription(title, artist, set.Creator, diff?.Stars, diff?.TotalLengthS, diff?.TargetWpm),
+            // On the canonical origin, like the canonical itself, rather than whatever host served
+            // the request (backlog 417).
+            set.CoverKey is null ? null : $"{Seo.CANONICAL_ORIGIN}/{set.CoverKey}/cover.jpg");
+    }
+
     public static string FormatLength(double seconds)
     {
         var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
         return $"{(int)t.TotalMinutes}:{t.Seconds:00}";
     }
-
-    /// <summary>0..1 → "97.53%"; used for accuracy AND completion (both are stored as fractions).</summary>
-    public static string FormatPercent(double fraction)
-        => (fraction * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%";
 
     /// <summary>The client's ScoreRank strings; X is the perfect rank, shown as SS like the game.
     /// Delegates to <see cref="GradeDisplay"/>, the one mapping every grade surface reads.</summary>
@@ -561,6 +568,12 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         public string Lyrics { get; init; } = string.Empty;
         public double? PeakWpm { get; init; }
         public double? PeakCpm { get; init; }
+
+        /// <summary>
+        /// The peak as it is shown: never below the average, as in the game (its ApplyPeakFloor). The peak is
+        /// measured over a longer stretch than a very short map has, so the stored one can be lower.
+        /// </summary>
+        public double? ShownPeakWpm => PeakWpm is double peak && Wpm is double average ? Math.Max(peak, average) : PeakWpm;
 
         /// <summary>
         /// The pace to sustain: the average WPM across the fastest fifth of the map's lyric lines of

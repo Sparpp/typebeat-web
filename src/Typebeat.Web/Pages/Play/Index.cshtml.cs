@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.AspNetCore.Antiforgery;
 using Typebeat.Web.Data;
+using Typebeat.Web.Pages.Beatmapsets;
 
 namespace Typebeat.Web.Pages.Play;
 
@@ -59,6 +60,9 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
     {
         CsrfToken = antiforgery.GetAndStoreTokens(HttpContext).RequestToken ?? string.Empty;
 
+        if (set > 0)
+            await shareAsync(set, diff);
+
         // The game loads its library through the API; only the classic picker needs SQL card data.
         UseBrowserClient = Request.Query["classic"] != "1" && hosting.WebRootFileProvider.GetFileInfo("client/main.js").Exists;
         if (UseBrowserClient)
@@ -101,5 +105,23 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
             ), 0)
             """,
             new { set, diff });
+    }
+
+    /// <summary>A shared link to a map's play is shown as the map's own page is (<see cref="SetModel.PreviewOf"/>), as long as that page is public.</summary>
+    private async Task shareAsync(long setId, long diffId)
+    {
+        await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
+
+        if (await SetQueries.DetailsAsync(conn, setId, viewerId: 0) is not { OwnerRestricted: false } set || !Endpoints.BeatmapsetEndpoints.IsPublished(set.Status))
+            return;
+
+        var diffs = await SetQueries.DiffsAsync(conn, setId);
+        var named = diffs.FirstOrDefault(d => d.Id == diffId);
+        var preview = SetModel.PreviewOf(set, named ?? diffs.FirstOrDefault(), named is not null);
+
+        ViewData["ShareTitle"] = $"{preview.Title} · type!beat";
+        ViewData["ShareDescription"] = preview.Description;
+        ViewData["OgImage"] = preview.Image;
+        ViewData["ShareUrl"] = $"{Seo.CANONICAL_ORIGIN}/play?set={setId}" + (named is null ? string.Empty : $"&diff={named.Id}");
     }
 }

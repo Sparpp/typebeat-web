@@ -181,7 +181,7 @@ public class ProfilePageTest
         string html = await WebsiteFixture.Client.GetStringAsync($"/users/{starId}");
 
         Assert.That(html[html.IndexOf($" id=\"{section}\"", StringComparison.Ordinal)..].Split("</section>")[0],
-            Does.Contain($"href=\"/beatmapsets/{starRankedSetId}?diff={starBeatmapId}\""));
+            Does.Contain($"href=\"/beatmapsets/{starRankedSetId}?diff={starBeatmapId}\"").And.Contain("<span class=\"score-row__diff\">type!beat</span>"));
     }
 
     [Test]

@@ -397,8 +397,7 @@ public class BeatmapSearchQueryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sql, Does.Contain("s.title ILIKE @op0"));
-            Assert.That(sql, Does.Contain("s.title_unicode ILIKE @op0"));
+            Assert.That(sql, Does.Contain("s.title_folded ILIKE @op0"), "both scripts, without accents");
             Assert.That(param["op0"], Is.EqualTo("%rhap%"));
         });
     }
@@ -620,9 +619,9 @@ public class BeatmapSearchQueryTest
     {
         Assert.Multiple(() =>
         {
-            Assert.That(BeatmapSearchQuery.Parse("title:\"a>b\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "a>b")));
-            Assert.That(BeatmapSearchQuery.Parse("title=\"x != y\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "x != y")));
-            Assert.That(BeatmapSearchQuery.Parse("artist!=\"stars>4\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Artist, "stars>4", Exclude: true)));
+            Assert.That(BeatmapSearchQuery.Parse("title:\"a>b\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "a>b", WholeWords: true)));
+            Assert.That(BeatmapSearchQuery.Parse("title=\"x != y\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "x != y", WholeWords: true)));
+            Assert.That(BeatmapSearchQuery.Parse("artist!=\"stars>4\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Artist, "stars>4", Exclude: true, WholeWords: true)));
         });
     }
 
@@ -649,7 +648,7 @@ public class BeatmapSearchQueryTest
 
             // An exclamation mark of the value's own stays in it.
             Assert.That(BeatmapSearchQuery.Parse("creator:Ann!").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Creator, "Ann!")));
-            Assert.That(BeatmapSearchQuery.Parse("title:\"Go!\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "Go!")));
+            Assert.That(BeatmapSearchQuery.Parse("title:\"Go!\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "Go!", WholeWords: true)));
         });
     }
 
@@ -784,7 +783,7 @@ public class BeatmapSearchQueryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sql, Does.Contain("NOT COALESCE((s.title ILIKE @op0 OR s.title_unicode ILIKE @op0), false)"));
+            Assert.That(sql, Does.Contain("NOT COALESCE(s.title_folded ILIKE @op0, false)"));
             Assert.That(param["op0"], Is.EqualTo("%rhap%"));
         });
     }
@@ -837,7 +836,8 @@ public class BeatmapSearchQueryTest
             Assert.That(System.Text.RegularExpressions.Regex.Matches(sql, "EXISTS").Count, Is.EqualTo(1));
             Assert.That(System.Text.RegularExpressions.Regex.Matches(sql, @"b\.lyrics ILIKE").Count, Is.EqualTo(2));
             Assert.That(param["op0"], Is.EqualTo("%neon%"));
-            Assert.That(param["op1"], Is.EqualTo("%night%"));
+            Assert.That(param["op1"], Is.EqualTo(@"\yneon\y"), "in quotes each is a whole word");
+            Assert.That(param["op2"], Is.EqualTo("%night%"));
         });
     }
 
@@ -968,7 +968,7 @@ public class BeatmapSearchQueryTest
         {
             Assert.That(sql, Does.Contain("s.languages @> ARRAY[@op0]::text[]"));
             Assert.That(param["op0"], Is.EqualTo("korean"));
-            Assert.That(sql, Does.Contain("s.artist ILIKE @op1"));
+            Assert.That(sql, Does.Contain("s.artist_folded ILIKE @op1"));
             Assert.That(sql, Does.Contain("b.difficulty_rating > @op2"));
         });
     }

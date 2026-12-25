@@ -45,7 +45,7 @@ public class BeatmapSearchOperatorTest
     {
         long shorter = await InsertSetByAsync("opann"), longer = await InsertSetByAsync("opannika");
 
-        var part = Ids(await GetHtml("/beatmapsets?q=" + Enc("creator:\"opann\"")));
+        var part = Ids(await GetHtml("/beatmapsets?q=" + Enc("creator:opann")));
         var whole = Ids(await GetHtml("/beatmapsets?q=" + Enc("creator:\"OpAnn\"!")));
 
         Assert.Multiple(() =>
@@ -90,13 +90,64 @@ public class BeatmapSearchOperatorTest
 
         Assert.Multiple(async () =>
         {
-            foreach (string found in new[] { "\u99c6\u3051\u308b yoasobi", "yoasobi \u591c", "asobi \"ni kake\" insidepart" })
+            foreach (string found in new[] { "\u99c6\u3051\u308b yoasobi", "yoasobi \u591c", "asobi \"ni kakeru\" insidepart" })
                 Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(found))), Is.EqualTo(new[] { set }), found);
 
             foreach (string other in new[] { "\u99c6\u3051\u308b ado", "asobi insidepart k" })
                 Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(other))), Is.Empty, other);
         });
     }
+
+    [Test]
+    public async Task QuotesMeanWholeWords_AsInTheGame()
+    {
+        long rap = await InsertSetByAsync("quoted one"), trap = await InsertSetByAsync("quoted two");
+        await DescribeAsync(rap, "Song (TV Size)", "Neon", "quotedset rap", "\u521d\u97f3\u30df\u30af \u5343\u672c\u685c");
+        await DescribeAsync(trap, "Songs", "Neona", "quotedset trap", "\u521d\u97f3\u30df\u30af\u5343\u672c\u685c");
+
+        Assert.Multiple(async () =>
+        {
+            foreach (string both in new[] { "tag:rap", "rap", "neon", "title:song", "\u30df\u30af \u5343\u672c\u685c", "\u30df\u30af", "song" })
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(both + " tag:quotedset"))), Is.EquivalentTo(new[] { rap, trap }), both);
+
+            foreach (string one in new[] { "tag:\"rap\"", "\"rap\"", "\"neon\" rap", "title=\"song\"", "\"(tv size)\"", "title:\"(TV Size)\"", "\"\u5343\u672c\u685c\"", "title:\"\u5343\u672c\u685c\"",
+                         "artist!=\"neona\"", "creator:\"one\"" })
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(one + " tag:quotedset"))), Is.EqualTo(new[] { rap }), one);
+
+            Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc("tag:quotedset \"quoteds"))), Is.EquivalentTo(new[] { rap, trap }), "a quote still being typed");
+
+            // Nor does something that only looks like it stand in for them.
+            foreach (string none in new[] { "\"quotedse\"", "\"\u5343\u672c\"", "tag:\"quotedse\"" })
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(none + " tag:quotedset"))), Is.Empty, none);
+
+            var listed = await ListedAsync("tag:\"rap\" tag:quotedset");
+            Assert.That(listed, Is.EqualTo(new[] { rap }), "the listing in the game");
+        });
+    }
+
+    [Test]
+    public async Task AccentsAndApostrophes_AreNotNeeded()
+    {
+        long accented = await InsertSetByAsync("accents one"), plain = await InsertSetByAsync("accents two");
+        await DescribeAsync(accented, "Don\u2019t Stop", "Beyonc\u00e9 & ROSE\u0301", "accentset caf\u00e9");
+        await DescribeAsync(plain, "Don't Stop", "Beyonce & ROSE", "accentset cafe");
+
+        Assert.Multiple(async () =>
+        {
+            foreach (string typed in new[]
+                     {
+                         "beyonce", "beyonc\u00e9", "eyonc\u00e9", "\"beyonce\"", "beyonse", "don't stop", "don\u2019t stop", "\"don't stop\"", "rose caf", "ros\u00e9 cafe\u0301",
+                         "artist:beyonc\u00e9", "artist=\"beyonce\"", "artist=\"Beyonc\u00e9 & ros\u00e9\"!", "title:don't", "tag:\"caf\u00e9\"",
+                     })
+                Assert.That(Ids(await GetHtml("/beatmapsets?q=" + Enc(typed + " tag:accentset"))), Is.EquivalentTo(new[] { accented, plain }), typed);
+
+            Assert.That(await ListedAsync("beyonce tag:accentset"), Is.EquivalentTo(new[] { accented, plain }), "the listing in the game");
+        });
+    }
+
+    /// <summary>The sets the game's map listing is sent.</summary>
+    private static async Task<long[]> ListedAsync(string query)
+        => Newtonsoft.Json.Linq.JObject.Parse(await GetHtml("/api/v2/beatmapsets/search?s=any&q=" + Enc(query)))["beatmapsets"]!.Select(s => (long)s["id"]!).ToArray();
 
     /// <summary>The game links to a map's title and artist with the whole name in doubled quotes.</summary>
     [Test]

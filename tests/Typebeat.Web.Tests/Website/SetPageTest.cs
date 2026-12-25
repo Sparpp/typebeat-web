@@ -7,6 +7,7 @@ using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Pages;
+using Typebeat.Web.Pages.Beatmapsets;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 
@@ -257,6 +258,15 @@ public class SetPageTest
     }
 
     [Test]
+    public void ShownPeak_IsNeverBelowTheAverage()
+        => Assert.Multiple(() =>
+        {
+            Assert.That(new SetModel.DiffStats { PeakWpm = 58, Wpm = 62 }.ShownPeakWpm, Is.EqualTo(62));
+            Assert.That(new SetModel.DiffStats { PeakWpm = 90, Wpm = 62 }.ShownPeakWpm, Is.EqualTo(90));
+            Assert.That(new SetModel.DiffStats { Wpm = 62 }.ShownPeakWpm, Is.Null);
+        });
+
+    [Test]
     public async Task WpmTab_DegradesToANote_WhenTheDifficultyHasNoCurve()
     {
         // The packageless fixture's diff carries NULL peak/curve: the state of every row the v11
@@ -422,8 +432,26 @@ public class SetPageTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
+            Assert.That(response.RequestMessage!.RequestUri!.PathAndQuery, Is.EqualTo($"/login?return=%2Fbeatmapsets%2F{setId}"));
             Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
+        });
+    }
+
+    /// <summary>Every link that asks a guest to sign in for something on a page names that page (PlaySessionTest signs in by one).</summary>
+    [Test]
+    public async Task AGuestsSignInLinks_LeadBackToThePageTheyAreOn()
+    {
+        long setId = PublicSiteSeed.LeaderboardSetId;
+        string setPage = await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{setId}?board=unranked");
+        string listing = await WebsiteFixture.Client.GetStringAsync("/beatmapsets?s=new");
+        string profile = await WebsiteFixture.Client.GetStringAsync($"/users/{WebsiteFixture.SeededUserId}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(setPage, Does.Contain($"href=\"/login?return=%2Fbeatmapsets%2F{setId}%3Fboard%3Dunranked\" title=\"Sign in to favourite\""));
+            Assert.That(setPage, Does.Contain($"href=\"/login?return=%2Fbeatmapsets%2F{setId}%3Fboard%3Dunranked%23comments\" title=\"Sign in to comment\""));
+            Assert.That(listing, Does.Contain("href=\"/login?return=%2Fbeatmapsets%3Fs%3Dnew\" title=\"Sign in to favourite\""));
+            Assert.That(profile, Does.Contain($"href=\"/login?return=%2Fusers%2F{WebsiteFixture.SeededUserId}\" title=\"Sign in to follow\""));
         });
     }
 

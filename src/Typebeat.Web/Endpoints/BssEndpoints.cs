@@ -70,14 +70,13 @@ namespace Typebeat.Web.Endpoints;
 public static class BssEndpoints
 {
     /// <summary>
-    /// Per-endpoint Kestrel body cap for the two package-upload routes only (~100 MB: above
-    /// PackageValidator's 95 MiB package cap + multipart overhead, below Cloudflare's 100 MB
-    /// proxied-body limit). Everything else keeps Kestrel's ~28.6 MB default. Since backlog 189,
-    /// uploads arrive via the direct-origin host (bss.typebeat.sh, not proxied through
-    /// Cloudflare), so the Cloudflare figure motivated this cap but no longer bounds the live
-    /// request path.
+    /// Per-endpoint Kestrel body cap for the two package-upload routes only: PackageValidator's
+    /// 100 MiB package cap and 1 MiB for the multipart around it, so a package the game lets through
+    /// is not refused for its wrapping. Everything else keeps Kestrel's ~28.6 MB default. Since
+    /// backlog 189, uploads arrive via the direct-origin host (bss.typebeat.sh, not proxied through
+    /// Cloudflare), so Cloudflare's 100 MB proxied-body limit does not bound the live request path.
     /// </summary>
-    public const long MaxUploadBodyBytes = 100L * 1024 * 1024;
+    public const long MaxUploadBodyBytes = PackageValidator.MaxPackageBytes + 1024 * 1024;
 
     /// <summary>
     /// Kestrel minimum body data rate for the two package-upload routes only. Kestrel's default
@@ -87,7 +86,7 @@ public static class BssEndpoints
     /// too slowly"), the 4xx lands before the body is drained so the client sees a generic
     /// transport error, and the transport retry burns its attempts against the same floor. A tiny
     /// floor is kept rather than null: slowloris exposure on these routes is already bounded
-    /// (bearer-authed, 12/h per user, 100 MB cap, and legit clients release the connection at
+    /// (bearer-authed, 12/h per user, the body cap, and legit clients release the connection at
     /// their own 600 s request timeout), but a free open-socket sink is still not worth handing
     /// out. Every other route keeps Kestrel's default, which is right for them.
     /// </summary>
@@ -601,7 +600,7 @@ public static class BssEndpoints
         {
             logger.LogWarning("Set {SetId}: upload session rejected for user {UserId}, total_bytes {TotalBytes} over the limit.", setId, user.Id, request.TotalBytes);
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                $"Beatmap is too large ({megabytes(request.TotalBytes)}). It must be {megabytes(MaxUploadBodyBytes)} or smaller");
+                $"Beatmap is too large ({megabytes(request.TotalBytes)}). It must be {megabytes(PackageValidator.MaxPackageBytes)} or smaller");
         }
 
         if (request.TotalBytes <= 0)
@@ -990,7 +989,7 @@ public static class BssEndpoints
 
     private static IResult uploadBodyError(Exception e)
         => e is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
-            ? WireJson.Error(StatusCodes.Status413PayloadTooLarge, $"The upload exceeds the {MaxUploadBodyBytes / (1024 * 1024)} MB request limit")
+            ? WireJson.Error(StatusCodes.Status413PayloadTooLarge, $"The upload exceeds the {PackageValidator.MaxPackageBytes / (1024 * 1024)} MB request limit")
             : WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The upload body could not be read as multipart/form-data");
 
     /// <summary>

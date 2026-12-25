@@ -36,7 +36,7 @@ public static class BeatmapsetCards
                     EXISTS (SELECT 1 FROM favourites f WHERE f.set_id = s.id AND f.user_id = @viewerId) AS hasFavourited,
                     EXISTS (SELECT 1 FROM set_versions v WHERE v.set_id = s.id AND v.package_key IS NOT NULL) AS hasPackage,
                     u.country_code::text AS creatorCountryCode, u.avatar_key AS creatorAvatarKey,
-                    array_to_string(s.languages, ',') AS languages
+                    array_to_string(s.languages, ',') AS languages, s.ranked_date AS rankedDate
              {fromWhereOrder}
              """, param, cancellationToken: ct))).ToList();
 
@@ -67,7 +67,7 @@ public static class BeatmapsetCards
                 User = UserWire.Compact(urlBase, set.OwnerId, set.Creator, set.CreatorCountryCode, set.CreatorAvatarKey),
                 Covers = BeatmapCovers.FromCoverKey(urlBase, set.CoverKey),
                 SubmittedDate = set.SubmittedAt,
-                RankedDate = set.Status is "ranked" or "loved" ? set.UpdatedAt : null,
+                RankedDate = set.RankedDate,
                 LastUpdated = set.UpdatedAt,
                 TitleUnicode = set.TitleUnicode,
                 ArtistUnicode = set.ArtistUnicode,
@@ -128,7 +128,8 @@ public static class BeatmapsetCards
         string CreatorCountryCode,
         string? CreatorAvatarKey,
         // backlog 472. Appended last: Dapper matches this positional record's constructor by column order.
-        string Languages);
+        string Languages,
+        DateTime? RankedDate);
 
     private sealed record BeatmapRow(
         long SetId,

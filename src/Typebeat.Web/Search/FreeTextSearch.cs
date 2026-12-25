@@ -20,7 +20,8 @@ namespace Typebeat.Web.Search;
 /// whole-lexeme only, since <c>a:*</c> would match most of the catalogue.</item>
 /// <item><b>Substring</b> (tier 2): the text as a case-insensitive fragment of title, artist (both
 /// scripts), tags, source or mapper name, so mid-word fragments (<c>cula</c>) and original-script
-/// titles the <c>simple</c> parser splits oddly still match. Of several words each may be a fragment of
+/// titles the <c>simple</c> parser splits oddly still match. In quotes it is whole words in this layer too
+/// (<c>"rap"</c> leaves out trap), and the typo layer has nothing to say. Of several words each may be a fragment of
 /// another of these, as in the game's song select: a title without spaces is one lexeme, and
 /// <c>駆ける yoasobi</c> means 夜に駆ける by YOASOBI.</item>
 /// <item><b>Typo</b> (tier 3, <see cref="FreeTextPredicate.TypoWhere"/>, fallback only): every word
@@ -39,6 +40,8 @@ namespace Typebeat.Web.Search;
 /// <para>A query shorter than <see cref="MinFuzzyLength"/> keeps the substring match alone (what it
 /// has always done: <c>dr</c> is too short for a meaningful lexeme or trigram) and carries no
 /// tier.</para>
+///
+/// <para>Both sides are compared without accents (<see cref="SearchFold"/>).</para>
 ///
 /// <para>SAFETY: the SQL this emits is a fixed shape; user text only ever reaches it as parameter
 /// VALUES. The tsquery is composed IN SQL from per-word parameters with <c>&amp;&amp;</c>, and a
@@ -82,7 +85,7 @@ public static class FreeTextSearch
     /// </summary>
     public static FreeTextPredicate? Build(string? freeText)
     {
-        string text = (freeText ?? string.Empty).Trim();
+        string text = SearchFold.Fold((freeText ?? string.Empty).Trim());
         if (text.Length == 0)
             return null;
 
@@ -162,14 +165,15 @@ public static class FreeTextSearch
         // so the filter needs only the widest FTS layer.
         string where = prefix is null
             ? Substring()
-            : $"({prefix}\n OR {Substring()}{Fragments(terms, parameters)})";
+            : $"({prefix}\n OR {Fragments(terms, parameters)})";
 
         // Text with no lexeme at all (punctuation only) has the substring layer alone, so no tier.
         string? tier = exact is null
             ? null
             : $"(CASE WHEN {exact} THEN {TierExact} WHEN {prefix} THEN {TierPrefix} ELSE {TierSubstring} END)";
 
-        return new FreeTextPredicate(where, tier, Typo(words, phrases, parameters), parameters);
+        // Quotes ask for exactly these words, so nothing that only resembles them stands in for them.
+        return new FreeTextPredicate(where, tier, phrases.Count == 0 ? Typo(words, parameters) : null, parameters);
     }
 
     /// <summary>
@@ -189,7 +193,7 @@ public static class FreeTextSearch
     /// them by their runs (<c>don't</c>, <c>Jay-Z</c>) and others not (<c>ac/dc</c> and <c>n.w.a</c> whole,
     /// <c>blink-182</c> as <c>blink</c> and <c>-182</c>), so such a term matches by its runs or as it was typed.
     /// </summary>
-    private sealed record Term(string Typed, IReadOnlyList<string> Runs, bool Quoted)
+    private sealed record Term(string Typed, IReadOnlyList<string> Runs, bool Quoted, bool Open)
     {
         public bool HasPunctuation => Typed.Count(c => !char.IsWhiteSpace(c)) > Runs.Sum(run => run.Length);
     }
@@ -203,13 +207,14 @@ public static class FreeTextSearch
         {
             // Odd segments sit between a pair of quote marks (or after an unclosed one).
             bool quoted = i % 2 == 1;
+            bool open = quoted && i == segments.Length - 1;
 
             foreach (string typed in quoted ? [segments[i]] : segments[i].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             {
                 var runs = lexeme_run.Matches(typed).Select(m => m.Value.ToLowerInvariant()).ToList();
 
                 if (runs.Count > 0)
-                    terms.Add(new Term(typed, runs, quoted));
+                    terms.Add(new Term(typed, runs, quoted, open));
             }
         }
 
@@ -232,9 +237,9 @@ public static class FreeTextSearch
     /// is compared as <c>real</c>, the type <c>word_similarity</c> returns: against a numeric literal
     /// a real 0.4 reads as 0.40000000596 and slips over its own threshold.
     /// </summary>
-    private static string? Typo(IReadOnlyList<string> words, IReadOnlyList<string> phrases, Dictionary<string, object> parameters)
+    private static string? Typo(IReadOnlyList<string> words, Dictionary<string, object> parameters)
     {
-        var typoWords = words.Concat(phrases.SelectMany(ph => ph.Split(' ')))
+        var typoWords = words
             .Where(w => w.Length >= MinFuzzyLength)
             .Distinct()
             .Take(MaxTypoWords)
@@ -250,17 +255,22 @@ public static class FreeTextSearch
         {
             string name = $"{param_prefix}t{i}";
             parameters[name] = typoWords[i];
-            clauses.Add($"(word_similarity(@{name}, s.title) > {threshold} OR word_similarity(@{name}, s.artist) > {threshold})");
+            clauses.Add($"(word_similarity(@{name}, search_fold(s.title)) > {threshold} OR word_similarity(@{name}, search_fold(s.artist)) > {threshold})");
         }
 
         return "(" + string.Join("\n AND ", clauses) + ")";
     }
 
-    /// <summary>Every one of several terms as a fragment of any column, or nothing for a single term, which the whole text covers.</summary>
-    private static string? Fragments(IReadOnlyList<Term> terms, Dictionary<string, object> parameters)
+    /// <summary>
+    /// The substring layer: the whole text as a fragment of any column, or every one of several terms as one. A quoted term
+    /// is whole words here too, as in the game, and then the whole text is no fragment to look for.
+    /// </summary>
+    private static string Fragments(IReadOnlyList<Term> terms, Dictionary<string, object> parameters)
     {
-        if (terms.Count < 2)
-            return null;
+        bool quoted = terms.Any(t => t.Quoted);
+
+        if (terms.Count < 2 && !quoted)
+            return Substring();
 
         var clauses = new List<string>();
 
@@ -272,19 +282,27 @@ public static class FreeTextSearch
             // A single Latin letter or digit is a fragment of nearly everything, so it has to be a word of its own here too.
             bool wholeWord = typed.Length == 1 && char.IsAscii(typed[0]);
 
-            parameters[param_prefix + name] = wholeWord ? typed : "%" + EscapeLike(typed) + "%";
-            clauses.Add(wholeWord ? $"s.search @@ plainto_tsquery('simple', @{param_prefix}{name})" : Substring(name));
+            parameters[param_prefix + name] = wholeWord && !term.Quoted ? typed : "%" + EscapeLike(typed) + "%";
+
+            if (term.Quoted)
+                parameters[$"{param_prefix}{name}w"] = SearchFold.WholeWords(typed, term.Open);
+
+            clauses.Add(wholeWord && !term.Quoted
+                ? $"s.search @@ plainto_tsquery('simple', @{param_prefix}{name})"
+                : Substring(name, term.Quoted ? name + "w" : null));
         }
 
-        return "\n OR (" + string.Join("\n AND ", clauses) + ")";
+        string each = "(" + string.Join("\n AND ", clauses) + ")";
+        return quoted ? each : $"{Substring()}\n OR {each}";
     }
 
-    private static string Substring(string name = "like")
-        => $"""
-            (s.title ILIKE @{param_prefix}{name} OR s.title_unicode ILIKE @{param_prefix}{name}
-             OR s.artist ILIKE @{param_prefix}{name} OR s.artist_unicode ILIKE @{param_prefix}{name}
-             OR s.tags ILIKE @{param_prefix}{name} OR s.source ILIKE @{param_prefix}{name} OR u.username::text ILIKE @{param_prefix}{name})
-            """;
+    /// <summary>The title and the artist are in one column in both scripts, a line each (101_search_folding.sql).</summary>
+    private static string Substring(string name = "like", string? words = null)
+    {
+        string? whole = words is null ? null : param_prefix + words;
+        string[] columns = ["s.title_folded", "s.artist_folded", "s.tags_folded", "s.source_folded", "u.username::text"];
+        return "(" + string.Join(" OR ", columns.Select(column => BeatmapSearchSql.Matches(column, param_prefix + name, whole))) + ")";
+    }
 }
 
 /// <param name="Where">The literal match: a parenthesised boolean expression to AND into the WHERE

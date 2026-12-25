@@ -154,7 +154,7 @@ public sealed class ResetPasswordModel(
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
         return await conn.QuerySingleOrDefaultAsync<PendingUser>(
-            "SELECT id, username, email FROM users WHERE id = @userId AND restricted = false",
+            "SELECT id, username, email FROM users WHERE id = @userId AND restricted = false AND deleted_at IS NULL",
             new { userId });
     }
 

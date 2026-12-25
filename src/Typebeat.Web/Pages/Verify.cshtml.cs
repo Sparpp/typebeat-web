@@ -32,6 +32,9 @@ public sealed class VerifyModel(
 
     public string MaskedEmail { get; private set; } = string.Empty;
 
+    /// <summary>Whether there is a code to enter. None is sent once the hour's codes are used up.</summary>
+    public bool CodeSent { get; private set; }
+
     public string? Error { get; private set; }
     public string? Status { get; private set; }
 
@@ -50,6 +53,7 @@ public sealed class VerifyModel(
 
         Purpose = pending.Purpose;
         MaskedEmail = EmailCodeFlow.Mask(user.Email);
+        CodeSent = await codes.HasLiveCodeAsync(pending.UserId, pending.Purpose, HttpContext.RequestAborted);
 
         // The outcome of a resend, carried across its redirect (see OnPostResendAsync).
         Status = TempData[StatusKey] as string;
@@ -75,6 +79,7 @@ public sealed class VerifyModel(
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
             Error = CodeRefusal(result);
+            CodeSent = result.Status == EmailCodeService.VerifyStatus.Burned || result.AttemptsRemaining > 0;
             return Page();
         }
 
@@ -85,9 +90,16 @@ public sealed class VerifyModel(
         // needs the reviewer/admin role.
         await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
         {
-            await conn.ExecuteAsync(
-                "UPDATE users SET verified_at = now() WHERE id = @id AND verified_at IS NULL",
+            int still = await conn.ExecuteAsync(
+                "UPDATE users SET verified_at = COALESCE(verified_at, now()) WHERE id = @id AND deleted_at IS NULL",
                 new { id = pending.UserId });
+
+            // Erased since the code was read, by a new sign-up that took its name (AccountCreation).
+            if (still == 0)
+            {
+                challenge.Clear(HttpContext);
+                return Redirect(returning.SignInAgain(HttpContext));
+            }
         }
 
         // "Remember me" (carried from the login form through the challenge cookie) mints a 30-day
@@ -163,15 +175,15 @@ public sealed class VerifyModel(
     private static string remainingHint(int attemptsRemaining)
         => attemptsRemaining > 0
             ? $"That code is incorrect or has expired. You have {attemptsRemaining} attempt{(attemptsRemaining == 1 ? "" : "s")} left"
-            : "That code is incorrect or has expired. Your next incorrect attempt will require a new code";
+            : "That code is incorrect or has expired";
 
-    // Fails closed: restricted users are treated as non-existent here (no session is ever minted
+    // Fails closed: restricted and erased users are treated as non-existent here (no session is ever minted
     // for them), matching the bearer/cookie auth paths.
     private async Task<PendingUser?> loadPendingAsync(long userId)
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
         var user = await conn.QuerySingleOrDefaultAsync<PendingUser>(
-            "SELECT email, restricted FROM users WHERE id = @userId",
+            "SELECT email, restricted FROM users WHERE id = @userId AND deleted_at IS NULL",
             new { userId });
 
         if (user is null || user.Restricted)

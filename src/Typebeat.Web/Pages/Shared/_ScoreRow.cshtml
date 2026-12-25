@@ -23,9 +23,18 @@
     </div>
     <div class="score-row__mapcol">
         <span class="score-row__titlerow">
-            <a class="score-row__map" href="/beatmapsets/@Model.SetId?diff=@Model.BeatmapId" title="@displayTitle [@displayArtist]">
-                @displayTitle <span class="score-row__artist">[@displayArtist]</span>
-            </a>
+            @if (Model.OwnerRestricted)
+            {
+                <span class="score-row__map" title="@displayTitle [@displayArtist]">
+                    @displayTitle <span class="score-row__artist">[@displayArtist]</span>
+                </span>
+            }
+            else
+            {
+                <a class="score-row__map" href="/beatmapsets/@Model.SetId?diff=@Model.BeatmapId" title="@displayTitle [@displayArtist]">
+                    @displayTitle <span class="score-row__artist">[@displayArtist]</span>
+                </a>
+            }
         </span>
         @if (!string.IsNullOrEmpty(Model.Version))
         {
@@ -33,8 +42,8 @@
         }
     </div>
     <span class="grade @Model.GradeClass">@Model.GradeLabel</span>
-    <span class="score-row__completion" title="completion">@((Model.Completion * 100).ToString("0.00", CultureInfo.InvariantCulture))%</span>
-    <span class="score-row__acc" title="accuracy">@((Model.Accuracy * 100).ToString("0.00", CultureInfo.InvariantCulture))%</span>
+    <span class="score-row__completion" title="completion">@CutNumber.Percent(Model.Completion)</span>
+    <span class="score-row__acc" title="accuracy">@CutNumber.Percent(Model.Accuracy)</span>
     @* pp, opt-in per row (only the Best scores section sets this today; see ScoreRowModel.Pp),
        and on that section the row's headline figure, since it is what the section is ordered by.
        0 is an honest value (a custom-rate or not-yet-priced play), it still renders, just quieter. *@

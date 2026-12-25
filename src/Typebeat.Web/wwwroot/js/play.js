@@ -294,9 +294,9 @@
 
     // The site's "0.0#" star format (at least one decimal, at most two, no trailing zero in the
     // second place), so a pill here reads exactly as the same map's pill on /beatmapsets does:
-    // 5 -> "5.0", 4.2 -> "4.2", 4.25 -> "4.25".
+    // 5 -> "5.0", 4.2 -> "4.2", 4.25 -> "4.25". Cut, never rounded up, as the game and the pages do (CutNumber.cs).
     function formatStars(stars) {
-        const s = Number(stars || 0).toFixed(2);
+        const s = (Math.floor(Number(stars || 0) * 100 + 1e-9) / 100).toFixed(2);
         return s.charAt(s.length - 1) === '0' ? s.slice(0, -1) : s;
     }
 

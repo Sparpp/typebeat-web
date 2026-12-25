@@ -30,7 +30,8 @@ public static class ProfileQueries
                best.total_score AS TotalScore,
                best.ended_at   AS Date,
                best.mods       AS ModsJson,
-               b.id            AS BeatmapId
+               b.id            AS BeatmapId,
+               (SELECT mapper.restricted FROM users mapper WHERE mapper.id = s.owner_id) AS OwnerRestricted
         """;
 
     // What each section's row-set fragment (Scoring/ProfileScores) has to project for the
@@ -43,10 +44,10 @@ public static class ProfileQueries
         sc.ended_at, sc.mods::text AS mods, sc.replay_key IS NOT NULL AS has_replay
         """;
 
-    /// <summary>The unrestricted user with this name (case-insensitive: the parameter is cast to citext, since a bare text param makes Postgres pick text = text), or null.</summary>
+    /// <summary>The user with this name, neither restricted nor deleted (case-insensitive: the parameter is cast to citext, since a bare text param makes Postgres pick text = text), or null.</summary>
     public static Task<long?> IdByNameAsync(NpgsqlConnection conn, string name)
         => conn.ExecuteScalarAsync<long?>(
-            "SELECT id FROM users WHERE username = @name::citext AND NOT restricted",
+            "SELECT id FROM users WHERE username = @name::citext AND NOT restricted AND deleted_at IS NULL",
             new { name });
 
     public static Task<ProfileModel.UserHeader?> HeaderAsync(NpgsqlConnection conn, long id)
@@ -205,7 +206,9 @@ public static class ProfileQueries
                     s.artist_unicode AS ArtistUnicode,
                     CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                     mp.plays AS Plays,
-                    b.id     AS BeatmapId
+                    b.id     AS BeatmapId,
+                    b.version_name AS Version,
+                    (SELECT mapper.restricted FROM users mapper WHERE mapper.id = s.owner_id) AS OwnerRestricted
              FROM ({ProfileScores.MostPlayedOfUserSql}) mp
              JOIN beatmaps b ON b.id = mp.beatmap_id
              JOIN beatmapsets s ON s.id = b.set_id
@@ -227,16 +230,17 @@ public static class ProfileQueries
              """,
             new { id, ownProfile, viewerId })).ToList();
 
-    public static async Task<List<BeatmapsetCardModel>> FavouritesAsync(NpgsqlConnection conn, long id, long viewerId, int limit)
+    /// <summary>The published maps a player has favourited, the latest first, for the profile's block and for the list of all of them.</summary>
+    public static async Task<List<BeatmapsetCardModel>> FavouritesAsync(NpgsqlConnection conn, long id, long viewerId, int limit, long offset = 0)
         => (await conn.QueryAsync<BeatmapsetCardModel>(
             $"""
              {BeatmapsetCardSql.Select}
              JOIN favourites fav ON fav.set_id = s.id AND fav.user_id = @id
              WHERE s.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)
              ORDER BY fav.created_at DESC, s.id DESC
-             LIMIT {limit}
+             LIMIT {limit} OFFSET @offset
              """,
-            new { id, viewerId })).ToList();
+            new { id, viewerId, offset })).ToList();
 
     /// <summary>Ranked plays and published sets, the counts the sitemap's profile query reads (backlog 418).</summary>
     public static Task<(long, long)> IndexableCountsAsync(NpgsqlConnection conn, long id)

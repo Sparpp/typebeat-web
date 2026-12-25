@@ -353,6 +353,52 @@ public class SeoTest
         Assert.That(canonicalOf(html), Is.EqualTo("https://typebeat.sh/play"));
     }
 
+    /// <summary>A link to a map's play is shown as the map's page is, and a link that names a difficulty names it, on both pages.</summary>
+    [TestCase(false, "Twin Peaks Typing")]
+    [TestCase(true, "Twin Peaks Typing [twin easy]")]
+    public async Task ALinkToAMapOrItsPlay_IsSharedAsTheMap(bool named, string shown)
+    {
+        long id = PublicSiteSeed.MultiDiffSetId;
+        string diff = named ? $"diff={PublicSiteSeed.MultiDiffEasyId}" : string.Empty;
+        string page = await getHtmlAsync($"/beatmapsets/{id}{(named ? "?" + diff : string.Empty)}");
+        string play = await getHtmlAsync($"/play?set={id}{(named ? "&" + diff : string.Empty)}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(metaOf(page, "property", "og:title"), Is.EqualTo($"The Two Ways - {shown} · type!beat"));
+
+            foreach (string name in new[] { "og:title", "og:description", "og:image" })
+                Assert.That(metaOf(play, "property", name), Is.EqualTo(metaOf(page, "property", name)), name);
+
+            Assert.That(metaOf(page, "property", "og:url"), Is.EqualTo($"https://typebeat.sh/beatmapsets/{id}{(named ? "?" + diff : string.Empty)}"));
+            Assert.That(metaOf(play, "property", "og:url"), Is.EqualTo($"https://typebeat.sh/play?set={id}{(named ? "&" + diff : string.Empty)}"));
+            Assert.That(titleOf(play), Is.EqualTo("Play online · type!beat"), "the tab is the player's");
+        });
+    }
+
+    [Test]
+    public async Task APlayLinkToAMapThatIsNotPublic_IsSharedAsThePlayer()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        long owner = await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO users (username, email, password_hash, country_code, restricted) VALUES ('share barred', 'share.barred@example.com', 'x', 'US', true) RETURNING id");
+
+        foreach (var (ownerId, status) in new[] { (owner, "ranked"), (WebsiteFixture.SeededUserId, "hidden"), (WebsiteFixture.SeededUserId, "removed") })
+        {
+            long id = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO beatmapsets (owner_id, title, artist, status) VALUES (@ownerId, 'Unshared Song', 'Nobody', @status) RETURNING id", new { ownerId, status });
+
+            string html = await getHtmlAsync($"/play?set={id}");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(metaOf(html, "property", "og:title"), Is.EqualTo("Play online · type!beat"), status);
+                Assert.That(metaOf(html, "property", "og:url"), Is.EqualTo("https://typebeat.sh/play"), status);
+                Assert.That(html, Does.Not.Contain("Unshared Song"), status);
+            });
+        }
+    }
+
     [Test]
     public async Task ErrorPage_IsNoIndex()
     {

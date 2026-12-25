@@ -188,7 +188,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         string CountryCode,
         long BoardRank,
         long Population,
-        long BeatmapId)
+        long BeatmapId,
+        bool OwnerRestricted)
     {
         /// <summary>Title, or its original non-romanized text when the viewer prefers that.</summary>
         public string DisplayTitle(bool preferOriginal) => MetadataDisplay.Pick(Title, TitleUnicode, preferOriginal);
@@ -498,7 +499,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                             u.country_code::text AS CountryCode,
                             top.board_rank AS BoardRank,
                             top.population AS Population,
-                            b.id AS BeatmapId
+                            b.id AS BeatmapId,
+                            (SELECT mapper.restricted FROM users mapper WHERE mapper.id = bs.owner_id) AS OwnerRestricted
                      FROM (
                          SELECT ranked.id, ranked.user_id, ranked.beatmap_id, ranked.pp, ranked.board_rank,
                                 count(*) OVER () AS population

@@ -5,8 +5,8 @@
 @using Typebeat.Web.Scoring
 @model Typebeat.Web.Pages.Users.ProfileModel
 @{
-    // Where a no-JS follow/watch submit sends the user back to (this profile, query string kept).
-    string followReturnUrl = Model.Request.Path + Model.Request.QueryString;
+    // Where a no-JS follow/watch submit sends the user back to (this profile, query string kept, but not that of a refused follow).
+    string followReturnUrl = Model.Request.Path + (Model.FollowNotice is null ? Model.Request.QueryString : QueryString.Empty);
 
     // Owner-only chrome: the reorder handles, the hidden form that carries their antiforgery
     // token, and the script that wires them. Everything else on this page is identical for
@@ -73,38 +73,32 @@
             <div class="profile-header__actions">
                 @if (Model.CurrentUser is not null)
                 {
-                    @* A deleted account can only be let go of. *@
-                    @if (!Model.ProfileUser.Deleted || Model.FollowState.ViewerFollows)
-                    {
-                        <form class="js-follow-form" method="post" asp-page="/Users/Profile"
-                              asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Follow">
-                            <input type="hidden" name="returnUrl" value="@followReturnUrl" />
-                            <button type="submit" class="btn btn-small @(Model.FollowState.ViewerFollows ? "btn-ghost is-on" : "btn-primary")"
-                                    data-follow-btn data-follow-kind="user"
-                                    name="on" value="@(Model.FollowState.ViewerFollows ? "false" : "true")">
-                                @(Model.FollowState.ViewerFollows ? "following" : "follow")
-                            </button>
-                        </form>
-                    }
-                    @if (!Model.ProfileUser.Deleted || Model.FollowState.ViewerWatches)
-                    {
-                        <form class="js-follow-form" method="post" asp-page="/Users/Profile"
-                              asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Watch">
-                            <input type="hidden" name="returnUrl" value="@followReturnUrl" />
-                            <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
-                                    data-follow-btn data-follow-kind="mapper"
-                                    name="on" value="@(Model.FollowState.ViewerWatches ? "false" : "true")"
-                                    title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
-                                    aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
-                                <span aria-hidden="true">&#128276;</span>
-                            </button>
-                        </form>
-                    }
+                    <form class="js-follow-form" method="post" asp-page="/Users/Profile"
+                          asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Follow">
+                        <input type="hidden" name="returnUrl" value="@followReturnUrl" />
+                        <button type="submit" class="btn btn-small @(Model.FollowState.ViewerFollows ? "btn-ghost is-on" : "btn-primary")"
+                                data-follow-btn data-follow-kind="user"
+                                name="on" value="@(Model.FollowState.ViewerFollows ? "false" : "true")">
+                            @(Model.FollowState.ViewerFollows ? "following" : "follow")
+                        </button>
+                    </form>
+                    <form class="js-follow-form" method="post" asp-page="/Users/Profile"
+                          asp-route-idOrName="@Model.ProfileUser.Id" asp-page-handler="Watch">
+                        <input type="hidden" name="returnUrl" value="@followReturnUrl" />
+                        <button type="submit" class="bell-btn @(Model.FollowState.ViewerWatches ? "is-on" : "")"
+                                data-follow-btn data-follow-kind="mapper"
+                                name="on" value="@(Model.FollowState.ViewerWatches ? "false" : "true")"
+                                title="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")"
+                                aria-label="@(Model.FollowState.ViewerWatches ? "Unwatch" : "Watch")">
+                            <span aria-hidden="true">&#128276;</span>
+                        </button>
+                    </form>
                 }
-                else if (!Model.ProfileUser.Deleted)
+                else
                 {
-                    <a class="btn btn-primary btn-small" href="/login" title="Sign in to follow">follow</a>
-                    <a class="bell-btn" href="/login" title="Sign in" aria-label="Sign in">
+                    string signIn = "/login" + ReturnAddress.QueryFor($"/users/{Model.ProfileUser.Id}");
+                    <a class="btn btn-primary btn-small" href="@signIn" title="Sign in to follow">follow</a>
+                    <a class="bell-btn" href="@signIn" title="Sign in" aria-label="Sign in">
                         <span aria-hidden="true">&#128276;</span>
                     </a>
                 }
@@ -112,6 +106,11 @@
         }
     </div>
 </section>
+
+@if (Model.FollowNotice is string followNotice)
+{
+    <div class="alert-error">@followNotice</div>
+}
 
 @if (!string.IsNullOrWhiteSpace(Model.ProfileUser.Description))
 {
@@ -259,9 +258,26 @@
                                 <div class="cover-fallback" aria-hidden="true"></div>
                             }
                         </div>
-                        <a class="score-row__map" href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@mpTitle [@mpArtist]">
-                            @mpTitle <span class="score-row__artist">[@mpArtist]</span>
-                        </a>
+                        <div class="score-row__mapcol">
+                            <span class="score-row__titlerow">
+                                @if (row.OwnerRestricted)
+                                {
+                                    <span class="score-row__map" title="@mpTitle [@mpArtist]">
+                                        @mpTitle <span class="score-row__artist">[@mpArtist]</span>
+                                    </span>
+                                }
+                                else
+                                {
+                                    <a class="score-row__map" href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@mpTitle [@mpArtist]">
+                                        @mpTitle <span class="score-row__artist">[@mpArtist]</span>
+                                    </a>
+                                }
+                            </span>
+                            @if (!string.IsNullOrEmpty(row.Version))
+                            {
+                                <span class="score-row__diff">@row.Version</span>
+                            }
+                        </div>
                         <span class="score-row__plays">@row.Plays.ToString("N0", CultureInfo.InvariantCulture) @(row.Plays == 1 ? "play" : "plays")</span>
                     </div>
                 }
@@ -378,7 +394,9 @@
             </div>
             @if (Model.HasMoreFavourites)
             {
-                <p class="profile-empty faint">latest @Model.Favourites.Count</p>
+                <div class="show-more">
+                    <a class="btn btn-ghost" href="/users/@Model.ProfileUser.Id/favourites">show all</a>
+                </div>
             }
         }
     </section>;
@@ -434,7 +452,7 @@
             <div class="stat-row"><span class="stat-row__label">First places</span><span class="stat-row__value">@Model.FirstPlaceCount.ToString("N0", CultureInfo.InvariantCulture)</span></div>
             <div class="stat-row"><span class="stat-row__label">Replays watched by others</span><span class="stat-row__value">@Model.ReplayViewCount.ToString("N0", CultureInfo.InvariantCulture)</span></div>
             <div class="stat-row"><span class="stat-row__label">Play time</span><span class="stat-row__value">@ProfileModel.FormatPlayTime(Model.PlayTimeS)</span></div>
-            <div class="stat-row"><span class="stat-row__label">Accuracy</span><span class="stat-row__value">@(Model.Accuracy is double acc ? (acc * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%" : "-")</span></div>
+            <div class="stat-row"><span class="stat-row__label">Accuracy</span><span class="stat-row__value">@(Model.Accuracy is double acc ? CutNumber.Percent(acc) : "-")</span></div>
             <div class="grade-counts">
                 <div class="grade-count"><span class="grade grade--ss">SS</span><span class="grade-count__num">@Model.Grades.Ss</span></div>
                 <div class="grade-count"><span class="grade grade--s">S</span><span class="grade-count__num">@Model.Grades.S</span></div>

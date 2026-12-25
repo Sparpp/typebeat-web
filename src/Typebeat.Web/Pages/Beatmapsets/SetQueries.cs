@@ -1,4 +1,5 @@
 using Dapper;
+using Newtonsoft.Json;
 using Npgsql;
 using Typebeat.Web.Scoring;
 
@@ -152,14 +153,30 @@ public static class SetQueries
     /// <summary>
     /// Saves the set's plain-text description. Permission IS the WHERE clause (owner or map
     /// reviewer): an unpermitted or nonexistent target matches no row, and the caller answers
-    /// NotFound. Returns the rows changed.
+    /// NotFound. A reviewer's change to somebody else's text is recorded with the old and the new
+    /// one, together with it or not at all. Returns whether there was a set to save it on.
     /// </summary>
-    public static Task<int> UpdateDescriptionAsync(NpgsqlConnection conn, long id, string description, long uid, bool canReview)
-        => conn.ExecuteAsync(
-            """
-            UPDATE beatmapsets
-            SET description = @description
-            WHERE id = @id AND (owner_id = @uid OR @canReview)
-            """,
-            new { id, description, uid, canReview });
+    public static async Task<bool> UpdateDescriptionAsync(NpgsqlConnection conn, long id, string description, long uid, bool canReview, CancellationToken ct = default)
+    {
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Description)?>(
+            "SELECT owner_id, description FROM beatmapsets WHERE id = @id AND (owner_id = @uid OR @canReview) FOR UPDATE",
+            new { id, uid, canReview }, tx);
+
+        if (set is not { } before)
+            return false;
+
+        await conn.ExecuteAsync("UPDATE beatmapsets SET description = @description WHERE id = @id", new { id, description }, tx);
+
+        if (before.OwnerId != uid && before.Description != description)
+        {
+            await conn.ExecuteAsync(
+                "INSERT INTO moderation_actions (actor_id, set_id, action, note) VALUES (@uid, @id, 'description_edit', @note)",
+                new { uid, id, note = JsonConvert.SerializeObject(new { before = before.Description, after = description }) }, tx);
+        }
+
+        await tx.CommitAsync(ct);
+        return true;
+    }
 }

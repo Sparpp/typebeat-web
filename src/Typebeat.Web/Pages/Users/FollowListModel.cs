@@ -1,6 +1,7 @@
 using System.Globalization;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Social;
 
@@ -43,9 +44,7 @@ public abstract class FollowListModel(Db db) : TypebeatPageModel
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        var owner = await conn.QuerySingleOrDefaultAsync<ProfileRef>(
-            "SELECT id AS Id, username::text AS Username FROM users WHERE id = @id AND NOT restricted",
-            new { id });
+        var owner = await OwnerAsync(conn, id);
 
         if (owner is null)
             return NotFound();
@@ -84,6 +83,12 @@ public abstract class FollowListModel(Db db) : TypebeatPageModel
 
         return Page();
     }
+
+    /// <summary>The player a list under a profile belongs to, or null when there is no such profile.</summary>
+    public static Task<ProfileRef?> OwnerAsync(NpgsqlConnection conn, long id)
+        => conn.QuerySingleOrDefaultAsync<ProfileRef?>(
+            "SELECT id AS Id, username::text AS Username FROM users WHERE id = @id AND NOT restricted AND deleted_at IS NULL",
+            new { id });
 
     /// <summary>"3 followers" / "1 follower", with the count formatted like every other counter.</summary>
     public string CountLabel(string singular, string plural)

@@ -111,6 +111,7 @@ public class EmailVerificationTest
             Assert.That(html, Does.Contain(attempt < 5
                 ? $"You have {5 - attempt} attempt"
                 : "Too many incorrect attempts. Request a new code"));
+            Assert.That(html, Does.Contain("We emailed"));
         }
 
         // Even the CORRECT code no longer works; it was burned.
@@ -263,6 +264,7 @@ public class EmailVerificationTest
             Assert.That(login.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/verify"));
             Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(0));
             Assert.That(html, Does.Contain(VerifyModel.ResendStatus(EmailCodeService.IssueStatus.TooMany)));
+            Assert.That(html, Does.Not.Contain("We emailed"));
         });
     }
 
