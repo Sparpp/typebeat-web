@@ -20,20 +20,45 @@ const keys = (() => {
     return map;
 })();
 
+const isMac = navigator.platform.startsWith('Mac');
+
+// The letter of a key: the one it types where that is a Latin one, else the one at its place on a US keyboard.
+function letterOf(event) {
+    return /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.startsWith('Key') ? event.code[3].toLowerCase() : '';
+}
+
 // Keys the browser keeps: reloading, developer tools, fullscreen and the clipboard shortcuts (whose
 // paste event carries the text the game reads).
 function browserKeeps(event) {
     if (['F5', 'F11', 'F12'].includes(event.code)) return true;
+    if (event.shiftKey && event.code === 'Insert') return true; // pastes as well
     const command = event.ctrlKey || event.metaKey;
     if (!command) return false;
-    if (['KeyR', 'KeyW', 'KeyT', 'KeyN', 'KeyQ', 'KeyL', 'KeyV', 'KeyC', 'KeyX'].includes(event.code)) return true;
-    return event.shiftKey && ['KeyI', 'KeyJ', 'KeyC'].includes(event.code);
+    const letter = letterOf(event);
+    if (['r', 'w', 't', 'n', 'q', 'l', 'v', 'c', 'x'].includes(letter)) return true;
+    return event.shiftKey && ['i', 'j', 'c'].includes(letter);
 }
+
+// What a US keyboard types, which is what the game takes every keyboard for until the page says otherwise.
+const usKeys = (() => {
+    const map = new Map(Object.entries({
+        Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', IntlBackslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
+    }));
+    for (let i = 0; i <= 9; i++) map.set('Digit' + i, String(i));
+    for (let i = 0; i < 26; i++) map.set('Key' + String.fromCharCode(65 + i), String.fromCharCode(97 + i));
+    return map;
+})();
+
+// The letters which a French and a German keyboard have in other places. One of them tells the others.
+const movedLetters = [{ KeyQ: 'a', KeyA: 'q', KeyW: 'z', KeyZ: 'w' }, { KeyY: 'z', KeyZ: 'y' }];
 
 export function createHost(canvas, { window: win, clipboard, files }) {
     let textActive = false;
     let composing = false;
     let locked = false;
+    let inputMethods = true; // whether the game wants what an input method makes of the keys, or the keys as they are
+    let inputMethodSeen = false;
+    let composedKey = null;
 
     // A hidden text field receives typed text and IME compositions, so the OS keyboard layout,
     // dead keys, input methods and on-screen keyboards all work as they do for any web page.
@@ -54,16 +79,50 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     };
 
     // Site controls own their input, even while a game screen
-    // (e.g. song select) has requested text entry or an IME composition.
-    const ownsInput = () => !document.querySelector('.site-nav :focus') && document.getElementById('loading')?.hidden;
+    // (e.g. song select) has requested text entry or an IME composition. So does an open panel of theirs, wherever the focus is.
+    const ownsInput = () => !document.querySelector('.site-nav :focus, .site-nav [data-notif].is-open, .site-nav [data-user-menu][open]')
+        && document.getElementById('loading')?.hidden;
     const focusField = () => {
         if (textActive && ownsInput()) field.focus({ preventScroll: true });
     };
-    // Keyboard.
+    // Keyboard. A key let go while another window or the browser's own controls have the focus (Alt+Tab, say) sends
+    // no keyup here, so every held key is let go as the focus leaves, as SDL does on desktop.
+    const held = new Set();
+    const releaseKeys = () => {
+        for (const code of held) win.KeyEvent(code, false);
+        held.clear();
+    };
+
+    // Tells the game what the player's keys type, for its shortcuts, which go by the letters on the keys.
+    const typed = new Map(usKeys);
+    const learn = entries => {
+        const news = entries.filter(([code, text]) => keys[code] && typed.get(code) !== text);
+        if (!news.length) return;
+        for (const [code, text] of news) typed.set(code, text);
+        win.Keymap(news.map(([code]) => keys[code]), news.map(([, text]) => text));
+    };
+    // Only Chromium says it at once. Elsewhere, and when the player changes the layout, a key tells it by what it types.
+    navigator.keyboard?.getLayoutMap?.().then(map => learn([...map])).catch(() => { });
+
     function key(event, down) {
         if (down && !ownsInput()) return;
         const code = keys[event.code];
-        if (code) win.KeyEvent(code, down);
+        if (code) {
+            if (down && usKeys.has(event.code) && /^[a-z]$/i.test(event.key) && !event.altKey && !event.metaKey && !event.getModifierState('AltGraph')) {
+                const letter = event.key.toLowerCase();
+                learn(Object.entries(movedLetters.find(letters => letters[event.code] === letter) ?? { [event.code]: letter }));
+            }
+            if (down) held.add(code);
+            else held.delete(code);
+            win.KeyEvent(code, down);
+            // macOS sends no keyup for a key let go while Command is down, so the game sees it let go at once.
+            if (isMac && down && event.metaKey && !['Meta', 'Shift', 'Control', 'Alt'].includes(event.key)) {
+                held.delete(code);
+                win.KeyEvent(code, false);
+            }
+            if (!down && event.key === 'Meta') releaseKeys();
+        }
+        composedKey = down ? event : null;
         if (event.getModifierState) win.CapsLock(event.getModifierState('CapsLock'));
 
         if (!down || browserKeeps(event)) return;
@@ -84,12 +143,45 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             win.Text(event.data);
         field.value = '';
     });
-    field.addEventListener('compositionstart', () => { composing = true; });
+    // A play is typed as the keys are, so an input method that takes them is to be switched off, as on desktop. Browsers do
+    // that for a password field only, which the field becomes once there is one. An accent waiting for its letter is none.
+    function switchInputMethodOff() {
+        inputMethodSeen = true;
+        composing = false;
+        const taken = composedKey;
+        setFieldType();
+        if (taken && usKeys.has(taken.code) && taken.code.startsWith('Key'))
+            win.Text(taken.getModifierState('CapsLock') !== taken.shiftKey ? typed.get(taken.code).toUpperCase() : typed.get(taken.code));
+    }
+    function setFieldType() {
+        const type = inputMethodSeen && !inputMethods ? 'password' : 'text';
+        if (field.type === type) return;
+        field.blur();
+        field.value = '';
+        field.type = type;
+        // The one kind of password that password managers leave alone.
+        field.setAttribute('autocomplete', type === 'password' ? 'one-time-code' : 'off');
+        focusField();
+    }
+
+    let compositionStarted = false;
+    field.addEventListener('compositionstart', () => {
+        composing = true;
+        compositionStarted = false;
+    });
     field.addEventListener('compositionupdate', event => {
+        if (!composing) return;
         const text = event.data ?? '';
+        // The signs of accents from U+02B0 on (a caron, a Mac's circumflex) are letters to Unicode.
+        if (!inputMethods && !compositionStarted && /^(?![\u02B0-\u02FF])\p{L}/u.test(text)) {
+            switchInputMethodOff();
+            return;
+        }
+        compositionStarted ||= text !== '';
         win.Composition(text, text.length, 0);
     });
     field.addEventListener('compositionend', event => {
+        if (!composing) return;
         composing = false;
         win.Composition('', 0, 0);
         if (event.data) win.Text(event.data);
@@ -105,6 +197,18 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         if (text != null) clipboard.Pasted(text);
     });
 
+    // The first button pressed comes as a pointerdown and the last one let go as a pointerup, those in between as moves.
+    // The browser is told that each was used here: otherwise it takes the mouse's back button too and leaves the page.
+    const buttonMasks = [1, 4, 2, 8, 16]; // in the order of MouseEvent.button
+    let pressed = 0;
+    const setButtons = event => {
+        const changed = pressed ^ event.buttons;
+        pressed = event.buttons;
+        for (const [button, mask] of buttonMasks.entries())
+            if (changed & mask) win.Button(button, !!(pressed & mask));
+        if (changed) event.preventDefault();
+    };
+
     // Pointer: the mouse as a mouse, fingers as touches.
     const touches = new Map();
     canvas.addEventListener('pointermove', event => {
@@ -115,6 +219,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
         }
         if (locked) win.MouseMoveBy(event.movementX * scale(), event.movementY * scale());
         else win.MouseMoveTo(...point(event));
+        if (pressed) setButtons(event);
     });
     canvas.addEventListener('pointerdown', event => {
         try { canvas.setPointerCapture?.(event.pointerId); } catch { }
@@ -130,7 +235,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             return;
         }
         win.MouseMoveTo(...point(event));
-        win.Button(event.button, true);
+        setButtons(event);
         event.preventDefault();
     });
     const release = event => {
@@ -141,7 +246,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             win.TouchEvent(index, ...point(event), false);
             return;
         }
-        win.Button(event.button, false);
+        setButtons(event);
     };
     canvas.addEventListener('pointerup', release);
     canvas.addEventListener('pointercancel', release);
@@ -157,6 +262,10 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     document.addEventListener('pointerlockchange', () => { locked = document.pointerLockElement === canvas; });
     document.addEventListener('fullscreenchange', () => {
         win.FullscreenChanged(!!document.fullscreenElement);
+        // Escape ends full screen, and the game, whose pause key it is, never hears of it. Chrome and Edge hand it over as
+        // long as full screen lasts, and end that when it is held down. Other browsers cannot, and one may refuse.
+        if (document.fullscreenElement) navigator.keyboard?.lock?.(['Escape']).catch(() => { });
+        else navigator.keyboard?.unlock?.();
         if (document.getElementById('loading').hidden) {
             canvas.focus({ preventScroll: true });
             focusField();
@@ -164,8 +273,10 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     });
 
     window.addEventListener('focus', () => win.Focus(true));
-    window.addEventListener('blur', () => win.Focus(false));
-    document.addEventListener('visibilitychange', () => win.Visibility(document.visibilityState === 'visible'));
+    window.addEventListener('blur', () => {
+        releaseKeys();
+        win.Focus(false);
+    });
 
     // Files from the player's computer are written into the runtime's file system and handed over as paths.
     const store = async file => files.Store(file.name, new Uint8Array(await file.arrayBuffer()));
@@ -191,13 +302,14 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     document.body.append(picker);
 
     const imports = {
+        isMac: () => isMac,
         setTitle: title => { document.title = title; },
         setCursor: visible => { canvas.style.cursor = visible ? 'default' : 'none'; },
-        startTextInput: (type, allowIme) => {
+        startTextInput: (allowIme, numerical) => {
             textActive = true;
-            // TextInputType.Password and NumericalPassword.
-            field.type = type === 5 || type === 6 ? 'password' : 'text';
-            field.inputMode = type === 4 || type === 6 ? 'numeric' : 'text';
+            inputMethods = allowIme;
+            field.inputMode = numerical ? 'numeric' : 'text';
+            setFieldType();
             focusField();
         },
         stopTextInput: () => {

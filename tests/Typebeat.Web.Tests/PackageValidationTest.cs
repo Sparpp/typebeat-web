@@ -343,7 +343,7 @@ public class PackageValidationTest
     [Test]
     public void OversizedPackage_Throws()
     {
-        // PackageSize comes from the stream length; fake it rather than allocating 95 MB.
+        // PackageSize comes from the stream length; fake it rather than allocating 100 MB.
         var real = validPackage();
         var oversized = new ParsedPackage
         {
@@ -352,8 +352,10 @@ public class PackageValidationTest
             PackageSize = PackageValidator.MaxPackageBytes + 1,
         };
 
-        Assert.Throws<PackageValidationException>(
+        var refused = Assert.Throws<PackageValidationException>(
             () => PackageValidator.Validate(oversized, set_id, allocated, "uploader"));
+
+        Assert.That(refused!.Message, Is.EqualTo("The package exceeds the 100 MB size limit"));
     }
 
     // THE AUDIO CONTENT RULE (AudioFormatProbe): the file an AudioFilename names must be audio the

@@ -130,6 +130,9 @@ public static class Seo
         + "Disallow: /beatmapsets/*/download\n"
         + "Disallow: /download/game\n"
         + "Disallow: /play/map/\n"
+        // The browser game's own files (80 MB) and its songs. The /play page says all there is to index without them.
+        + "Disallow: /client/\n"
+        + "Disallow: /play/library\n"
         + "Allow: /\n"
         + "\n"
         + "Sitemap: " + CANONICAL_ORIGIN + "/sitemap.xml\n";
@@ -333,7 +336,7 @@ public static class Seo
         if (artist.Length > 0)
             text.Append(" by ").Append(artist);
         if (stars is > 0)
-            text.Append(", ").Append(stars.Value.ToString("0.0#", CultureInfo.InvariantCulture)).Append('★');
+            text.Append(", ").Append(CutNumber.Stars(stars.Value)).Append('★');
         text.Append(", mapped by ").Append(creator);
 
         string sep = ". ";

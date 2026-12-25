@@ -19,8 +19,8 @@ namespace Typebeat.Web.Scoring;
 /// </para>
 ///
 /// <para>
-/// A released play ranks only if its set has a ranked board now, its build is not blocked and it was
-/// played on the map as it is now. Any other is just let go, and the boot sweep judges it with the rest
+/// A released play ranks only if its map has a ranked board now, its build is not blocked, it was not
+/// taken down (<see cref="ScoreTakedowns"/>) and it was played on the map as it is now. Any other is just let go, and the boot sweep judges it with the rest
 /// (<see cref="SetRankRefund"/>).
 /// </para>
 /// </summary>
@@ -38,8 +38,9 @@ public sealed class HeldScores(Db db, DiscordRequirement requirement, CacheEvict
             $"""
             WITH due AS (
                 SELECT s.id, s.user_id, s.beatmap_id, b.set_id,
-                       bs.status IN ('ranked', 'loved')
+                       bs.status IN ('ranked', 'loved') AND {BeatmapLeaderboard.Live("b")}
                          AND NOT COALESCE(bd.blocked, false)
+                         AND {ScoreTakedowns.None("s")}
                          AND EXISTS (SELECT 1 FROM score_tokens t WHERE t.score_id = s.id AND t.beatmap_hash = b.checksum_md5) AS ranks
                 FROM scores s
                 JOIN users u ON u.id = s.user_id
@@ -76,5 +77,18 @@ public sealed class HeldScores(Db db, DiscordRequirement requirement, CacheEvict
         logger.LogInformation("Held scores: {Ranked}/{Released} ranked for {Accounts} account(s).",
             ranked, released.Count, released.Select(r => r.UserId).Distinct().Count());
         return ranked;
+    }
+
+    /// <summary>For an account that has just linked: the link stands whatever happens here, and the hourly pass tries again.</summary>
+    public async Task ReleaseAfterLinkAsync(long userId)
+    {
+        try
+        {
+            await ReleaseAsync(userId, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Releasing the held scores of user {UserId} failed", userId);
+        }
     }
 }

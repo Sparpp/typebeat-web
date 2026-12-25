@@ -64,10 +64,11 @@ public sealed class BarChartModel
 
     private const int max_axis_labels = 8;
 
-    public BarChartModel(IReadOnlyList<BarChartBar> bars, string valueNoun, string ariaLabel, string? caption = null)
+    public BarChartModel(IReadOnlyList<BarChartBar> bars, string valueNoun, string singularNoun, string ariaLabel, string? caption = null)
     {
         Bars = bars;
         ValueNoun = valueNoun;
+        SingularNoun = singularNoun;
         AriaLabel = ariaLabel;
         Caption = caption;
 
@@ -80,6 +81,9 @@ public sealed class BarChartModel
 
     /// <summary>Plural noun for the values ("plays"), used in the table view's value column.</summary>
     public string ValueNoun { get; }
+
+    /// <summary>The noun for a value of one ("play").</summary>
+    public string SingularNoun { get; }
 
     /// <summary>What the chart is, for the SVG's role="img" label.</summary>
     public string AriaLabel { get; }
@@ -127,8 +131,11 @@ public sealed class BarChartModel
     /// <summary>Thousands-separated value, for labels and the table view.</summary>
     public static string Num(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
+    /// <summary>A value with its noun: "1 play", "1,204 plays".</summary>
+    public static string Count(long value, string singular, string plural) => $"{Num(value)} {(value == 1 ? singular : plural)}";
+
     /// <summary>The hover tooltip (and screen-reader text) for one bar: "August 2026: 1,204 plays".</summary>
-    public string Tooltip(BarChartBar bar) => $"{bar.Period}: {Num(bar.Value)} {ValueNoun}";
+    public string Tooltip(BarChartBar bar) => $"{bar.Period}: {Count(bar.Value, SingularNoun, ValueNoun)}";
 
     private IReadOnlyList<BarChartSlot> layOut(IReadOnlyList<BarChartBar> bars)
     {

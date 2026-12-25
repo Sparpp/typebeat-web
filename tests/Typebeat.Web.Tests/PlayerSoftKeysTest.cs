@@ -284,7 +284,75 @@ public class PlayerSoftKeysTest
             var scrolled = at("touch", "scrolled");
             Assert.That(scrolled.GetArrayLength(), Is.EqualTo(1));
             Assert.That(scrolled[0][1].GetDouble(), Is.EqualTo(380));
+
+            // Row centre 160 behind a header that reaches 180: the visible band is [180, 300], so it moves down by 240 - 160.
+            var fromHeader = at("touch", "scrolledFromHeader");
+            Assert.That(fromHeader.GetArrayLength(), Is.EqualTo(1));
+            Assert.That(fromHeader[0][1].GetDouble(), Is.EqualTo(-80));
             Assert.That(num("touch", "viewportListenersAfterDestroy"), Is.Zero);
+        });
+    }
+
+    /// <summary>
+    /// Closing the on-screen keyboard during a play pauses it, as in the phone app: told by what shows of the page above
+    /// it, or by the field losing its focus to nothing. A pause refused so soon after the last one follows as soon as it can.
+    /// </summary>
+    [Test]
+    public void ClosingTheKeyboard_Pauses()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(flag("keyboard", "closed", "open"), Is.False, "playing with the keyboard open");
+            Assert.That(flag("keyboard", "closed", "atOnce"), Is.False, "it may only be changing");
+            Assert.That(flag("keyboard", "closed", "paused"), Is.True);
+            Assert.That(flag("keyboard", "closed", "card"), Is.True);
+            Assert.That(flag("keyboard", "closed", "resumed"), Is.True, "waits for the keyboard to come back");
+            Assert.That(flag("keyboard", "closed", "playing"), Is.True);
+            Assert.That(flag("keyboard", "closed", "again"), Is.True);
+
+            Assert.That(flag("keyboard", "done", "paused"), Is.True);
+            Assert.That(flag("keyboard", "done", "refocused"), Is.False);
+
+            Assert.That(flag("keyboard", "soonAfterAPause", "early"), Is.False);
+            Assert.That(flag("keyboard", "soonAfterAPause", "later"), Is.True);
+        });
+    }
+
+    /// <summary>A keyboard that only changes, a phone that is turned, a tap, a connected keyboard and a zoomed page do not pause.</summary>
+    [Test]
+    public void AKeyboardThatWasNotClosed_DoesNotPause()
+    {
+        Assert.Multiple(() =>
+        {
+            foreach (string run in new[] { "anotherHeight", "turned", "tapped", "connected", "zoomed" })
+                Assert.That(flag("keyboard", run, "paused"), Is.False, run);
+
+            Assert.That(flag("keyboard", "turned", "closedLater"), Is.True, "still told apart once turned");
+            Assert.That(flag("keyboard", "tapped", "focused"), Is.True);
+            Assert.That(flag("keyboard", "connected", "focused"), Is.True);
+            Assert.That(flag("keyboard", "outsideAPlay", "card"), Is.True);
+            Assert.That(flag("keyboard", "outsideAPlay", "resumed"), Is.True, "closed under the pause card is not closed during the play");
+
+            foreach (var run in at("keyboard").EnumerateObject())
+                Assert.That(run.Value.GetProperty("timersLeft").GetInt32(), Is.Zero, run.Name + " leaves nothing waiting");
+        });
+    }
+
+    /// <summary>
+    /// The player has no settings, so a play takes a new install's: a space inside a word is one wrong character and gives up
+    /// nothing, the line under the lyrics has no pace colours, and the song's own place in it is not drawn.
+    /// </summary>
+    [Test]
+    public void APlayTakesTheGamesDefaults()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(num("defaults", "caret"), Is.EqualTo(2), "one character on, not at the end of the word");
+            Assert.That(keys("defaults", "states"), Is.EqualTo(new[] { "correct", "wrong", "untyped", "untyped", "untyped" }));
+            Assert.That(flag("defaults", "bands"), Is.False);
+            Assert.That(flag("defaults", "banded"), Is.False, "the plain rail stays");
+            Assert.That(at("defaults", "songCaret").GetDouble(), Is.Zero);
+            Assert.That(at("defaults", "playerCaret").GetDouble(), Is.GreaterThan(0), "the player's own caret is");
         });
     }
 

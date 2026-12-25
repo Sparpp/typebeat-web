@@ -8,7 +8,7 @@ namespace Typebeat.Web.Packages.Lyrics
     internal static class OriginalLyricAlignment
     {
         private static readonly JapaneseTextCache<(string Original, string Text, string? Language), bool> matches = new JapaneseTextCache<(string, string, string?), bool>(8192);
-        private static readonly JapaneseTextCache<(string Original, string Text, string? Language, bool Legacy), Alignment> alignments = new JapaneseTextCache<(string, string, string?, bool), Alignment>(4096);
+        private static readonly JapaneseTextCache<(string Original, string Text, string? Language, bool Legacy, bool LegacySyllables), Alignment> alignments = new JapaneseTextCache<(string, string, string?, bool, bool), Alignment>(4096);
         private static readonly char[] readingPunctuation = Typeability.PUNCTUATION.Where(c => c is not '\'' and not '-').ToArray();
 
         internal static bool Matches(string original, string text, string? language)
@@ -28,9 +28,9 @@ namespace Typebeat.Web.Packages.Lyrics
                    || JapaneseLyricGenerator.HasDictionaryReading(surface, input);
         }
 
-        internal static int? SourceCut(string original, string text, int cut, string? language, bool legacy = false)
+        internal static int? SourceCut(string original, string text, int cut, string? language, bool legacy = false, bool legacySyllables = false)
             => cut <= 0 || cut >= text.Length ? null
-                : alignments.GetOrAdd((original, text, language, legacy), static key => new Alignment(key.Original, key.Text, key.Language, key.Legacy)).SourceCut(cut);
+                : alignments.GetOrAdd((original, text, language, legacy, legacy || legacySyllables), static key => new Alignment(key.Original, key.Text, key.Language, key.Legacy, key.LegacySyllables)).SourceCut(cut);
 
         private sealed class Alignment
         {
@@ -38,12 +38,14 @@ namespace Typebeat.Web.Packages.Lyrics
             private readonly string text;
             private readonly string? language;
             private readonly bool requireSourceBoundary;
+            private readonly bool legacySyllables;
             private readonly LyricOriginals.RomanisedWord word;
             private readonly Lazy<(int[] Indices, string[] Readings)> japanese;
             private readonly Dictionary<int, int?> cuts = new Dictionary<int, int?>();
 
-            internal Alignment(string original, string text, string? language, bool legacy)
+            internal Alignment(string original, string text, string? language, bool legacy, bool legacySyllables)
             {
+                this.legacySyllables = legacySyllables;
                 requireSourceBoundary = !legacy && JapaneseReading.IsJapanese(language);
                 this.original = original;
                 this.text = text;
@@ -72,7 +74,7 @@ namespace Typebeat.Web.Packages.Lyrics
                 string dictionaryKana = JapaneseRomaji.Hiragana(string.Concat(JapaneseReading.Read(surface).Select(p => p.Kana)));
                 string? kana = (JapaneseRomaji.Matches(dictionaryKana, spelling) & JapaneseRomaji.Match.Complete) != 0
                     ? dictionaryKana : JapaneseRomaji.ReadAuthored(text);
-                return (characters.Select(c => c.Index).ToArray(), kana == null ? Array.Empty<string>() : JapaneseCharacterReadings.Split(surface, kana));
+                return (characters.Select(c => c.Index).ToArray(), kana == null ? Array.Empty<string>() : JapaneseCharacterReadings.Split(surface, kana, legacySyllables));
             }
 
             private int? sourceCut(int cut)

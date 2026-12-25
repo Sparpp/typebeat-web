@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
@@ -13,14 +14,14 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 /// The account is made by <see cref="AccountCreation.CreateExternalAsync"/>: the same username
 /// rules and uniqueness /register applies, no password, email already verified. Register's only
 /// sign-up gate, its per-IP rate limit, is honoured by drawing on the SAME budget
-/// (<see cref="RegisterModel.RegisterAttempts"/>), so Google is not a way around it. Success signs
+/// (<see cref="RegisterModel.SignUps"/>), so Google is not a way around it. Success signs
 /// in with the same session every other sign-in path mints.
 /// </summary>
 public sealed class UsernameModel(
     Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge, ReturnAddress returning)
     : TypebeatPageModel
 {
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Username { get; set; } = string.Empty;
 
     public string Email { get; private set; } = string.Empty;
@@ -36,7 +37,7 @@ public sealed class UsernameModel(
 
         var pending = cookies.ReadPending(HttpContext);
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Email = pending.Email;
         Username = ExternalLogins.SuggestUsername(pending.Name, pending.Email);
@@ -50,11 +51,13 @@ public sealed class UsernameModel(
 
         var pending = cookies.ReadPending(HttpContext);
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Email = pending.Email;
 
-        if (!RegisterModel.RegisterAttempts.Allow(HttpContext.GetRateLimitIp()))
+        string ip = HttpContext.GetRateLimitIp();
+
+        if (!RegisterModel.SignUps.Take(ip))
         {
             Error = "Too many registration attempts. Please try again later";
             return Page();
@@ -64,6 +67,7 @@ public sealed class UsernameModel(
 
         if (!result.Succeeded)
         {
+            RegisterModel.SignUps.Refused(ip);
             UsernameErrors = result.UsernameErrors;
             EmailErrors = result.EmailErrors;
             return Page();

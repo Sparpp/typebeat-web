@@ -7,8 +7,8 @@ namespace Typebeat.Web.Social;
 /// <summary>
 /// The map review change log (backlog 585, 074_map_review_changes.sql): one row for every change to a review, so the
 /// Discord bot can keep a living post of each review in the map's forum thread. <see cref="RecordAsync"/> is called by
-/// every review write in Endpoints/MapReviewEndpoints.cs; the reads here serve the bot's routes in
-/// Endpoints/BuddyReviewEndpoints.cs.
+/// every review write in Endpoints/MapReviewEndpoints.cs, and the database records a restriction of a review's author
+/// itself (094_restricted_reviews.sql); the reads here serve the bot's routes in Endpoints/BuddyReviewEndpoints.cs.
 ///
 /// <para>
 /// A change row carries no content. The feed answers with each named review's state as it is NOW, so a bot that reads
@@ -35,7 +35,7 @@ public static class MapReviewChanges
     /// <summary>The owner showed a hidden review in their tray again.</summary>
     public const string ActionShow = "show";
 
-    /// <summary>Its author or a moderator deleted the review.</summary>
+    /// <summary>Its author or a moderator deleted the review, or its author was restricted.</summary>
     public const string ActionDelete = "delete";
 
     /// <summary>

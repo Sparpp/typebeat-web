@@ -45,6 +45,16 @@
     // being sung. A FLOOR, not a fixed window: a line whose own activation is earlier keeps it.
     const FIRST_LINE_LEAD_MS = 300;
 
+    // TypingEngine.EffectiveSealTime: a line's hard deadline. Its own end and seal grace, or the end of the late window of its
+    // last any-key slot where that is later. No window changes during a play here, so the constructor asks once per line.
+    function effectiveSealTime(line) {
+        let deadline = line.endTime + line.sealGraceMs;
+        for (const cell of line.cells) {
+            if (cell.freestyle) deadline = Math.max(deadline, cell.target + windowsFor(cell).ml + 1);
+        }
+        return deadline;
+    }
+
     // TypingCell.IsCountable: the currency the drift readout measures in (and the rush cap did
     // until PR 3 removed it). A space spends no budget, so pressing one never moves the lead.
     function isCountable(cell) { return cell.typeable && cell.expected !== ' '; }
@@ -63,6 +73,7 @@
             // Cells carry play state on the (shared) beatmap, so a fresh engine, e.g.
             // "play again" reusing the same beatmap, must clear it first.
             for (const line of this.lines) {
+                line.sealTime = effectiveSealTime(line);
                 for (const c of line.cells) {
                     c.state = 'untyped';
                     c.judgeType = null;
@@ -78,6 +89,7 @@
                 }
             }
             this.activeLineIndex = -1;
+            this.steppedBackInto = -1;
             this.caretIndex = 0;
             this.nextSealIndex = 0;
             // TypingEngine.lineAbandoned. Which lines the player WALKED OUT OF with a line skip
@@ -164,14 +176,13 @@
             // costs exactly what it always cost and one the player returns to costs nothing beyond
             // the detour. There is no era switch here (the C# WordSkipRule), for the same reason
             // there is no ComboRestoreRule: the browser only ever plays LIVE.
-            // DEFAULTED ON since backlog 198, tracking the desktop's SHIPPED default (its config
-            // row, not the C# engine property, which stays off for replay decoding): the browser
-            // has no settings payload, so /play is permanently skip-on and the default path stays
-            // the desktop's default feel. If /play ever grows a toggle, this is the flag it sets,
-            // and it would ALSO have to travel in whatever the browser's equivalent of the replay
-            // CONFIG frame is (the desktop carries it as bit 1), because it changes how a recorded
-            // space is judged.
-            this.spaceSkipsWord = true;
+            // OFF, the desktop's SHIPPED default (TypeBeatRulesetConfigManager): the browser has no
+            // settings payload, so /play takes that default for every run, and a space inside a word
+            // is one wrong character. If /play ever grows a toggle, this is the flag it sets, and it
+            // would ALSO have to travel in whatever the browser's equivalent of the replay CONFIG
+            // frame is (the desktop carries it as bit 1), because it changes how a recorded space is
+            // judged.
+            this.spaceSkipsWord = false;
             // FLEXIBLE LINES (backlog 208): the player's caret is decoupled from the song's
             // playhead. Four behaviours, all confined to these two flags so the pinned path stays
             // byte-identical:
@@ -253,7 +264,7 @@
             // It is a desktop SETTING rather than a live-stack rule, and it has defaulted ON there
             // since PR 2 (TypeBeatRulesetConfigManager). The browser has no settings surface, so it
             // takes the desktop's SHIPPED default unconditionally, exactly as spaceSkipsWord does
-            // above (backlog 198). The C# ENGINE property stays FALSE by default, because that
+            // above. The C# ENGINE property stays FALSE by default, because that
             // engine must also re-derive every run stored with the automatic hand-over; so the
             // parity harnesses SET bit 14 on the CONFIG frames they feed (and ManualNewlines on the
             // bare engines they build), the treatment bits 2, 3, 4, 5, 6, 7, 8, 10, 11, 12 and 16
@@ -441,7 +452,7 @@
         // blocks the early arm: a line with a hold still down seals only at its hard deadline, so a
         // held last letter is not cut off by the line it has just finished.
         canSeal(line, time) {
-            const deadline = line.endTime + line.sealGraceMs;
+            const deadline = line.sealTime;
             return time >= line.endTime && (time >= deadline || this.noTypeableUntyped(line))
                 && (!this.holdOpenOn(line.index) || time >= deadline);
         }
@@ -505,7 +516,7 @@
             // back (see processBackspace) all land on that one instant.
             if (this.manualNewlineHoldsLineOpen(index)) {
                 const held = this.lines[index];
-                return time >= held.endTime + held.sealGraceMs + FLETCHER_DRAG_GRACE_MS;
+                return time >= held.sealTime + FLETCHER_DRAG_GRACE_MS;
             }
 
             if (!this.fletcherEnabled || (this.activeLineIndex !== index && !this.lineAbandoned[index])) return true;
@@ -517,7 +528,7 @@
             // to, finish the run on time once it is fully typed.)
             if (this.noTypeableUntyped(line)) return true;
 
-            return time >= line.endTime + line.sealGraceMs + FLETCHER_DRAG_GRACE_MS;
+            return time >= line.sealTime + FLETCHER_DRAG_GRACE_MS;
         }
 
         // TypingEngine.manualNewlineHoldsLineOpen. Whether manualNewlines is holding `index` open:
@@ -622,9 +633,11 @@
             let snapped = false;
 
             // A hold still down on the finished line keeps the caret on it (see caretWaitsOnHold):
-            // the snap resumes once the hold is let go or completes.
+            // the snap resumes once the hold is let go or completes. A line the player went back up
+            // into keeps it as well (see caretStaysOnFinishedLine).
             while (this.activeLineIndex >= 0
                    && this.isLineComplete(this.activeLineIndex)
+                   && !this.caretStaysOnFinishedLine
                    && !this.holdOpenOn(this.activeLineIndex)
                    && this.activeLineIndex + 1 < this.lines.length
                    && time >= this.entryOpensAt(this.activeLineIndex + 1)) {
@@ -697,7 +710,7 @@
         // newline always lands, and the line it lands on waits greyed and untypeable
         // (awaitingEntry) until its window opens.
         rollForwardManually(time) {
-            if (!this.manualNewlines || !this.fletcherEnabled || this.finished || this.activeLineIndex < 0) return false;
+            if (!this.playerClosesTheLine || !this.fletcherEnabled || this.finished || this.activeLineIndex < 0) return false;
             if (this.caretIndex < this.lines[this.activeLineIndex].cells.length) return false;
             if (this.activeLineIndex + 1 >= this.lines.length) return false;
 
@@ -705,6 +718,17 @@
             this.caretIndex = 0;
             this.autoSkipForward();
             return true;
+        }
+
+        // TypingEngine.typedNewlineMatchesAfterFreestyle. A line that ends in any-key slots is handed on by a letter only when
+        // that letter is the next line's own first one (or that is a slot too), so keys mashed past the end of a stretch do not
+        // spill onto an ordinary line. Space and Enter hand it on as ever.
+        typedNewlineMatchesAfterFreestyle(finishedLine, c) {
+            const required = finishedLine.cells.filter(cell => cell.typeable);
+            if (required.length === 0 || !required[required.length - 1].freestyle) return true;
+
+            const next = this.lines[this.activeLineIndex + 1].cells.find(cell => cell.typeable);
+            return !next || next.freestyle || (this.caseSensitive ? c === next.expected : fold(c) === fold(next.expected));
         }
 
         // TypingEngine.PlayheadCountablePosition. How many COUNTABLE characters the song has
@@ -783,7 +807,7 @@
             const first = this.lines[0];
 
             return time >= Math.min(first.activationTime, first.firstVocalTime - FIRST_LINE_LEAD_MS)
-                && time < first.endTime + first.sealGraceMs;
+                && time < first.sealTime;
         }
 
         get songWindowOpen() {
@@ -791,7 +815,7 @@
 
             const line = this.lines[this.nextSealIndex];
 
-            return this.lastUpdateTime >= line.activationTime && this.lastUpdateTime < line.endTime + line.sealGraceMs;
+            return this.lastUpdateTime >= line.activationTime && this.lastUpdateTime < line.sealTime;
         }
 
         // TypingEngine.SongIsOnTheCaretsLine. Whether the SONG is asking for characters on the very
@@ -863,7 +887,7 @@
 
             if (this.noTypeableUntyped(line) && !this.manualNewlineHoldsLineOpen(this.activeLineIndex)) return null;
 
-            return line.endTime + line.sealGraceMs + FLETCHER_DRAG_GRACE_MS;
+            return line.sealTime + FLETCHER_DRAG_GRACE_MS;
         }
 
         // DrawableTypeBeatCharObject.ApplyEngineResult: a cell hands the score processor its ONE
@@ -1596,7 +1620,7 @@
             }
             if (this.activeLineIndex < 0) {
                 const cand = this.lines[this.nextSealIndex];
-                if (time >= cand.activationTime && time < cand.endTime + cand.sealGraceMs) {
+                if (time >= cand.activationTime && time < cand.sealTime) {
                     this.activeLineIndex = this.nextSealIndex;
                     this.caretIndex = 0;
                     this.autoSkipForward();
@@ -1645,7 +1669,9 @@
         // pacing a syllable out beats bursting it at the window's edge. The early side is
         // byte-identical to the span rule (a press before the start already answered that distance),
         // only the late side tightens, and the stretch exclusion above still wins, so a stretch cell
-        // that opens a group stays on its own character target.
+        // that opens a group stays on its own character target. Such a first cell that is HELD, from
+        // later than the span's start, is judged on its hold's start, where it is shown due (the
+        // third input era, TypingEngine.InputEra3).
         //
         // No era arm here, unlike the C#. The desktop engine defaults to CLASSIC on all three axes
         // and turns the span rule (CONFIG frame flags bit 2), the stretch narrowing (bit 6) and the
@@ -1678,7 +1704,7 @@
 
                 // The precedence is the C#'s: the stretch exclusion above, then the group's opening
                 // cell, then the span's own edges.
-                if (cellIndex === group.startCell) return time - group.startTime;
+                if (cellIndex === group.startCell) return time - Math.max(group.startTime, line.cells[cellIndex].holdStart ?? group.startTime);
 
                 if (time < group.startTime) return time - group.startTime;
                 if (time > group.endTime) return time - group.endTime;
@@ -2067,8 +2093,9 @@
                 // with NO window gate on the press, and the window then refuses the CHARACTER
                 // exactly as it refuses every other press on a line that has not opened yet: the
                 // move is reported (true) and the player types the letter again when it does.
-                if (this.newlineOnTypedLetter && this.manualNewlines && this.fletcherEnabled
+                if (((this.newlineOnTypedLetter && this.manualNewlines) || this.caretStaysOnFinishedLine) && this.fletcherEnabled
                     && this.activeLineIndex + 1 < this.lines.length
+                    && this.typedNewlineMatchesAfterFreestyle(line, c)
                     && this.rollForwardManually(time)) {
                     line = this.lines[this.activeLineIndex];
 
@@ -2184,9 +2211,9 @@
             // REJECTION is still the only outcome available to it on a freestyle slot, which is the
             // one cell backlog 184 left out of the type-through it opened to the space key: the slot
             // renders the character the player pressed, so a space typed into one would blank it
-            // rather than mark it (see spaceMayLand below). That is the skip-OFF arm, which /play
-            // never plays: spaceSkipsWord is on there (backlog 198), so the skip gate above has
-            // already taken a space on a freestyle slot as a word skip before it could get here.
+            // rather than mark it (see spaceMayLand below). With spaceSkipsWord on, the skip gate
+            // above has already taken a space on a freestyle slot as a word skip before it could
+            // get here.
             const matched = (cell.freestyle && c !== ' ') ||
                 (this.caseSensitive ? c === cell.expected : fold(c) === fold(cell.expected));
 
@@ -2203,12 +2230,11 @@
                 // but a wrong character and is treated as one, no differently from a wrong letter.
                 // The cell still renders its own expected character in the error red (cellGlyph in
                 // typebeat-player.js substitutes the typed char for GAPS only), which is what makes
-                // an invisible red space a non-problem. With spaceSkipsWord on the same press never
-                // arrives here: the skip gate above consumed it (except under Gatekeeper, where since
-                // PR 3 it falls through to the rejection below). /play is always on that arm
-                // (backlog 198), so spaceMayLand is false for every live browser press and this
-                // clause is the skip-OFF arm, kept for the mirror. A FREESTYLE slot is the one cell
-                // that keeps refusing the key, because it has no expected glyph to redden and would
+                // an invisible red space a non-problem. This is what every live browser press takes,
+                // /play playing with spaceSkipsWord off. With it on the same press never arrives here:
+                // the skip gate above consumed it (except under Gatekeeper, where since PR 3 it falls
+                // through to the rejection below). A FREESTYLE slot is the one cell that keeps
+                // refusing the key, because it has no expected glyph to redden and would
                 // render blank instead of wrong (backlog 50's promise: any character EXCEPT the
                 // word-advance key). The knock-on is deliberate: mid-word spaces stop feeding the
                 // mash-fail streak, because they no longer reach the rejection branch that grows it.
@@ -2274,10 +2300,9 @@
                     // Scoped to spaceSkipsWord because that is where the damage was: with the setting
                     // off, an advancing gap typo costs the player one cell, and with it on the next
                     // space fed the skip gate a spoiled gap and gave up a whole word. Every typo on a
-                    // LYRIC cell advances exactly as it always has, under both arms. The browser
-                    // takes the desktop's shipped default and runs with the setting ON (backlog 198),
-                    // so the park is LIVE on every /play run: a wrong letter on a word gap parks
-                    // here, and the fuzz sweep counts those presses as parkedGapTypos.
+                    // LYRIC cell advances exactly as it always has, under both arms. /play runs with
+                    // the setting OFF, so no live run parks here; the fuzz sweep plays both arms and
+                    // counts those presses as parkedGapTypos.
                     if (!(this.spaceSkipsWord && cell.expected === ' ')) {
                         this.caretIndex++;
                         this.autoSkipForward();
@@ -2341,9 +2366,9 @@
                 // GATEKEEPER (strict). Wrong key REJECTED: costs a keypress + combo + streak; caret
                 // unmoved. Unreachable from the browser for a letter, and since backlog 184 for a
                 // mid-word space too: the one case the default path still refuses above is the space
-                // KEY pressed on a FREESTYLE slot, and only on the skip-OFF arm. /play runs skip-ON
-                // (backlog 198), where the skip gate takes that space first, so no live /play press
-                // reaches this branch at all; it and its mash fail stay for the mirror.
+                // KEY pressed on a FREESTYLE slot, and only on the skip-OFF arm, which /play plays.
+                // So a player who mashes nothing but Space on a freestyle slot is the one live run
+                // the mash fail can end.
                 this.totalKeypresses++;
                 this.errorCount++;
                 this.consecutiveWrongKeys++;
@@ -2653,6 +2678,17 @@
             return this.caretIndex < cells.length && cells[this.caretIndex].state === 'wrong';
         }
 
+        // TypingEngine.CaretStaysOnFinishedLine (InputEra3), with manualNewlines off: the caret stands
+        // on a finished line a backspace went back up into (steppedBackInto), and time does not move
+        // it off. The line's seal still hands the player on, and so do the keys that do it under
+        // manualNewlines (playerClosesTheLine). Never on /play, which has manualNewlines on.
+        get caretStaysOnFinishedLine() {
+            return this.steppedBackInto >= 0 && this.steppedBackInto === this.activeLineIndex;
+        }
+
+        // TypingEngine.PlayerClosesTheLine.
+        get playerClosesTheLine() { return this.manualNewlines || this.caretStaysOnFinishedLine; }
+
         processBackspace() {
             if (this.finished || this.activeLineIndex < 0) return false;
 
@@ -2683,11 +2719,14 @@
 
                 if (previous >= this.nextSealIndex) {
                     this.stepBackIntoLine(previous);
+                    this.steppedBackInto = !this.manualNewlines && this.isLineComplete(previous) ? previous : -1;
                     return true;
                 }
 
                 return false;
             }
+
+            this.steppedBackInto = -1;
 
             const cells = this.lines[this.activeLineIndex].cells;
 

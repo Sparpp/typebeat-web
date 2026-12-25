@@ -129,9 +129,13 @@ function findByClass(node, cls) {
 const docListeners = makeListeners();
 const winListeners = makeListeners();
 
+let siteNav = null; // the site's sticky header, where a scenario has one
+
 global.document = {
     hidden: false,
     activeElement: null,
+    documentElement: { clientWidth: 400, clientHeight: 800 },
+    querySelector(selector) { return selector === '.site-nav' ? siteNav : null; },
     createElement(tag) { return new FakeElement(tag); },
     createDocumentFragment() { const f = new FakeElement('#fragment'); f._fragment = true; return f; },
     addEventListener(type, fn) { docListeners.add(type, fn); },
@@ -594,9 +598,19 @@ out.ime = {
     advance(16);
     const scrolled = scrolls.slice();
 
+    // The site's header covers the top of the page: a row behind it is out of view too.
+    siteNav = new FakeElement('header');
+    siteNav.rect = { top: 0, bottom: 180, left: 0, right: 100, width: 100, height: 180 };
+    row.rect = { top: 150, bottom: 170, left: 0, right: 100, width: 100, height: 20 };
+    scrolls.length = 0;
+    vvListeners.fire('resize', {});
+    advance(16);
+    const scrolledFromHeader = scrolls.slice();
+    siteNav = null;
+
     run.api.destroy();
     out.touch = {
-        made, focused, stolen, refocused, tapRefocus, scrolled,
+        made, focused, stolen, refocused, tapRefocus, scrolled, scrolledFromHeader,
         viewportListenersAfterDestroy: vvListeners.count('resize') + vvListeners.count('scroll')
     };
     delete global.window.visualViewport;
@@ -726,6 +740,170 @@ out.mark = (function () {
     run.api.destroy();
 
     return r;
+})();
+
+// ---- 7. closing the on-screen keyboard pauses ----------------------------------------------------
+// A phone with a page of 400 x 800, on a map with time to spare. `shows` is how high the page shows
+// above the keyboard, whose own height is therefore 800 less that.
+const keyboardOsu = OSU_HEADER +
+    '{"granularity":"word","version":2,"song_end_ms":30000}\n' +
+    '{"text":"ab cd","start_ms":20000,"end_ms":25000,"words":[' +
+    '{"text":"ab","start_ms":20000,"end_ms":22000,"score":1},' +
+    '{"text":"cd","start_ms":22000,"end_ms":25000,"score":1}]}\n';
+
+function keyboardRun(then) {
+    setCoarse(true);
+    const page = global.document.documentElement;
+    page.clientWidth = 400;
+    page.clientHeight = 800;
+    const vvListeners = makeListeners();
+    const vv = global.window.visualViewport = { offsetTop: 0, height: 800, scale: 1,
+        addEventListener(t, fn) { vvListeners.add(t, fn); }, removeEventListener(t, fn) { vvListeners.remove(t, fn); } };
+    const run = mount(keyboardOsu, 'click');
+    const phone = {
+        run,
+        field: fieldOf(run),
+        shows(height) { vv.height = height; vvListeners.fire('resize', {}); },
+        turns(width, height, shown) { page.clientWidth = width; page.clientHeight = height; phone.shows(shown); },
+        zooms(scale, height) { vv.scale = scale; phone.shows(height); },
+        touches() { docListeners.fire('pointerdown', { pointerType: 'touch' }); docListeners.fire('pointerup', { pointerType: 'touch' }); },
+        // On the pause surface itself: Escape, and the card.
+        pauses() { docListeners.fire('keydown', key('Escape', { code: 'Escape' })); },
+        resumes() { findByClass(run.container, 'tb-pause-resume').click(); },
+        paused: () => run.api.paused,
+        after(ms) { advance(ms); return run.api.paused; }
+    };
+    const result = then(phone);
+    run.api.destroy();
+    result.timersLeft = [...timers.values()].filter(t => t.every === 0).length;
+    delete global.window.visualViewport;
+    page.clientWidth = 400;
+    page.clientHeight = 800;
+    return result;
+}
+
+// The keyboard slides in and stays: the usual start of a play.
+function opened(phone) { advance(300); phone.shows(450); advance(1200); }
+
+out.keyboard = {
+    // Closed with the phone's own back key: only what shows of the page tells.
+    closed: keyboardRun(function (phone) {
+        opened(phone);
+        const open = phone.paused();
+        phone.shows(800);
+        const atOnce = phone.after(100);
+        const paused = phone.after(100);
+        const card = !!findByClass(phone.run.container, 'tb-pause-resume');
+        phone.resumes();
+        // The keyboard is on its way again; it may take its time, and closing it once more pauses once more.
+        const resumed = !phone.after(800);
+        phone.shows(450);
+        const playing = !phone.after(2000);
+        phone.shows(800);
+        return { open, atOnce, paused, card, resumed, playing, again: phone.after(300) };
+    }),
+    // An iPhone's Done button takes the field's focus: pauses at once, and the field does not take it back.
+    done: keyboardRun(function (phone) {
+        opened(phone);
+        const focused = phone.field.focusCalls;
+        phone.field.blur();
+        return { paused: phone.after(1), refocused: phone.field.focusCalls > focused };
+    }),
+    // Within the second after a pause no other is taken: this one follows as soon as it can.
+    soonAfterAPause: keyboardRun(function (phone) {
+        opened(phone);
+        phone.pauses();
+        phone.resumes();
+        phone.shows(450);
+        phone.after(500);
+        phone.field.blur();
+        return { early: phone.after(300), later: phone.after(400) };
+    }),
+    // Another height (another layout, a strip of suggestions), or gone for a moment on the way to one.
+    anotherHeight: keyboardRun(function (phone) {
+        opened(phone);
+        let paused = false;
+        for (const height of [400, 520, 430]) { phone.shows(height); paused = phone.after(500) || paused; }
+        phone.shows(800);
+        paused = phone.after(100) || paused;
+        phone.shows(430);
+        return { paused: phone.after(2000) || paused };
+    }),
+    // Turned: the keyboard goes and comes back, over a page of another height. It is still the keyboard afterwards.
+    turned: keyboardRun(function (phone) {
+        opened(phone);
+        phone.turns(800, 360, 360);
+        let paused = phone.after(700);
+        phone.shows(160);
+        paused = phone.after(2000) || paused;
+        phone.shows(360);
+        return { paused, closedLater: phone.after(300) };
+    }),
+    // The page's own blur and focus on a tap, for which the keyboard may go and come.
+    tapped: keyboardRun(function (phone) {
+        opened(phone);
+        phone.touches();
+        phone.run.root._listeners.fire('click', {});
+        phone.shows(800);
+        let paused = phone.after(600);
+        phone.shows(450);
+        paused = phone.after(2000) || paused;
+        // A tap beside the player takes the focus, which the field takes back.
+        phone.touches();
+        phone.field.blur();
+        return { paused: phone.after(1) || paused, focused: global.document.activeElement === phone.field };
+    }),
+    // A connected keyboard: at most a strip at the bottom, which comes and goes.
+    connected: keyboardRun(function (phone) {
+        phone.shows(730);
+        let paused = phone.after(1500);
+        phone.shows(800);
+        paused = phone.after(1500) || paused;
+        phone.field.blur();
+        return { paused: phone.after(1) || paused, focused: global.document.activeElement === phone.field };
+    }),
+    // Zoomed in with two fingers, less of the page shows and no keyboard has come or gone.
+    zoomed: keyboardRun(function (phone) {
+        phone.zooms(2, 400);
+        const paused = phone.after(1500);
+        phone.zooms(1, 800);
+        return { paused: phone.after(1500) || paused };
+    }),
+    // Closed while the pause card is up, which stays as it is.
+    outsideAPlay: keyboardRun(function (phone) {
+        opened(phone);
+        phone.pauses();
+        phone.shows(800);
+        phone.after(1500);
+        const card = phone.paused();
+        phone.resumes();
+        const resumed = !phone.after(3000);
+        return { card, resumed };
+    })
+};
+
+// ---- 8. the game's defaults a play here takes ----------------------------------------------------
+// The song is a second into "ab cd" while the player types 'a', a space inside the word and 'b' after it.
+out.defaults = (function () {
+    setCoarse(true);
+    const run = mount(abcdOsu, 'click');
+    const engine = run.api.engine;
+    advanceClockTo(run.api, 1000.3);
+    edit(run, S + 'a', 'insertText');
+    advanceClockTo(run.api, 1400.3);
+    edit(run, S + ' ', 'insertText');
+    advanceClockTo(run.api, 2200.3);
+    const row = findByClass(run.container, 'tb-line-cur');
+    const result = {
+        caret: engine.caretIndex,
+        states: engine.lines[0].cells.map(c => c.state),
+        bands: !!findByClass(row, 'tb-band'),
+        banded: !!findByClass(row, 'tb-sweep-banded'),
+        songCaret: Number(findByClass(run.container, 'tb-caret-sung').style.opacity || 0),
+        playerCaret: Number(findByClass(run.container, 'tb-caret-player').style.opacity || 0)
+    };
+    run.api.destroy();
+    return result;
 })();
 
 process.stdout.write(JSON.stringify(out));

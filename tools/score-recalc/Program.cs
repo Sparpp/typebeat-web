@@ -3,6 +3,7 @@ using Dapper;
 using Newtonsoft.Json;
 using Npgsql;
 using Typebeat.Tools.ScoreRecalc;
+using Typebeat.Web.Scoring;
 
 // typebeat-web score recalculation (backlog 114, then 136 and 142).
 //
@@ -194,8 +195,8 @@ internal static class Cli
             scores = await LoadScoresAsync(conn, options, cts.Token);
             Console.WriteLine($"database: {scores.Count} score row(s) selected");
 
-            foreach (long setId in scores.Select(s => s.SetId).Distinct())
-                await source.IndexSetAsync(setId, cts.Token);
+            foreach (var set in scores.GroupBy(s => s.SetId))
+                await source.IndexSetAsync(set.Key, set.Where(s => s.MapServed).Select(s => s.CurrentChecksumMd5).Distinct().ToList(), cts.Token);
         }
 
         var results = new List<RecalcResult>();
@@ -206,11 +207,13 @@ internal static class Cli
 
             if (stored.HasReplay)
             {
-                byte[]? osr = options.OfflineDir is string dir
-                    ? ReadOfflineReplay(dir, stored.ScoreId)
-                    : await source.ReplayBytesAsync(stored.ScoreId, cts.Token);
-
-                decoded = osr is null ? null : source.Decode(osr);
+                if (options.OfflineDir is string dir)
+                {
+                    byte[]? osr = ReadOfflineReplay(dir, stored.ScoreId);
+                    decoded = osr is null ? null : source.Decode(osr);
+                }
+                else
+                    decoded = await source.ReplayAsync(stored.ScoreId, cts.Token);
             }
 
             RecalcResult result;
@@ -234,10 +237,9 @@ internal static class Cli
 
         if (options.OutFile is string outFile)
         {
-            // Enums by NAME. This file is read by a human deciding whether to apply the sweep, and
-            // "Skip": 6 tells them nothing about why a row was left alone.
-            var json = JsonConvert.SerializeObject(results, Formatting.Indented, new Newtonsoft.Json.Converters.StringEnumConverter());
-            await File.WriteAllTextAsync(outFile, json, cts.Token);
+            using (var file = new StreamWriter(outFile))
+                WriteDetail(results, file);
+
             Console.WriteLine($"\nfull per-score detail written to {outFile}");
         }
 
@@ -260,22 +262,57 @@ internal static class Cli
         if (mode == RecalcMode.Supersede && !ConfirmSupersede(options, plan, results))
             return 1;
 
-        int written = await ApplyAsync(conn, plan, cts.Token);
+        var (written, changed) = await ApplyAsync(conn, plan, cts.Token);
         Console.WriteLine($"\napplied: {written} score row(s) updated.");
+
+        if (changed.Count > 0)
+        {
+            Console.WriteLine($"\n{changed.Count} row(s) of the plan were NOT written: they changed on the site after this run read them.");
+            Console.WriteLine("Run the report and the apply again to reach them:");
+
+            foreach (long id in changed)
+                Console.WriteLine($"  score {id}");
+        }
 
         conn?.Dispose();
         return 0;
+    }
+
+    /// <summary>
+    /// The per-score detail as JSON, written as it is produced: a large table's can be longer than one
+    /// string.
+    /// </summary>
+    internal static void WriteDetail(IEnumerable<RecalcResult> results, TextWriter output)
+    {
+        // Enums by NAME. This file is read by a human deciding whether to apply the sweep, and
+        // "Skip": 6 tells them nothing about why a row was left alone.
+        var serializer = JsonSerializer.CreateDefault(new JsonSerializerSettings
+        {
+            Formatting = Formatting.Indented,
+            Converters = { new Newtonsoft.Json.Converters.StringEnumConverter() },
+        });
+
+        serializer.Serialize(output, results);
     }
 
     // -----------------------------------------------------------------------------------------
     // Reading
     // -----------------------------------------------------------------------------------------
 
-    private static async Task<List<StoredScore>> LoadScoresAsync(NpgsqlConnection conn, Options options, CancellationToken ct)
+    internal static async Task<List<StoredScore>> LoadScoresAsync(NpgsqlConnection conn, Options options, CancellationToken ct)
     {
         string filter = options.ScoreIds.Count > 0 ? "AND s.id = ANY(@ids)" : string.Empty;
         string ceiling = options.MaxScoreId is not null ? "AND s.id <= @maxScoreId" : string.Empty;
         string limit = options.Limit is int n ? $"LIMIT {n.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
+
+        // The rating matrices apart from the scores, so that one map's text is sent and held once and
+        // not once for each of its scores. One snapshot for both, or a map rated again in between would
+        // price scores that were read after it with the matrix from before it.
+        await using var tx = await conn.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+
+        var ratings = (await conn.QueryAsync<(long BeatmapId, string Ratings)>(
+                "SELECT id, ratings::text FROM beatmaps WHERE ratings IS NOT NULL", transaction: tx))
+            .ToDictionary(m => m.BeatmapId, m => m.Ratings);
 
         var rows = await conn.QueryAsync<StoredScore>(
             $"""
@@ -303,17 +340,27 @@ internal static class Cli
                     b.sr_literate_ht             AS SrLiterateHt,
                     b.checksum_md5               AS CurrentChecksumMd5,
                     s.user_id                    AS UserId,
-                    b.ratings::text              AS Ratings,
-                    s.replay_pruned_at IS NOT NULL AS ReplayPruned
+                    NULL::text                   AS Ratings,
+                    s.replay_pruned_at IS NOT NULL AS ReplayPruned,
+                    s.discord_held               AS DiscordHeld,
+                    s.pp_version::int            AS PpVersion,
+                    bs.status IN {Typebeat.Web.Endpoints.BeatmapsetEndpoints.PublishedSql}
+                      AND b.filename IS NOT NULL AS MapServed,
+                    b.played_duration_s          AS PlayedDurationS,
+                    bs.status                    AS SetStatus,
+                    bs.language                  AS SetLanguage
              FROM scores s
              JOIN beatmaps b ON b.id = s.beatmap_id
+             JOIN beatmapsets bs ON bs.id = b.set_id
              WHERE s.ruleset_id = 0 {filter} {ceiling}
              ORDER BY s.id
              {limit}
              """,
-            new { ids = options.ScoreIds.ToArray(), maxScoreId = options.MaxScoreId });
+            new { ids = options.ScoreIds.ToArray(), maxScoreId = options.MaxScoreId }, tx);
 
-        return rows.ToList();
+        await tx.CommitAsync(ct);
+
+        return rows.Select(row => row with { Ratings = ratings.GetValueOrDefault(row.BeatmapId) }).ToList();
     }
 
     private static byte[]? ReadOfflineReplay(string dir, long scoreId)
@@ -331,7 +378,7 @@ internal static class Cli
     /// failure of "the operator is applying the run they read about", and none of them is a
     /// tolerance: they either hold or they do not.
     /// </summary>
-    private static bool ConfirmSupersede(Options options, WritePlan plan, IReadOnlyList<RecalcResult> results)
+    internal static bool ConfirmSupersede(Options options, WritePlan plan, IReadOnlyList<RecalcResult> results)
     {
         if (plan.Undecided.Count > 0)
         {
@@ -352,6 +399,14 @@ internal static class Cli
             Console.Error.WriteLine("       fact about the data, and applying around it leaves a board where some rows are");
             Console.Error.WriteLine("       superseded and some are not for a reason nobody can see later. Re-run somewhere the");
             Console.Error.WriteLine("       packages are reachable, or pass --allow-unavailable-beatmaps to accept the gap.");
+            return false;
+        }
+
+        if (plan.Unreplayable.TryGetValue(UnreplayableCase.ReplayNotFetched, out var notFetched) && !options.AllowUnavailableBeatmaps)
+        {
+            Console.Error.WriteLine($"error: {notFetched.Count} replay(s) could not be downloaded. That is a fetch failure too, and applying");
+            Console.Error.WriteLine("       around it leaves those rows behind. Run it again, which only asks for what is missing,");
+            Console.Error.WriteLine("       or pass --allow-unavailable-beatmaps to accept the gap.");
             return false;
         }
 
@@ -392,17 +447,51 @@ internal static class Cli
     }
 
     /// <summary>
-    /// Writes the plan, one transaction for the lot so a partial sweep can never leave half the
-    /// leaderboard on one rule and half on the other. Rows the plan does not name are not touched.
+    /// What a row has to look like still for an apply to write it: every column the site can change on
+    /// a finished score and this tool writes or prices from. A sweep reads the table once and then
+    /// replays for hours on a live game, where a score is unranked, released, marked or priced again
+    /// at any moment, and none of that may be written over with what the row held before.
+    /// </summary>
+    private const string still_as_read = """
+                WHERE id = @id
+                  AND ranked = @readRanked
+                  AND discord_held = @readHeld
+                  AND total_score = @readTotalScore
+                  AND mods = CAST(@readMods AS jsonb)
+                  AND pp = @readPp
+                  AND pp_version = @readPpVersion
+                """;
+
+    private static DynamicParameters AsRead(StoredScore stored) => new(new
+    {
+        id = stored.ScoreId,
+        readRanked = stored.Ranked,
+        readHeld = stored.DiscordHeld,
+        readTotalScore = stored.TotalScore,
+        readMods = stored.ModsJson,
+        readPp = stored.Pp,
+        readPpVersion = stored.PpVersion,
+    });
+
+    /// <summary>
+    /// Writes the plan, one transaction for the lot so a sweep that breaks off can never leave half the
+    /// leaderboard on one rule and half on the other. Rows the plan does not name are not touched, and
+    /// neither is a row that changed since the sweep read it (<see cref="still_as_read"/>): those come
+    /// back as <c>Changed</c>, for the operator to run again.
     ///
     /// <para><c>pp_version</c> is stamped only when the price is settled, exactly as
     /// <c>PpBackfill</c> does: an unsettled row keeps version 0 so the next boot reprices it once
     /// its map has a rate star rating.</para>
+    ///
+    /// <para>A row that loses its place here is remembered as taken down (<c>score_takedowns</c>), or the
+    /// next start of the site could rank it again.</para>
     /// </summary>
-    private static async Task<int> ApplyAsync(NpgsqlConnection conn, WritePlan plan, CancellationToken ct)
+    internal static async Task<(int Written, IReadOnlyList<long> Changed)> ApplyAsync(NpgsqlConnection conn, WritePlan plan, CancellationToken ct)
     {
+        var changed = new List<long>();
+
         if (plan.RowsWritten == 0)
-            return 0;
+            return (0, changed);
 
         await using var tx = await conn.BeginTransactionAsync(ct);
 
@@ -413,22 +502,45 @@ internal static class Cli
         // null/0 whatever its map's ratings do.
         foreach (var r in plan.Unranked)
         {
-            await conn.ExecuteAsync(
-                """
+            var parameters = AsRead(r.Stored);
+            parameters.Add("ppVersion", Typebeat.Web.Scoring.PerformancePoints.VERSION);
+
+            int rows = await conn.ExecuteAsync(
+                $"""
                 UPDATE scores
                 SET ranked     = false,
                     pp         = 0,
                     pp_version = @ppVersion
-                WHERE id = @id
+                {still_as_read}
                 """,
-                new { id = r.Stored.ScoreId, ppVersion = Typebeat.Web.Scoring.PerformancePoints.VERSION },
+                parameters,
                 tx);
+
+            if (rows == 0)
+                changed.Add(r.Stored.ScoreId);
+            else
+                await ScoreTakedowns.RecordAsync(conn, tx, r.Stored.ScoreId, ScoreTakedowns.BY_HAND);
         }
 
         foreach (var r in plan.Rejudged)
         {
-            await conn.ExecuteAsync(
-                """
+            var parameters = AsRead(r.Stored);
+            parameters.AddDynamicParams(new
+            {
+                statistics = WireCounts.Serialize(r.NewStatistics!),
+                maximumStatistics = WireCounts.Serialize(r.NewMaximumStatistics!),
+                maxCombo = r.NewMaxCombo,
+                totalScore = r.NewTotalScore,
+                accuracy = r.NewAccuracy,
+                completion = r.NewCompletion,
+                rank = r.NewRank,
+                ranked = r.NewRanked,
+                pp = r.NewPp ?? 0,
+                ppVersion = r.PpSettled ? Typebeat.Web.Scoring.PerformancePoints.VERSION : 0,
+            });
+
+            int rows = await conn.ExecuteAsync(
+                $"""
                 UPDATE scores
                 SET statistics         = CAST(@statistics AS jsonb),
                     maximum_statistics = CAST(@maximumStatistics AS jsonb),
@@ -440,27 +552,19 @@ internal static class Cli
                     ranked             = @ranked,
                     pp                 = @pp,
                     pp_version         = @ppVersion
-                WHERE id = @id
+                {still_as_read}
                 """,
-                new
-                {
-                    id = r.Stored.ScoreId,
-                    statistics = WireCounts.Serialize(r.NewStatistics!),
-                    maximumStatistics = WireCounts.Serialize(r.NewMaximumStatistics!),
-                    maxCombo = r.NewMaxCombo,
-                    totalScore = r.NewTotalScore,
-                    accuracy = r.NewAccuracy,
-                    completion = r.NewCompletion,
-                    rank = r.NewRank,
-                    ranked = r.NewRanked,
-                    pp = r.NewPp ?? 0,
-                    ppVersion = r.PpSettled ? Typebeat.Web.Scoring.PerformancePoints.VERSION : 0,
-                },
+                parameters,
                 tx);
+
+            if (rows == 0)
+                changed.Add(r.Stored.ScoreId);
+            else if (r.Stored.Ranked && !r.NewRanked)
+                await ScoreTakedowns.RecordAsync(conn, tx, r.Stored.ScoreId, ScoreTakedowns.BY_HAND);
         }
 
         await tx.CommitAsync(ct);
-        return plan.RowsWritten;
+        return (plan.RowsWritten - changed.Count, changed);
     }
 
     // -----------------------------------------------------------------------------------------
@@ -515,11 +619,12 @@ internal static class Cli
               --offline <dir>    no database at all: recalculate every .osr in <dir>/replays against
                                  the packages in <dir>/sets, using each replay's own embedded score
                                  info as the stored account. Analysis only; both applies refuse it.
-              --stars <file>     offline only: {"<beatmap md5>": <star rating>} so pp can be priced
-              --scores <file>    offline only: {"<score id>": {...}} carrying the score columns an
-                                 .osr does not (pp, ranked, passed, and the rate star ratings), so
-                                 an offline supersede report can show pp before/after and can tell a
-                                 failed run from a passed one. See docs/score-recalc-export.md.
+              --stars <file>     offline only: {"<beatmap md5>": <star rating>}, for the detail file.
+                                 pp is not priced from it
+              --scores <file>    offline only: {"<score id>": {...}} carrying the columns an .osr does
+                                 not (pp, ranked, passed, and the map's ratings), so an offline
+                                 supersede report can show pp before/after and can tell a failed run
+                                 from a passed one. See docs/score-recalc-export.md.
               --backfill-mistypes
                                  also write a mistype count into rows that predate the stat
                                  (backlog 72). Off by default: introducing it reprices those rows
@@ -528,15 +633,22 @@ internal static class Cli
             Supersede only:
               --unreplayable <case>=<keep|unrank>
                                  what to do with rows that have no usable replay. Repeatable, and
-                                 a bare <keep|unrank> sets every case at once. Cases:
+                                 a bare <keep|unrank> sets every case not marked (*). Cases:
                                    no-replay        no replay was ever stored
                                    unreadable       stored bytes do not decode
+                                   replay-not-served (*)
+                                                    the site answers 404 for a stored replay
+                                   replay-not-fetched
+                                                    the replay could not be downloaded (a FETCH failure)
                                    empty-replay     decodes but holds no typing frames
                                    beatmap-missing  the .osu could not be fetched (a FETCH failure)
                                    beatmap-changed  the set was re-uploaded; that .osu is gone
+                                   beatmap-withdrawn (*)
+                                                    the set was taken down, or the difficulty dropped
+                                                    from it, so the site hands out no .osu for it
                                    failed-run       passed = false, so health is not re-derivable
-                                   pruned           the server's retention sweep deleted the replay
-                                                    (never set by a bare keep|unrank: name it)
+                                   pruned (*)       the server's retention sweep deleted the replay
+                                 (*) never set by a bare keep|unrank: name it.
                                  There is no default. supersede-apply refuses to run until every
                                  case the sweep ACTUALLY HIT has a policy, and never asks about one
                                  it did not hit.
@@ -552,8 +664,9 @@ internal static class Cli
                                  no behaviour: it exists so the sweep cannot be started by anyone who
                                  has not read how many there are.
               --allow-unavailable-beatmaps
-                                 proceed even though some packages could not be fetched, accepting a
-                                 partly superseded leaderboard
+                                 proceed even though some packages or replays could not be fetched,
+                                 accepting a partly superseded leaderboard. The policy of their case
+                                 applies to them, so do not combine it with unrank
               --allow-refused-rows
                                  proceed even though some rows failed the same-run gate
 
@@ -572,7 +685,7 @@ internal static class Cli
             """);
     }
 
-    private sealed class Options
+    internal sealed class Options
     {
         public string ConnectionString { get; private init; } = string.Empty;
         public string Site { get; private init; } = default_site;

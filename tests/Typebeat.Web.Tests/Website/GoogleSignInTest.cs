@@ -162,7 +162,7 @@ public class GoogleSignInTest
     public async Task CreateExternal_TakenUsername_IsAFieldError_AndCreatesNothing()
     {
         string taken = uniqueUsername();
-        await WebsiteFixture.SeedUserAsync(taken, uniqueEmail(), "hunter2hunter2");
+        await WebsiteFixture.SeedUserAsync(taken, uniqueEmail(), "hunter2hunter2", verified: true);
 
         var identity = newIdentity();
         var result = await AccountCreation.CreateExternalAsync(db, taken, identity);

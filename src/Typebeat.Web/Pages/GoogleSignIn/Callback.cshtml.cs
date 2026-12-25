@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
+using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Pages.GoogleSignIn;
 
@@ -27,7 +28,7 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 /// </summary>
 public sealed class CallbackModel(
     Db db, GoogleOidc google, GoogleCookies cookies, TokenService tokens, ChallengeCookie challenge, ReturnAddress returning,
-    ILogger<CallbackModel> logger)
+    HeldScores held, ILogger<CallbackModel> logger)
     : TypebeatPageModel
 {
     private const string try_again = "That sign-in didn't go through. Please try again";
@@ -52,7 +53,7 @@ public sealed class CallbackModel(
         if (!string.IsNullOrEmpty(error) || string.IsNullOrEmpty(code))
         {
             logger.LogInformation("Google callback returned error {Error}", error);
-            return flow.IsLink ? Redirect("/settings?google=cancelled") : Redirect("/login");
+            return flow.IsLink ? Redirect("/settings?google=cancelled") : Redirect(returning.SignInAgain(HttpContext));
         }
 
         var identity = await google.ExchangeAsync(HttpContext, code, flow, HttpContext.RequestAborted);
@@ -67,6 +68,9 @@ public sealed class CallbackModel(
         switch (outcome.Kind)
         {
             case ExternalLogins.SignInKind.SignedIn:
+                if (outcome.JustLinked)
+                    await held.ReleaseAfterLinkAsync(outcome.UserId!.Value);
+
                 // Any half-finished password login in this browser is moot now.
                 challenge.Clear(HttpContext);
                 cookies.ClearPending(HttpContext);
@@ -92,6 +96,9 @@ public sealed class CallbackModel(
             return Redirect("/settings?google=failed");
 
         var result = await ExternalLogins.LinkAsync(db, linkUserId, identity, HttpContext.RequestAborted);
+
+        if (result == ExternalLogins.LinkResult.Linked)
+            await held.ReleaseAfterLinkAsync(linkUserId);
 
         return Redirect(result switch
         {

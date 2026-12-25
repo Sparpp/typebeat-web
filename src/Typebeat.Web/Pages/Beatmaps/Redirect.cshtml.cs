@@ -5,8 +5,9 @@ using Typebeat.Web.Data;
 namespace Typebeat.Web.Pages.Beatmaps;
 
 /// <summary>
-/// Canonical redirect: /beatmaps/{beatmapId} → 301 /beatmapsets/{setId}. The game's link-out
-/// (OpenBeatmap) uses beatmap-id URLs; the website's canonical page is the set.
+/// Canonical redirect: /beatmaps/{beatmapId} → 301 /beatmapsets/{setId}?diff={beatmapId}. The game's
+/// link-out (OpenBeatmap) uses beatmap-id URLs; the website's canonical page is the set, opened on the
+/// difficulty the link names.
 /// </summary>
 public sealed class RedirectModel(Db db) : TypebeatPageModel
 {
@@ -17,6 +18,6 @@ public sealed class RedirectModel(Db db) : TypebeatPageModel
         long? setId = await conn.ExecuteScalarAsync<long?>(
             "SELECT set_id FROM beatmaps WHERE id = @id", new { id });
 
-        return setId is null ? NotFound() : RedirectPermanent($"/beatmapsets/{setId}");
+        return setId is null ? NotFound() : RedirectPermanent($"/beatmapsets/{setId}?diff={id}");
     }
 }

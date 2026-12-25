@@ -11,6 +11,7 @@ using osu.Framework.Configuration;
 using osu.Framework.Extensions.EnumExtensions;
 using osu.Framework.Graphics;
 using osu.Framework.Input;
+using osu.Framework.Input.Bindings;
 using osuTK;
 using osuTK.Input;
 using RectangleF = osu.Framework.Graphics.Primitives.RectangleF;
@@ -42,7 +43,7 @@ namespace osu.Framework.Platform.Browser
         private static partial void setCursor(bool visible);
 
         [JSImport("startTextInput", module)]
-        private static partial void startTextInput(int type, bool allowIme);
+        private static partial void startTextInput(bool allowIme, bool numerical);
 
         [JSImport("stopTextInput", module)]
         private static partial void stopTextInput();
@@ -81,15 +82,6 @@ namespace osu.Framework.Platform.Browser
 
             Current.isActive.Value = focused;
             if (!focused) Current.cursorInWindow.Value = false;
-        }
-
-        [JSExport]
-        internal static void Visibility(bool visible)
-        {
-            if (Current == null) return;
-
-            if (visible) Current.Resumed?.Invoke();
-            else Current.Suspended?.Invoke();
         }
 
         [JSExport]
@@ -161,6 +153,18 @@ namespace osu.Framework.Platform.Browser
         internal static void CapsLock(bool on)
         {
             if (Current != null) Current.capsLock = on;
+        }
+
+        /// <summary>What the player's keyboard types with the keys that type something else than on a US one.</summary>
+        internal static readonly Dictionary<InputKey, string> KeyTexts = new Dictionary<InputKey, string>();
+
+        [JSExport]
+        internal static void Keymap([JSMarshalAs<JSType.Array<JSType.Number>>] int[] keys, [JSMarshalAs<JSType.Array<JSType.String>>] string[] texts)
+        {
+            for (int i = 0; i < keys.Length; i++)
+                KeyTexts[KeyCombination.FromKey((Key)keys[i])] = texts[i];
+
+            Current?.KeymapChanged?.Invoke();
         }
 
         [JSExport]
@@ -281,8 +285,6 @@ namespace osu.Framework.Platform.Browser
         public event Action? Resized;
         public event Action? KeymapChanged;
         public event Action<string>? DragDrop;
-
-        internal void RaiseKeymapChanged() => KeymapChanged?.Invoke();
 
         private readonly BindableBool cursorInWindow = new BindableBool();
         public IBindable<bool> CursorInWindow => cursorInWindow;
@@ -422,7 +424,7 @@ namespace osu.Framework.Platform.Browser
         {
         }
 
-        public void StartTextInput(TextInputProperties properties) => startTextInput((int)properties.Type, properties.AllowIme);
+        public void StartTextInput(TextInputProperties properties) => startTextInput(properties.AllowIme && properties.Type.SupportsIme(), properties.Type.IsNumerical());
 
         public void StopTextInput() => stopTextInput();
 

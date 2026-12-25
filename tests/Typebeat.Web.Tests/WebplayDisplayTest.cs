@@ -694,7 +694,7 @@ public class WebplayDisplayTest
             Assert.That(root.GetProperty("songTimeFormat").EnumerateArray().Select(e => e.GetString()),
                 Is.EqualTo(new[] { "0:00", "0:00", "0:01", "0:59", "1:00", "1:01", "60:00", "-0:00", "-0:01", "-0:01", "-1:01" }));
             Assert.That(root.GetProperty("accuracyFormat").EnumerateArray().Select(e => e.GetString()),
-                Is.EqualTo(new[] { "100.00%", "99.99%", "89.99%", "33.33%", "50.00%", "0.00%" }));
+                Is.EqualTo(new[] { "100.00%", "99.99%", "89.99%", "33.33%", "50.00%", "0.00%", "69.00%" }));
         });
     }
 
@@ -831,9 +831,8 @@ public class WebplayDisplayTest
     /// is not, because it shows its own character and takes no boundary away.
     ///
     /// <para>The predicate is what the cell EXPECTS, not what was pressed, and the cell below is
-    /// the one that separates the two: a space typed inside a word. /play runs space-skip ON since
-    /// backlog 198, but this fixture declares the skip-OFF arm (the harness's engineFor), the
-    /// desktop's opt-out, so that press is typed through as an ordinary wrong character on a lyric
+    /// the one that separates the two: a space typed inside a word. The fixture declares the
+    /// skip-OFF arm (the harness's engineFor), which is /play's own, so that press is typed through as an ordinary wrong character on a lyric
     /// cell, which still shows its own 'b' in red. Keying on the typed char instead would dim it and
     /// start dimming half the wrong cells on the line.</para>
     ///
@@ -2007,6 +2006,20 @@ public class WebplayDisplayTest
         });
     }
 
+    /// <summary>A hold's ticks raise the combo, so they count in its maximum too: seven cells, two hold tails and one tick.</summary>
+    [Test]
+    public void AFullComboWithHoldTicksIsPerfectToo()
+    {
+        var combo = Card(Harness(), "holds").GetProperty("cells").GetProperty("stats").EnumerateArray()
+            .Single(c => c.GetProperty("key").GetString() == "combo");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(combo.GetProperty("value").GetString(), Is.EqualTo("10 / 10"));
+            Assert.That(combo.GetProperty("perfect").GetBoolean(), Is.True);
+        });
+    }
+
     /// <summary>
     /// A FAILED run's card shows the JUDGED-only accuracy, which is what the desktop attaches to a
     /// failed score and the server stores. The fixture types "ab cd" clean, then leaves a 15-word line
@@ -2035,6 +2048,19 @@ public class WebplayDisplayTest
             // A passed run judges every cell, so there the two accuracies agree and the card is unchanged.
             var typo = Card(Harness(), "typo").GetProperty("results");
             Assert.That(Num(typo, "accuracyJudged"), Is.EqualTo(Num(typo, "accuracy")).Within(1e-12));
+        });
+    }
+
+    /// <summary>The card's percentages are floored as the HUD's and the desktop's are, so none reads as a cutoff that was missed.</summary>
+    [Test]
+    public void TheResultCardFloorsItsPercentages()
+    {
+        var nearly = Card(Harness(), "nearly");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(CellValue(nearly, "stats", "accuracy"), Is.EqualTo("97.99%"));
+            Assert.That(CellValue(nearly, "stats", "typed"), Is.EqualTo("99.99%"));
         });
     }
 

@@ -171,7 +171,7 @@ public sealed class StartupSweeps(Db db, IFileStore fileStore, StartupSweepGate 
             stage = nameof(LanguageBackfill);
             await LanguageBackfill.RunAsync(db, logger, stoppingToken);
 
-            // Give every set that has none a song (091_songs.sql) by its words and names, so after Pace. Until
+            // Give every set that has none a song (099_songs.sql) by its words and names, so after Pace. Until
             // a set has one it counts as a song of its own.
             stage = nameof(SongBackfill);
             await SongBackfill.RunAsync(db, logger, stoppingToken);

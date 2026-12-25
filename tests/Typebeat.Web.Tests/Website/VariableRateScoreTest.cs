@@ -380,6 +380,37 @@ public class VariableRateScoreTest
         => await conn.QuerySingleAsync<(double, int)>(
             "SELECT pp, pp_version FROM scores WHERE id = @id", new { id = (long)submitted["id"]! });
 
+    // ---- play time ----
+
+    /// <summary>
+    /// The profile's play time is the time really spent, capped at how long the map lasts at the play's rate: a paused
+    /// play of a 55 s map counts 55 s, 73 s with Half Time and 37 s with Double Time.
+    /// </summary>
+    [TestCase(null, 55)]
+    [TestCase("HT", 73)]
+    [TestCase("DT", 37)]
+    public async Task PlayTime_IsCappedAtTheLengthOfTheMapAtThePlaysRate(string? acronym, int expected)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        string md5 = Guid.NewGuid().ToString("N");
+        long mapId = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'play time ' || @md5, @md5, 60, 55, 2.0, @md5 || '.osu')
+            RETURNING id
+            """,
+            new { setId, md5 });
+
+        long before = await playTimeAsync();
+        await SubmitAsync(total: (long)Math.Round(clean_base * 0.1), mods: acronym == null ? [] : [Mod(acronym)], onMap: (mapId, md5), secondsAgo: 80);
+
+        Assert.That(await playTimeAsync() - before, Is.EqualTo(expected));
+
+        async Task<long> playTimeAsync() => await conn.ExecuteScalarAsync<long>(
+            "SELECT COALESCE(sum(s.play_time_s), 0)::bigint FROM user_stats s JOIN users u ON u.id = s.user_id WHERE u.username = 'rate typist'");
+    }
+
     // ---- display ----
 
     [Test]
@@ -415,9 +446,12 @@ public class VariableRateScoreTest
     /// Runs the client's two-phase submission for a clean 10/10 play and returns the
     /// MultiplayerScore response body. <paramref name="baseScore"/> is the pre-multiplier total,
     /// which the no-mod ceiling (1,000,000 for this statistics blob) already bounds.
+    /// <paramref name="onMap"/> is another map to play than the fixture's, and <paramref name="secondsAgo"/>
+    /// how long ago the play began.
     /// </summary>
-    private static async Task<JObject> SubmitAsync(long total, object[] mods, long baseScore = clean_base)
+    private static async Task<JObject> SubmitAsync(long total, object[] mods, long baseScore = clean_base, (long Id, string Checksum)? onMap = null, int secondsAgo = 0)
     {
+        var (beatmapId, checksum) = onMap ?? (VariableRateScoreTest.beatmapId, VariableRateScoreTest.checksum);
         long tokenId;
 
         using (var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v2/beatmaps/{beatmapId}/solo/scores"))
@@ -434,6 +468,13 @@ public class VariableRateScoreTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK), "score token");
 
             tokenId = (long)JObject.Parse(await response.Content.ReadAsStringAsync())["id"]!;
+        }
+
+        if (secondsAgo > 0)
+        {
+            await using var conn = await dataSource.OpenConnectionAsync();
+            await conn.ExecuteAsync("UPDATE score_tokens SET created_at = created_at - make_interval(secs => @secondsAgo) WHERE id = @tokenId",
+                new { tokenId, secondsAgo });
         }
 
         using (var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v2/beatmaps/{beatmapId}/solo/scores/{tokenId}"))

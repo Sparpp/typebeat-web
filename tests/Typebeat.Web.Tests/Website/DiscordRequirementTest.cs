@@ -1,10 +1,17 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using Dapper;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json;
@@ -12,6 +19,7 @@ using Newtonsoft.Json.Linq;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
+using Typebeat.Web.Pages.GoogleSignIn;
 using Typebeat.Web.Realtime;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
@@ -345,6 +353,27 @@ public class DiscordRequirementTest
         });
     }
 
+    /// <summary>A linked Google account meets the rule too, linked in Settings or by the first sign-in with it.</summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task AHeldPlay_RanksAtOnce_WhenGoogleIsLinked(bool inSettings)
+    {
+        long user = await seedUserAsync();
+        var (_, map, checksum) = await seedMapAsync("ranked");
+        long scoreId = (long)(await playAsync(user, map, checksum))["id"]!;
+        var before = await scoreAsync(scoreId);
+
+        string landedOn = await googleCallbackAsync(user, inSettings);
+        var after = await scoreAsync(scoreId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((before.Ranked, before.Held), Is.EqualTo((false, true)));
+            Assert.That(landedOn, Is.EqualTo(inSettings ? "/settings?saved=google-linked" : "/"));
+            Assert.That((after.Ranked, after.Held), Is.EqualTo((true, false)));
+        });
+    }
+
     [Test]
     public async Task OnlyRecentPlays_OnTheMapAsItIsNow_RankOnLinking()
     {
@@ -439,6 +468,84 @@ public class DiscordRequirementTest
 
     private async Task linkGoogleAsync(long userId)
         => Assert.That(await ExternalLogins.LinkAsync(db, userId, new GoogleIdentity($"g{userId}", $"g{userId}@example.com", null)), Is.EqualTo(ExternalLogins.LinkResult.Linked));
+
+    /// <summary>Google's way back to the site with this account's own address: where the callback sends the browser.</summary>
+    private async Task<string> googleCallbackAsync(long userId, bool linking)
+    {
+        var services = required.Services;
+        await using var conn = await db.OpenAsync();
+        string email = (await conn.ExecuteScalarAsync<string>("SELECT email::text FROM users WHERE id = @userId", new { userId }))!;
+
+        using var stub = new StubGoogle(new GoogleIdentity($"g{userId}", email, null));
+        var google = new GoogleOidc(new GoogleOidcOptions(StubGoogle.CLIENT_ID, "secret"), stub, NullLogger<GoogleOidc>.Instance);
+        var cookies = services.GetRequiredService<GoogleCookies>();
+
+        var begun = request();
+        var query = QueryHelpers.ParseQuery(new Uri(google.Begin(begun, cookies, linking ? userId : null)).Query);
+        stub.Nonce = query["nonce"]!;
+
+        var ctx = request();
+        ctx.Request.Headers.Cookie = begun.Response.Headers.SetCookie.Single()!.Split(';')[0];
+
+        if (linking)
+        {
+            string session = (await new TokenService(db).IssueAsync(userId, webSession: true)).AccessToken;
+            ctx.Request.Headers.Cookie = $"{ctx.Request.Headers.Cookie}; {SessionCookieAuth.CookieName}={session}";
+
+            var app = new ApplicationBuilder(services);
+            app.UseSessionCookieAuth();
+            app.Run(_ => Task.CompletedTask);
+            await app.Build()(ctx);
+        }
+
+        var page = new CallbackModel(db, google, cookies, services.GetRequiredService<TokenService>(), services.GetRequiredService<ChallengeCookie>(),
+            services.GetRequiredService<ReturnAddress>(), services.GetRequiredService<HeldScores>(), NullLogger<CallbackModel>.Instance)
+        {
+            PageContext = new PageContext { HttpContext = ctx },
+        };
+        return ((RedirectResult)await page.OnGetAsync("code", query["state"], null)).Url;
+
+        DefaultHttpContext request() => new() { RequestServices = services, Request = { Scheme = "https", Host = new HostString("typebeat.test") } };
+    }
+
+    /// <summary>Google's token and key endpoints, for one account, signing with a key of its own.</summary>
+    private sealed class StubGoogle(GoogleIdentity account) : HttpMessageHandler, IHttpClientFactory
+    {
+        public const string CLIENT_ID = "client";
+
+        public string Nonce = string.Empty;
+
+        private readonly RSA key = RSA.Create(2048);
+
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var pub = key.ExportParameters(false);
+            object body = request.Method == HttpMethod.Post
+                ? new { id_token = idToken() }
+                : new { keys = new[] { new { kty = "RSA", kid = "k", n = Base64Url.EncodeToString(pub.Modulus), e = Base64Url.EncodeToString(pub.Exponent) } } };
+            return Task.FromResult(new HttpResponseMessage { Content = json(body) });
+        }
+
+        private string idToken()
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            string signed = part(new { alg = "RS256", kid = "k" }) + "." + part(new
+            {
+                iss = "https://accounts.google.com", aud = CLIENT_ID, sub = account.Subject, email = account.Email, email_verified = true, nonce = Nonce, iat = now, exp = now + 3600,
+            });
+            return signed + "." + Base64Url.EncodeToString(key.SignData(Encoding.ASCII.GetBytes(signed), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+
+        private static string part(object value) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(value)));
+
+        protected override void Dispose(bool disposing)
+        {
+            key.Dispose();
+            base.Dispose(disposing);
+        }
+    }
 
     private async Task exemptAsync(long userId, string state)
     {

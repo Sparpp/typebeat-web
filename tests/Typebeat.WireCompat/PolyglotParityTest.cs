@@ -73,7 +73,7 @@ public class PolyglotParityTest
     ];
 
     /// <summary>A Latin map with national letters (French, German, Polish forms) and a typographic apostrophe.</summary>
-    private static ClientLine[] latin() =>
+    internal static ClientLine[] latin() =>
     [
         line("Ca va bien", 1000, 3000, null, unit("Ca", 1000, 1500, "Ça"), unit("va", 1500, 2000), unit("bien", 2000, 2800)),
         line("Grusse aus Koln", 3000, 5000, "Grüße aus Köln",
@@ -89,7 +89,7 @@ public class PolyglotParityTest
     /// spelling only the dictionary can read, a Latin word inside a Japanese line, words the dictionary
     /// joins across the mapper's own cut, and a long vowel whose romaji carries punctuation.
     /// </summary>
-    private static ClientLine[] japanese() =>
+    internal static ClientLine[] japanese() =>
     [
         line("kimi ga suki", 1000, 3200, "君がすき",
             unit("kimi", 1000, 1700, "君"), unit("ga", 1700, 2100, "が"), unit("suki", 2100, 3000, "すき")),
@@ -116,6 +116,11 @@ public class PolyglotParityTest
         line("nakushita kotoba", 29000, 32000, "失くした言葉",
             unit("nakushita", 29000, 30500), unit("kotoba", 30500, 31500, "言葉")),
         line("hoshi", 32000, 34000, "欲しい", unit("hoshi", 32000, 33500, "欲しい")),
+        // Readings with a small kana where an even division over the characters would cut.
+        line("kyou no kyori", 34000, 37000, "今日の距離",
+            unit("kyou", 34000, 35000, "今日", boundaries: [34600], splits: [3]), unit("no", 35000, 35300, "の"), unit("kyori", 35300, 36500, "距離")),
+        line("kachoufuugetsu sho 100nen", 37000, 41000, null,
+            unit("kachoufuugetsu", 37000, 38500, "花鳥風月"), unit("sho", 38500, 39200, "小夜"), unit("hyakunen", 39200, 40500, "100年")),
     ];
 
     private static (string Name, ClientLine[] Lines, BeatmapLanguage Language)[] fixtures() =>
@@ -125,7 +130,7 @@ public class PolyglotParityTest
         ("japanese", japanese(), BeatmapLanguage.Japanese),
     ];
 
-    private static string encode(ClientLine[] lines, BeatmapLanguage language)
+    internal static string encode(ClientLine[] lines, BeatmapLanguage language)
     {
         var beatmap = new Beatmap();
         beatmap.BeatmapInfo.Ruleset = new TypeBeatRuleset().RulesetInfo;
@@ -145,7 +150,7 @@ public class PolyglotParityTest
         return sb.ToString();
     }
 
-    private static Beatmap clientDecode(string osu)
+    internal static Beatmap clientDecode(string osu)
     {
         LyricBeatmapDecoder.Register();
 
@@ -157,9 +162,9 @@ public class PolyglotParityTest
     private static IReadOnlyList<ClientLine> clientLines(Beatmap beatmap)
         => beatmap.HitObjects.OfType<TypeBeatHitObject>().OrderBy(h => h.LineIndex).Select(h => h.Line).ToArray();
 
-    private static ParsedDifficulty serverParse(string osu) => BeatmapPackageParser.ParseDifficulty("map.osu", Encoding.UTF8.GetBytes(osu));
+    internal static ParsedDifficulty serverParse(string osu) => BeatmapPackageParser.ParseDifficulty("map.osu", Encoding.UTF8.GetBytes(osu));
 
-    private static IBeatmap playable(Beatmap decoded, IReadOnlyList<Mod> mods)
+    internal static IBeatmap playable(Beatmap decoded, IReadOnlyList<Mod> mods)
         => new FlatWorkingBeatmap(decoded).GetPlayableBeatmap(new TypeBeatRuleset().RulesetInfo, mods);
 
     private static string? clientLanguage(Beatmap decoded) => TypeBeatModPolyglot.LanguageFor(playable(decoded, []));

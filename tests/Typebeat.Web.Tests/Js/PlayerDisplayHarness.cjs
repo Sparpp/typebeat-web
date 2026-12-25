@@ -78,8 +78,7 @@ const gapOsu = OSU_HEADER +
 function build(osu) { return TB.buildBeatmap(TB.parseLyricOsu(osu)); }
 
 // Every scenario in this file was authored on the skip-OFF arm (a mid-word space is a typo, typed
-// through, never a word skip). Since backlog 198 the engine DEFAULTS to skip-on, so the arm is
-// declared at each construction rather than inherited: these pins are about the display, and none
+// through, never a word skip), so the arm is declared at each construction rather than inherited: these pins are about the display, and none
 // of them means to exercise the skip.
 function engineFor(map) {
     const engine = new TB.TypingEngine(map);
@@ -1544,7 +1543,7 @@ const out = {
     progressIntro: progressIntro(),
     progressLongIntro: progressLongIntro(),
     songTimeFormat: [0, 999, 1000, 59999, 60000, 61500, 3600000, -1, -1000, -1001, -61000].map(D.fmtSongTime),
-    accuracyFormat: [1, 0.99999, 0.899999, 1 / 3, 0.5, 0].map(D.fmtAccuracy),
+    accuracyFormat: [1, 0.99999, 0.899999, 1 / 3, 0.5, 0, 0.69].map(D.fmtAccuracy),
     maxComboCache: maxComboCache(),
 
     // ---- the results card (backlog 320) ----
@@ -1889,6 +1888,9 @@ function resultCardRuns() {
         perfect: card(run(abcdOsu, clean, 9000), meta),
         failed: card(run(failOsu, clean, 30000), meta),
         // A deep link hands over no diff row: no stars, no difficulty name, nothing faked.
+        // Just short of a cutoff, on both figures that are a percentage.
+        nearly: { cells: D.resultCells({ totalScore: 1, maxCombo: 1, passed: true, accuracy: 0.97996, completion: 0.99996,
+            counts: { great: 1, ok: 0, meh: 0, miss: 0, typos: 0, mistypes: 0 } }, meta) },
         bare: D.resultCells(TB.computeScore(run(abcdOsu, clean, 9000)), { title: 't', artist: 'a' }).meta
     };
 }
@@ -2145,6 +2147,18 @@ function holdEngineRun() {
     return { openedAt1000: openedAt1000, tails: tails, ticks: ticks };
 }
 
+// The results card of the same line with every key on time and both holds held to their ends.
+function holdCard() {
+    const engine = engineFor(build(holdOsu));
+    for (const [c, t] of [['s', 1000], ['o', 1500], [' ', 1800], ['l', 2000], ['o', 2200], ['n', 2400], ['g', 2600]]) {
+        engine.update(t);
+        engine.processKey(c, t);
+    }
+    engine.update(8000);
+    return { cells: D.resultCells(TB.computeScore(engine), {}) };
+}
+
 out.holds = holdDisplay();
+out.resultCard.holds = holdCard();
 
 process.stdout.write(JSON.stringify(out));

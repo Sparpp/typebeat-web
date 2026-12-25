@@ -155,8 +155,8 @@ internal static class RepriceCli
 
             Console.WriteLine($"database: {beatmaps.Count} beatmap row(s) selected");
 
-            foreach (long setId in beatmaps.Select(b => b.SetId).Distinct())
-                await packages.IndexSetAsync(setId, cts.Token);
+            foreach (var set in beatmaps.GroupBy(b => b.SetId))
+                await packages.IndexSetAsync(set.Key, set.Where(b => b.Filename is not null).Select(b => b.ChecksumMd5).ToList(), cts.Token);
 
             Console.WriteLine($"packages: {packages.IndexedCount} .osu indexed, {packages.UnavailableSets.Count} set(s) unavailable");
 
@@ -331,7 +331,7 @@ internal static class RepriceCli
                  JOIN beatmapsets bs ON bs.id = b.set_id
                  JOIN users u ON u.id = s.user_id
                  WHERE {BeatmapLeaderboard.PlayQualifies("s", "true")}
-                   AND bs.status = 'ranked'
+                   AND bs.status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
                    AND NOT u.restricted AND u.deleted_at IS NULL
                  """,
                 cancellationToken: ct))).ToHashSet();

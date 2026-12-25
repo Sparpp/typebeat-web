@@ -143,10 +143,11 @@ public sealed class IndexModel(
 
     public async Task<IActionResult> OnPostProfileAsync()
     {
+        // Signing in comes back here, where kept-text.js puts the text back in its box.
         if (CurrentUser is null)
-            return Redirect("/login");
+            return Redirect("/login" + ReturnAddress.QueryFor("/settings"));
 
-        string description = (Description ?? string.Empty).Trim();
+        string description = (Description ?? string.Empty).ReplaceLineEndings("\n").Trim();
 
         if (description.Length > MaxDescriptionLength)
             return await failAsync(CurrentUser.Id, $"Description is too long (max {MaxDescriptionLength} characters)");
@@ -283,7 +284,7 @@ public sealed class IndexModel(
 
         try
         {
-            var sent = await EmailCodeFlow.IssueAndSendAsync(codes, email, account.Address, id, set_password_purpose, HttpContext.RequestAborted);
+            var sent = await EmailCodeFlow.IssueAndSendAsync(codes, email, account.Address, id, set_password_purpose);
 
             return sent.Status switch
             {
@@ -383,10 +384,10 @@ public sealed class IndexModel(
                 ? await ProfileMedia.WriteBannerAsync(upload, id, version, store, HttpContext.RequestAborted)
                 : await ProfileMedia.WriteAvatarAsync(upload, id, version, store, HttpContext.RequestAborted);
         }
-        catch (UnreadableImageException)
+        catch (UnreadableImageException ex)
         {
-            // Not an image, an unsupported format, corrupt bytes, or above the pixel budget.
-            return await failAsync(id, "Must be PNG/JPEG");
+            // Above CoverGenerator.MaxSourcePixels, or not an image, an unsupported format or corrupt bytes.
+            return await failAsync(id, ex.TooManyPixels ? "Too many pixels (at most 8192 x 8192)" : "Must be PNG, JPEG or WebP");
         }
 
         string? previousKey;

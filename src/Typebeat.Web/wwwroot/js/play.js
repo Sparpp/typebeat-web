@@ -134,10 +134,14 @@
         return body;
     }
 
+    // Nobody is signed in: when the page was opened, or by now (a session ends, or is ended in another tab).
+    const SIGNED_OUT_STATUS = { text: '', linkText: 'sign in', linkHref: '/login', textAfter: ' to save your score', cls: 'tb-status-muted' };
+
     // What the player is told when no token could be minted, keyed off the server's error wording
     // (the desktop's two refusals, ScoreEndpoints.CreateToken). Both are fixed by a RELOAD: the
     // page then carries the current scripts and fetches the current map.
     function tokenFailureStatus(error) {
+        if (error === 'authentication required') return SIGNED_OUT_STATUS;
         if (error === 'outdated client')
             return { text: 'score not submitted: page is out of date, ', linkText: 'reload', linkHref: '', cls: 'tb-status-bad' };
         if (error === 'invalid or missing beatmap_hash')
@@ -173,12 +177,16 @@
     const discordUrl = stageWrap.dataset.discordUrl || '';
 
     let current = null; // active player controller
+    let place = null; // how far down the list the last map was picked, to go back to
+    let visit = 0; // moves on with every map picked and every close, so what an earlier one was still loading is dropped
 
     function showPicker() {
+        visit++;
         if (current) { try { current.destroy(); } catch (e) {} current = null; }
         stageWrap.hidden = true;
         picker.hidden = false;
         stageMount.innerHTML = '';
+        if (place !== null) window.scrollTo(0, place);
     }
 
     function showStage() {
@@ -187,6 +195,54 @@
         if (window.TypebeatPreview) window.TypebeatPreview.stop();
         picker.hidden = true;
         stageWrap.hidden = false;
+    }
+
+    // A connection that drops for a moment, or a site that restarts, costs a request, not the play: it is sent again after
+    // these pauses, or as soon as the browser is back online. The token's are short, since its time is the play's start.
+    const LOAD_RETRY_MS = [1000, 2000, 4000];
+    const TOKEN_RETRY_MS = [1000, 2000];
+    const SUBMIT_RETRY_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
+
+    function pauseBeforeRetry(ms) {
+        return new Promise((resolve) => {
+            const go = () => { clearTimeout(timer); window.removeEventListener('online', go); resolve(); };
+            const timer = setTimeout(go, ms);
+            window.addEventListener('online', go);
+        });
+    }
+
+    // postJson until the site itself answers (502 and up is what stands in front of it). `repeated` is true when an earlier
+    // request went without an answer, and so may have arrived all the same.
+    async function postUntilAnswered(url, body, pauses) {
+        for (let i = 0; ; i++) {
+            const last = i === pauses.length;
+            try {
+                const r = await postJson(url, body);
+                if (r.status < 502 || last) return Object.assign(r, { repeated: i > 0 });
+            } catch (e) {
+                if (last) throw e;
+                console.error(e);
+            }
+            await pauseBeforeRetry(pauses[i]);
+        }
+    }
+
+    // The same for reading a map. `read` takes the body, which can break off as well; `wanted` says whether the player still
+    // waits for it. Answers { headers, body }, or null when the site refused.
+    async function getUntilAnswered(url, read, wanted) {
+        for (let i = 0; ; i++) {
+            const last = i === LOAD_RETRY_MS.length;
+            try {
+                const res = await fetch(url, { credentials: 'same-origin' });
+                if (res.ok) return { headers: res.headers, body: await read(res) };
+                if (res.status < 502 || last) return null;
+            } catch (e) {
+                if (last || !wanted()) throw e;
+                console.error(e);
+            }
+            await pauseBeforeRetry(LOAD_RETRY_MS[i]);
+            if (!wanted()) return null;
+        }
     }
 
     async function postJson(url, body) {
@@ -208,7 +264,7 @@
     async function createToken(setId, beatmapId, beatmapHash) {
         if (!CFG.signedIn) return null;
         try {
-            const r = await postJson('/play/token', tokenBody(setId, beatmapId, CFG.revision, beatmapHash));
+            const r = await postUntilAnswered('/play/token', tokenBody(setId, beatmapId, CFG.revision, beatmapHash), TOKEN_RETRY_MS);
             if (r.ok && r.data && (r.data.id != null)) return { id: r.data.id };
             return { error: (r.data && r.data.error) || null };
         } catch (e) { console.error(e); }
@@ -216,7 +272,11 @@
     }
 
     async function submitScore(token, results) {
-        return postJson('/play/submit', submitBody(token, results));
+        const r = await postUntilAnswered('/play/submit', submitBody(token, results), SUBMIT_RETRY_MS);
+        // A token is good for one play. Refused on a repeat, it was used by the request whose answer never came: the play
+        // is stored, and only its standing is unknown.
+        if (!r.ok && r.repeated && r.data && r.data.error === 'invalid token') return { ok: true, status: r.status, data: {} };
+        return r;
     }
 
     // ---- the difficulty step ------------------------------------------------
@@ -225,20 +285,18 @@
     // small fetch for the one set that was actually chosen. It also sits where the player is
     // already looking, one gesture before the start gate it hands over to.
 
-    async function fetchDiffs(setId) {
+    async function fetchDiffs(setId, wanted) {
         try {
-            const res = await fetch(`/play/map/${setId}/diffs`, { credentials: 'same-origin' });
-            if (!res.ok) return [];
-            const data = await res.json();
-            return (data && data.diffs) || [];
+            const res = await getUntilAnswered(`/play/map/${setId}/diffs`, (r) => r.json(), wanted);
+            return (res && res.body && res.body.diffs) || [];
         } catch (e) { console.error(e); return []; }
     }
 
     // The site's "0.0#" star format (at least one decimal, at most two, no trailing zero in the
     // second place), so a pill here reads exactly as the same map's pill on /beatmapsets does:
-    // 5 -> "5.0", 4.2 -> "4.2", 4.25 -> "4.25".
+    // 5 -> "5.0", 4.2 -> "4.2", 4.25 -> "4.25". Cut, never rounded up, as the game and the pages do (CutNumber.cs).
     function formatStars(stars) {
-        const s = Number(stars || 0).toFixed(2);
+        const s = (Math.floor(Number(stars || 0) * 100 + 1e-9) / 100).toFixed(2);
         return s.charAt(s.length - 1) === '0' ? s.slice(0, -1) : s;
     }
 
@@ -296,6 +354,8 @@
         const title = map.title || '';
         const artist = map.artist || '';
         const query = diffId ? `?diff=${encodeURIComponent(diffId)}` : '';
+        const mine = ++visit;
+        const wanted = () => mine === visit;
 
         showStage();
         stageMount.innerHTML = '<div class="tb-loading">loading map…</div>';
@@ -303,26 +363,28 @@
         let osuText, audioBuf, beatmapHash = null, diffRow = diff || null;
         try {
             const [osuRes, audioRes, looked] = await Promise.all([
-                fetch(`/play/map/${setId}/osu${query}`, { credentials: 'same-origin' }),
-                fetch(`/play/map/${setId}/audio${query}`, { credentials: 'same-origin' }),
+                getUntilAnswered(`/play/map/${setId}/osu${query}`, (r) => r.text(), wanted),
+                getUntilAnswered(`/play/map/${setId}/audio${query}`, (r) => r.arrayBuffer(), wanted),
                 (diffRow || !diffId) ? Promise.resolve(null)
-                    : fetchDiffs(setId).then((ds) => ds.find((d) => d.id === diffId) || null)
+                    : fetchDiffs(setId, wanted).then((ds) => ds.find((d) => d.id === diffId) || null)
             ]);
             if (looked) diffRow = looked;
-            if (!osuRes.ok || !audioRes.ok) throw new Error('map fetch failed');
-            osuText = await osuRes.text();
+            if (!osuRes || !audioRes) throw new Error('map fetch failed');
+            osuText = osuRes.body;
             // The checksum of exactly this text, handed back with every token minted from it.
             beatmapHash = osuRes.headers.get('X-Beatmap-Checksum');
-            audioBuf = await audioRes.arrayBuffer();
+            audioBuf = audioRes.body;
         } catch (e) {
             console.error(e);
-            loadError();
+            if (mine === visit) loadError();
             return;
         }
+        if (mine !== visit) return; // closed, or another map picked, while this one was loading
 
         // A fresh token per play (minted at play start, so the server's min-play-time gate keys
         // off the real start). "Play again" re-fires onPlayStart, so each attempt can submit.
         let tokenPromise = null;
+        let plays = 0; // which play the card on screen belongs to, for an answer that comes after "play again"
 
         try {
             current = Core.mountPlayer(stageMount, {
@@ -340,13 +402,13 @@
                 // LyricPace never priced), the player falls back to the relative bands.
                 averageWpm: diffRow && typeof diffRow.avg_wpm === 'number' ? diffRow.avg_wpm : null,
                 onExit: showPicker,
-                onPlayStart: () => { tokenPromise = createToken(setId, diffId, beatmapHash); },
+                onPlayStart: () => { plays++; tokenPromise = createToken(setId, diffId, beatmapHash); },
                 // Consulted while the results card is being built, once per card, so a "play again"
                 // that clears again asks the same question of the same flag and is answered no.
                 discordNudge: (results) => takeDiscordNudge(nudgeStorage(), results.passed, discordUrl),
                 onFinish: async (results, api) => {
                     if (!CFG.signedIn) {
-                        api.setSubmitStatus({ text: '', linkText: 'sign in', linkHref: '/login', textAfter: ' to save your score', cls: 'tb-status-muted' });
+                        api.setSubmitStatus(SIGNED_OUT_STATUS);
                         return;
                     }
                     // Cells TYPED, which deliberately excludes uncorrected typos: those are cells
@@ -363,25 +425,27 @@
                         api.setSubmitStatus(PLAYBACK_INVALID_STATUS);
                         return;
                     }
+                    const play = plays;
+                    const tell = (status) => { if (play === plays) api.setSubmitStatus(status); };
                     const minted = tokenPromise ? await tokenPromise : null;
                     const token = minted && minted.id != null ? minted.id : null;
                     if (token == null) {
                         const refused = tokenFailureStatus(minted && minted.error);
-                        api.setSubmitStatus(refused);
+                        tell(refused);
                         return;
                     }
-                    api.setSubmitStatus({ text: 'submitting…', cls: 'tb-status-muted' });
+                    tell({ text: 'submitting…', cls: 'tb-status-muted' });
                     try {
                         const r = await submitScore(token, results);
                         if (!r.ok) {
-                            api.setSubmitStatus({ text: 'submit failed: ' + ((r.data && r.data.error) || r.status), cls: 'tb-status-bad' });
+                            tell(r.status === 401 ? SIGNED_OUT_STATUS : { text: 'submit failed: ' + ((r.data && r.data.error) || r.status), cls: 'tb-status-bad' });
                             return;
                         }
                         const status = submitStatus(r.data || {}, map, results);
-                        api.setSubmitStatus(status);
+                        tell(status);
                     } catch (e) {
                         console.error(e);
-                        api.setSubmitStatus({ text: 'submit failed (network).', cls: 'tb-status-bad' });
+                        tell({ text: 'submit failed (network).', cls: 'tb-status-bad' });
                     }
                 }
             });
@@ -402,12 +466,14 @@
     // difficulty the server vetted. A diffs fetch that fails or comes back empty falls back to the
     // set-addressed load, which is exactly what /play did before the picker existed.
     async function pick(map, preselectedDiffId) {
+        const mine = ++visit;
         showStage();
         stageMount.innerHTML = '<div class="tb-loading">loading map…</div>';
 
         if (preselectedDiffId) return load(map, Number(preselectedDiffId));
 
-        const diffs = await fetchDiffs(map.setId);
+        const diffs = await fetchDiffs(map.setId, () => mine === visit);
+        if (mine !== visit) return;
         if (diffs.length === 1) return load(map, diffs[0].id, diffs[0]);
         if (diffs.length === 0) return load(map, 0);
         showDiffStep(map, diffs);
@@ -417,6 +483,7 @@
         const btn = e.target.closest('.tb-play');
         if (!btn) return;
         e.preventDefault();
+        place = window.scrollY;
         pick({
             setId: btn.getAttribute('data-set-id'),
             title: btn.getAttribute('data-title'),

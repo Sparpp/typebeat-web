@@ -309,10 +309,11 @@ public static class ScoreEndpoints
         // A score ranks only on a reviewer-approved set (ranked or loved). Plays on pending maps
         // are accepted and stored (they show in the player's own history) but never reach the
         // ranked board, and the status is re-read here, not trusted from token time, so a set
-        // removed or un-ranked mid-play resolves against its current state.
+        // removed or un-ranked mid-play resolves against its current state. A difficulty the mapper has
+        // taken out has no status here, so a play with an old copy of it never ranks either.
         string? setStatus = await conn.ExecuteScalarAsync<string?>(
-            """
-            SELECT bs.status
+            $"""
+            SELECT {BeatmapLeaderboard.BoardStatus("b", "bs")}
             FROM beatmaps b JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId
             """,
@@ -402,7 +403,7 @@ public static class ScoreEndpoints
         // A Japanese Polyglot play's combo grows by each character's minimum romaji inputs, not by its
         // judged inputs, so its ceiling is the map's minimum-input combo (ScoringContract.Recompute).
         var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, submission.MaxCombo,
-            polyglotSummary is { Japanese: true } japaneseSummary ? japaneseSummary.For(literate).Combo : null);
+            polyglotSummary?.ComboMaximum(literate));
         double modMultiplier = ModMultiplier.MaxForStack(mods.Select(m => ((string?)m.Acronym, m.SpeedChange)));
         long modCeiling = ModMultiplier.TotalScoreCeiling(submission.TotalScoreWithoutMods, modMultiplier);
 
@@ -523,6 +524,33 @@ public static class ScoreEndpoints
             // when the difficulty declares none (PerformancePoints.ForScore).
             beatmap.SetLanguage);
 
+        // Denormalized play counters. The website reads beatmapsets.play_count (like download_count
+        // / favourite_count); osu clients read beatmaps.playcount. Count one per submitted play,
+        // passed or failed, ranked or not, since every submission inserts a scores row below and
+        // is a genuine attempt. The parent set is bumped through the beatmap's set_id. (This is the
+        // only place either counter is touched; user_stats.play_count below is the player's own
+        // aggregate, a separate thing.)
+        //
+        // BEFORE the score, and the set before the difficulty: a package upload locks them in that
+        // order (PackageIngest), and inserting a score locks its difficulty's row, so counting
+        // afterwards could deadlock with an upload of the same set and lose the play.
+        await conn.ExecuteAsync(
+            """
+            UPDATE beatmapsets SET play_count = play_count + 1
+            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId);
+            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId
+            """,
+            new { beatmapId }, tx);
+
+        // Asked here because the update above waits for an upload of the set that is being stored.
+        bool oldLyrics = passed && polyglot && await ScoreTakedowns.IsOnOldLyricsAsync(conn, tx, tokenId);
+
+        if (oldLyrics)
+        {
+            logger.LogInformation("Score token {TokenId}: the map's original lyrics changed during this Polyglot play, storing unranked.", tokenId);
+            (ranked, held, pp, ppSettled) = (false, false, null, true);
+        }
+
         long scoreId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO scores
@@ -564,19 +592,12 @@ public static class ScoreEndpoints
                 web = token.Web || user.WebClient,
             }, tx);
 
-        // Denormalized play counters. The website reads beatmapsets.play_count (like download_count
-        // / favourite_count); osu clients read beatmaps.playcount. Count one per submitted play,
-        // passed or failed, ranked or not, since every submission inserts a scores row above and
-        // is a genuine attempt. The parent set is bumped through the beatmap's set_id. (This is the
-        // only place either counter is touched; user_stats.play_count below is the player's own
-        // aggregate, a separate thing.)
-        await conn.ExecuteAsync(
-            """
-            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId;
-            UPDATE beatmapsets SET play_count = play_count + 1
-            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId)
-            """,
-            new { beatmapId }, tx);
+        // Off the boards for good, whatever happens to its map later.
+        if (passed && !(recomputed.StatisticsValid && withinBounds))
+            await ScoreTakedowns.RecordAsync(conn, tx, scoreId, ScoreTakedowns.AT_SUBMIT);
+
+        if (oldLyrics)
+            await ScoreTakedowns.RecordAsync(conn, tx, scoreId, ScoreTakedowns.OLD_LYRICS);
 
         // Upsert user_stats, but ONLY for submissions that held up to the tamper checks. The same
         // invariants that withhold ranking must withhold aggregate accumulation, or a rejected
@@ -608,11 +629,11 @@ public static class ScoreEndpoints
                     userId = user.Id,
                     totalScore = storedTotal,
                     // A failed play didn't run the whole map; credit actual elapsed time, capped
-                    // at the drain length (elapsed can exceed it via pauses).
+                    // at the drain length at the play's own rate (elapsed can exceed it via pauses).
                     // drain_length_s is the full lyric span, instrumentals included, on purpose
                     // (backlog 423): an unskipped instrumental is wall clock really spent playing,
                     // so the shorter displayed drain (hit_length_s) would undercount honest plays.
-                    playTime = (long)Math.Round(Math.Min(elapsedSeconds, beatmap.DrainLengthS), MidpointRounding.AwayFromZero),
+                    playTime = (long)Math.Round(Math.Min(elapsedSeconds, beatmap.DrainLengthS / rate), MidpointRounding.AwayFromZero),
                     hitCounts = ScoreSubmission.MergeHitCounts(existingHitCounts, statistics)
                 }, tx);
 
@@ -704,23 +725,27 @@ public static class ScoreEndpoints
     }
 
     // ---------------------------------------------------------------------------------------------
-    // GET: beatmap leaderboard (global, best-per-user). GetScoresRequest.cs:46-59.
-    // mode / mods[] are ignored, and so is type for a signed-in caller (always global; a guest's
-    // type is read, below); limit is capped at 50.
+    // GET: beatmap leaderboard (best-per-user). GetScoresRequest.cs:46-59.
+    // mode / mods[] are ignored; limit is capped at 50. type=friend is the board of the players the
+    // caller follows and the caller; every other type is the global one for a signed-in caller (a
+    // guest's type is read, below).
     // The wire shape is the same whichever board a map serves (see the status switch below); the
     // client tells them apart from the beatmap status it already holds, plus each row's "ranked".
     //
     // Optional auth (backlog 406). A guest gets the GLOBAL board with no user_score. A guest asking
     // for a personal scope (country, friend, team) gets an EMPTY board, 200: it has no country or
-    // friends to filter by, and a 401 would log a signed-in client out (APIAccess). A signed-in
-    // caller is unchanged, every scope still answering the global board.
+    // friends to filter by, and a 401 would log a signed-in client out (APIAccess).
     // ---------------------------------------------------------------------------------------------
     private static async Task<IResult> Leaderboard(long beatmapId, HttpContext ctx, Db db)
     {
         var user = await ctx.ResolveBearerAsync();
 
-        if (user is null && !IsGlobalScope(ctx.Request.Query["type"].ToString()))
+        string type = ctx.Request.Query["type"].ToString();
+
+        if (user is null && !IsGlobalScope(type))
             return WireJson.Ok(new ScoresCollectionWire { ScoreCount = 0, Scores = [], UserScore = null });
+
+        long? friendsOf = string.Equals(type, "friend", StringComparison.OrdinalIgnoreCase) ? user?.Id : null;
 
         int limit = 50;
         if (int.TryParse(ctx.Request.Query["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int requested))
@@ -732,13 +757,17 @@ public static class ScoreEndpoints
         // caller on this host, and the game fetches it once per beatmap selected, so a busy map
         // would otherwise run the same three queries for every player scrolling past it. It is
         // memoised for CacheEviction.BoardMemoTtl (5 s) and dropped by every score submit, replay
-        // upload and rank change; the caller's own row and position below stay live.
+        // upload and rank change; the caller's own row and position below stay live. A friend board
+        // is one caller's own, so it is read each time.
         var eviction = ctx.RequestServices.GetRequiredService<CacheEviction>();
         string memoKey = eviction.BoardKey(beatmapId, limit, ctx.Request);
+        BoardSlice? slice = null;
 
-        if (!eviction.Memo.TryGetValue(memoKey, out BoardSlice? slice) || slice is null)
+        if (friendsOf is not null)
+            slice = await readBoardSliceAsync(conn, ctx, beatmapId, limit, friendsOf);
+        else if (!eviction.Memo.TryGetValue(memoKey, out slice) || slice is null)
         {
-            slice = await readBoardSliceAsync(conn, ctx, beatmapId, limit);
+            slice = await readBoardSliceAsync(conn, ctx, beatmapId, limit, friendsOf: null);
             eviction.Memo.Set(memoKey, slice, CacheEviction.BoardMemoTtl);
         }
 
@@ -751,7 +780,7 @@ public static class ScoreEndpoints
         if (user is null)
             return WireJson.Ok(new ScoresCollectionWire { ScoreCount = scoreCount, Scores = scores, UserScore = null });
 
-        // The caller's own best score + its global position, if they have one.
+        // The caller's own best score + its position on this board, if they have one.
         var callerBest = await conn.QuerySingleOrDefaultAsync<LeaderboardRow>(
             $"""
             SELECT s.id                 AS scoreId,
@@ -780,7 +809,7 @@ public static class ScoreEndpoints
         ScoreWithPositionWire? userScore = null;
         if (callerBest is not null)
         {
-            int position = await PositionOf(conn, null, beatmapId, callerBest.TotalScore, callerBest.ScoreId, wantRanked);
+            int position = await PositionOf(conn, null, beatmapId, callerBest.TotalScore, callerBest.ScoreId, wantRanked, friendsOf);
             userScore = new ScoreWithPositionWire { Position = position, Score = ToSoloScoreWire(ctx, callerBest, beatmapId, wantRanked, slice.AwardsPp) };
         }
 
@@ -801,7 +830,7 @@ public static class ScoreEndpoints
     /// </summary>
     private sealed record BoardSlice(bool? WantRanked, List<SoloScoreWire> Scores, int ScoreCount, bool AwardsPp);
 
-    private static async Task<BoardSlice> readBoardSliceAsync(Npgsql.NpgsqlConnection conn, HttpContext ctx, long beatmapId, int limit)
+    private static async Task<BoardSlice> readBoardSliceAsync(Npgsql.NpgsqlConnection conn, HttpContext ctx, long beatmapId, int limit, long? friendsOf)
     {
         // Which board this map serves is decided by its set's CURRENT status, re-read here (never
         // trusted from the stored scores.ranked flags) so the reviewer's Rank/Unrank lever stays
@@ -820,14 +849,14 @@ public static class ScoreEndpoints
         //                             so this is "everything typed here, none of it counting"; a
         //                             set's ranked-era rows stay buried after an un-rank, which is
         //                             what the website's Unranked tab shows too.
-        //  - anything else          → no board (hidden, wip, removed, or no such beatmap; a
-        //                             WIP map has none, as on osu! and in the game client).
+        //  - anything else          → no board (hidden, wip, removed, no such beatmap, or one the
+        //                             mapper has taken out of its set; a WIP map has none, as on osu! and in the game client).
         //
         // A ranked map's board is therefore byte-identical to what it was before unranked boards
         // (or loved sets) existed: an unranked row can never cross onto it, in either direction.
         string? setStatus = await conn.ExecuteScalarAsync<string?>(
-            """
-            SELECT bs.status
+            $"""
+            SELECT {BeatmapLeaderboard.BoardStatus("b", "bs")}
             FROM beatmaps b JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId
             """,
@@ -870,20 +899,20 @@ public static class ScoreEndpoints
                        u.username, u.country_code, u.avatar_key, s.pp
                 FROM scores s
                 JOIN users u ON u.id = s.user_id
-                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}
+                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}{AndFriendOrSelf("s", friendsOf)}
                 ORDER BY s.user_id, {BeatmapLeaderboard.Order("s")}
             ) best
             ORDER BY {BeatmapLeaderboard.Order("best")}
             LIMIT @limit
             """,
-            new { beatmapId, limit, wantRanked })).ToList();
+            new { beatmapId, limit, wantRanked, friendsOf })).ToList();
 
         var scores = rows.Select(r => ToSoloScoreWire(ctx, r, beatmapId, wantRanked, awardsPp)).ToList();
 
         // Total distinct participants (osu-web's score_count reflects the full board, not the page).
         int scoreCount = await conn.ExecuteScalarAsync<int>(
-            $"SELECT COUNT(DISTINCT user_id) FROM scores WHERE beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("scores")}",
-            new { beatmapId, wantRanked });
+            $"SELECT COUNT(DISTINCT user_id) FROM scores WHERE beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("scores")}{AndFriendOrSelf("scores", friendsOf)}",
+            new { beatmapId, wantRanked, friendsOf });
 
         return new BoardSlice(wantRanked, scores, scoreCount, awardsPp);
     }
@@ -900,11 +929,21 @@ public static class ScoreEndpoints
         => string.IsNullOrEmpty(type) || string.Equals(type, "global", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// A friend board's condition on its rows: the player is the one bound to <c>@friendsOf</c>, or one they follow, the
+    /// same relation the game's friends list is made of (<see cref="FriendEndpoints"/>). Nothing for the global board.
+    /// </summary>
+    private static string AndFriendOrSelf(string score, long? friendsOf)
+        => friendsOf is null
+            ? string.Empty
+            : $" AND ({score}.user_id = @friendsOf OR {score}.user_id IN (SELECT f.followee_id FROM user_follows f WHERE f.follower_id = @friendsOf AND f.kind = 'user'))";
+
+    /// <summary>
     /// 1-based rank of a (total_score, scoreId) among distinct users' best scores on one board:
     /// the ranked board when <paramref name="wantRanked"/>, the unranked board otherwise. The two
-    /// are counted separately, so an unranked play is never positioned against ranked ones.
+    /// are counted separately, so an unranked play is never positioned against ranked ones. With
+    /// <paramref name="friendsOf"/>, only among that player and those they follow.
     /// </summary>
-    private static async Task<int> PositionOf(System.Data.Common.DbConnection conn, System.Data.Common.DbTransaction? tx, long beatmapId, long totalScore, long scoreId, bool wantRanked)
+    private static async Task<int> PositionOf(System.Data.Common.DbConnection conn, System.Data.Common.DbTransaction? tx, long beatmapId, long totalScore, long scoreId, bool wantRanked, long? friendsOf = null)
     {
         return await conn.ExecuteScalarAsync<int>(
             $"""
@@ -912,12 +951,12 @@ public static class ScoreEndpoints
             FROM (
                 SELECT DISTINCT ON (s.user_id) s.user_id, s.total_score, s.id
                 FROM scores s
-                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}
+                WHERE s.beatmap_id = @beatmapId AND {BeatmapLeaderboard.OnBoard("s")}{AndFriendOrSelf("s", friendsOf)}
                 ORDER BY s.user_id, {BeatmapLeaderboard.Order("s")}
             ) b
             WHERE {BeatmapLeaderboard.Outranks("b")}
             """,
-            new { beatmapId, totalScore, scoreId, wantRanked }, tx);
+            new { beatmapId, totalScore, scoreId, wantRanked, friendsOf }, tx);
     }
 
     /// <summary>

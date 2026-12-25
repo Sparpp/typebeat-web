@@ -48,7 +48,7 @@ public sealed class CallbackModel(Db db, DiscordOAuth discord, DiscordCookies co
         var result = await ExternalLogins.LinkDiscordAsync(db, flow.UserId, identity, discord.MinimumAge, HttpContext.RequestAborted);
 
         if (result == ExternalLogins.LinkResult.Linked)
-            await releaseHeldAsync(flow.UserId);
+            await held.ReleaseAfterLinkAsync(flow.UserId);
 
         return Redirect(result switch
         {
@@ -57,18 +57,5 @@ public sealed class CallbackModel(Db db, DiscordOAuth discord, DiscordCookies co
             ExternalLogins.LinkResult.TooNew => "/settings?discord=refused",
             _ => "/settings?discord=already",
         });
-    }
-
-    /// <summary>Ranks the plays held until now. The link stands whatever happens here: the hourly pass tries again.</summary>
-    private async Task releaseHeldAsync(long userId)
-    {
-        try
-        {
-            await held.ReleaseAsync(userId, CancellationToken.None);
-        }
-        catch (Exception e)
-        {
-            logger.LogWarning(e, "Releasing the held scores of user {UserId} failed", userId);
-        }
     }
 }

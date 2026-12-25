@@ -17,17 +17,22 @@ function request(r) {
     });
 }
 
+async function connect(create) {
+    const open = indexedDB.open(name, 1);
+    open.onupgradeneeded = () => create ? open.result.createObjectStore(store) : open.transaction.abort();
+    return await request(open);
+}
+
 export async function openStorage() {
     const prefs = preferences();
     let db;
     try {
-        const open = indexedDB.open(name, 1);
-        open.onupgradeneeded = () => open.result.createObjectStore(store);
-        db = await request(open);
+        db = await connect(true);
     } catch (error) {
         console.warn('Game file storage unavailable', error);
         return {
             restore(host) {
+                host.StoresNothing();
                 prefs.restore(host.Restore, new Set());
                 return { count: 0, bytes: 0 };
             },
@@ -39,20 +44,53 @@ export async function openStorage() {
     navigator.storage?.persist?.().catch(() => {});
 
     let pending = 0;
+    let connecting;
+    let game;
+    const refused = new Set(); // the files whose last write failed
 
-    const cache = songCache(paths => {
-        const files = db.transaction(store, 'readonly').objectStore(store);
+    // The browser can close the database under the open page. It is opened again then, but not made anew: when it is gone,
+    // the visitor cleared it, and the files that were still to be written would be half of a library.
+    function reconnect() {
+        return connecting ??= connect(false).then(opened => { db = opened; }).finally(() => { connecting = undefined; });
+    }
+
+    // Runs `use` on the stored files: right away when the database is open, since the page may be about to go.
+    function withFiles(mode, use) {
+        if (!connecting) {
+            try {
+                return Promise.resolve(use(db.transaction(store, mode)));
+            } catch (error) {
+                if (error.name !== 'InvalidStateError') return Promise.reject(error);
+            }
+        }
+        return reconnect().then(() => use(db.transaction(store, mode)));
+    }
+
+    const cache = songCache(paths => withFiles('readonly', transaction => {
+        const files = transaction.objectStore(store);
         return Promise.all(paths.map(path => request(files.get(path)).then(bytesOf)));
-    });
+    }));
+
+    function deleteFile(path) {
+        cache.remove(path);
+        withFiles('readwrite', transaction => { transaction.objectStore(store).delete(path); })
+            .catch(error => console.error(`Could not remove ${path}`, error));
+    }
 
     return {
         async restore(host) {
+            game = host;
             // A value cursor would copy every audio file into JS even if we skip
             // the C# restore. Read keys and the library snapshot first instead.
             const files = db.transaction(store, 'readonly').objectStore(store);
             const realm = '/data/typebeat/client.realm';
             const [keys, snapshot] = await Promise.all([request(files.getAllKeys()), request(files.get(realm)).then(bytesOf)]);
             const skip = cache.initialise(host, snapshot, keys);
+            // What was exported (skins, replays) went to the player as a download. Earlier versions kept it here as well.
+            for (const path of keys.filter(path => path.startsWith('/data/typebeat/exports/'))) {
+                skip.add(path);
+                deleteFile(path);
+            }
             const present = new Set();
             let bytes = 0;
             const eager = db.transaction(store, 'readonly').objectStore(store);
@@ -78,21 +116,22 @@ export async function openStorage() {
                 prefs.save(path, data);
                 cache.writing(path);
                 pending++;
-                const transaction = db.transaction(store, 'readwrite');
-                transaction.objectStore(store).put(data, path);
-                transaction.oncomplete = () => {
-                    pending--;
-                    cache.committed(path, data);
-                };
-                transaction.onabort = () => {
-                    pending--;
-                    console.error(`Could not save ${path}`, transaction.error);
-                };
+                withFiles('readwrite', transaction => new Promise((resolve, reject) => {
+                    transaction.oncomplete = resolve;
+                    transaction.onabort = () => reject(transaction.error);
+                    transaction.objectStore(store).put(data, path);
+                }))
+                    .then(() => {
+                        refused.delete(path);
+                        cache.committed(path, data);
+                    }, error => {
+                        console.error(`Could not save ${path}`, error);
+                        game.NotStored(path, refused.has(path));
+                        refused.add(path);
+                    })
+                    .finally(() => { pending--; });
             },
-            deleteFile(path) {
-                cache.remove(path);
-                db.transaction(store, 'readwrite').objectStore(store).delete(path);
-            },
+            deleteFile,
         },
     };
 }

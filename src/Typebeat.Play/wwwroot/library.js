@@ -2,11 +2,9 @@
 // Framework/Browser/BrowserLateFiles.cs and Game/BrowserLibrary.cs). Nothing here is kept in the browser's storage; the
 // site says how long the browser may remember an answer.
 
-const attempts = 3;
-
-class Refused extends Error {
-    constructor(address, status) {
-        super(`${address} returned ${status}`);
+export class Refused extends Error {
+    constructor(address, status, message = `${address} returned ${status}`) {
+        super(message);
         this.status = status;
     }
 }
@@ -20,7 +18,7 @@ function pause(milliseconds, signal) {
 
 // Runs a download, and runs it again after a moment when the connection or the site failed. An answer which says that
 // the visitor cannot have the file stands.
-async function insist(download, signal) {
+export async function insist(download, signal, attempts = 3) {
     for (let attempt = 1; ; attempt++) {
         try {
             return await download();

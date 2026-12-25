@@ -69,6 +69,8 @@ public class SetRankRefundTest
     private long blockedBuildId;  // a blocked build
     private long browserId;       // a browser play: stored unranked by design, not by any gate
     private long tokenlessId;     // no score_tokens row: nothing names the version it was played on
+    private long takenDownId;     // a score_takedowns row: it was taken down
+    private long restrictedId;    // its player is restricted
 
     // Already ranked and already priced: never a candidate, and its pp stamp must not be reset.
     private long alreadyRankedId;
@@ -133,6 +135,17 @@ public class SetRankRefundTest
             browserId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: browserBuild);
             tokenlessId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId, withToken: false);
 
+            takenDownId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId);
+            await conn.ExecuteAsync("INSERT INTO score_takedowns (score_id, reason) VALUES (@takenDownId, 'at_submit')", new { takenDownId });
+
+            restrictedId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId);
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO users (username, email, password_hash, country_code, restricted) VALUES ('sat out', 'satout@example.com', 'x', 'US', true);
+                UPDATE scores SET user_id = (SELECT id FROM users WHERE username = 'sat out') WHERE id = @restrictedId;
+                """,
+                new { restrictedId });
+
             alreadyRankedId = await insertScoreAsync(conn, rankedMapId, elapsed: 95, buildId: cleanBuildId,
                 ranked: true, ppVersion: PerformancePoints.VERSION);
         }
@@ -165,6 +178,43 @@ public class SetRankRefundTest
             Assert.That(victim, Is.True, "the shape the pass exists for");
             Assert.That(onTheBound, Is.True, "the play-time bound is inclusive, exactly as the gate is");
             Assert.That(refunded, Is.EqualTo(2), "and nothing else was touched");
+        });
+    }
+
+    /// <summary>
+    /// A Japanese Polyglot play typed in kana has fewer judgements than its map has combo. Its combo is held to the map's, as
+    /// at submission; one above that is not carried, and neither is the same combo without Polyglot.
+    /// </summary>
+    [Test]
+    public async Task AJapanesePolyglotPlayTypedInKana_IsRankedWithItsMap()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        long mapId = await insertBeatmapAsync(conn, await insertSetAsync(conn, "Kana On A Waiting Map", "ranked"));
+        long buildId = await conn.ExecuteScalarAsync<long>("SELECT id FROM builds WHERE version_hash = 'clean-build'");
+        int combo = PolyglotScoringTest.JapaneseRatings.Polyglot!.Plain.Combo;
+        Assert.That(combo, Is.GreaterThan(10), "the seeded plays have ten judgements");
+
+        await conn.ExecuteAsync("UPDATE beatmaps SET ratings = @ratings::jsonb WHERE id = @mapId", new { mapId, ratings = PolyglotScoringTest.JapaneseRatings.ToJson() });
+
+        async Task<long> play(string mods, int maxCombo)
+        {
+            long id = await insertScoreAsync(conn, mapId, elapsed: 95, buildId: buildId, modsJson: mods);
+            await conn.ExecuteAsync("UPDATE scores SET max_combo = @maxCombo WHERE id = @id", new { id, maxCombo });
+            return id;
+        }
+
+        long kana = await play("""[{"acronym":"PG"}]""", combo);
+        long over = await play("""[{"acronym":"PG"}]""", combo + 1);
+        long plain = await play("[]", combo);
+
+        await SetRankRefund.RunAsync(new Db(dataSource), fileStore, NullLogger.Instance);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(await rankedOf(conn, kana), Is.True);
+            Assert.That(await rankedOf(conn, over), Is.False);
+            Assert.That(await rankedOf(conn, plain), Is.False);
         });
     }
 
@@ -207,6 +257,8 @@ public class SetRankRefundTest
             (overCeilingId, "a total its own statistics cannot justify"),
             (blockedBuildId, "a blocked build"),
             (browserId, "a browser play, which carries no log the server could audit, honest as its account looks"),
+            (takenDownId, "taken down for good"),
+            (restrictedId, "the play of a restricted account"),
             (tokenlessId, "no token, so no evidence of which version it was played on (the version rule, backlog 352)"),
         };
 

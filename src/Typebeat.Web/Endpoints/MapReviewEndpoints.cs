@@ -297,30 +297,37 @@ public static class MapReviewEndpoints
 
         var review = await MapReviews.LiveReviewAsync(conn, setId, user.Id, round, tx, ct);
 
+        // A game whose answer got lost sends the same flags again: the ones already in the review are not added twice,
+        // and the answer is the review that holds them.
+        var added = review == null ? flags.Select(f => f!).ToList() : await MapReviews.NotYetSentAsync(conn, review.Id, flags, tx, ct);
+
         if (review == null)
         {
             if (await MapReviews.ReviewsStartedAsync(conn, setId, user.Id, round, tx, ct) >= MapReviews.MaxReviewsPerRound)
                 return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.ReviewLimitMessage);
         }
-        else if (review.LiveFlags + flags.Count > MapReviews.MaxLiveFlagsPerReview
-                 || review.FlagRows + flags.Count > MapReviews.MaxFlagRowsPerReview)
+        else if (review.LiveFlags + added.Count > MapReviews.MaxLiveFlagsPerReview
+                 || review.FlagRows + added.Count > MapReviews.MaxFlagRowsPerReview)
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.FlagLimitMessage);
 
         // The daily budget spans every set, so the set's lock does not serialize it: take the caller's own, after the
         // set's (the one order every submission uses).
         await MapReviews.LockReviewerAsync(conn, user.Id, tx, ct);
 
-        if (await MapReviews.FlagsTodayAsync(conn, user.Id, tx, ct) + flags.Count > MapReviews.MaxFlagsPerDay)
+        if (await MapReviews.FlagsTodayAsync(conn, user.Id, tx, ct) + added.Count > MapReviews.MaxFlagsPerDay)
             return WireJson.Error(StatusCodes.Status429TooManyRequests, MapReviews.DailyLimitMessage);
 
         if (!allow(MapReviews.SubmitLimiter, user))
             return tooFast();
 
+        if (review != null && added.Count == 0)
+            return await reviewAsync(ctx, conn, set, review.Id, round, user);
+
         // Stamped now that every lock is held, so the rows carry a time just before their commit (StampAsync).
         DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
 
         long reviewId = review?.Id ?? await MapReviews.CreateReviewAsync(conn, setId, user.Id, round, stamp, tx, ct);
-        await MapReviews.AddFlagsAsync(conn, reviewId, (review?.LastBatch ?? 0) + 1, flags.Select(f => f!).ToList(), stamp, tx, ct);
+        await MapReviews.AddFlagsAsync(conn, reviewId, (review?.LastBatch ?? 0) + 1, added, stamp, tx, ct);
         await MapReviewChanges.RecordAsync(conn, tx, reviewId, MapReviewChanges.ActionSubmit, ct);
 
         await tx.CommitAsync(ct);
@@ -359,6 +366,10 @@ public static class MapReviewEndpoints
 
         if (!await MapReviews.WithdrawAsync(conn, flag, user.Id, tx, ct))
             return notFound();
+
+        // Taking back the last flag that could still be fixed leaves nothing to upload, as the owner's last answer can.
+        DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
+        await MapReviews.AnnounceWontFixAsync(conn, flag.ReviewId, stamp, tx, ct);
 
         await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionWithdraw, ct);
         await tx.CommitAsync(ct);

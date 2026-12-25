@@ -119,7 +119,17 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { height: 100%; }
+/* A page opened at a section, or at one comment, starts below the sticky header, which takes one line on a
+   computer, two on a narrow window and three or four on a phone. */
+html { height: 100%; scroll-padding-top: 72px; }
+
+@media (max-width: 830px) {
+    html { scroll-padding-top: 108px; }
+}
+
+@media (max-width: 560px) {
+    html { scroll-padding-top: 194px; }
+}
 
 body {
     margin: 0;
@@ -1033,6 +1043,13 @@ img { max-width: 100%; }
     margin-top: var(--space-1);
 }
 
+/* Where the card is too narrow for the chip (phones), its parts go onto a second line instead of under the rail. */
+.bset-card__meta .chip {
+    flex-wrap: wrap;
+    row-gap: 0;
+    max-width: 100%;
+}
+
 /* The multi-difficulty chip (backlog 327): a real button that cycles the set's difficulties.
    One star per difficulty (at most BeatmapsetCardModel.StackCap), each in its own colour, stacked
    in one grid cell: the current one on top at full size, the rest behind it, each a step further
@@ -1506,14 +1523,15 @@ a.pager-item:hover {
 
 .set-header__scrim {
     display: grid;
-    grid-template-columns: 1fr 280px;
+    /* minmax(0, ...): a bare 1fr is never narrower than its longest word, which would push the stats out of the header. */
+    grid-template-columns: minmax(0, 1fr) 280px;
     gap: var(--space-5);
     padding: var(--space-6);
     background: linear-gradient(180deg, rgba(20, 21, 25, 0.62) 0%, rgba(20, 21, 25, 0.90) 100%);
 }
 
 @media (max-width: 760px) {
-    .set-header__scrim { grid-template-columns: 1fr; padding: var(--space-5); }
+    .set-header__scrim { grid-template-columns: minmax(0, 1fr); padding: var(--space-5); }
 }
 
 .set-header__badges {
@@ -1529,7 +1547,7 @@ a.pager-item:hover {
     font-size: var(--text-sm);
 }
 
-.set-header__title { margin: 0 0 var(--space-1); }
+.set-header__title { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
 
 .set-header__artist {
     color: var(--text-muted);
@@ -2004,6 +2022,9 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 @media (max-width: 560px) {
     .rankings-search { flex-basis: 100%; margin-left: 0; }
+
+    /* An iPhone zooms into a text field under 16px when it is tapped, and stays zoomed. */
+    .rankings-search .input { font-size: var(--text-base); }
 }
 
 .podium {
@@ -2226,6 +2247,12 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 .profile-header__name {
     margin: 0;
     font-size: var(--text-2xl);
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+    /* Up to the header's edge, so the longest names still take one line from 390px on. */
+    .profile-header__nameline { margin-right: calc(-1 * var(--space-5) - 1px); }
 }
 
 /* ---- Layout: sections + stats sidebar ---- */
@@ -2543,7 +2570,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     font-weight: 700;
 }
 
-.score-row__map:hover { color: var(--violet-bright); }
+a.score-row__map:hover { color: var(--violet-bright); }
 
 .score-row__artist {
     color: var(--text-muted);
@@ -2736,9 +2763,21 @@ a.pill:hover { color: var(--text); text-decoration: none; }
         .score-row__thumb { order: -2; }
         .score-row__mapcol { order: -1; flex-basis: calc(100% - 40px - 2 * var(--space-2) - var(--pin-width, 0px)); }
         .score-row__pinform { order: -1; width: var(--pin-width); justify-content: flex-end; }
-        .score-row > .score-row__map { flex: 1 1 0; }
+        .score-row__mapcol:has(+ .score-row__plays) { flex-basis: 0; }
         .score-row__replay { min-width: 0; margin-left: auto; }
     }
+}
+
+/* The same in a window of any width with a larger font set in the browser: the figures grow with it and the list does not.
+   At the normal size the list of a desktop window is wider than this. */
+@container (max-width: 43.5rem) {
+    .score-row { flex-wrap: wrap; gap: var(--space-2); }
+    .score-row:has(.score-row__pinform) { --pin-width: 3rem; }
+    .score-row__thumb { order: -2; }
+    .score-row__mapcol { order: -1; flex-basis: calc(100% - 40px - 2 * var(--space-2) - var(--pin-width, 0px)); }
+    .score-row__pinform { order: -1; width: var(--pin-width); justify-content: flex-end; }
+    .score-row__mapcol:has(+ .score-row__plays) { flex-basis: 0; }
+    .score-row__replay { min-width: 0; margin-left: auto; }
 }
 
 /* ===================================================================================
@@ -3091,7 +3130,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 
 /* ---- backing vocals (backlog 445, LyricLineDisplay's backing vocals) ----
    A line's backing words, drawn above it and never typed. Each rests over its anchor (left is
-   written by placeBacking, a fraction of the line's measured width) with its bottom the desktop's
+   written by placeBacking) with its bottom the desktop's
    BACKING_GAP above the glyph row, at its BACKING_FONT_RATIO of the lyric size, in the untyped colour
    with the lyric's shadow. Hidden until sung; the throw, the overshoot and the tilt are written per
    frame by updateBacking, about the word's bottom-centre as on desktop. */
@@ -3177,7 +3216,8 @@ a.pill:hover { color: var(--text); text-decoration: none; }
    Two 3px beams straddling a cell boundary, exactly as the client draws them: the PLAYER caret
    (accent) marks where you are and blinks while idle, the SUNG caret (song colour) marks where
    the vocal is. Both are moved by the player with a damped translateX off the audio clock, so
-   rushing or dragging shows up as the gap between them. */
+   rushing or dragging shows up as the gap between them. The song's is off, as in a new install
+   (SONG_PLAYHEAD_ENABLED in typebeat-player.js). */
 .tb-caret {
     position: absolute;
     left: 0;
@@ -3198,7 +3238,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
 /* ---- sung sweep (LyricLineDisplay's underline) ----
    A faint full-line track with a fill that sweeps to the vocal position and a bright head.
    Every visible row draws its own, so a line that just sealed keeps its finished sweep while
-   the upcoming one starts empty. */
+   the upcoming one starts empty. Only the track shows while the song's playhead is off. */
 .tb-sweep {
     position: absolute;
     left: 0; right: 0;
@@ -3344,9 +3384,12 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     background: rgba(20, 21, 25, 0.86);
     backdrop-filter: blur(3px);
     z-index: 4;
+    overflow-y: auto;
 }
 .tb-overlay-on { display: flex; }
 .tb-card {
+    /* Centres a card that fits. One taller than the player (the results on a phone) starts at the top and scrolls. */
+    margin: auto;
     background: var(--surface);
     border: 1px solid var(--line-bright);
     border-radius: var(--radius-lg);

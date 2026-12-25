@@ -274,6 +274,11 @@ public class PackageIngestDbTest
             Assert.That(spaceless.Literate, Is.EqualTo(spaceless.Cells), "no marks, so the two streams agree here too");
         });
 
+        // 044_played_duration.sql: a play on a fresh upload gets the short-map cut from its first submission.
+        Assert.That(await conn.ExecuteScalarAsync<double?>("SELECT played_duration_s FROM beatmaps WHERE id = 1001"),
+            Is.EqualTo(PerformancePoints.PlayedDurationFor(
+                BeatmapPackageParser.ParseDifficulty("map.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: fixture_lyrics))).Lines, mods: null)).Within(1e-9));
+
         // Blobs + assembled package + covers exist in the store.
         foreach (var file in result.Files)
             Assert.That(await fileStore.BlobExistsAsync(file.Sha256), Is.True, $"blob for {file.Filename}");
@@ -826,7 +831,12 @@ public class PackageIngestDbTest
             Assert.That(row.PaceVersion, Is.EqualTo(LyricPace.VERSION), "the pace stamp did not have to move");
         });
 
-        // Idempotent: with both arms satisfied this row is no longer a candidate at all.
+        // The span the short-map cut reads has an arm of its own too.
+        await conn.ExecuteAsync("UPDATE beatmaps SET played_duration_s = NULL WHERE id = 1001");
+        await PaceBackfill.RunAsync(db, fileStore, NullLogger.Instance);
+        Assert.That(await conn.ExecuteScalarAsync<double?>("SELECT played_duration_s FROM beatmaps WHERE id = 1001"), Is.GreaterThan(0));
+
+        // Idempotent: with every arm satisfied this row is no longer a candidate at all.
         await PaceBackfill.RunAsync(db, fileStore, NullLogger.Instance);
 
         Assert.That(await conn.ExecuteScalarAsync<int>(
@@ -1160,6 +1170,138 @@ public class PackageIngestDbTest
 
         await using var scope = await ingest.BeginSetScopeAsync(rankedSetId);
         await ingest.IngestAsync(scope, zip, parsed, rankedSetId, uploaderId);
+    }
+
+    /// <summary>
+    /// A reviewer ranks the map while a retimed version of it is being stored. The upload finishes last,
+    /// so it is the version players get, and the map goes back to review as for any other such upload.
+    /// </summary>
+    [Test]
+    [Order(60)]
+    public async Task RankedWhileItsUploadIsStored_IsStillDemoted()
+    {
+        var (setId, diffA, _) = await newRankedSetAsync(status: "pending");
+        var reviewed = new RankedMidUploadStore(fileStore, async () =>
+        {
+            await using var conn = await db.OpenAsync();
+            await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'ranked' WHERE id = @setId", new { setId });
+        });
+
+        var uploads = ingest;
+        ingest = new PackageIngest(db, reviewed, new CoverGenerator(), new PreviewGenerator(), NullLogger<PackageIngest>.Instance);
+
+        try
+        {
+            await ingestRankedAsync(
+                ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: diffA, beatmapSetId: setId, lyrics: retimed_lyrics))),
+                ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+                ("bg.jpg", SyntheticPackage.TinyPng()));
+        }
+        finally
+        {
+            ingest = uploads;
+        }
+
+        Assert.That(await statusOfAsync(setId), Is.EqualTo("pending"));
+    }
+
+    /// <summary>
+    /// The package, covers and preview take seconds to make. A play, a download or a favourite of the map
+    /// writes to the set's row, and must not wait for them.
+    /// </summary>
+    [Test]
+    [Order(61)]
+    public async Task PlayedWhileItsUploadIsPrepared_DoesNotWaitForIt()
+    {
+        var (setId, diffA, _) = await newRankedSetAsync();
+        var made = new List<string>();
+        var kept = new List<string>();
+
+        async Task countPlayAsync(string during)
+        {
+            made.Add(during);
+            await using var conn = await db.OpenAsync();
+            await conn.ExecuteAsync("SET lock_timeout = '500ms'");
+
+            try
+            {
+                await conn.ExecuteAsync("UPDATE beatmapsets SET play_count = play_count + 1 WHERE id = @setId", new { setId });
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.LockNotAvailable)
+            {
+                kept.Add(during);
+            }
+            finally
+            {
+                await conn.ExecuteAsync("RESET lock_timeout");
+            }
+        }
+
+        var uploads = ingest;
+        ingest = new PackageIngest(db, new RankedMidUploadStore(fileStore, () => Task.CompletedTask, countPlayAsync),
+            new CoverGenerator(), new PreviewGenerator(), NullLogger<PackageIngest>.Instance);
+
+        try
+        {
+            await ingestRankedAsync(
+                ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: diffA, beatmapSetId: setId, lyrics: retimed_lyrics))),
+                ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+                ("bg.jpg", SyntheticPackage.TinyPng()));
+        }
+        finally
+        {
+            ingest = uploads;
+        }
+
+        await using var check = await db.OpenAsync();
+        var row = await check.QuerySingleAsync<(int Plays, string CoverKey)>(
+            "SELECT play_count, cover_key FROM beatmapsets WHERE id = @setId", new { setId });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(made, Does.Contain(StoreKeys.Package(setId, 2)).And.Contains(StoreKeys.Cover(setId, 2, "card")).And.Contains("a stored file"));
+            Assert.That(kept, Is.Empty, "plays that waited");
+            Assert.That(row.Plays, Is.EqualTo(made.Count));
+            Assert.That(row.CoverKey, Is.EqualTo(StoreKeys.CoverPrefix(setId, 2)));
+        });
+    }
+
+    /// <summary>
+    /// The real store, with one thing done before the first file is written, and optionally another before each
+    /// object is written or stored file is read.
+    /// </summary>
+    private sealed class RankedMidUploadStore(IFileStore inner, Func<Task> once, Func<string, Task>? each = null) : IFileStore
+    {
+        private Func<Task>? once = once;
+
+        public async Task<bool> WriteBlobIfAbsentAsync(byte[] sha256, Stream content, CancellationToken ct = default)
+        {
+            if (once is { } act)
+            {
+                once = null;
+                await act();
+            }
+
+            return await inner.WriteBlobIfAbsentAsync(sha256, content, ct);
+        }
+
+        public Task<bool> BlobExistsAsync(byte[] sha256, CancellationToken ct = default) => inner.BlobExistsAsync(sha256, ct);
+
+        public async Task<Stream> OpenBlobReadAsync(byte[] sha256, CancellationToken ct = default)
+        {
+            await (each?.Invoke("a stored file") ?? Task.CompletedTask);
+            return await inner.OpenBlobReadAsync(sha256, ct);
+        }
+
+        public async Task WriteObjectAsync(string key, Stream content, CancellationToken ct = default)
+        {
+            await (each?.Invoke(key) ?? Task.CompletedTask);
+            await inner.WriteObjectAsync(key, content, ct);
+        }
+
+        public Task<bool> ObjectExistsAsync(string key, CancellationToken ct = default) => inner.ObjectExistsAsync(key, ct);
+        public Task<Stream?> OpenObjectReadAsync(string key, CancellationToken ct = default) => inner.OpenObjectReadAsync(key, ct);
+        public Task DeleteObjectAsync(string key, CancellationToken ct = default) => inner.DeleteObjectAsync(key, ct);
     }
 
     /// <summary>
@@ -1889,6 +2031,65 @@ public class PackageIngestDbTest
                 Assert.That(score.Ranked, Is.True, "and on the board");
             });
         }
+    }
+
+    /// <summary>
+    /// Polyglot is typed on the originals. Changing or removing one that a ranked or loved map had keeps the rank and takes its
+    /// Polyglot plays off the boards, ranked now or not; plays without Polyglot stay. Adding one where there was none, or saving
+    /// the map again with the same ones, changes nothing.
+    /// </summary>
+    [TestCase("ranked")]
+    [TestCase("loved")]
+    public async Task ChangedOriginals_TakeOldPolyglotPlaysOffTheBoard_AndNewOnesDoNot(string status)
+    {
+        string original = OriginalTextTest.original_lyrics;
+        var (id, a, _) = await newRankedSetAsync(original, status);
+
+        Task upload(string lyrics, string tags = "tags") => ingestRankedAsync(
+            ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: lyrics, tags: tags))),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+            ("bg.jpg", SyntheticPackage.TinyPng()));
+
+        await using var conn = await db.OpenAsync();
+
+        async Task<long> play(string mods, bool ranked = true) => await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, max_combo, rank, passed, ranked, mods)
+            VALUES (@uploaderId, @a, 500000, 0.97, 40, 'A', true, @ranked, @mods::jsonb)
+            RETURNING id
+            """,
+            new { uploaderId, a, mods, ranked });
+
+        async Task<(bool Ranked, bool Down)> stateOf(long score) => await conn.QuerySingleAsync<(bool, bool)>(
+            "SELECT ranked, EXISTS (SELECT 1 FROM score_takedowns WHERE score_id = scores.id AND reason = 'old_lyrics') FROM scores WHERE id = @score", new { score });
+
+        long plain = await play("[]");
+        long polyglot = await play("""[{"acronym":"LT"},{"acronym":"PG"}]""");
+        long waiting = await play("""[{"acronym":"PG"}]""", ranked: false);
+
+        string added = original.Replace("{\"text\":\"hello world\",", "{\"text\":\"hello world\",\"original\":\"хелло ворлд\",");
+        Assert.That(added, Is.Not.EqualTo(original));
+
+        await upload(added);
+        await upload(added, tags: "other tags");
+
+        Assert.That(await stateOf(polyglot), Is.EqualTo((true, false)), "an original where there was none");
+
+        // The line added above goes again: what was there has changed.
+        await upload(original);
+        long onTheNewest = await play("""[{"acronym":"PG"}]""");
+
+        var states = (await stateOf(plain), await stateOf(polyglot), await stateOf(waiting), await stateOf(onTheNewest));
+
+        await upload(original.Replace("\"original\":\"мир\"", "\"original\":\"миру\""));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(states, Is.EqualTo(((true, false), (false, true), (false, true), (true, false))));
+            Assert.That(await stateOf(plain), Is.EqualTo((true, false)));
+            Assert.That(await stateOf(onTheNewest), Is.EqualTo((false, true)), "one word spelled otherwise");
+            Assert.That(await statusOfAsync(id), Is.EqualTo(status));
+        });
     }
 
     // ---------------------------------------------------------------------------------------------

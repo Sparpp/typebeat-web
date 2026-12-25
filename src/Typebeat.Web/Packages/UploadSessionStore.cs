@@ -19,6 +19,7 @@ namespace Typebeat.Web.Packages;
 ///   {root}/upload-sessions/{sessionId}/meta.json      the session manifest (snake_case JSON)
 ///                                      chunk-000000   fixed-size payload slices, index-named
 ///                                      tmp-{guid}     in-flight chunk write, moved into place
+///                                      completed      empty; the upload went through, chunks dropped
 ///
 /// Deliberately NOT on <see cref="IFileStore"/>: that interface has no enumeration, and both the
 /// received-chunk list and the expiry sweep need to enumerate. Plain Directory/File APIs instead.
@@ -49,6 +50,7 @@ public sealed class UploadSessionStore
     private const string meta_file = "meta.json";
     private const string chunk_prefix = "chunk-";
     private const string temp_prefix = "tmp-";
+    private const string completed_file = "completed";
 
     private readonly string root;
 
@@ -115,6 +117,7 @@ public sealed class UploadSessionStore
         foreach (var existing in mine)
         {
             if (existing.SetId == setId
+                && !IsCompleted(existing)
                 && string.Equals(existing.Kind, kind, StringComparison.Ordinal)
                 && existing.TotalBytes == totalBytes
                 && string.Equals(existing.Sha256, sha256, StringComparison.Ordinal))
@@ -133,6 +136,9 @@ public sealed class UploadSessionStore
             Delete(s);
             return true;
         });
+
+        // A completed one holds no chunks, so no unfinished upload makes room for it.
+        mine.RemoveAll(IsCompleted);
 
         while (mine.Count >= MaxLiveSessionsPerUser)
         {
@@ -221,6 +227,30 @@ public sealed class UploadSessionStore
             await chunk.CopyToAsync(destination, ct);
         }
     }
+
+    /// <summary>
+    /// Records that the upload went through and drops its chunks. The session stays until it expires, so
+    /// a client that lost the answer and asks again gets the same one. Never throws: the upload is done.
+    /// </summary>
+    public void MarkCompleted(Session session)
+    {
+        string dir = Path.Combine(root, session.SessionId);
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(dir, completed_file), []);
+
+            foreach (string chunk in Directory.EnumerateFiles(dir, chunk_prefix + "*"))
+                File.Delete(chunk);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Gone already, or replaced by a newer declaration for the set.
+        }
+    }
+
+    public bool IsCompleted(Session session)
+        => File.Exists(Path.Combine(root, session.SessionId, completed_file));
 
     /// <summary>Drops a session and everything it buffered. No-op when it is already gone.</summary>
     public void Delete(Session session)

@@ -217,7 +217,17 @@ public class Migration004BackfillTest
             "088_holds_under_100ms.sql",
             "089_wpm_history.sql",
             "090_account_history.sql",
-            "091_songs.sql",
+            "091_pp_index_has_id.sql",
+            "092_ranked_score_index.sql",
+            "093_score_tokens_score_index.sql",
+            "094_restricted_reviews.sql",
+            "095_refresh_token_replaces.sql",
+            "096_search_follows_rename.sql",
+            "097_score_takedowns.sql",
+            "098_originals_changed_at.sql",
+            "099_songs.sql",
+            "100_ranked_date.sql",
+            "101_search_folding.sql",
         }));
     }
 

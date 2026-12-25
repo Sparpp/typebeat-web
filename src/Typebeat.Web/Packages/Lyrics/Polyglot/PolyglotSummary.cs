@@ -61,6 +61,12 @@ public sealed class PolyglotSummary
     public Stream For(bool literate) => literate ? Literate : Plain;
 
     /// <summary>
+    /// The highest combo of a play on that stream, where its own maximum statistics do not say it: on a Japanese map
+    /// (<see cref="Scoring.ScoringContract.Recompute"/>). Null elsewhere.
+    /// </summary>
+    public int? ComboMaximum(bool literate) => Japanese ? For(literate).Combo : null;
+
+    /// <summary>
     /// The mod stack a Polyglot rating is computed under, as the acronyms the mirror reads
     /// (<see cref="PolyglotRatingSupport.Enabled"/>, and Literate's <c>LT</c>).
     /// </summary>

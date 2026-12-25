@@ -28,6 +28,9 @@ public sealed class ParsedDifficulty
     /// <summary>Menu/website preview start in ms; -1 = unset (osu default).</summary>
     public double PreviewTime { get; init; } = -1;
 
+    /// <summary>The map's own volume (<c>[Metadata] AudioGain:</c>), a multiplier from 0 to 4; 1 = the song as it is.</summary>
+    public double AudioGain { get; init; } = 1;
+
     /// <summary>
     /// The mapper-chosen lyric font family (<c>[General] LyricFont:</c>, backlog 291), a free
     /// single-line string; empty when the file states none, which is every map authored before
@@ -262,14 +265,18 @@ public sealed class ParsedDifficulty
     /// </summary>
     public float[]? WpmCurvePoints => WpmCurve.IsEmpty ? null : WpmCurve.Curve.Select(v => (float)v).ToArray();
 
-    /// <summary>Last lyric line's hard end, seconds (0 for an empty map).</summary>
+    /// <summary>
+    /// Last lyric line's hard end, seconds (0 for an empty map). Counted from the start of the song, so not the length
+    /// of the map anyone is shown (<see cref="DrainLengthS"/>).
+    /// </summary>
     public double TotalLengthS => Lines.Count > 0 ? Lines[^1].EndTime / 1000 : 0;
 
     /// <summary>
     /// First lyric line start -> last line end, seconds: the whole lyric SPAN, instrumentals
-    /// included. Stored as <c>beatmaps.drain_length_s</c>, which despite its name is no longer the
-    /// drain anyone is shown (that is <see cref="HitLengthS"/>, since backlog 423). It stays because
-    /// it is the play-time anti-cheat gate's input (<see cref="Scoring.PlayTimeGate"/>, which takes
+    /// included. This is the length of a map wherever one is shown or searched (<c>length:</c>), as in the
+    /// game's song select. Stored as <c>beatmaps.drain_length_s</c>, which despite its name is no longer the
+    /// drain anyone is shown (that is <see cref="HitLengthS"/>, since backlog 423). It is also
+    /// the play-time anti-cheat gate's input (<see cref="Scoring.PlayTimeGate"/>, which takes
     /// this minus <see cref="SkippableS"/>) and the cap on a score's stored play time; keeping it
     /// unchanged is what keeps every map's required seconds identical.
     /// </summary>

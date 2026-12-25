@@ -116,7 +116,16 @@
         </form>
     </div>
 
-    @if (!Model.HasPassword)
+    @if (Model.HasPassword)
+    {
+        <div class="card settings-card">
+            <h2 class="card-title">Password</h2>
+            <div>
+                <a class="btn btn-ghost btn-small" href="/forgot-password">Change password</a>
+            </div>
+        </div>
+    }
+    else
     {
         <div class="card settings-card">
             <h2 class="card-title">Password</h2>
@@ -229,3 +238,5 @@
         </form>
     </div>
 </section>
+
+<script src="~/js/kept-text.js" asp-append-version="true" defer></script>

@@ -37,6 +37,15 @@ namespace Realms
         internal Database? Owner;
         internal bool Removed;
 
+        /// <summary>The hash of what this object holds (see <see cref="ValueHashes"/>), and which delivery it is from.</summary>
+        internal (long Delivery, int Value) Hashed;
+
+        /// <summary>
+        /// The stored object with this one's key, when that was there before this one was added. Realm makes an object that
+        /// is added a second time a handle on the row that is there; here, whatever links to it is linked to the row.
+        /// </summary>
+        internal RealmObjectBase? Row;
+
         [Ignored]
         public Realm? Realm => Owner == null || Removed ? null : Owner.Instance;
 
@@ -58,15 +67,35 @@ namespace Realms
         [Ignored]
         public int BacklinksCount => 0;
 
-        public event PropertyChangedEventHandler? PropertyChanged;
+        private PropertyChangedEventHandler? propertyChanged;
+
+        /// <summary>
+        /// Raised with the other notifications of a write (see <see cref="PropertyWatch"/>): nothing here hears of a value
+        /// being set as it happens.
+        /// </summary>
+        public event PropertyChangedEventHandler? PropertyChanged
+        {
+            add
+            {
+                if (propertyChanged == null) PropertyWatch.Start(this);
+                propertyChanged += value;
+            }
+            remove
+            {
+                propertyChanged -= value;
+                if (propertyChanged == null) PropertyWatch.Stop(this);
+            }
+        }
 
         protected virtual void OnPropertyChanged(string? propertyName)
         {
         }
 
+        internal void ReportPropertyChanged(string propertyName) => RaisePropertyChanged(propertyName);
+
         protected void RaisePropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string? propertyName = null)
         {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            propertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
             OnPropertyChanged(propertyName);
         }
 
@@ -142,6 +171,8 @@ namespace Realms
         public readonly Type? ElementType;
         private readonly FieldInfo? backingField;
         private readonly MethodInfo? setter;
+        private readonly Reader reader;
+        private bool? followed;
 
         public string Name => Info.Name;
 
@@ -153,9 +184,23 @@ namespace Realms
             ElementType = elementType;
             this.backingField = backingField;
             setter = info.GetSetMethod(true);
+            reader = (Reader)Activator.CreateInstance(typeof(Reader<,>).MakeGenericType(info.DeclaringType!, info.PropertyType), info.GetGetMethod(true))!;
         }
 
-        public object? Get(object target) => backingField != null ? backingField.GetValue(target) : Info.GetValue(target);
+        public object? Get(object target) => reader.Get(target);
+
+        public int HashOf(object target) => reader.HashOf(target);
+
+        /// <summary>
+        /// Whether a change in what this property links to counts as one in the object that has it. Not for an object that
+        /// is only its key, which never changes, and not for the way back from an object to the one that lists it: every
+        /// difficulty would otherwise change with any other of its set.
+        /// </summary>
+        public bool Followed => followed ??= canChange(ModelInfo.For(ElementType ?? ValueType));
+
+        private bool canChange(ModelInfo linked)
+            => linked.Properties.Any(p => p != linked.PrimaryKey)
+               && !linked.Properties.Any(p => p.Kind == PropertyKind.ObjectList && p.ElementType == Info.DeclaringType);
 
         public void Set(object target, object? value)
         {
@@ -166,6 +211,34 @@ namespace Realms
         }
 
         public IList? GetList(object target) => Get(target) as IList;
+
+        /// <summary>
+        /// Reads through the property's own getter. Reflection takes many times as long in the browser, and every value of
+        /// the library is read after every write.
+        /// </summary>
+        private abstract class Reader
+        {
+            public abstract object? Get(object target);
+            public abstract int HashOf(object target);
+        }
+
+        private sealed class Reader<TOwner, TValue> : Reader
+        {
+            private readonly Func<TOwner, TValue> get;
+
+            public Reader(MethodInfo getter)
+            {
+                get = getter.CreateDelegate<Func<TOwner, TValue>>();
+            }
+
+            public override object? Get(object target) => get((TOwner)target);
+
+            public override int HashOf(object target)
+            {
+                var value = get((TOwner)target);
+                return value == null ? 0 : value.GetHashCode();
+            }
+        }
     }
 
     internal sealed class ModelInfo

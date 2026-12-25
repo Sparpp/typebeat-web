@@ -32,10 +32,10 @@
        A plain GET form, no JS: the board rides along as a hidden field (omitted on the main
        board, like every other rankings link), and the tabs keep the search when switching. *@
     <div class="rankings-bar">
-        <div class="lb-tabs" role="tablist">
-            <a class="lb-tab @(performance ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PerformanceBoard)">Performance</a>
-            <a class="lb-tab @(score ? "is-active" : "")" href="@Model.TabUrl(IndexModel.ScoreBoard)">Score</a>
-            <a class="lb-tab @(plays ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PlaysBoard)">Top plays</a>
+        <div class="lb-tabs">
+            <a class="lb-tab @(performance ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PerformanceBoard)" aria-current="@(performance ? "true" : null)">Performance</a>
+            <a class="lb-tab @(score ? "is-active" : "")" href="@Model.TabUrl(IndexModel.ScoreBoard)" aria-current="@(score ? "true" : null)">Score</a>
+            <a class="lb-tab @(plays ? "is-active" : "")" href="@Model.TabUrl(IndexModel.PlaysBoard)" aria-current="@(plays ? "true" : null)">Top plays</a>
         </div>
 
         <form method="get" action="/rankings" class="rankings-search" role="search">
@@ -138,7 +138,14 @@
                         <td class="num">#@row.BoardRank</td>
                         <td class="player-cell"><span class="player-cell__who"><partial name="_Flag" model="row.CountryCode" /><a href="/users/@row.UserId">@row.Username</a></span></td>
                         <td>
-                            <a href="/beatmapsets/@row.SetId" title="@displayTitle [@displayArtist]">@displayTitle</a>
+                            @if (row.OwnerRestricted)
+                            {
+                                <span title="@displayTitle [@displayArtist]">@displayTitle</span>
+                            }
+                            else
+                            {
+                                <a href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@displayTitle [@displayArtist]">@displayTitle</a>
+                            }
                             @if (row.Explicit)
                             {
                                 <partial name="_ExplicitBadge" />
@@ -152,13 +159,13 @@
                         <td class="num">
                             @if (row.EffectiveStars is double stars)
                             {
-                                <span style="color:@DifficultyColour.ForStars(stars)">&#9733; @stars.ToString("0.0#", CultureInfo.InvariantCulture)</span>
+                                <span style="color:@DifficultyColour.ForStars(stars)">&#9733; @CutNumber.Stars(stars)</span>
                             }
                         </td>
                         <td class="num">@row.Pp.ToString("N0", CultureInfo.InvariantCulture)pp</td>
                         <td><span class="grade @row.GradeClass">@row.GradeLabel</span></td>
-                        <td class="num">@((row.Completion * 100).ToString("0.00", CultureInfo.InvariantCulture))%</td>
-                        <td class="num">@((row.Accuracy * 100).ToString("0.00", CultureInfo.InvariantCulture))%</td>
+                        <td class="num">@CutNumber.Percent(row.Completion)</td>
+                        <td class="num">@CutNumber.Percent(row.Accuracy)</td>
                         <td class="num">@row.MaxCombo.ToString("N0", CultureInfo.InvariantCulture)x</td>
                         @* Both blank at zero and a number otherwise, so a clean run reads as one
                            kind of nothing rather than a "0" beside an empty cell. *@

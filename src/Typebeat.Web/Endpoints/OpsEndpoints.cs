@@ -107,6 +107,7 @@ public static class OpsEndpoints
             examined = report.Examined,
             marked = report.Marked,
             kept = report.Kept,
+            unread = report.Unread,
             reasons = new
             {
                 missing_token = report.MissingToken,

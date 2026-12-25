@@ -6,9 +6,9 @@ namespace Typebeat.Web.Caching;
 
 /// <summary>
 /// The one place cached reads are invalidated (backlog 366): the output cache's tagged entries
-/// and the two in-process memos the bearer API keeps (the leaderboard's shared slice, 5 s, and the
-/// beatmap lookup row, 60 s). Every writer that changes what a cached read would show calls one
-/// method here AFTER its transaction commits, so a reader can never re-cache the old state from a
+/// and the in-process memos (the bearer API's two, the leaderboard's shared slice, 5 s, and the
+/// beatmap lookup row, 60 s, and the landing page's count of all scores, 60 s). Every writer that
+/// changes what a cached read would show calls one method here AFTER its transaction commits, so a reader can never re-cache the old state from a
 /// still-open transaction.
 ///
 /// <para>Memo keys carry a generation number instead of being deleted one by one: a board memo is
@@ -25,6 +25,9 @@ public sealed class CacheEviction(IOutputCacheStore store, IMemoryCache memo, IL
     /// <summary>How long a resolved beatmap lookup row is reused.</summary>
     public static readonly TimeSpan LookupMemoTtl = TimeSpan.FromSeconds(60);
 
+    /// <summary>How long the count of all scores on the landing page is reused.</summary>
+    public static readonly TimeSpan ScoresTotalMemoTtl = TimeSpan.FromSeconds(60);
+
     private readonly ConcurrentDictionary<long, long> boardGenerations = new();
     private long globalGeneration;
 
@@ -37,6 +40,9 @@ public sealed class CacheEviction(IOutputCacheStore store, IMemoryCache memo, IL
     /// <summary>Memo key of one lookup identity (<paramref name="kind"/> "c" checksum or "i" id).</summary>
     public string LookupKey(string kind, string value)
         => $"lookup:{Interlocked.Read(ref globalGeneration)}:{kind}:{value}";
+
+    /// <summary>Memo key of the count of all scores. A stored score does not evict it.</summary>
+    public string ScoresTotalKey => $"scores-total:{Interlocked.Read(ref globalGeneration)}";
 
     /// <summary>A score was stored: its board, its set (play counts), its player's profile.</summary>
     public Task AfterScoreAsync(long? setId, long beatmapId, long userId)

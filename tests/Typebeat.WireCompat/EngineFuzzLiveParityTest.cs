@@ -233,6 +233,13 @@ public class EngineFuzzLiveParityTest
                     Line("cdefghij", 14000, 18000, 15000, Unit("cdefghij", 14000, 15000)),
                 ];
 
+            case "freestyleLineEnd":
+                return
+                [
+                    Line("go &&&&", 1000, 3000, 3000, Unit("go", 1000, 2000), Unit("&&&&", 2000, 3000)),
+                    Line("last words here", 3000, 9000, 6000, Unit("last", 3000, 4000), Unit("words", 4000, 5000), Unit("here", 5000, 6000)),
+                ];
+
             // Backlog 347's RUSH CAP Meh fixture, CoreFuzzHarness.cjs's rushSyllable: one nine-letter
             // syllable, so a press seven characters ahead of the point-target playhead is still 0 by
             // the span clock and the cap's award is the only thing that makes it a Meh.
@@ -371,7 +378,8 @@ public class EngineFuzzLiveParityTest
     /// earns a better tier replaces the cell's award, and the browser takes it unconditionally, so the
     /// live arm sets it and a stored-era arm clears it with bit 1. Bits 10 to 12 (the Japanese input
     /// eras PR 43 added beside it) are left clear: no rule of theirs reads a cell outside a Polyglot
-    /// Japanese line, which the sweep never builds.</para>
+    /// Japanese line, which the sweep never builds.
+    /// The third word's one bit (<c>InputEra3</c>) is live in the browser too, which has the rules for good.</para>
     ///
     /// <para>Bit 5 is the one that cannot be read as a single fact, which is why it is a parameter
     /// here rather than a constant: bit 5 CLEAR means a PINNED caret for a plain old replay, but an
@@ -380,12 +388,13 @@ public class EngineFuzzLiveParityTest
     /// <c>bit 5 || TypingEngine.FlexibleCaretFromMod</c>. The sweep passes no mods, so the frame is
     /// the whole of the answer here.</para>
     /// </summary>
-    private static Replay Keystrokes(JsonElement keys, bool spaceSkipsWord, bool syllableTiming = true, bool wrongInputOnWordGaps = true, bool strictSpaces = true, bool charTimedStretch = true, bool flexibleLines = true, bool boundedRush = true, bool firstCharTiming = true, bool backDatedSealBreak = true, bool losslessSkipReclaim = true, bool foldsDisplacedClaim = true, bool firstLineLeadIn = true, bool manualNewlines = true, bool rushCapCostsAccuracy = true, bool inputEra2 = true, bool authoredSyllablesOnly = true, bool alignSubdivisionTargets = true, bool earlyFinish = true, bool keyTimeJudgement = true, bool bestRetypeJudgement = true, bool stacksDisplacedClaims = true, bool holdLeadIn = true)
+    private static Replay Keystrokes(JsonElement keys, bool spaceSkipsWord, bool syllableTiming = true, bool wrongInputOnWordGaps = true, bool strictSpaces = true, bool charTimedStretch = true, bool flexibleLines = true, bool boundedRush = true, bool firstCharTiming = true, bool backDatedSealBreak = true, bool losslessSkipReclaim = true, bool foldsDisplacedClaim = true, bool firstLineLeadIn = true, bool manualNewlines = true, bool rushCapCostsAccuracy = true, bool inputEra2 = true, bool authoredSyllablesOnly = true, bool alignSubdivisionTargets = true, bool earlyFinish = true, bool keyTimeJudgement = true, bool bestRetypeJudgement = true, bool stacksDisplacedClaims = true, bool holdLeadIn = true, bool inputEra3 = true)
     {
         var replay = new Replay();
 
         replay.Frames.Add(TypeBeatReplayFrame.CreateConfigFrame(0, allowWrongInput: true, spaceSkipsWord: spaceSkipsWord, syllableTiming: syllableTiming, wrongInputOnWordGaps: wrongInputOnWordGaps, strictSpaces: strictSpaces, charTimedStretch: charTimedStretch, flexibleLines: flexibleLines, boundedRush: boundedRush, firstCharTiming: firstCharTiming, backDatedSealBreak: backDatedSealBreak, losslessSkipReclaim: losslessSkipReclaim, foldsDisplacedClaim: foldsDisplacedClaim, manualNewlines: manualNewlines, newlineOnTypedLetter: manualNewlines, firstLineLeadIn: firstLineLeadIn));
         replay.Frames.Add(TypeBeatReplayFrame.CreateExtendedConfigFrame(0, rushCapCostsAccuracy: rushCapCostsAccuracy, inputEra2: inputEra2, authoredSyllablesOnly: authoredSyllablesOnly, alignSubdivisionTargets: alignSubdivisionTargets, earlyFinish: earlyFinish, keyTimeJudgement: keyTimeJudgement, bestRetypeJudgement: bestRetypeJudgement, stacksDisplacedClaims: stacksDisplacedClaims, holdLeadIn: holdLeadIn));
+        replay.Frames.Add(TypeBeatReplayFrame.CreateThirdConfigFrame(0, inputEra3: inputEra3));
 
         foreach (var key in keys.EnumerateArray())
         {

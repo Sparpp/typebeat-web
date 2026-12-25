@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
+using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Scoring;
@@ -90,6 +91,9 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     /// <summary>Set from the ?pin= redirect after a refused pin (PRG); shown above the section.</summary>
     public string? PinNotice { get; private set; }
 
+    /// <summary>Set from the ?follow= redirect after a refused follow, in the words the game shows; for a signed-in visitor only.</summary>
+    public string? FollowNotice { get; private set; }
+
     /// <summary>
     /// The user's best plays BY PP (task 77): their best-pp play on each map, pp descending, capped
     /// at <see cref="score_section_size"/>. The only section that fills
@@ -166,7 +170,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     /// </summary>
     public ProfileFollowState FollowState { get; private set; } = ProfileFollowState.Empty;
 
-    public async Task<IActionResult> OnGetAsync(string idOrName, string? pin = null)
+    public async Task<IActionResult> OnGetAsync(string idOrName, string? pin = null, string? follow = null)
     {
         // Refused pins come back here by redirect (PRG), same shape as /settings?saved=.
         PinNotice = pin switch
@@ -175,6 +179,16 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
             "unranked" => "Only ranked scores can be pinned",
             _ => null,
         };
+
+        if (CurrentUser is not null)
+        {
+            FollowNotice = follow switch
+            {
+                "limit" => Friends.TOO_MANY_MESSAGE,
+                "slow" => Friends.RATE_LIMITED_MESSAGE,
+                _ => null,
+            };
+        }
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
@@ -190,8 +204,8 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
         var user = await ProfileQueries.HeaderAsync(conn, id);
 
         // Restricted profiles are hidden like their scores are (mirrors the auth layer, where
-        // restricted users read as signed out).
-        if (user is null || user.Restricted)
+        // restricted users read as signed out). A deleted account has none, as in the game.
+        if (user is null || user.Restricted || user.Deleted)
             return NotFound();
 
         ProfileUser = user;
@@ -524,31 +538,33 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     // ---- follow / watch toggles ----
 
     /// <summary>Follow button: toggles the 'user' edge from viewer to this profile.</summary>
-    public Task<IActionResult> OnPostFollowAsync(string idOrName, string? returnUrl)
-        => toggleFollowAsync(idOrName, Follows.UserKind, returnUrl);
+    public Task<IActionResult> OnPostFollowAsync(string idOrName, string? returnUrl, bool? on)
+        => toggleFollowAsync(idOrName, Follows.UserKind, returnUrl, on);
 
     /// <summary>
     /// Bell: toggles the 'mapper' edge, which puts this user's future uploads in the viewer's
     /// /watching feed. Deliberately allowed on any profile, including one with no maps yet
     /// (023_follows.sql explains why), so nothing here checks for beatmapsets.
     /// </summary>
-    public Task<IActionResult> OnPostWatchAsync(string idOrName, string? returnUrl)
-        => toggleFollowAsync(idOrName, Follows.MapperKind, returnUrl);
+    public Task<IActionResult> OnPostWatchAsync(string idOrName, string? returnUrl, bool? on)
+        => toggleFollowAsync(idOrName, Follows.MapperKind, returnUrl, on);
 
     /// <summary>
     /// Shared body of the two toggles. Mirrors the favourite button on the set page: signed-out
-    /// posts bounce to /login, a fetch()-driven submit gets JSON back so the header updates in
+    /// posts bounce to /login (which leads back here), a fetch()-driven submit gets JSON back so the header updates in
     /// place, and a plain form submit redirects for the no-JS path.
     ///
     /// The route parameter is the page's <c>{idOrName}</c>, but only the numeric id form is
     /// accepted here: the button is always rendered with the resolved id, so a name in this slot
     /// is not a real user action, and quietly resolving it would give the write path a second
     /// identity lookup to keep in sync with the GET's.
+    ///
+    /// <paramref name="wanted"/> is the state the clicked button offered. A post without one flips the edge.
     /// </summary>
-    private async Task<IActionResult> toggleFollowAsync(string idOrName, string kind, string? returnUrl)
+    private async Task<IActionResult> toggleFollowAsync(string idOrName, string kind, string? returnUrl, bool? wanted)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return Redirect("/login" + ReturnAddress.QueryFor(Url.IsLocalUrl(returnUrl) ? returnUrl : null));
 
         if (!long.TryParse(idOrName, NumberStyles.None, CultureInfo.InvariantCulture, out long targetId))
             return NotFound();
@@ -560,26 +576,30 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        bool followable = await ProfileQueries.FollowableAsync(conn, targetId);
+        bool followable = await ProfileQueries.FollowableAsync(conn, targetId, CurrentUser.Id, kind);
 
         if (!followable)
             return NotFound();
 
         // A player follow IS a game friend (Social.Friends), so it shares the game's list size and add rate
         // limits. Unfollowing is never limited: CheckAddAsync passes an edge that already exists.
-        if (kind == Follows.UserKind)
+        // A refusal leads back to the profile, which says why; follow.js goes along with a redirect.
+        if (kind == Follows.UserKind && wanted != false)
         {
             switch (await Friends.CheckAddAsync(conn, CurrentUser.Id, targetId, HttpContext.RequestAborted))
             {
                 case Friends.AddRefusal.TooMany:
-                    return StatusCode(StatusCodes.Status422UnprocessableEntity);
+                    return Redirect($"/users/{targetId}?follow=limit");
 
                 case Friends.AddRefusal.RateLimited:
-                    return StatusCode(StatusCodes.Status429TooManyRequests);
+                    return Redirect($"/users/{targetId}?follow=slow");
             }
         }
 
-        bool on = await Follows.ToggleAsync(conn, CurrentUser.Id, targetId, kind, HttpContext.RequestAborted);
+        if (wanted is bool stated)
+            await Follows.SetAsync(conn, CurrentUser.Id, targetId, kind, stated, HttpContext.RequestAborted);
+
+        bool on = wanted ?? await Follows.ToggleAsync(conn, CurrentUser.Id, targetId, kind, HttpContext.RequestAborted);
 
         if (string.Equals(Request.Headers["X-Requested-With"], "fetch", StringComparison.Ordinal))
         {
@@ -628,7 +648,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     public sealed record UserHeader(
         long Id, string Username, string? AvatarKey, string? CoverKey, string Description,
         DateTime CreatedAt, DateTime? LastVisit, bool Restricted, string CountryCode,
-        string? DiscordId, string? DiscordUsername, bool HideDiscord)
+        string? DiscordId, string? DiscordUsername, bool HideDiscord, bool Deleted)
     {
         /// <summary>Uploaded avatar (settings page), or null → initial-letter fallback.</summary>
         public string? AvatarUrl => AvatarKey is null ? null : $"/{AvatarKey}";
@@ -639,7 +659,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
 
     public sealed record GradeCounts(int Ss, int S, int A, int B, int C, int D);
 
-    public sealed record MostPlayedRow(long SetId, string Title, string Artist, string? TitleUnicode, string? ArtistUnicode, string? CoverUrl, long Plays)
+    public sealed record MostPlayedRow(long SetId, string Title, string Artist, string? TitleUnicode, string? ArtistUnicode, string? CoverUrl, long Plays, long BeatmapId, string? Version, bool OwnerRestricted)
     {
         /// <summary>Title, or its original non-romanized text when the viewer prefers that.</summary>
         public string DisplayTitle(bool preferOriginal) => MetadataDisplay.Pick(Title, TitleUnicode, preferOriginal);

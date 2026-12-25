@@ -89,7 +89,7 @@ public static class BeatmapLookupEndpoints
             return WireJson.Error(StatusCodes.Status404NotFound, "not found");
 
         string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
-        return WireJson.Ok(responseFor(row, urlBase, await manifestAsync(db, row.BeatmapSetId, ctx.RequestAborted)));
+        return WireJson.Ok(responseFor(row, urlBase, await contentsAsync(db, row.BeatmapSetId, ctx.RequestAborted)));
 
         async Task<LookupRow?> resolveAsync()
         {
@@ -173,14 +173,14 @@ public static class BeatmapLookupEndpoints
             string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
 
             // Read once per set, however many of its difficulties the batch names.
-            var manifests = new Dictionary<long, string>();
+            var contents = new Dictionary<long, SetContents>();
 
             foreach (var row in rows)
             {
-                if (!manifests.TryGetValue(row.BeatmapSetId, out string? manifest))
-                    manifests[row.BeatmapSetId] = manifest = await manifestAsync(db, row.BeatmapSetId, ctx.RequestAborted);
+                if (!contents.TryGetValue(row.BeatmapSetId, out var set))
+                    contents[row.BeatmapSetId] = set = await contentsAsync(db, row.BeatmapSetId, ctx.RequestAborted);
 
-                beatmaps.Add(responseFor(row, urlBase, manifest));
+                beatmaps.Add(responseFor(row, urlBase, set));
             }
         }
 
@@ -189,14 +189,14 @@ public static class BeatmapLookupEndpoints
 
     /// <summary>
     /// The one APIBeatmap shape both routes answer, for a row <see cref="baseQuery"/> found, with its
-    /// set's <see cref="manifestAsync"/>. <paramref name="urlBase"/> is this host: real covers when the
+    /// set's <see cref="contentsAsync"/>. <paramref name="urlBase"/> is this host: real covers when the
     /// set has them (cover_key is the covers/{setId}/{ver} prefix), the generated
     /// /img/default-cover.jpg otherwise, never a ppy CDN.
     /// </summary>
-    private static APIBeatmapResponse responseFor(LookupRow row, string urlBase, string fileManifest)
+    private static APIBeatmapResponse responseFor(LookupRow row, string urlBase, SetContents set)
     {
         string status = BeatmapsetEndpoints.StatusString(row.Status);
-        bool hasVocalsStem = SetFileManifest.Names(fileManifest, SetFileManifest.VocalsStem);
+        bool hasVocalsStem = SetFileManifest.Names(set.FileManifest, SetFileManifest.VocalsStem);
 
         return new APIBeatmapResponse
         {
@@ -221,9 +221,7 @@ public static class BeatmapLookupEndpoints
                 UserId = (int)row.OwnerId,
                 Covers = BeatmapCovers.FromCoverKey(urlBase, row.CoverKey),
                 SubmittedDate = row.SubmittedAt,
-                // Schema has no dedicated ranked-date column; updated_at (when the set was last
-                // touched) is the closest anchor. Pending sets have no ranked date.
-                RankedDate = row.Status is "ranked" or "loved" ? row.UpdatedAt : null,
+                RankedDate = row.RankedDate,
                 LastUpdated = row.UpdatedAt,
                 Explicit = row.Explicit,
                 // Fills a local Unspecified language for maps whose .osu carries no Language: line.
@@ -231,13 +229,17 @@ public static class BeatmapLookupEndpoints
                 SongLanguages = BeatmapLanguages.FromStoredList(row.Languages),
                 // The set-level tracked-file manifest (backlog 396); the client's UPDATE offer reads
                 // it against its local copy's own. The stem flag is what clients before it read.
-                FileManifest = fileManifest,
+                FileManifest = set.FileManifest,
                 HasVocalsStem = hasVocalsStem,
+                BeatmapIds = set.BeatmapIds,
             },
         };
     }
 
-    private static Task<string> manifestAsync(Db db, long setId, CancellationToken ct)
+    /// <summary>What the set a difficulty was found in holds now: its tracked files, and its difficulties.</summary>
+    private sealed record SetContents(string FileManifest, int[] BeatmapIds);
+
+    private static async Task<SetContents> contentsAsync(Db db, long setId, CancellationToken ct)
     {
         // The tracked files the set's current version carries (backlog 396, see SetFileManifest), and
         // the vocals stem flag older clients read off the same list. Computed once per lookup, on the
@@ -246,7 +248,15 @@ public static class BeatmapLookupEndpoints
         // only the row): a stem attach cuts a new version, and this must read the live version every
         // time rather than a memoised one. Follows beatmapsets.current_version (the version the
         // download route serves), so an unpublished cut cannot report a file the client would not get.
-        return SetFileManifest.CurrentVersionAsync(db, setId, ct);
+        string manifest = await SetFileManifest.CurrentVersionAsync(db, setId, ct);
+
+        // The difficulties the set GET lists. A copy without one of them is out of date, though every
+        // difficulty it does have still matches.
+        await using var conn = await db.OpenAsync(ct);
+        var ids = await conn.QueryAsync<long>(new CommandDefinition(
+            "SELECT id FROM beatmaps WHERE set_id = @setId AND filename IS NOT NULL ORDER BY id", new { setId }, cancellationToken: ct));
+
+        return new SetContents(manifest, ids.Select(id => (int)id).ToArray());
     }
 
     // Published sets only ('pending', 'wip', 'unranked', 'ranked' or 'loved'). The predicate is completed by the caller
@@ -258,7 +268,7 @@ public static class BeatmapLookupEndpoints
                b.set_id           AS beatmapSetId,
                b.ruleset_id       AS rulesetId,
                b.checksum_md5     AS checksum,
-               b.total_length_s   AS totalLengthSeconds,
+               b.drain_length_s   AS totalLengthSeconds,
                COALESCE(b.hit_length_s, b.drain_length_s) AS hitLengthSeconds,
                b.difficulty_rating AS difficultyRating,
                b.version_name     AS version,
@@ -273,7 +283,8 @@ public static class BeatmapLookupEndpoints
                bs.submitted_at    AS submittedAt,
                bs.updated_at      AS updatedAt,
                bs.language        AS language,
-               array_to_string(bs.languages, ',') AS languages
+               array_to_string(bs.languages, ',') AS languages,
+               bs.ranked_date     AS rankedDate
         FROM beatmaps b
         JOIN beatmapsets bs ON bs.id = b.set_id
         JOIN users u ON u.id = bs.owner_id
@@ -309,5 +320,6 @@ public static class BeatmapLookupEndpoints
         // Appended last: Dapper matches this positional record's constructor by column order.
         string Language,
         // backlog 472, appended after it for the same reason.
-        string Languages);
+        string Languages,
+        DateTime? RankedDate);
 }

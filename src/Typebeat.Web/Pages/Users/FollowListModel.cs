@@ -1,6 +1,7 @@
 using System.Globalization;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Social;
 
@@ -43,9 +44,7 @@ public abstract class FollowListModel(Db db) : TypebeatPageModel
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        var owner = await conn.QuerySingleOrDefaultAsync<ProfileRef>(
-            "SELECT id AS Id, username::text AS Username FROM users WHERE id = @id AND NOT restricted",
-            new { id });
+        var owner = await OwnerAsync(conn, id);
 
         if (owner is null)
             return NotFound();
@@ -53,9 +52,9 @@ public abstract class FollowListModel(Db db) : TypebeatPageModel
         Owner = owner;
 
         // Incoming: u is the follower, the edge points AT the owner. Outgoing: u is the followee.
-        // Restricted accounts are excluded on the listed side (they are delisted everywhere, and
-        // their profile 404s, so a row here would be a dead link); Follows.ProfileStateAsync
-        // filters the counts the same way, which is what keeps count and list agreeing.
+        // Restricted and deleted accounts are excluded on the listed side, as they are from the
+        // game's friends list; Follows.ProfileStateAsync filters the counts the same way, which is
+        // what keeps count and list agreeing.
         string joinColumn = Incoming ? "follower_id" : "followee_id";
         string matchColumn = Incoming ? "followee_id" : "follower_id";
 
@@ -63,7 +62,7 @@ public abstract class FollowListModel(Db db) : TypebeatPageModel
             $"""
              {UserRowSql.Select}
              JOIN user_follows f ON f.{joinColumn} = u.id
-             WHERE f.{matchColumn} = @id AND f.kind = @kind AND NOT u.restricted
+             WHERE f.{matchColumn} = @id AND f.kind = @kind AND {Friends.Visible("u")}
              ORDER BY f.created_at DESC, u.id DESC
              LIMIT {max_rows + 1}
              """,
@@ -84,6 +83,12 @@ public abstract class FollowListModel(Db db) : TypebeatPageModel
 
         return Page();
     }
+
+    /// <summary>The player a list under a profile belongs to, or null when there is no such profile.</summary>
+    public static Task<ProfileRef?> OwnerAsync(NpgsqlConnection conn, long id)
+        => conn.QuerySingleOrDefaultAsync<ProfileRef?>(
+            "SELECT id AS Id, username::text AS Username FROM users WHERE id = @id AND NOT restricted AND deleted_at IS NULL",
+            new { id });
 
     /// <summary>"3 followers" / "1 follower", with the count formatted like every other counter.</summary>
     public string CountLabel(string singular, string plural)

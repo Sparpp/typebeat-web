@@ -140,7 +140,7 @@ function shape(beatmap) {
 function playThrough(osuText, literate) {
     const beatmap = TB.buildBeatmap(TB.parseLyricOsu(osuText), literate);
     const engine = new TB.TypingEngine(beatmap);
-    // Authored on the skip-OFF arm; declared since backlog 198 flipped the engine default to skip-on.
+    // Authored on the skip-OFF arm; declared rather than taken from the engine's default.
     engine.spaceSkipsWord = false;
     engine.caseSensitive = !!literate;
 

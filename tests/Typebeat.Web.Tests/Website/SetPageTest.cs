@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -6,6 +7,7 @@ using Npgsql;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Pages;
+using Typebeat.Web.Pages.Beatmapsets;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 
@@ -22,6 +24,53 @@ public class SetPageTest
 {
     [OneTimeSetUp]
     public Task OneTimeSetUp() => PublicSiteSeed.EnsureSeededAsync();
+
+    /// <summary>The page opens at the board again when the other one is chosen, and says which one it shows other than by its colour.</summary>
+    [Test]
+    public async Task SetPage_SwitchingTheBoard_StaysAtTheBoard()
+    {
+        string html = await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}?board=unranked");
+        string[] tabs = Regex.Matches(html, "<a class=\"lb-tab[^>]*>").Select(m => m.Value).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(html, Does.Contain("id=\"leaderboard\""));
+            Assert.That(tabs, Has.Length.EqualTo(2));
+            Assert.That(tabs, Has.All.Contain("#leaderboard\""));
+            Assert.That(tabs[0], Does.Not.Contain("aria-current"));
+            Assert.That(tabs[1], Does.Contain("aria-current=\"true\""));
+        });
+    }
+
+    /// <summary>Only the last versions of a map keep their covers. A link preview shown elsewhere keeps the address of the version it was made for.</summary>
+    [Test]
+    public async Task AnAddressOfAnOlderCover_LeadsToTheOneOfToday()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        long id = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmapsets (owner_id, title, artist, status, submitted_at, updated_at) VALUES (@mapper, 'Covered', 'Twice', 'pending', now(), now()) RETURNING id
+            """, new { mapper = PublicSiteSeed.MapperId });
+        await conn.ExecuteAsync(
+            """
+            UPDATE beatmapsets SET cover_key = 'covers/' || id || '/3' WHERE id = @id;
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@id, 'easy', md5('covered twice'), 90, 90, 2, 'map.osu')
+            """, new { id });
+
+        using var client = WebsiteFixture.CreateNoRedirectClient();
+        using var old = await client.GetAsync($"/covers/{id}/1/list.jpg");
+        using var today = await client.GetAsync($"/covers/{id}/3/list.jpg");
+        using var unknown = await client.GetAsync($"/covers/{id}/1/original.jpg");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(old.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
+            Assert.That(old.Headers.Location?.ToString(), Is.EqualTo($"/covers/{id}/3/list.jpg"));
+            Assert.That(today.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), "never to itself");
+            Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        });
+    }
 
     [Test]
     public async Task SetPage_RendersHeaderStatsAndDescription()
@@ -209,6 +258,15 @@ public class SetPageTest
     }
 
     [Test]
+    public void ShownPeak_IsNeverBelowTheAverage()
+        => Assert.Multiple(() =>
+        {
+            Assert.That(new SetModel.DiffStats { PeakWpm = 58, Wpm = 62 }.ShownPeakWpm, Is.EqualTo(62));
+            Assert.That(new SetModel.DiffStats { PeakWpm = 90, Wpm = 62 }.ShownPeakWpm, Is.EqualTo(90));
+            Assert.That(new SetModel.DiffStats { Wpm = 62 }.ShownPeakWpm, Is.Null);
+        });
+
+    [Test]
     public async Task WpmTab_DegradesToANote_WhenTheDifficultyHasNoCurve()
     {
         // The packageless fixture's diff carries NULL peak/curve: the state of every row the v11
@@ -316,6 +374,44 @@ public class SetPageTest
         });
     }
 
+    // The card and the set page's own heart. Each page is read once, as one tab, while the favourite changes in another.
+    [TestCase("/beatmapsets?q=leaderboard+anthem", "favourite tabs")]
+    [TestCase("/beatmapsets/{0}", "favourite windows")]
+    public async Task Favourite_AButtonThatShowsAnOldState_StillDoesWhatItOffers(string page, string username)
+    {
+        long setId = PublicSiteSeed.LeaderboardSetId;
+        long userId = await WebsiteFixture.SeedUserAsync(username, username.Replace(' ', '.') + "@example.com", "hunter2hunter2");
+        using var client = await SignedInBrowserAsync(username, "hunter2hunter2");
+
+        async Task<bool> clickTwiceAsync()
+        {
+            string html = await client.GetStringAsync(string.Format(page, setId));
+
+            for (int tab = 0; tab < 2; tab++)
+            {
+                using var response = await client.PostAsync($"/beatmapsets/{setId}?handler=Favourite",
+                    new FormUrlEncodedContent(WebsiteFixture.FormFields(html, $"/beatmapsets/{setId}?handler=Favourite")));
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            }
+
+            return await HasFavouriteRowAsync(setId, userId);
+        }
+
+        int before = await FavouriteCountAsync(setId);
+        bool added = await clickTwiceAsync();
+        int with = await FavouriteCountAsync(setId);
+        bool kept = await clickTwiceAsync();
+        int after = await FavouriteCountAsync(setId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(added, Is.True, "two clicks on 'add' add");
+            Assert.That(with, Is.EqualTo(before + 1));
+            Assert.That(kept, Is.False, "two clicks on 'remove' remove");
+            Assert.That(after, Is.EqualTo(before));
+        });
+    }
+
     [Test]
     public async Task Favourite_Anonymous_IsSentToLogin()
     {
@@ -336,8 +432,26 @@ public class SetPageTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(response.RequestMessage!.RequestUri!.AbsolutePath, Is.EqualTo("/login"));
+            Assert.That(response.RequestMessage!.RequestUri!.PathAndQuery, Is.EqualTo($"/login?return=%2Fbeatmapsets%2F{setId}"));
             Assert.That(cookies.GetCookies(WebsiteFixture.BaseAddress)["typebeat_session"], Is.Null);
+        });
+    }
+
+    /// <summary>Every link that asks a guest to sign in for something on a page names that page (PlaySessionTest signs in by one).</summary>
+    [Test]
+    public async Task AGuestsSignInLinks_LeadBackToThePageTheyAreOn()
+    {
+        long setId = PublicSiteSeed.LeaderboardSetId;
+        string setPage = await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{setId}?board=unranked");
+        string listing = await WebsiteFixture.Client.GetStringAsync("/beatmapsets?s=new");
+        string profile = await WebsiteFixture.Client.GetStringAsync($"/users/{WebsiteFixture.SeededUserId}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(setPage, Does.Contain($"href=\"/login?return=%2Fbeatmapsets%2F{setId}%3Fboard%3Dunranked\" title=\"Sign in to favourite\""));
+            Assert.That(setPage, Does.Contain($"href=\"/login?return=%2Fbeatmapsets%2F{setId}%3Fboard%3Dunranked%23comments\" title=\"Sign in to comment\""));
+            Assert.That(listing, Does.Contain("href=\"/login?return=%2Fbeatmapsets%3Fs%3Dnew\" title=\"Sign in to favourite\""));
+            Assert.That(profile, Does.Contain($"href=\"/login?return=%2Fusers%2F{WebsiteFixture.SeededUserId}\" title=\"Sign in to follow\""));
         });
     }
 
@@ -554,13 +668,25 @@ public class SetPageTest
         {
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently));
             Assert.That(response.Headers.Location!.OriginalString,
-                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}"));
+                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}?diff={PublicSiteSeed.LeaderboardBeatmapId}"));
             Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
         });
     }
 
+    /// <summary>A link to the easy difficulty opens it, not the set's hardest.</summary>
     [Test]
-    public async Task ScoreId_RedirectsPermanentlyToItsSet()
+    public async Task BeatmapId_OpensTheDifficultyItNames()
+    {
+        string html = await WebsiteFixture.Client.GetStringAsync($"/beatmaps/{PublicSiteSeed.MultiDiffEasyId}");
+
+        Assert.That(selectedPillOf(html), Is.EqualTo("twin easy"));
+    }
+
+    private static string selectedPillOf(string html)
+        => Regex.Match(html, "class=\"diff-pill is-on\".*?title=\"([^\"]*)\"", RegexOptions.Singleline).Groups[1].Value;
+
+    [Test]
+    public async Task ScoreId_RedirectsToItsSet()
     {
         // The game's leaderboard "Copy Link" copies {WebsiteUrl}/scores/{id}; it must land.
         long scoreId;
@@ -601,11 +727,82 @@ public class SetPageTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently));
+            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Found));
             Assert.That(response.Headers.Location!.OriginalString,
-                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}"));
+                Is.EqualTo($"/beatmapsets/{PublicSiteSeed.LeaderboardSetId}?diff={PublicSiteSeed.LeaderboardBeatmapId}"));
             Assert.That(unknown.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That(hidden.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        });
+    }
+
+    /// <summary>A shared play lands on the board that lists it: its own difficulty, ranked or unranked.</summary>
+    [Test]
+    public async Task ScoreId_OpensTheDifficultyAndTheBoardThatListIt()
+    {
+        // A pending set has no unranked board to name: its page shows no leaderboard at all.
+        var (_, pendingMap) = await seedPendingCarrySetAsync("Linked Pending Song");
+        long ranked, unranked, pending;
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            ranked = await insertPlayAsync(conn, "link typist one", PublicSiteSeed.MultiDiffEasyId, ranked: true);
+            unranked = await insertPlayAsync(conn, "link typist two", PublicSiteSeed.MultiDiffEasyId, ranked: false);
+            pending = await insertPlayAsync(conn, "link typist three", pendingMap, ranked: false);
+        }
+
+        using var client = WebsiteFixture.CreateNoRedirectClient();
+        using var toPending = await client.GetAsync($"/scores/{pending}");
+        string rankedPage = await WebsiteFixture.Client.GetStringAsync($"/scores/{ranked}");
+        string unrankedPage = await WebsiteFixture.Client.GetStringAsync($"/scores/{unranked}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(selectedPillOf(rankedPage), Is.EqualTo("twin easy"));
+            Assert.That(rankedPage, Does.Contain("link typist one").And.Not.Contain("link typist two"));
+            Assert.That(selectedPillOf(unrankedPage), Is.EqualTo("twin easy"));
+            Assert.That(unrankedPage, Does.Contain("link typist two").And.Not.Contain("link typist one"));
+            Assert.That(toPending.Headers.Location!.OriginalString, Does.EndWith($"?diff={pendingMap}"));
+        });
+    }
+
+    private static async Task<long> insertPlayAsync(NpgsqlConnection conn, string username, long beatmapId, bool ranked)
+        => await conn.ExecuteScalarAsync<long>(
+            """
+            WITH player AS (
+                INSERT INTO users (username, email, password_hash, country_code)
+                VALUES (@username, @email, 'x', 'US')
+                RETURNING id)
+            INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, max_combo, rank, passed, ranked,
+                                mods, statistics, maximum_statistics)
+            SELECT id, @beatmapId, 100000, 0.9, 10, 'B', true, @ranked, '[]'::jsonb, '{}'::jsonb, '{}'::jsonb FROM player
+            RETURNING id
+            """,
+            new { username, email = username.Replace(' ', '.') + "@example.com", beatmapId, ranked });
+
+    /// <summary>The page keeps the difficulty and the board that were chosen on it.</summary>
+    [Test]
+    public async Task ChosenDifficulty_IsKeptByTheHeartThePlayLinkAndThePills()
+    {
+        long set = PublicSiteSeed.MultiDiffSetId, easy = PublicSiteSeed.MultiDiffEasyId;
+        string url = $"/beatmapsets/{set}?diff={easy}&board=unranked";
+        var client = await carryReviewerAsync();
+        string html = WebUtility.HtmlDecode(await client.GetStringAsync(url));
+        string bare = WebUtility.HtmlDecode(await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{set}"));
+
+        // What pressing the heart sends: the form's own fields, to its own address.
+        var form = Regex.Match(html, "<form [^>]*action=\"([^\"]*handler=Favourite)\".*?</form>", RegexOptions.Singleline);
+        var fields = Regex.Matches(form.Value, "<input[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"")
+                          .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+        using var hearted = await client.PostAsync(form.Groups[1].Value, new FormUrlEncodedContent(fields));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hearted.RequestMessage!.RequestUri!.PathAndQuery, Is.EqualTo(url));
+            Assert.That(html, Does.Contain($"href=\"/play?set={set}&diff={easy}\""));
+            Assert.That(html, Does.Contain($"href=\"/beatmapsets/{set}?diff={PublicSiteSeed.MultiDiffHardId}&board=unranked\""));
+            Assert.That(bare, Does.Contain($"href=\"/play?set={set}\""), "nothing chosen, nothing named");
+            Assert.That(bare, Does.Contain($"href=\"/beatmapsets/{set}?diff={easy}\""));
         });
     }
 
@@ -620,6 +817,50 @@ public class SetPageTest
 
     private static HttpClient? carryReviewer;
     private static long carryBuildId;
+
+    /// <summary>
+    /// The button ranks the version its page showed. When the mapper has uploaded since, nothing is
+    /// ranked until the reviewer has opened the page again.
+    /// </summary>
+    [TestCase("Rank", "ranked")]
+    [TestCase("Love", "loved")]
+    public async Task ReviewButton_OnAPageOlderThanTheNewestUpload_ChangesNothing(string handler, string status)
+    {
+        var (setId, _) = await seedPendingCarrySetAsync($"Reuploaded Before {handler}");
+        var reviewer = await carryReviewerAsync();
+        string opened = await reviewer.GetStringAsync($"/beatmapsets/{setId}");
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+        await conn.ExecuteAsync("UPDATE beatmapsets SET current_version = current_version + 1 WHERE id = @setId", new { setId });
+
+        using var stale = await pressAsync(opened);
+        string afterStale = await statusAsync();
+        string reason = await stale.Content.ReadAsStringAsync();
+
+        using var fresh = await pressAsync(await reviewer.GetStringAsync($"/beatmapsets/{setId}"));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(afterStale, Is.EqualTo("pending"));
+            Assert.That(stale.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+            Assert.That(reason, Is.EqualTo("please reload the page"), "the metadata form's own answer to the same thing");
+            Assert.That(fresh.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(await statusAsync(), Is.EqualTo(status));
+        });
+
+        // Presses the button of the page as it was served: its form's fields, to its form's address.
+        Task<HttpResponseMessage> pressAsync(string page)
+        {
+            var form = Regex.Match(page, $"<form method=\"post\" action=\"([^\"]*handler={handler})\".*?</form>", RegexOptions.Singleline);
+            var fields = Regex.Matches(form.Value, "<input[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"")
+                              .Select(m => KeyValuePair.Create(m.Groups[1].Value, WebUtility.HtmlDecode(m.Groups[2].Value)));
+            return reviewer.PostAsync(WebUtility.HtmlDecode(form.Groups[1].Value), new FormUrlEncodedContent(fields));
+        }
+
+        async Task<string> statusAsync()
+            => (await conn.ExecuteScalarAsync<string>("SELECT status FROM beatmapsets WHERE id = @setId", new { setId }))!;
+    }
 
     /// <summary>
     /// Ranking a pending set flips its honest unranked plays AND prices them inside the POST, so

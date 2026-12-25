@@ -30,8 +30,11 @@ public static class BeatmapsetComments
     /// <summary>Comments shown per page of the set page's section (keyset-paged, oldest first).</summary>
     public const int PageSize = 50;
 
-    /// <summary>What every write path stores: the body with the whitespace shell trimmed off.</summary>
-    public static string Normalize(string? body) => (body ?? string.Empty).Trim();
+    /// <summary>
+    /// What every write path stores: the body with the whitespace shell trimmed off. A browser's text box counts a line
+    /// break as one character and sends it as two, so a body it let the player write would be over budget here.
+    /// </summary>
+    public static string Normalize(string? body) => (body ?? string.Empty).ReplaceLineEndings("\n").Trim();
 
     /// <summary>
     /// Whether a normalized body may be stored: non-empty and within budget. The REJECT side of
@@ -84,6 +87,29 @@ public static class BeatmapsetComments
                  LIMIT @limit
                  """,
                 new { setId, afterId, limit }, cancellationToken: ct))).ToList();
+
+    /// <summary>
+    /// Where the set page shows one comment. The first page of the section has the oldest <see cref="PageSize"/>, so
+    /// for a comment past them this is the page of which it is the last, scrolled to the comment itself.
+    /// </summary>
+    public static async Task<string> UrlAsync(NpgsqlConnection conn, long setId, long commentId, CancellationToken ct = default)
+    {
+        long? after = await conn.ExecuteScalarAsync<long?>(
+            new CommandDefinition(
+                $"""
+                 SELECT c.id
+                 FROM beatmapset_comments c
+                 JOIN users u ON u.id = c.user_id
+                 WHERE c.set_id = @setId AND c.id < @commentId AND {visible_predicate}
+                 ORDER BY c.id DESC
+                 OFFSET {PageSize - 1} LIMIT 1
+                 """,
+                new { setId, commentId }, cancellationToken: ct));
+
+        return after is long cursor
+            ? $"/beatmapsets/{setId}?comments_after={cursor}#comment-{commentId}"
+            : $"/beatmapsets/{setId}#comments";
+    }
 
     /// <summary>
     /// One page of a set's comments for the game's comments section, which pages by number and

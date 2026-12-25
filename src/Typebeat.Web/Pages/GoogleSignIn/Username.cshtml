@@ -1,5 +1,6 @@
 @page "/auth/google/username"
 @model Typebeat.Web.Pages.GoogleSignIn.UsernameModel
+@inject ReturnAddress Returning
 @{
     ViewData["Title"] = "Choose a username";
 }
@@ -37,5 +38,5 @@
     <p class="card-note">
         To play on desktop, set a password in Settings after signing up
     </p>
-    <p class="card-note"><a href="/login">Back to sign in</a></p>
+    <p class="card-note"><a href="@Returning.SignInAgain(HttpContext)">Back to sign in</a></p>
 </div>

@@ -7,7 +7,7 @@ using Typebeat.Web.Scoring;
 namespace Typebeat.Web.Songs;
 
 /// <summary>
-/// Which song each mapset is of (091_songs.sql). A mapset gets its song once, at its first upload: the one its mapper
+/// Which song each mapset is of (099_songs.sql). A mapset gets its song once, at its first upload: the one its mapper
 /// picked, else the song of the maps it certainly shares one with (<see cref="SongMatcher"/>), else a new one. From then
 /// on only a pick changes it, by the mapper or on the map's page by a reviewer.
 /// </summary>

@@ -115,7 +115,7 @@ public class BssUploadSessionTest
             Assert.That(set.Title, Is.EqualTo("Neon Nights"));
             Assert.That(set.CurrentVersion, Is.EqualTo(1));
             Assert.That(StoredFile($"packages/{flowSetId}/1.typb"), Does.Exist);
-            Assert.That(SessionDirectory(sessionId), Does.Not.Exist, "a completed session keeps nothing");
+            Assert.That(Directory.GetFiles(SessionDirectory(sessionId), "chunk-*"), Is.Empty, "a completed session keeps no chunks");
         });
 
         var diffs = (await conn.QueryAsync<string?>(
@@ -184,7 +184,7 @@ public class BssUploadSessionTest
         Assert.Multiple(() =>
         {
             Assert.That(StoredFile($"packages/{flowSetId}/2.typb"), Does.Exist);
-            Assert.That(SessionDirectory(sessionId), Does.Not.Exist);
+            Assert.That(Directory.GetFiles(SessionDirectory(sessionId), "chunk-*"), Is.Empty);
         });
     }
 
@@ -485,6 +485,83 @@ public class BssUploadSessionTest
         });
     }
 
+    /// <summary>The connection drops while the server works on the last step: the chunks are kept and the next try succeeds.</summary>
+    [Test]
+    public async Task Complete_CutOffBeforeTheCommit_CanBeSentAgain()
+    {
+        var (owner, sessionId, chunks) = await DeliverFullPackageAsync("cut off");
+        string complete = $"/bss/upload-sessions/{sessionId}/complete";
+
+        await using var conn = await BssFixture.OpenDbAsync();
+
+        using var dropped = new CancellationTokenSource();
+        using var request = new HttpRequestMessage(HttpMethod.Post, complete);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", owner.Bearer);
+        Task completing;
+
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            // Holds the ingest at its door, as another submission to the set would.
+            await conn.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended('bss-set-ingest:' || @setId::text, 0))", new { setId = owner.SetId });
+
+            completing = BssFixture.Client.SendAsync(request, dropped.Token);
+
+            await untilAsync("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))");
+            dropped.Cancel();
+            await Task.Delay(300); // for the server to notice
+        }
+
+        Assert.CatchAsync<OperationCanceledException>(() => completing);
+        await untilAsync("SELECT pg_try_advisory_xact_lock(hashtextextended('bss-set-ingest:' || @setId::text, 0))");
+        await Task.Delay(300); // for the request to end
+
+        using (var status = await BssSubmissionFlowTest.SendAsync(HttpMethod.Get, $"/bss/upload-sessions/{sessionId}", owner.Bearer))
+        {
+            Assert.That(status.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(ParseJson(await status.Content.ReadAsStringAsync())["received"]!.Count(), Is.EqualTo(chunks));
+        }
+
+        using (var again = await BssSubmissionFlowTest.SendAsync(HttpMethod.Post, complete, owner.Bearer))
+            Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+
+        Assert.That(await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM set_versions WHERE set_id = @setId", new { setId = owner.SetId }), Is.EqualTo(1));
+
+        async Task untilAsync(string condition)
+        {
+            for (int i = 0; i < 200; i++, await Task.Delay(50))
+            {
+                if (await conn.ExecuteScalarAsync<bool>(condition, new { setId = owner.SetId }))
+                    return;
+            }
+
+            Assert.Fail(condition);
+        }
+    }
+
+    /// <summary>Only the answer was lost: asking again gets the same one, and the session is not taken up by a later upload.</summary>
+    [Test]
+    public async Task Complete_SentTwice_AnswersTheSame_AndCutsOneVersion()
+    {
+        var (owner, sessionId, _) = await DeliverFullPackageAsync("asked twice");
+
+        for (int i = 0; i < 2; i++)
+        {
+            using var complete = await BssSubmissionFlowTest.SendAsync(HttpMethod.Post, $"/bss/upload-sessions/{sessionId}/complete", owner.Bearer);
+            Assert.That(complete.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), $"time {i + 1}");
+        }
+
+        await using (var conn = await BssFixture.OpenDbAsync())
+            Assert.That(await conn.ExecuteScalarAsync<int>("SELECT count(*) FROM set_versions WHERE set_id = @setId", new { setId = owner.SetId }), Is.EqualTo(1));
+
+        string metaPath = Path.Combine(SessionDirectory(sessionId), "meta.json");
+        var meta = JObject.Parse(await File.ReadAllTextAsync(metaPath));
+
+        using var response = await BssSubmissionFlowTest.SendAsync(HttpMethod.Post, $"/bss/beatmapsets/{owner.SetId}/upload-sessions", owner.Bearer,
+            BssSubmissionFlowTest.JsonBody(new { kind = "full", content_type = (string)meta["content_type"]!, total_bytes = (long)meta["total_bytes"]!, sha256 = (string)meta["sha256"]! }));
+
+        Assert.That((string)ParseJson(await response.Content.ReadAsStringAsync())["session_id"]!, Is.Not.EqualTo(sessionId));
+    }
+
     [Test]
     public async Task CreateSession_RejectsAMalformedDeclaration()
     {
@@ -494,7 +571,7 @@ public class BssUploadSessionTest
         await AssertCreate422Async(owner, new { kind = "full", content_type = "application/json", total_bytes = 100, sha256 = Sha256Hex(Noise(8)) }, "content_type");
         await AssertCreate422Async(owner, new { kind = "full", total_bytes = 100, sha256 = Sha256Hex(Noise(8)) }, "content_type");
         await AssertCreate422Async(owner, new { kind = "full", content_type = multipart_content_type, total_bytes = 0, sha256 = Sha256Hex(Noise(8)) }, "total_bytes");
-        await AssertCreate422Async(owner, new { kind = "full", content_type = multipart_content_type, total_bytes = BssEndpoints.MaxUploadBodyBytes + 1, sha256 = Sha256Hex(Noise(8)) }, "Beatmap is too large (100 MB). It must be 100 MB or smaller");
+        await AssertCreate422Async(owner, new { kind = "full", content_type = multipart_content_type, total_bytes = BssEndpoints.MaxUploadBodyBytes + 1, sha256 = Sha256Hex(Noise(8)) }, "Beatmap is too large (101 MB). It must be 100 MB or smaller");
         await AssertCreate422Async(owner, new { kind = "full", content_type = multipart_content_type, total_bytes = 100, sha256 = "nope" }, "sha256");
 
         // The set gate still applies to a session, exactly as it does to a direct upload.
@@ -555,6 +632,28 @@ public class BssUploadSessionTest
         var (userId, bearer) = await BssFixture.CreateUserAsync("session " + name, verified: true);
         var (setId, beatmapIds) = await CreateSetAsync(bearer, diffs);
         return new Owner(userId, bearer, setId, beatmapIds);
+    }
+
+    /// <summary>A new set with every chunk of its first package delivered; only complete is missing.</summary>
+    private static async Task<(Owner Owner, string SessionId, int Chunks)> DeliverFullPackageAsync(string name)
+    {
+        var owner = await NewOwnerAsync(name, diffs: 2);
+        byte[] payload;
+        string contentType;
+
+        using (var multipart = BssSubmissionFlowTest.PackageBody(BuildPackage("session " + name, owner.SetId, owner.BeatmapIds)))
+            (payload, contentType) = await MaterializeAsync(multipart);
+
+        string sessionId = (string)(await CreateSessionAsync(owner.Bearer, owner.SetId, "full", payload, contentType))["session_id"]!;
+        int chunks = ChunkCount(payload.Length);
+
+        for (int i = 0; i < chunks; i++)
+        {
+            using var stored = await PutChunkAsync(owner.Bearer, sessionId, i, ChunkOf(payload, i));
+            Assert.That(stored.StatusCode, Is.EqualTo(HttpStatusCode.NoContent));
+        }
+
+        return (owner, sessionId, chunks);
     }
 
     private static async Task<(long SetId, long[] BeatmapIds)> CreateSetAsync(string bearer, int diffs)

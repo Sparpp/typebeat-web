@@ -40,6 +40,11 @@ public class ProfileWpmTest
         await insertScoreAsync(conn, bursty, accuracy: 0.9, mods: "[]", pp: 50);
         await insertScoreAsync(conn, plain, accuracy: 0.8, mods: """[{"acronym":"DT","settings":{"speed_change":1.5}}]""", pp: 40);
         await insertScoreAsync(conn, sloppy, accuracy: 0.6, mods: "[]", pp: 60);
+
+        // Two better scores on the plain map, one slower (99) and one under the floor: its fastest
+        // qualifying play is still the 120 above.
+        await insertScoreAsync(conn, plain, accuracy: 0.99, mods: "[]", pp: 45, totalScore: 61100);
+        await insertScoreAsync(conn, plain, accuracy: 0.6, mods: """[{"acronym":"DT","settings":{"speed_change":1.25}}]""", pp: 30, totalScore: 61200);
     }
 
     [Test]
@@ -122,7 +127,7 @@ public class ProfileWpmTest
             new { setId, checksum = Guid.NewGuid().ToString("N"), wpm, targetWpm, peakWpm });
     }
 
-    private static async Task insertScoreAsync(NpgsqlConnection conn, long beatmapId, double accuracy, string mods, double pp)
+    private static async Task insertScoreAsync(NpgsqlConnection conn, long beatmapId, double accuracy, string mods, double pp, long totalScore = 61000)
     {
         long scoreId = await conn.ExecuteScalarAsync<long>(
             """
@@ -130,11 +135,11 @@ public class ProfileWpmTest
                 (user_id, beatmap_id, total_score, accuracy, completion, max_combo, rank, passed, ranked,
                  mods, statistics, maximum_statistics)
             VALUES
-                (@ownerId, @beatmapId, 61000, @accuracy, 1.0, 50, 'A', true, true,
+                (@ownerId, @beatmapId, @totalScore, @accuracy, 1.0, 50, 'A', true, true,
                  @mods::jsonb, '{"great":90,"ok":5,"meh":2,"miss":3}'::jsonb, '{"great":100}'::jsonb)
             RETURNING id
             """,
-            new { ownerId, beatmapId, accuracy, mods });
+            new { ownerId, beatmapId, totalScore, accuracy, mods });
 
         await conn.ExecuteAsync("UPDATE scores SET pp = @pp WHERE id = @scoreId", new { pp, scoreId });
     }

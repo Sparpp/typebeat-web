@@ -75,93 +75,159 @@ public static class PpBackfill
     {
         await using var conn = await db.OpenAsync(ct);
 
-        var stale = (await conn.QueryAsync<StaleScore>(
+        var maps = (await conn.QueryAsync<long>(new CommandDefinition(
                 """
-                SELECT s.id                 AS ScoreId,
-                       -- A held play is priced as if it ranked (Scoring/HeldScores.cs).
-                       s.ranked OR s.discord_held AS Ranked,
-                       s.accuracy           AS Accuracy,
-                       s.max_combo          AS MaxCombo,
-                       s.mods::text         AS ModsJson,
-                       s.statistics::text   AS StatisticsJson,
-                       b.difficulty_rating  AS BaseStars,
-                       b.sr_dt              AS SrDt,
-                       b.sr_ht              AS SrHt,
-                       b.sr_literate        AS SrLiterate,
-                       b.sr_literate_dt     AS SrLiterateDt,
-                       b.sr_literate_ht     AS SrLiterateHt,
-                       b.ratings::text      AS Ratings,
-                       b.played_duration_s  AS PlayedDurationS,
-                       bs.status            AS SetStatus,
-                       bs.language          AS SetLanguage
+                SELECT DISTINCT s.beatmap_id
                 FROM scores s
                 JOIN beatmaps b ON b.id = s.beatmap_id
-                JOIN beatmapsets bs ON bs.id = b.set_id
                 WHERE s.pp_version < @version
                   AND (@setId::bigint IS NULL OR b.set_id = @setId)
                   AND (@userId::bigint IS NULL OR s.user_id = @userId)
+                ORDER BY s.beatmap_id
                 """,
-                new { version = PerformancePoints.VERSION, setId, userId }))
+                new { version = PerformancePoints.VERSION, setId, userId }, cancellationToken: ct)))
             .ToList();
 
-        if (stale.Count == 0)
+        if (maps.Count == 0)
             return;
 
-        int written = 0, pending = 0, failed = 0;
+        int stale = 0, written = 0, pending = 0, failed = 0;
 
-        foreach (var row in stale)
+        // Map by map, so a map's rating matrix is read and parsed once and only one map's plays are in memory.
+        foreach (long beatmapId in maps)
         {
             try
             {
-                var (pp, settled) = PerformancePoints.ForScore(
-                    // A loved row is ranked but unpriced; every other row prices as it always has.
-                    row.Ranked && row.SetStatus != "loved",
-                    ScoreMods.Parse(row.ModsJson),
-                    PerformancePoints.CountNotes(row.StatisticsJson),
-                    row.Accuracy,
-                    row.MaxCombo,
-                    // The map's RATING MATRIX (034_ratings_matrix.sql), which is the whole of what a
-                    // price reads since PerformancePoints v22: the six rating columns above stay
-                    // selected because the report surfaces read them, but the pricing itself takes
-                    // one cell of this.
-                    BeatmapRatings.Parse(row.Ratings),
-                    // The short-map factor's input (044_played_duration.sql): the map's span at the
-                    // BASE rate, which ForScore divides by the play's rate. NULL is an unswept row,
-                    // read as the legacy no-cut price.
-                    row.PlayedDurationS ?? double.PositiveInfinity,
-                    // The set's stored language, the Polyglot Japanese combo rule's fallback when the
-                    // difficulty declares none (PR 43).
-                    row.SetLanguage);
-
-                if (!settled)
-                {
-                    // The reading this play needs is not stored yet, which since v22 means the
-                    // map's matrix cell rather than one rate rating. Leave the row at version 0
-                    // (and at whatever pp it holds, which for an unpriced row is 0) so the next
-                    // boot, after PaceBackfill has reached that map, computes it properly.
-                    pending++;
-                    continue;
-                }
-
-                await conn.ExecuteAsync(
-                    "UPDATE scores SET pp = @pp, pp_version = @version WHERE id = @id",
-                    // The column is NOT NULL. A settled null is a play the formula refused to run
-                    // for (unranked, loved, or a custom rate), which stores 0 and stamps the current
-                    // version so it drops out of the stale set for good.
-                    new { id = row.ScoreId, pp = pp ?? 0, version = PerformancePoints.VERSION });
-
-                written++;
+                await priceMapAsync(beatmapId);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 failed++;
-                logger.LogWarning(ex, "pp backfill failed for score {ScoreId}; will retry next startup.", row.ScoreId);
+                logger.LogWarning(ex, "pp backfill failed for beatmap {BeatmapId}; will retry next startup.", beatmapId);
             }
         }
 
         logger.LogInformation(
             "pp backfill{Scope}: {Written}/{Stale} scores recomputed to pp v{Version} ({Pending} awaiting a rate star rating, {Failed} errored).",
-            setId is { } scoped ? $" (set {scoped})" : "", written, stale.Count, PerformancePoints.VERSION, pending, failed);
+            setId is { } scoped ? $" (set {scoped})" : "", written, stale, PerformancePoints.VERSION, pending, failed);
+
+        async Task priceMapAsync(long beatmapId)
+        {
+            // Unranked and loved rows are worth 0 whatever they hold (see the class note), and most stale rows are
+            // failed plays, so they settle in one statement. A held play is priced as if it ranked (Scoring/HeldScores.cs).
+            int settledAtZero = await conn.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE scores s
+                SET pp = 0, pp_version = @version
+                FROM beatmaps b
+                JOIN beatmapsets bs ON bs.id = b.set_id
+                WHERE b.id = @beatmapId
+                  AND s.beatmap_id = b.id
+                  AND s.pp_version < @version
+                  AND (@userId::bigint IS NULL OR s.user_id = @userId)
+                  AND (NOT (s.ranked OR s.discord_held) OR bs.status = 'loved')
+                """,
+                new { beatmapId, version = PerformancePoints.VERSION, userId }, cancellationToken: ct));
+
+            stale += settledAtZero;
+            written += settledAtZero;
+
+            var rows = (await conn.QueryAsync<StaleScore>(new CommandDefinition(
+                    """
+                    SELECT s.id                 AS ScoreId,
+                           s.ranked OR s.discord_held AS Ranked,
+                           s.accuracy           AS Accuracy,
+                           s.max_combo          AS MaxCombo,
+                           s.mods::text         AS ModsJson,
+                           s.statistics::text   AS StatisticsJson
+                    FROM scores s
+                    WHERE s.beatmap_id = @beatmapId
+                      AND s.pp_version < @version
+                      AND (@userId::bigint IS NULL OR s.user_id = @userId)
+                    """,
+                    new { beatmapId, version = PerformancePoints.VERSION, userId }, cancellationToken: ct)))
+                .ToList();
+
+            if (rows.Count == 0)
+                return;
+
+            stale += rows.Count;
+
+            var map = await conn.QuerySingleAsync<MapRow>(new CommandDefinition(
+                """
+                SELECT b.ratings::text      AS Ratings,
+                       b.played_duration_s  AS PlayedDurationS,
+                       bs.status            AS SetStatus,
+                       bs.language          AS SetLanguage
+                FROM beatmaps b
+                JOIN beatmapsets bs ON bs.id = b.set_id
+                WHERE b.id = @beatmapId
+                """,
+                new { beatmapId }, cancellationToken: ct));
+
+            // The map's RATING MATRIX (034_ratings_matrix.sql), which is the whole of what a price reads
+            // since PerformancePoints v22.
+            var ratings = BeatmapRatings.Parse(map.Ratings);
+
+            var ids = new List<long>(rows.Count);
+            var prices = new List<double>(rows.Count);
+
+            foreach (var row in rows)
+            {
+                try
+                {
+                    var (pp, settled) = PerformancePoints.ForScore(
+                        // A loved row is ranked but unpriced; every other row prices as it always has.
+                        row.Ranked && map.SetStatus != "loved",
+                        ScoreMods.Parse(row.ModsJson),
+                        PerformancePoints.CountNotes(row.StatisticsJson),
+                        row.Accuracy,
+                        row.MaxCombo,
+                        ratings,
+                        // The short-map factor's input (044_played_duration.sql): the map's span at the
+                        // BASE rate, which ForScore divides by the play's rate. NULL is an unswept row,
+                        // read as the legacy no-cut price.
+                        map.PlayedDurationS ?? double.PositiveInfinity,
+                        // The set's stored language, the Polyglot Japanese combo rule's fallback when the
+                        // difficulty declares none (PR 43).
+                        map.SetLanguage);
+
+                    if (!settled)
+                    {
+                        // The reading this play needs is not stored yet, which since v22 means the
+                        // map's matrix cell rather than one rate rating. Leave the row at version 0
+                        // (and at whatever pp it holds, which for an unpriced row is 0) so the next
+                        // boot, after PaceBackfill has reached that map, computes it properly.
+                        pending++;
+                        continue;
+                    }
+
+                    // The column is NOT NULL. A settled null is a play the formula refused to run
+                    // for (unranked, loved, or a custom rate), which stores 0 and stamps the current
+                    // version so it drops out of the stale set for good.
+                    ids.Add(row.ScoreId);
+                    prices.Add(pp ?? 0);
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    logger.LogWarning(ex, "pp backfill failed for score {ScoreId}; will retry next startup.", row.ScoreId);
+                }
+            }
+
+            if (ids.Count == 0)
+                return;
+
+            written += await conn.ExecuteAsync(new CommandDefinition(
+                """
+                UPDATE scores s
+                SET pp = priced.pp, pp_version = @version
+                FROM unnest(@ids, @prices) AS priced (id, pp)
+                WHERE s.id = priced.id
+                  AND s.pp_version < @version
+                """,
+                new { ids = ids.ToArray(), prices = prices.ToArray(), version = PerformancePoints.VERSION }, cancellationToken: ct));
+        }
     }
 
     private sealed record StaleScore(
@@ -170,16 +236,12 @@ public static class PpBackfill
         double Accuracy,
         int MaxCombo,
         string? ModsJson,
-        string? StatisticsJson,
-        double BaseStars,
-        double? SrDt,
-        double? SrHt,
-        double? SrLiterate,
-        double? SrLiterateDt,
-        double? SrLiterateHt,
+        string? StatisticsJson);
+
+    // Dapper maps this positional record by column order.
+    private sealed record MapRow(
         string? Ratings,
         double? PlayedDurationS,
-        // Appended last: Dapper maps this positional record by column order.
         string SetStatus,
         string? SetLanguage);
 }

@@ -36,6 +36,9 @@ public class ScoreSubmitIntegrityTest
     private static long typistId;
     private static string typistBearer = null!;
 
+    /// <summary>Another account, as each may only start so many plays a minute.</summary>
+    private static string secondBearer = null!;
+
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
@@ -53,6 +56,9 @@ public class ScoreSubmitIntegrityTest
             new { name = typist_name });
 
         typistBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+
+        long second = await WebsiteFixture.SeedUserAsync("integrity second", "integrity.second@example.com", browser_password, verified: true);
+        secondBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(second)).AccessToken;
 
         await WebsiteFixture.SeedUserAsync(browser_name, "integrity.browser@example.com", browser_password, verified: true);
     }
@@ -84,6 +90,81 @@ public class ScoreSubmitIntegrityTest
         });
 
         Assert.That(await rankedAsync((long)unknown["id"]!), Is.False);
+    }
+
+    /// <summary>A play not accepted for the boards is written down as such, so that no later pass ranks it; any other unranked play is not.</summary>
+    [Test]
+    public async Task GameRoute_ATotalOutOfBounds_IsStoredUnranked_ForGood()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Bounds Song");
+
+        var over = await submitScoreAsync(beatmapId, checksum, totalScore: 1_900_000, bearer: secondBearer);
+        var unknown = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: [new { acronym = "ZZ" }], bearer: secondBearer);
+
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+        var kept = (await conn.QueryAsync<(long, string)>(
+            "SELECT t.score_id, t.reason FROM score_takedowns t JOIN scores s ON s.id = t.score_id WHERE s.beatmap_id = @beatmapId", new { beatmapId })).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((bool)over["ranked"]!, Is.False);
+            Assert.That((bool)unknown["ranked"]!, Is.False);
+            Assert.That(kept, Is.EqualTo(new[] { ((long)over["id"]!, ScoreTakedowns.AT_SUBMIT) }));
+        });
+    }
+
+    /// <summary>A Polyglot play that was under way while the original lyrics of its map changed was typed on the old ones: it is stored, off the boards.</summary>
+    [Test]
+    public async Task GameRoute_APolyglotPlayFromBeforeItsOriginalsChanged_IsStoredUnranked()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Originals Song");
+        object[] polyglot = [new { acronym = "PG" }];
+
+        async Task changeOriginals()
+        {
+            await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+            await using var conn = await dataSource.OpenConnectionAsync();
+            await ScoreTakedowns.TakeDownPolyglotAsync(conn, [beatmapId]);
+        }
+
+        var before = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: polyglot, bearer: secondBearer);
+        var during = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: polyglot, beforeSubmit: changeOriginals, bearer: secondBearer);
+        var plainDuring = await submitScoreAsync(beatmapId, checksum, totalScore: 900_000, beforeSubmit: changeOriginals, bearer: secondBearer);
+        var after = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: polyglot, bearer: secondBearer);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((bool)before["ranked"]!, Is.True);
+            Assert.That(await rankedAsync((long)before["id"]!), Is.False);
+            Assert.That((bool)during["ranked"]!, Is.False);
+            Assert.That((bool)plainDuring["ranked"]!, Is.True);
+            Assert.That((bool)after["ranked"]!, Is.True);
+        });
+    }
+
+    /// <summary>
+    /// A difficulty the mapper has taken out of a map that has a ranked board: nobody can get it any more, so a play with
+    /// an old copy of it is stored but ranks nowhere, and the difficulty has no board.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_ADifficultyNoLongerInItsSet_IsStoredUnranked_AndHasNoBoard()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Taken Out Song");
+        var before = await submitScoreAsync(beatmapId, checksum, totalScore: 900_000, bearer: secondBearer);
+
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+        await conn.ExecuteAsync("UPDATE beatmaps SET filename = NULL WHERE id = @beatmapId", new { beatmapId });
+
+        var after = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, bearer: secondBearer);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((bool)before["ranked"]!, Is.True);
+            Assert.That((bool)after["ranked"]!, Is.False);
+            Assert.That((JArray)(await getLeaderboardAsync(beatmapId))["scores"]!, Is.Empty);
+        });
     }
 
     /// <summary>
@@ -556,6 +637,85 @@ public class ScoreSubmitIntegrityTest
             WHERE id = @beatmapId
             """,
             new { beatmapId, judgedCells, judgedCellsLiterate, version, judgedCellsSpaceless, judgedCellsSpacelessLiterate });
+    }
+
+    /// <summary>
+    /// A play finished while its map is being updated. The upload locks the set's row first and the
+    /// difficulty's after it, so a submit has to do the same: one that already held the difficulty
+    /// while waiting for the set deadlocked with the upload, and either the play or the upload was lost.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_APlayFinishedDuringAnUploadOfItsSet_WaitsAndIsStored()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Uploading Song");
+
+        await duringAnUploadAsync(beatmapId, () => submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000));
+
+        Assert.That(await scoreRowsAsync(beatmapId), Is.EqualTo(1));
+        Assert.That(await playCountsAsync(beatmapId), Is.EqualTo((1, 1)));
+    }
+
+    /// <summary>The same on the browser player's route.</summary>
+    [Test]
+    public async Task BrowserRoute_APlayFinishedDuringAnUploadOfItsSet_WaitsAndIsStored()
+    {
+        var (beatmapId, _) = await seedLovedMapAsync("Integrity Browser Uploading Song");
+
+        // A player of its own: one account can only sign in so many times in a row.
+        const string player = "integrity uploading typist";
+        await WebsiteFixture.SeedUserAsync(player, "integrity.uploading@example.com", browser_password, verified: true);
+
+        await duringAnUploadAsync(beatmapId, () => browserSubmitAsync(beatmapId,
+            statistics: new Dictionary<string, int> { ["great"] = 10 },
+            maximumStatistics: new Dictionary<string, int> { ["great"] = 10 },
+            player: player));
+
+        Assert.That(await scoreRowsAsync(beatmapId), Is.EqualTo(1));
+        Assert.That(await playCountsAsync(beatmapId), Is.EqualTo((1, 1)));
+    }
+
+    /// <summary>
+    /// Takes the locks an upload takes, in its order, with <paramref name="submit"/> started in between
+    /// and waiting on the set's row by the time the difficulty's is asked for.
+    /// </summary>
+    private static async Task duringAnUploadAsync(long beatmapId, Func<Task> submit)
+    {
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        Task submitting;
+
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            await conn.ExecuteAsync(
+                "UPDATE beatmapsets SET updated_at = now() WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId)", new { beatmapId });
+
+            submitting = submit();
+
+            for (int i = 0; i < 600 && !submitting.IsCompleted; i++)
+            {
+                if (await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"))
+                    break;
+
+                await Task.Delay(50);
+            }
+
+            Assert.That(submitting.IsCompleted, Is.False, "the submit waits for the set's row");
+            Assert.DoesNotThrowAsync(() => conn.ExecuteAsync("SELECT 1 FROM beatmaps WHERE id = @beatmapId FOR UPDATE NOWAIT", new { beatmapId }),
+                "a submit waiting for the set must not hold the difficulty the upload needs next");
+
+            await tx.CommitAsync();
+        }
+
+        await submitting;
+    }
+
+    private static async Task<(int Map, int Set)> playCountsAsync(long beatmapId)
+    {
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.QuerySingleAsync<(int, int)>(
+            "SELECT b.play_count, s.play_count FROM beatmaps b JOIN beatmapsets s ON s.id = b.set_id WHERE b.id = @beatmapId", new { beatmapId });
     }
 
     private static async Task<long> scoreRowsAsync(long beatmapId)

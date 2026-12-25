@@ -72,6 +72,14 @@ public class LazerOverlayWireTest
             """,
             new { viewerId, rankedBeatmapId });
 
+        // Lifetime counts: 95 + 3 + 2 + 7 hits, beside the keys that are no hit.
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO user_stats (user_id, play_count, hit_counts)
+            VALUES (@viewerId, 1, '{"great":95,"ok":3,"meh":2,"large_tick_hit":7,"good":4,"miss":5,"large_tick_miss":6,"combo_break":40,"ignore_hit":12}'::jsonb)
+            """,
+            new { viewerId });
+
         await conn.ExecuteAsync(
             """
             INSERT INTO beatmapset_comments (set_id, user_id, body, created_at) VALUES
@@ -146,7 +154,7 @@ public class LazerOverlayWireTest
         Assert.Multiple(() =>
         {
             Assert.That((int)statistics["maximum_combo"]!, Is.EqualTo(80));
-            Assert.That(statistics["total_hits"]!.Type, Is.EqualTo(JTokenType.Integer));
+            Assert.That((int)statistics["total_hits"]!, Is.EqualTo(107), "wrong keypresses and uncorrected typos are not hits");
             Assert.That((int)statistics["replays_watched_by_others"]!, Is.EqualTo(0));
         });
     }
@@ -510,6 +518,37 @@ public class LazerOverlayWireTest
             Assert.That(favourites, Is.EqualTo(new[] { "Ranked Song" }));
             Assert.That(mine, Is.EquivalentTo(new[] { "Ranked Song", "Pending Song", "Unranked Song", "Hidden Song", "Explicit Song", "Loved Song" }),
                 "the owner's own maps include the hidden one");
+        });
+    }
+
+    /// <summary>A guest has no favourites, maps, follows or plays, so nothing is listed as theirs.</summary>
+    [TestCase("s=favourites", 0)]
+    [TestCase("s=mine", 0)]
+    [TestCase("c=follows", 0)]
+    [TestCase("r=S", 0)]
+    [TestCase("played=played", 0)]
+    [TestCase("played=unplayed", 5)]
+    public async Task Search_ForAGuest_ListsNothingAsTheirs(string filter, int expected)
+    {
+        var result = JObject.Parse(await WebsiteFixture.Client.GetStringAsync($"/api/v2/beatmapsets/search?q=title%3D{tag}&{filter}"));
+
+        Assert.That(result["beatmapsets"]!.Count(), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task Search_Mine_LeavesOutAnUploadThatNeverArrived()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        long shell = await conn.ExecuteScalarAsync<long>("INSERT INTO beatmapsets (owner_id, status) VALUES (@mapperId, 'hidden') RETURNING id", new { mapperId });
+        await conn.ExecuteAsync("INSERT INTO beatmaps (set_id, checksum_md5) VALUES (@shell, @checksum)", new { shell, checksum = Guid.NewGuid().ToString("N") });
+
+        var mine = await getObjectAsync("/api/v2/beatmapsets/search?s=mine", mapperBearerAsync());
+        long[] listed = mine["beatmapsets"]!.Select(s => (long)s["id"]!).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(listed, Does.Contain(hiddenSetId).And.Not.Contain(shell));
+            Assert.That((int)mine["total"]!, Is.EqualTo(listed.Length));
         });
     }
 

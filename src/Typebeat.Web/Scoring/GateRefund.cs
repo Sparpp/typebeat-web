@@ -193,13 +193,13 @@ public static class GateRefund
 
         // Candidates: unranked, passed, on a currently-ranked set (or a loved one, for a
         // Plan.LovedToo pass), with an anchored elapsed time, not already refunded by THIS pass,
-        // plus whatever the plan narrows to (and, for a scoped run, on the one set). Everything
-        // else is decided per row below.
+        // plus whatever the plan narrows to (and, for a scoped run, on the one set). Never one that
+        // was taken down (ScoreTakedowns) or whose difficulty is no longer in its set, nor one of a restricted account, whose plays wait for the
+        // account to be let back in. Everything else is decided per row below.
         //
-        // The token's beatmap_hash rides along for the version rule. It is joined as ONE
-        // pre-grouped scan rather than a correlated lookup per row, because score_tokens has no
-        // index on score_id; a score has at most one token (the PUT stamps score_id once), and
-        // DISTINCT ON keeps that true even for a hand-edited table.
+        // The token's beatmap_hash rides along for the version rule. A score has at most one token
+        // (the PUT stamps score_id once), and the LIMIT keeps that true even for a hand-edited table.
+        // ix_score_tokens_score (093_score_tokens_score_index.sql) serves the lookup.
         var candidates = (await conn.QueryAsync<CandidateRow>(
             $"""
             SELECT s.id                                              AS scoreId,
@@ -221,25 +221,31 @@ public static class GateRefund
                    t.beatmap_hash                                    AS playedHash,
                    bd.version_hash                                   AS buildHash,
                    b.gate_span_s                                     AS gateSpanS,
-                   s.ended_at                                        AS endedAt
+                   s.ended_at                                        AS endedAt,
+                   CASE WHEN s.mods @> @polyglot::jsonb THEN b.ratings::text END AS polyglotRatingsJson
             FROM scores s
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
+            JOIN users u ON u.id = s.user_id
             LEFT JOIN builds bd ON bd.id = s.build_id
-            LEFT JOIN (SELECT DISTINCT ON (score_id) score_id, beatmap_hash
-                       FROM score_tokens
-                       WHERE score_id IS NOT NULL
-                       ORDER BY score_id, id) t ON t.score_id = s.id
+            LEFT JOIN LATERAL (SELECT beatmap_hash
+                               FROM score_tokens
+                               WHERE score_id = s.id
+                               ORDER BY id
+                               LIMIT 1) t ON true
             WHERE NOT s.ranked
               AND NOT s.discord_held
               AND s.passed
               AND s.started_at IS NOT NULL
+              AND NOT u.restricted
+              AND {ScoreTakedowns.None("s")}
+              AND {BeatmapLeaderboard.Live("b")}
               AND (bs.status = 'ranked' OR (@lovedToo AND bs.status = 'loved'))
               AND (@setId::bigint IS NULL OR b.set_id = @setId)
               AND {plan.CandidateFilterSql}
               {alreadyRefunded}
             """,
-            new { migration = plan.MigrationKey, setId, lovedToo = plan.LovedToo })).ToList();
+            new { migration = plan.MigrationKey, setId, lovedToo = plan.LovedToo, polyglot = """[{"acronym":"PG"}]""" })).ToList();
 
         if (candidates.Count == 0)
             return 0;
@@ -350,7 +356,11 @@ public static class GateRefund
 
         var statistics = ParseCounts(row.StatisticsJson);
         var maximumStatistics = ParseCounts(row.MaximumStatisticsJson);
-        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, row.MaxCombo);
+
+        // A Japanese Polyglot play is held to the map's own combo, as it is when it is submitted.
+        bool literate = row.Mods.Any(m => m.Acronym == PerformancePoints.LITERATE_ACRONYM);
+        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, row.MaxCombo,
+            BeatmapRatings.Parse(row.PolyglotRatingsJson)?.Polyglot?.ComboMaximum(literate));
 
         if (!recomputed.StatisticsValid)
             return false;
@@ -377,7 +387,8 @@ public static class GateRefund
     /// columns from <c>SetId</c> feed <see cref="PlayedVersionRule"/>: which difficulty and set, the
     /// checksum and version that are current, and the .osu hash the play's token was issued for (null
     /// when the score has no token). <c>BuildHash</c> is the play's build <c>version_hash</c> (null
-    /// with no build), which is how a browser play is told apart.
+    /// with no build), which is how a browser play is told apart. <c>PolyglotRatingsJson</c> is the
+    /// map's rating matrix, for a Polyglot play only.
     /// </summary>
     public sealed record CandidateRow(
         long ScoreId,
@@ -398,7 +409,8 @@ public static class GateRefund
         string? PlayedHash,
         string? BuildHash = null,
         double? GateSpanS = null,
-        DateTime? EndedAt = null)
+        DateTime? EndedAt = null,
+        string? PolyglotRatingsJson = null)
     {
         private IReadOnlyList<StoredMod>? parsedMods;
 

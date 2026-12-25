@@ -12,13 +12,13 @@ public static class ModInfo
     public static string CategoryClass(string? acronym) => (acronym ?? string.Empty).ToUpperInvariant() switch
     {
         // Recite ("RE") joins the increase list because the game types it ModType.DifficultyIncrease,
-        // beside the Flashlight it is modelled on. Conductor ("CT"), Dyslexia ("DX") and Puppeteer
-        // ("PT") deliberately do NOT get an arm: CT and PT are both ModType.Fun rate followers and
-        // sit with the Wind Up / Wind Down ramps, which this table has always left on the neutral
-        // badge, and DX is ModType.Conversion, which is the bucket the four colours here do not have
-        // (see the Fletcher note below). There is no assist family to put DX in: Mashing is
-        // "automation" because it plays the map for you, and Dyslexia does not.
-        "DT" or "NC" or "FL" or "SD" or "LT" or "GK" or "RH" or "HR" or "RE" => "increase",
+        // beside the Flashlight it is modelled on. Conductor ("CT"), Dyslexia ("DX"), Gatekeeper
+        // ("GK") and Puppeteer ("PT") deliberately do NOT get an arm: CT and PT are both ModType.Fun
+        // rate followers and sit with the Wind Up / Wind Down ramps, which this table has always left
+        // on the neutral badge, and DX and GK are ModType.Conversion, which is the bucket the four
+        // colours here do not have (see the Fletcher note below). There is no assist family to put DX
+        // in: Mashing is "automation" because it plays the map for you, and Dyslexia does not.
+        "DT" or "NC" or "FL" or "SD" or "LT" or "RH" or "HR" or "RE" => "increase",
         "HT" or "DC" or "NF" or "EZ" or "SH" or "SL" => "reduction",
         "RX" => "automation",
         // Classic ("CL", backlog 398) is a SYNTHETIC SYSTEM MARK the server appends, not a mod
@@ -73,6 +73,10 @@ public static class ModInfo
         "SH" => "Shorthand",
         // Spaceless (backlog 470) mirrors the game's TypeBeatModSpaceless.Name.
         "SL" => "Spaceless",
+        // The game's TypeBeatModPolyglot, ModWindUp and ModWindDown, by their names there.
+        "PG" => "Polyglot",
+        "WU" => "Wind Up",
+        "WD" => "Wind Down",
         // The synthetic Classic mark (backlog 398): the score was played on a version of the map
         // that is not the one that was ranked. Mirrors the game's base ModClassic.Name ("Classic"),
         // so a marked board row reads the same in both places.

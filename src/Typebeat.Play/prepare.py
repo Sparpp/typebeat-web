@@ -318,6 +318,9 @@ patch(api, 'new WebException(', f'{net}.WebException(', count=2)
 patch(api, '(we.Response as HttpWebResponse)?.StatusCode', f'({net}.Response(we) as HttpWebResponse)?.StatusCode')
 patch(api, '(we.Status == WebExceptionStatus.UnknownError', f'({net}.Status(we) == WebExceptionStatus.UnknownError')
 patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClient.cs', 'throw new WebException(', f'throw {net}.WebException(')
+# The installed game moves to a second address after a request that never arrived, for the rest of its run. A page
+# may only ask the site it came from, so there every later request would fail, scores included, until a reload.
+patch(api, 'new ApiHostSelector(endpoints.APIUrl))', f'new ApiHostSelector(endpoints.APIUrl, {browser} ? null : new ApiHostSelector(endpoints.APIUrl).FallbackApiRoot))')
 # Browsers set no proxy and no WebSocket headers. The hubs' SignalR client already sends the token as the
 # access_token query on a browser; the notification socket does the same (the server accepts either).
 patch(client / 'Online/HubClientConnector.cs', 'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS)', f'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS && !{browser})')
@@ -355,6 +358,8 @@ patch(submitting, '''        protected override void LoadAsyncComplete()
         private async Task<bool> handleTokenRetrieval()''')
 patch(submitting, 'var failure = runTokenRequest(req);', 'var failure = await runTokenRequest(req);')
 patch(submitting, 'failure = runTokenRequest(retry);', 'failure = await runTokenRequest(retry);')
+if 'Thread.Sleep(wait);' in text_of(submitting):  # the game waits a moment before it asks again for a lost token
+    patch(submitting, 'Thread.Sleep(wait);', 'await Task.Delay(wait).ConfigureAwait(false);')
 patch(submitting, 'private Exception runTokenRequest(APIRequest<APIScoreToken> req)', 'private async Task<Exception> runTokenRequest(APIRequest<APIScoreToken> req)')
 patch(submitting, 'if (!tcs.Task.Wait(30000))', 'if (await Task.WhenAny(tcs.Task, Task.Delay(30000)).ConfigureAwait(false) != tcs.Task)')
 patch(submitting, '            return tcs.Task.GetResultSafely();\n        }', '            return await tcs.Task.ConfigureAwait(false);\n        }')
@@ -685,6 +690,7 @@ patch(loader, '            CurrentPlayer = createPlayer();', '''            if (
 patch(loader, '            muteWarningShownOnce = sessionStatics.GetBindable<bool>(', f'''            {library}.Install(Beatmap.Value.BeatmapInfo);
 
             muteWarningShownOnce = sessionStatics.GetBindable<bool>(''')
+patch(play / 'PlayerSettings/BeatmapOffsetControl.cs', 'b.AudioEquals(beatmap.Value.BeatmapInfo)', f'{library}.SharesSong(b, beatmap.Value.BeatmapInfo)')
 display = play / 'BeatmapMetadataDisplay.cs'
 patch(display, '''                                new Sprite
                                 {
@@ -841,7 +847,33 @@ patch(client / 'Screens/OnlinePlay/OnlinePlayBeatmapAvailabilityTracker.cs', '  
                             break;
                         }}
 
+                        // Uploaded since the page was opened. The site is asked now, and now and then if it says no.
+                        if (map == null && !{library}.CanOpen(beatmap.BeatmapSet))
+                        {{
+                            if (availability.Value.State != DownloadState.NotDownloaded)
+                                availability.Value = BeatmapAvailability.Importing();
+
+                            {library}.Open(beatmap.BeatmapSet, ready =>
+                            {{
+                                if (PlaylistItem.Value?.Beatmap.OnlineID != beatmap.OnlineID)
+                                    return;
+
+                                if (!ready)
+                                    availability.Value = BeatmapAvailability.NotDownloaded();
+
+                                Scheduler.AddDelayed(() =>
+                                {{
+                                    if (PlaylistItem.Value?.Beatmap.OnlineID == beatmap.OnlineID)
+                                        updateAvailability();
+                                }}, ready ? 0 : 30000);
+                            }});
+                            break;
+                        }}
+
                         bool available = map != null;''')
+# Its entry in the room's list looks for the map once, which can be before that. There is nothing for its button to do.
+patch(client / 'Screens/OnlinePlay/DrawableRoomPlaylistItem.cs', 'if (beatmapManager.QueryBeatmap(b => b.MD5Hash == ',
+      f'if (!{browser_anywhere} && beatmapManager.QueryBeatmap(b => b.MD5Hash == ')
 patch(client / 'Screens/OnlinePlay/OnlinePlayFreestyleSelect.cs', 'r.All<BeatmapInfo>().FirstOrDefault(b => b.OnlineID == beatmapId);',
       f'{library}.Find(r.All<BeatmapInfo>().Where(b => b.OnlineID == beatmapId).AsEnumerable().MinBy(b => {library}.IsReplaced(b.BeatmapSet)), beatmapId);')
 spectating = client / 'Screens/Spectate/SpectatorScreen.cs'
@@ -851,6 +883,24 @@ patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == 
       'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && (b.LastOnlineUpdate == null || b.MD5Hash == b.OnlineMD5Hash))')
 patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == $0 AND {nameof(BeatmapInfo.MD5Hash)} == $1", beatmapId, onlineChecksum);''',
       'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && b.MD5Hash == onlineChecksum);')
+# A map that was uploaded or updated since the page was opened is asked for, and the play starts once it is here.
+patch(spectating, '''                if (resolvedBeatmap == null)
+                {
+''', f'''                if (resolvedBeatmap == null && !string.IsNullOrEmpty(onlineChecksum))
+                {{
+                    int setId = lookup.Response!.Beatmaps.First(b => b.OnlineID == beatmapId).OnlineBeatmapSetID;
+
+                    {library}.Renew(setId, _ => Scheduler.AddDelayed(() =>
+                    {{
+                        if (isCurrentState(userId, spectatorState))
+                            startGameplay(userId);
+                    }}, {library}.Find(beatmapId)?.MD5Hash == onlineChecksum ? 0 : 5000));
+                    return;
+                }}
+
+                if (resolvedBeatmap == null)
+                {{
+''')
 patch(spectating, '                pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);',
       f'''                if ({library}.NeedsFiles(resolvedBeatmap))
                 {{
@@ -865,7 +915,8 @@ patch(spectating, '                pendingStarts[userId] = new PendingStart(spec
                 pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);''')
 
 # Nothing is downloaded: every map counts as installed, so nothing offers it. "Update" on a copy that was put here from a
-# file takes the site's version, which is there once the copy is gone.
+# file takes the site's version, which is there once the copy is gone. One of the site's own is asked for again: its row
+# holds what the player did with it.
 patch(client / 'Online/BeatmapDownloadTracker.cs', '            Downloader.DownloadBegan += downloadBegan;', '''            if (TrackedItem.OnlineID > 0)
             {
                 UpdateState(DownloadState.LocallyAvailable);
@@ -883,8 +934,13 @@ patch(downloads, 'public virtual void Download(IBeatmapSetInfo model, bool isAut
 patch(downloads, 'public void DownloadAsUpdate(BeatmapSetInfo originalModel) => Download(new DownloadBeatmapSetRequest(originalModel, PreferNoVideo.Value), originalModel);',
       f'''public void DownloadAsUpdate(BeatmapSetInfo originalModel)
         {{
-            if ({library}.Has(originalModel.OnlineID))
+            if ({library}.IsLibrary(originalModel.ID))
+                {library}.Renew(originalModel.OnlineID);
+            else if ({library}.Has(originalModel.OnlineID))
+            {{
                 beatmapManager?.Delete(originalModel);
+                {library}.FollowCollections();
+            }}
         }}''')
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenRecommendedMaps>(() => recommendedBeatmapSets.Value?.Count != 0);\n', '')
 # Importing a set from a file leaves the row of the site's alone, which the set's own copy now stands in front of.
@@ -895,6 +951,13 @@ patch(importer, '                    existingSetWithSameOnlineID.DeletePending =
                     existingSetWithSameOnlineID.DeletePending = true;''')
 patch(importer, 'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id));',
       f'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id && !{library}.IsLibrary(b.ID)));')
+# Until a deleted set was cleaned up in one go, each visit took one difficulty off it and kept the difficulty's row, which
+# then stands in the way of the same map from a file.
+patch(client / 'Database/RealmAccess.cs', '                    var pendingDeleteSets = realm.All<BeatmapSetInfo>().Where(s => s.DeletePending);\n', '''                    foreach (var lost in realm.All<BeatmapInfo>().Where(b => b.BeatmapSet == null || !b.BeatmapSet.Beatmaps.Contains(b)))
+                        realm.Remove(lost);
+
+                    var pendingDeleteSets = realm.All<BeatmapSetInfo>().Where(s => s.DeletePending);
+''')
 # The site says when a set changed.
 patch(client / 'Beatmaps/BeatmapOnlineChangeIngest.cs', '                    var matchingSet = r.All<BeatmapSetInfo>().FirstOrDefault(s => s.OnlineID == id);',
       f'''                    {library}.MarkStale(id);
@@ -916,8 +979,10 @@ patch(client / 'OsuGameBase.cs', '''new NamespacedResourceStore<byte[]>(Resource
                 BrowserOnlineSource = createOnlineResourceStore()
             };''')
 cache = client / 'Graphics/OnlineAssetCachingStore.cs'
-patch(cache, 'new LargeTextureStore(host.Renderer, new TextureLoaderStore(onlineStore));',
-      'new LargeTextureStore(host.Renderer) { BrowserOnlineSource = onlineStore };')
+# The game has a store of its own for online pictures since it asks again for one that failed to load.
+picture_store = 'OnlineTextureStore' if (client / 'Graphics/OnlineTextureStore.cs').exists() else 'LargeTextureStore'
+patch(cache, f'new {picture_store}(host.Renderer, new TextureLoaderStore(onlineStore));',
+      f'new {picture_store}(host.Renderer) {{ BrowserOnlineSource = onlineStore }};')
 patch(cache, '            onlineStore.Dispose();\n', '')  # the texture store now owns its source
 patch(cache, '        public Texture? Get(string url)', '''        public void LoadImage(osu.Framework.Graphics.Sprites.Sprite sprite, string url)
             => largeTextureStore.LoadImage(sprite, url);
@@ -1085,6 +1150,11 @@ patch(client / 'Graphics/ScreenshotManager.cs', '                case GlobalActi
                 case GlobalAction.TakeScreenshot:
 ''')
 
+# Erasing a word and selecting back to a typo are on Command on a Mac by default. A visit from before that has them on Ctrl
+# in its library (see MacKeyBindings.cs).
+patch(rules / 'TypeBeatRuleset.cs', 'RecoveryGestureModifierFor(RuntimeInfo.OS)',
+      'RecoveryGestureModifierFor(osu.Framework.Platform.Browser.BrowserGameHost.IsMac ? RuntimeInfo.Platform.macOS : RuntimeInfo.OS)')
+
 # With no video played (see "Beatmap videos" above), a video in the set is no backdrop for the stage.
 patch(rules / 'UI/StageBackdrop.cs', 'StoryboardVideo video => storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,',
       f'StoryboardVideo video => !{browser_anywhere} && storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,')
@@ -1111,7 +1181,7 @@ if args.check:
 
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'
-outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
+outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'fonts.pack', assets / 'samples.pack', assets / 'extra.pack', assets / 'shaders.pack']
 outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt', 'logo.png', 'menu-background-4.jpg')]
 inputs = [f for name in ('PlayAssets', 'PlayShaders') for f in (root / 'tools' / name).iterdir() if f.suffix in ('.cs', '.csproj')]
 # The resources the packs are cut from are checked against the payload digest pinned for their version.

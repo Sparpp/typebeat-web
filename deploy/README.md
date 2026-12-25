@@ -122,6 +122,10 @@ docker tag typebeat-web-app:previous typebeat-web-app
 ./deploy/up.sh up -d --no-build --no-deps --force-recreate app
 ```
 
+A healthy deploy writes its commit to `deploy/.deployed` on the box, and the deploy job refuses a
+commit older than that one, so running an old CI run again does not take the site back. To deploy
+an older commit that way on purpose, delete the file first. Reverting in git needs nothing.
+
 Limits, read them before relying on it:
 
 - **Migrations are forward-only.** The old binary ignores the applied migrations it does not know
@@ -171,9 +175,10 @@ caches keep serving until you finish all four steps:
    from the blobs if they do; nobody else can reach it. If a notice requires the files themselves
    gone, see "Deleting one file for good" under "Uploaded files on a private R2 bucket".
 3. Purge the Cloudflare cache for the set's media URLs (dashboard → Caching → Purge by URL:
-   `https://typebeat.sh/covers/<SET_ID>/*` and `/previews/<SET_ID>.mp3`; the prefix
-   `typebeat.sh/play/library/<SET_ID>`, where the browser game gets the set's song and pictures),
-   or purge everything for a single-set site. All of them are served with `max-age=86400`, so even
+   `https://typebeat.sh/covers/<SET_ID>/*`; the prefixes `typebeat.sh/previews/<SET_ID>.mp3`, whose
+   addresses end in the version (`?v=3`), and `typebeat.sh/play/library/<SET_ID>`, where the browser
+   game gets the set's song and pictures),
+   or purge everything for a single-set site. All of them are served with at most `max-age=86400`, so even
    without a purge every cache ages out within a day; the purge closes that window.
 4. If the takedown was a DMCA notice, note the set id + notice reference in the report row
    (`reports` table) so repeat-infringer tracking works.
@@ -220,7 +225,7 @@ report a transport failure client-side, is this runbook's case.
    channel that is not our origin (DM, drive link). Land it on the box, then verify it before
    touching the API:
    ```
-   ls -l /root/ingest/package.osz                # must be under 95 MiB (PackageValidator cap)
+   ls -l /root/ingest/package.osz                # at most 100 MiB (PackageValidator cap)
    sha256sum /root/ingest/package.osz            # cross-check against the user's own hash
    unzip -t /root/ingest/package.osz             # archive must be intact
    unzip -p /root/ingest/package.osz '*.osu' | grep -iE 'BeatmapID|BeatmapSetID'
@@ -310,7 +315,7 @@ Caveats:
 - **Rate limit: 12 uploads per hour per user** on the two upload routes, in-memory per app
   process. The user's failed attempts never reached the app so they did not count, but ask them
   to stop retrying while you work, and note the window resets when the app container restarts.
-- **Body cap: 100 MB** on the upload routes, with the package itself capped at 95 MiB. Going
+- **Body cap: 101 MiB** on the upload routes, with the package itself capped at 100 MiB. Going
   through `app:8080` bypasses Cloudflare's 100 MB proxied-body limit but neither of these.
 - The normal gates still apply: an unverified account 422s, a non-owner 403s, and a set already
   taken down (`status = 'removed'`) 422s. The token grants no extra authority.
@@ -750,7 +755,7 @@ by hand, and keep `VACUUM FULL` for a maintenance window.
 dryrun, and an unrecognised value still means dryrun, never on). A stored replay is
 KEPT when any of these holds: it is among the player's top `TYPEBEAT_REPLAY_KEEP_TOP_N` (3) plays on
 that beatmap on its board (ranked and unranked separately, passed plays first, then the board
-order); it is pinned; it was uploaded within `TYPEBEAT_REPLAY_KEEP_DAYS` (30); someone else watched
+order); it is the player's best pp play on that beatmap; it is pinned; it was uploaded within `TYPEBEAT_REPLAY_KEEP_DAYS` (30); someone else watched
 it within `TYPEBEAT_REPLAY_KEEP_VIEWED_DAYS` (90). Everything else is pruned: the object is deleted,
 `replay_key` nulled and `scores.replay_pruned_at` stamped (migration 042); the score row itself is
 untouched and a later re-upload clears the stamp. `TYPEBEAT_REPLAY_SOFT_CAP_GB` (10) only warns; a
@@ -770,7 +775,8 @@ the whole backlog at once, so the deploy that turns it on is announced and prece
 appdata tar (or ships with `TYPEBEAT_REPLAY_SWEEP=dryrun` in `deploy/.env` until both are done).
 Note that `tools/score-recalc` reports pruned rows as their own case, `pruned`, which a bare
 `--unreplayable keep|unrank` does NOT decide: a supersede run that hits one needs
-`--unreplayable pruned=keep` (recommended) or `pruned=unrank`.
+`--unreplayable pruned=keep` (recommended) or `pruned=unrank`. The same goes for `replay-not-served`
+and `beatmap-withdrawn`.
 
 ### Diagnosing a fill (owner, on the box)
 

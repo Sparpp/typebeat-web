@@ -39,8 +39,8 @@ const TB = global.window.TypeBeatCore;
 // BACKLOG 307: the browser engine runs the MANUAL NEWLINE by default (the desktop's shipped setting),
 // while every section from RUSH FREEDOM through the song on the caret's line transcribes the game's
 // FletcherEngineTest, whose bare engines run the AUTOMATIC hand-over (ManualNewlines off). Those
-// sections declare that arm here rather than inheriting the browser's, the way backlog 198's
-// harnesses declared their space-skip arm. The sections replayed by WireCompat against the browser's
+// sections declare that arm here rather than inheriting the browser's, the way the
+// harnesses declare their space-skip arm. The sections replayed by WireCompat against the browser's
 // own arm (typing ahead of the cue's manual runs, the line skip, the seal break, the reclaim and the fold)
 // take the default.
 function automaticArm(engine) {
@@ -1386,6 +1386,7 @@ const out = {};
 
     for (const name of Object.keys(scenarios)) {
         const engine = new TB.TypingEngine(build(LONG_WORD));
+        engine.spaceSkipsWord = true; // the setting on: the skip is what these runs are about
         const readings = [];
 
         let breaks = 0;
@@ -1598,6 +1599,7 @@ const out = {};
 
     for (const name of Object.keys(scenarios)) {
         const engine = new TB.TypingEngine(build(REPORT));
+        engine.spaceSkipsWord = true; // the setting on: a typo on a gap parks the caret there
         const readings = [];
 
         let breaks = 0;
@@ -2085,6 +2087,7 @@ const out = {};
 
     for (const name of Object.keys(scenarios)) {
         const engine = new TB.TypingEngine(build(scenarios[name].map));
+        engine.spaceSkipsWord = true; // the setting on: a typo on a gap parks the caret there
         const readings = [];
 
         let breaks = 0;

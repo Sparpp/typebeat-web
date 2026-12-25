@@ -69,11 +69,11 @@ public static class BuddyEndpoints
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
         var list = (await conn.QueryAsync<ReportRow>(
-            """
+            $"""
             SELECT r.id              AS Id,
                    bs.id             AS SetId,
-                   bs.artist         AS Artist,
-                   bs.title          AS Title,
+                   {MetadataDisplay.RomanizedSql("bs", "artist")} AS Artist,
+                   {MetadataDisplay.RomanizedSql("bs", "title")} AS Title,
                    owner.username    AS Creator,
                    reporter.username AS Reporter,
                    r.reason          AS Reason
@@ -99,8 +99,8 @@ public static class BuddyEndpoints
     /// Sets that were RANKED since the caller's cursor, newest last.
     ///
     /// <para>Cursored over <c>moderation_actions.id</c> rather than any column on the set itself.
-    /// That is deliberate: <c>beatmapsets</c> has no ranked-at timestamp, and <c>updated_at</c> is
-    /// bumped by any edit, so it cannot distinguish "was ranked" from "the mapper fixed a typo".
+    /// That is deliberate: <c>beatmapsets</c> only has the FIRST time a set was ranked, and <c>updated_at</c>
+    /// is bumped by any edit, so it cannot distinguish "was ranked" from "the mapper fixed a typo".
     /// The audit row is the only monotonic record of the transition, which also makes this feed
     /// idempotent under re-ranking: unrank-then-rank writes a second row and is announced again,
     /// which is correct, while a set edited after ranking is not.</para>
@@ -124,11 +124,11 @@ public static class BuddyEndpoints
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
         var rows = await conn.QueryAsync<RankedSetRow>(
-            """
+            $"""
             SELECT ma.id                                        AS EventId,
                    bs.id                                        AS SetId,
-                   bs.artist                                    AS Artist,
-                   bs.title                                     AS Title,
+                   {MetadataDisplay.RomanizedSql("bs", "artist")} AS Artist,
+                   {MetadataDisplay.RomanizedSql("bs", "title")} AS Title,
                    bs.language                                  AS Language,
                    array_to_string(bs.languages, ',')           AS LanguagesStored,
                    bs.explicit                                  AS Explicit,
@@ -136,10 +136,11 @@ public static class BuddyEndpoints
                    owner.username                               AS Creator,
                    actor.username                               AS RankedBy,
                    ma.created_at                                AS RankedAt,
-                   (SELECT count(*) FROM beatmaps b WHERE b.set_id = bs.id)          AS DifficultyCount,
-                   (SELECT min(b.difficulty_rating) FROM beatmaps b WHERE b.set_id = bs.id) AS MinStars,
-                   (SELECT max(b.difficulty_rating) FROM beatmaps b WHERE b.set_id = bs.id) AS MaxStars,
-                   (SELECT max(b.total_length_s) FROM beatmaps b WHERE b.set_id = bs.id)    AS LengthSeconds
+                   -- a difficulty the set no longer has, or never got, keeps a row without a filename
+                   (SELECT count(*) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL)          AS DifficultyCount,
+                   (SELECT min(b.difficulty_rating) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL) AS MinStars,
+                   (SELECT max(b.difficulty_rating) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL) AS MaxStars,
+                   (SELECT max(b.drain_length_s) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL)    AS LengthSeconds
             FROM moderation_actions ma
             JOIN beatmapsets bs ON bs.id = ma.set_id
             JOIN users owner    ON owner.id = bs.owner_id
@@ -433,8 +434,8 @@ public static class BuddyEndpoints
                    u.avatar_key                                     AS AvatarKey,
                    s.beatmap_id                                     AS BeatmapId,
                    bs.id                                            AS SetId,
-                   bs.artist                                        AS Artist,
-                   bs.title                                         AS Title,
+                   {MetadataDisplay.RomanizedSql("bs", "artist")} AS Artist,
+                   {MetadataDisplay.RomanizedSql("bs", "title")} AS Title,
                    b.version_name                                   AS VersionName,
                    bs.status                                        AS SetStatus,
                    b.difficulty_rating                              AS StarRating,
@@ -451,8 +452,12 @@ public static class BuddyEndpoints
                    -- was 'great' until backlog 133 raised the cell judgement's MaxResult to
                    -- Perfect, so both are read and summed. A row only ever carries one of them, so
                    -- the sum is the count under either era's key and no row is double counted.
+                   -- A hold's tail is stored as one of them too; its ticks take combo as well and
+                   -- have a key of their own, so the sum is the map's full combo. For Japanese typed as
+                   -- romaji or kana it is the number of keys instead.
                    COALESCE((s.maximum_statistics->>'perfect')::int, 0)
-                     + COALESCE((s.maximum_statistics->>'great')::int, 0) AS Notes,
+                     + COALESCE((s.maximum_statistics->>'great')::int, 0)
+                     + COALESCE((s.maximum_statistics->>'large_tick_hit')::int, 0) AS Notes,
                    -- Misses as the site shows them (JudgementDisplay.MissColumn): dropped cells plus
                    -- cells left holding a wrong character, which are stored under 'good'.
                    GREATEST(COALESCE((s.statistics->>'miss')::int, 0), 0)
@@ -462,28 +467,29 @@ public static class BuddyEndpoints
                    s.ended_at                                       AS EndedAt,
                    (s.replay_key IS NOT NULL)                       AS HasReplay,
                    -- Current position on the map's board: one plus the number of OTHER players
-                   -- whose best on that board beats this score. A restricted player is on no
-                   -- board (BeatmapLeaderboard.PlayerListed), so is not counted ahead of anyone.
-                   (SELECT count(*) + 1
-                      FROM (SELECT o.user_id, max(o.total_score) AS best
-                              FROM scores o
-                              JOIN beatmaps ob  ON ob.id = o.beatmap_id
-                              JOIN beatmapsets obs ON obs.id = ob.set_id
-                             WHERE o.beatmap_id = s.beatmap_id
-                               AND o.passed
-                               AND o.ranked = (obs.status IN ('ranked', 'loved'))
-                               AND o.user_id <> s.user_id
-                               AND {BeatmapLeaderboard.PlayerListed("o")}
-                             GROUP BY o.user_id) peers
-                     WHERE peers.best > s.total_score)              AS Position,
-                   -- Is this the player's own best on this board? Distinguishes a genuine
-                   -- improvement from a lesser replay that still happens to sit high.
-                   (s.total_score = (SELECT max(m.total_score)
-                                       FROM scores m
-                                      WHERE m.beatmap_id = s.beatmap_id
-                                        AND m.user_id = s.user_id
-                                        AND m.passed
-                                        AND m.ranked = s.ranked))    AS IsPersonalBest
+                   -- with a play on that board above this one, the earlier play winning a tie as
+                   -- on the board. A restricted player is on no board
+                   -- (BeatmapLeaderboard.PlayerListed), so is not counted ahead of anyone.
+                   (SELECT count(DISTINCT o.user_id) + 1
+                      FROM scores o
+                      JOIN beatmaps ob  ON ob.id = o.beatmap_id
+                      JOIN beatmapsets obs ON obs.id = ob.set_id
+                     WHERE o.beatmap_id = s.beatmap_id
+                       AND o.passed
+                       AND o.ranked = (obs.status IN ('ranked', 'loved'))
+                       AND o.user_id <> s.user_id
+                       AND {BeatmapLeaderboard.PlayerListed("o")}
+                       AND {BeatmapLeaderboard.OutranksRow("o", "s")}) AS Position,
+                   -- Is this the play the board shows for the player? Distinguishes a genuine
+                   -- improvement from a lesser replay that still happens to sit high, and from a
+                   -- repeat that only equals the player's earlier best.
+                   NOT EXISTS (SELECT 1
+                                 FROM scores m
+                                WHERE m.beatmap_id = s.beatmap_id
+                                  AND m.user_id = s.user_id
+                                  AND m.passed
+                                  AND m.ranked = s.ranked
+                                  AND {BeatmapLeaderboard.OutranksRow("m", "s")}) AS IsPersonalBest
             FROM scores s
             JOIN users u        ON u.id = s.user_id
             JOIN beatmaps b     ON b.id = s.beatmap_id
@@ -492,6 +498,8 @@ public static class BuddyEndpoints
               AND s.passed
               AND bs.status IN ('ranked', 'pending', 'unranked', 'loved')
               AND s.ranked = (bs.status IN ('ranked', 'loved'))
+              -- A difficulty taken out of its set has no board either.
+              AND {BeatmapLeaderboard.Live("b")}
               -- Never announce a restricted or deleted account's play.
               AND NOT u.restricted
               AND u.deleted_at IS NULL

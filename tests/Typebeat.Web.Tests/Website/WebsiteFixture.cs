@@ -295,6 +295,16 @@ public class WebsiteFixture
         return match.Groups[1].Value;
     }
 
+    /// <summary>What a browser sends when the form posting to <paramref name="action"/> is submitted with its button.</summary>
+    public static Dictionary<string, string> FormFields(string html, string action)
+    {
+        var form = Regex.Match(html, $"<form [^>]*action=\"{Regex.Escape(action)}\"[^>]*>.*?</form>", RegexOptions.Singleline);
+        Assert.That(form.Success, Is.True, $"no form posting to {action}");
+
+        return Regex.Matches(form.Value, "<(?:input|button) [^>]*?name=\"([^\"]+)\"[^>]*?value=\"([^\"]*)\"")
+                    .ToDictionary(m => m.Groups[1].Value, m => WebUtility.HtmlDecode(m.Groups[2].Value));
+    }
+
     private static async Task recreateDatabaseAsync()
     {
         await TestDatabase.RecreateAsync(DatabaseName);

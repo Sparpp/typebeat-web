@@ -51,6 +51,7 @@ public class RankingsPageTest
     private long tieSecondId;
     private long rateModId;
     private long oneSongId;
+    private string oneSongLink = null!;
 
     /// <summary>The rate-mod probe map's three ratings, all distinct and unique to this test so an
     /// assertion on the rendered number cannot match any other row.</summary>
@@ -206,6 +207,7 @@ public class RankingsPageTest
         long oneSongSet = await insertSetAsync(conn, "Rankings One Song Set", "ranked");
         long oneSongHard = await insertBeatmapAsync(conn, oneSongSet);
         long oneSongEasy = await insertBeatmapAsync(conn, oneSongSet);
+        oneSongLink = $"/beatmapsets/{oneSongSet}?diff={oneSongEasy}";
 
         await insertScoreAsync(conn, oneSongId, oneSongHard, 950_000, pp: one_song_weak_pp);
         await insertScoreAsync(conn, oneSongId, oneSongEasy, 150_000, pp: one_song_best_pp);
@@ -372,6 +374,61 @@ public class RankingsPageTest
              """);
 
         Assert.That(delisted, Is.Zero);
+    }
+
+    /// <summary>
+    /// The one-pass <see cref="PpRanking.StandingForUserAsync"/> a player's statistics are read from
+    /// gives what the separate board reads give, for every player: ties (one after the other, as on
+    /// the page), more than one country, the unknown country (no country rank), and players on no board
+    /// at all.
+    /// </summary>
+    [Test]
+    public async Task Standing_AgreesWithTheSeparateBoardReads()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        // Rolled back, so nothing else sees these countries or the extra tie.
+        await using var transaction = await conn.BeginTransactionAsync();
+        await conn.ExecuteAsync("UPDATE users SET country_code = 'JP' WHERE id = ANY(@ids)",
+            new { ids = new[] { decayId, bobId, tieFirstId } });
+        await conn.ExecuteAsync("UPDATE users SET country_code = 'XX' WHERE id = @topPlayId", new { topPlayId });
+        await conn.ExecuteAsync("UPDATE scores SET pp = 30 WHERE user_id = @dedupId AND pp > 0", new { dedupId });
+
+        var ids = (await conn.QueryAsync<long>("SELECT id FROM users ORDER BY id")).ToList();
+        long players = await PpRanking.RankedPlayerCountAsync(conn);
+        int ranked = 0;
+        var globalRanks = new List<long>();
+        var scoreRanks = new List<long>();
+
+        foreach (long id in ids)
+        {
+            var pp = await PpRanking.ForUserAsync(conn, id);
+            var standing = await PpRanking.StandingForUserAsync(conn, id);
+
+            var score = await GlobalRanking.ForUserAsync(conn, id);
+            Assert.That(await GlobalRanking.RankedScoreForUserAsync(conn, id), Is.EqualTo(score.RankedScore), $"ranked score of {id}");
+
+            if (score.GlobalRank is { } scoreRank)
+                scoreRanks.Add(scoreRank);
+
+            if (pp.GlobalRank is null)
+            {
+                Assert.That(standing, Is.Null, $"user {id} is on no board");
+                continue;
+            }
+
+            ranked++;
+            globalRanks.Add(pp.GlobalRank.Value);
+            Assert.That(standing, Is.EqualTo(new PpRanking.Standing(
+                pp.TotalPp, pp.GlobalRank.Value, await PpRanking.CountryRankForUserAsync(conn, id), players)), $"standing of {id}");
+        }
+
+        Assert.That(ranked, Is.EqualTo(players));
+        Assert.That(ids, Has.Count.GreaterThan(ranked));
+        Assert.That(globalRanks.Order(), Is.EqualTo(Enumerable.Range(1, ranked)), "every rank once, ties included");
+        Assert.That(scoreRanks.Order(), Is.EqualTo(Enumerable.Range(1, scoreRanks.Count)), "by ranked score as well");
+        Assert.That((await PpRanking.StandingForUserAsync(conn, topPlayId))!.Value.CountryRank, Is.Null);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -619,6 +676,11 @@ public class RankingsPageTest
         });
     }
 
+    /// <summary>The row names one difficulty's play, so its link opens that difficulty.</summary>
+    [Test]
+    public async Task TopPlays_LinkTheDifficultyPlayed()
+        => Assert.That(await WebsiteFixture.Client.GetStringAsync("/rankings?board=plays&q=rk%20onesong"), Does.Contain($"href=\"{oneSongLink}\""));
+
     [Test]
     public async Task TopPlays_ShowsTheStarRatingThePlayWasPricedAt_NotTheBaseOne()
     {
@@ -783,6 +845,45 @@ public class RankingsPageTest
                 Assert.That(html, Does.Contain(">#1<"), "everything unusable clamps to page 1");
             }
         });
+    }
+
+    /// <summary>
+    /// The other two boards clamp as the main one does, searched as well: past the end is their own last page, with its
+    /// rows and its number in the pager.
+    /// </summary>
+    [TestCase(IndexModel.ScoreBoard, null)]
+    [TestCase(IndexModel.ScoreBoard, "rk page")]
+    [TestCase(IndexModel.PlaysBoard, null)]
+    [TestCase(IndexModel.PlaysBoard, "rk page")]
+    public async Task Rankings_Pager_PastTheEndShowsTheBoardsLastPage(string board, string? search)
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long total = await conn.ExecuteScalarAsync<long>((board, search) switch
+        {
+            (IndexModel.ScoreBoard, null) => IndexModel.ScoreCountSql,
+            (IndexModel.ScoreBoard, _) => IndexModel.ScoreSearchCountSql,
+            (_, null) => IndexModel.PlaysCountSql,
+            _ => IndexModel.PlaysSearchCountSql,
+        }, new { pattern = search == null ? null : IndexModel.LikePattern(search) });
+
+        int last = (int)((total + IndexModel.PageSize - 1) / IndexModel.PageSize);
+        Assert.That(last, Is.GreaterThan(1), "the seeds fill more than one page");
+
+        string query = search == null ? "" : $"&q={Uri.EscapeDataString(search)}";
+
+        // The last number times the page size does not fit an int.
+        foreach (int page in new[] { last, 999999, int.MaxValue })
+        {
+            string html = await WebsiteFixture.Client.GetStringAsync($"/rankings?board={board}&page={page}{query}");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(html, Does.Contain($"aria-current=\"page\">{last}</span>"));
+                Assert.That(Regex.Matches(html, "<td class=\"num\">#[0-9]+</td>"), Has.Count.EqualTo(total - (last - 1) * IndexModel.PageSize));
+            });
+        }
     }
 
     /// <summary>

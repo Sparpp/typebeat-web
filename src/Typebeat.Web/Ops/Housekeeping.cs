@@ -400,7 +400,9 @@ public sealed class Housekeeping(
     /// The candidate rule, as SQL. A stored replay is KEPT when any one of these holds:
     /// (a) its play is among the player's top <c>@keepTopN</c> on that beatmap on its board (ranked
     /// and unranked separately, passed plays first, then the board's own order
-    /// <c>total_score DESC, id ASC</c>); (b) it is pinned; (c) it was uploaded within
+    /// <c>total_score DESC, id ASC</c>), or is the one worth the most pp there, which the pp total counts
+    /// and which can score lower than those (a ranked play that still waits for its price is kept until it
+    /// has one); (b) it is pinned; (c) it was uploaded within
     /// <c>@keepDays</c>; (d) someone other than its owner watched it within <c>@viewedDays</c> of <c>@now</c>'s UTC day
     /// (replay_views only ever records other viewers). Everything else is a candidate.
     /// Keyset-paged on id so a dry run walks the whole table instead of re-reading one batch.
@@ -414,7 +416,9 @@ public sealed class Housekeeping(
         r AS (
             SELECT s.id,
                    row_number() OVER (PARTITION BY s.user_id, s.beatmap_id, s.ranked
-                                      ORDER BY s.passed DESC, s.total_score DESC, s.id ASC) AS rn
+                                      ORDER BY s.passed DESC, s.total_score DESC, s.id ASC) AS rn,
+                   row_number() OVER (PARTITION BY s.user_id, s.beatmap_id, s.ranked
+                                      ORDER BY s.passed DESC, s.pp DESC, s.id ASC) AS pp_rn
             FROM scores s
             JOIN owners o ON o.user_id = s.user_id AND o.beatmap_id = s.beatmap_id)
         SELECT s.id AS Id, s.replay_key AS Key, s.replay_uploaded_at AS UploadedAt, COALESCE(s.replay_bytes, 0)::bigint AS Bytes
@@ -422,6 +426,8 @@ public sealed class Housekeeping(
         JOIN r ON r.id = s.id
         WHERE s.replay_key IS NOT NULL
           AND r.rn > @keepTopN
+          AND NOT (s.passed AND s.pp > 0 AND r.pp_rn = 1)
+          AND NOT (s.passed AND s.ranked AND s.pp_version = 0)
           AND s.replay_uploaded_at < @uploadedBefore
           AND NOT EXISTS (SELECT 1 FROM score_pins p WHERE p.score_id = s.id)
           AND NOT EXISTS (SELECT 1 FROM replay_views v WHERE v.score_id = s.id AND v.viewed_on > (@now AT TIME ZONE 'UTC')::date - @viewedDays)

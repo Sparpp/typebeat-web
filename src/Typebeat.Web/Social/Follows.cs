@@ -21,7 +21,8 @@ public static class Follows
     /// <summary>
     /// Flips one edge and reports the state it landed in. Toggle semantics, matching the
     /// favourite button (the only other per-user toggle on the site): the caller posts "act on
-    /// this relation" rather than a desired state, so a second post undoes the first.
+    /// this relation" rather than a desired state, so a second post undoes the first. The site's
+    /// own buttons post the state they offer and go through <see cref="SetAsync"/>.
     ///
     /// Both halves are idempotent at the storage layer, which is what makes a double-submit (two
     /// clicks racing, a retried request) safe rather than a duplicate row or a crash: DELETE of a
@@ -59,8 +60,8 @@ public static class Follows
     }
 
     /// <summary>
-    /// Puts one edge into the stated state (the game's explicit add / remove friend, where <see cref="ToggleAsync"/>
-    /// is the website's flip). Idempotent: following a followed player, or unfollowing one you never followed,
+    /// Puts one edge into the stated state (the game's explicit add / remove friend, and the website's buttons, where
+    /// <see cref="ToggleAsync"/> is a flip). Idempotent: following a followed player, or unfollowing one you never followed,
     /// changes nothing.
     /// </summary>
     public static async Task SetAsync(
@@ -81,23 +82,24 @@ public static class Follows
     /// small index probe (the PK for the viewer's own edges and the outgoing count, the
     /// followee index for the incoming count).
     ///
-    /// Restricted accounts are excluded on BOTH sides, the same delisting every other surface
-    /// applies: a restricted follower must not inflate a count whose list page will not show them.
+    /// Restricted and deleted accounts are excluded on BOTH sides, as the game's friends list
+    /// (<see cref="Friends.Visible"/>) and every other surface do: such a follower must not inflate
+    /// a count whose list page will not show them.
     /// </summary>
     public static async Task<ProfileFollowState> ProfileStateAsync(
         NpgsqlConnection conn, long profileId, long viewerId, CancellationToken ct = default)
         => await conn.QuerySingleAsync<ProfileFollowState>(
             new CommandDefinition(
-                """
+                $"""
                 SELECT
                     (SELECT count(*)
                      FROM user_follows f
                      JOIN users fu ON fu.id = f.follower_id
-                     WHERE f.followee_id = @profileId AND f.kind = 'user' AND NOT fu.restricted) AS Followers,
+                     WHERE f.followee_id = @profileId AND f.kind = 'user' AND {Friends.Visible("fu")}) AS Followers,
                     (SELECT count(*)
                      FROM user_follows f
                      JOIN users fu ON fu.id = f.followee_id
-                     WHERE f.follower_id = @profileId AND f.kind = 'user' AND NOT fu.restricted) AS Following,
+                     WHERE f.follower_id = @profileId AND f.kind = 'user' AND {Friends.Visible("fu")}) AS Following,
                     EXISTS (SELECT 1 FROM user_follows f
                             WHERE f.follower_id = @viewerId AND f.followee_id = @profileId
                               AND f.kind = 'user')   AS ViewerFollows,
@@ -108,18 +110,18 @@ public static class Follows
                 new { profileId, viewerId }, cancellationToken: ct));
 
     /// <summary>
-    /// How many users watch this user as a MAPPER ('mapper' kind), restricted watchers excluded: the
+    /// How many users watch this user as a MAPPER ('mapper' kind), restricted and deleted watchers excluded: the
     /// game profile header's mapping subscribers count.
     /// </summary>
     public static async Task<int> MapperFollowerCountAsync(
         NpgsqlConnection conn, long userId, CancellationToken ct = default)
         => await conn.ExecuteScalarAsync<int>(
             new CommandDefinition(
-                """
+                $"""
                 SELECT count(*)
                 FROM user_follows f
                 JOIN users fu ON fu.id = f.follower_id
-                WHERE f.followee_id = @userId AND f.kind = 'mapper' AND NOT fu.restricted
+                WHERE f.followee_id = @userId AND f.kind = 'mapper' AND {Friends.Visible("fu")}
                 """,
                 new { userId }, cancellationToken: ct));
 
@@ -128,11 +130,11 @@ public static class Follows
         NpgsqlConnection conn, long userId, CancellationToken ct = default)
         => await conn.ExecuteScalarAsync<int>(
             new CommandDefinition(
-                """
+                $"""
                 SELECT count(*)
                 FROM user_follows f
                 JOIN users u ON u.id = f.followee_id
-                WHERE f.follower_id = @userId AND f.kind = 'mapper' AND NOT u.restricted
+                WHERE f.follower_id = @userId AND f.kind = 'mapper' AND {Friends.Visible("u")}
                 """,
                 new { userId }, cancellationToken: ct));
 }
@@ -140,8 +142,8 @@ public static class Follows
 /// <summary>
 /// The follow numbers + viewer relation one profile view needs.
 /// </summary>
-/// <param name="Followers">Users following this profile ('user' kind), restricted excluded.</param>
-/// <param name="Following">Users this profile follows ('user' kind), restricted excluded.</param>
+/// <param name="Followers">Users following this profile ('user' kind), restricted and deleted excluded.</param>
+/// <param name="Following">Users this profile follows ('user' kind), restricted and deleted excluded.</param>
 /// <param name="ViewerFollows">The signed-in viewer follows this profile (Follow button is on).</param>
 /// <param name="ViewerWatches">The signed-in viewer watches this profile as a mapper (bell is on).</param>
 public sealed record ProfileFollowState(long Followers, long Following, bool ViewerFollows, bool ViewerWatches)

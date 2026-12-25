@@ -3,6 +3,7 @@ using System.Text.Json;
 using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
+using Typebeat.Web.Social;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -136,6 +137,44 @@ public class FollowingTest
 
         await PostToggleAsync(client, watchTargetId, "Watch");
         Assert.That(await HasFollowAsync(fanId, watchTargetId, "mapper"), Is.False, "watch row removed");
+    }
+
+    // The profile is read once, as one tab, while the relation changes in another (or, for a follow, in the game).
+    [TestCase("Follow", "user", "follow tabs")]
+    [TestCase("Watch", "mapper", "watch tabs")]
+    public async Task AButtonThatShowsAnOldState_StillDoesWhatItOffers(string handler, string kind, string username)
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+        long viewerId = await InsertUserAsync(conn, username, new PasswordService().Hash(fan_password));
+        long targetId = await InsertUserAsync(conn, username + " target");
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        await WebsiteFixture.LoginAndVerifyAsync(client, username, fan_password);
+
+        async Task<bool> clickTwiceAsync()
+        {
+            string action = $"/users/{targetId}?handler={handler}";
+            string html = await client.GetStringAsync($"/users/{targetId}");
+
+            for (int tab = 0; tab < 2; tab++)
+            {
+                using var response = await client.PostAsync(action, new FormUrlEncodedContent(WebsiteFixture.FormFields(html, action)));
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            }
+
+            return await HasFollowAsync(viewerId, targetId, kind);
+        }
+
+        bool added = await clickTwiceAsync();
+        bool kept = await clickTwiceAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(added, Is.True, "two clicks on the hollow button add");
+            Assert.That(kept, Is.False, "two clicks on the filled button remove");
+        });
     }
 
     [Test]
@@ -276,6 +315,60 @@ public class FollowingTest
         });
     }
 
+    [Test]
+    public async Task DeletedAccount_CountsForNothing_AndHasNoProfile()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long viewerId = await InsertUserAsync(conn, "outlived", new PasswordService().Hash(fan_password));
+        long goneId = await InsertUserAsync(conn, "gone friend");
+        long goneStrangerId = await InsertUserAsync(conn, "gone stranger");
+        await InsertFollowAsync(conn, viewerId, goneId, "user");
+        await InsertFollowAsync(conn, goneId, viewerId, "user");
+        await InsertFollowAsync(conn, viewerId, goneId, "mapper");
+        await InsertFollowAsync(conn, goneId, viewerId, "mapper");
+        await InsertSetAsync(conn, goneId, "Gone But Playable", days: -1);
+        await conn.ExecuteAsync(
+            "UPDATE users SET deleted_at = now() WHERE id = ANY(@ids)", new { ids = new[] { goneId, goneStrangerId } });
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        await WebsiteFixture.LoginAndVerifyAsync(client, "outlived", fan_password);
+
+        string profile = await client.GetStringAsync($"/users/{viewerId}");
+        string followers = await client.GetStringAsync($"/users/{viewerId}/followers");
+        string following = await client.GetStringAsync($"/users/{viewerId}/following");
+        string watching = await client.GetStringAsync("/watching");
+        int mapperFollowers = await Follows.MapperFollowerCountAsync(conn, viewerId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile, Does.Contain("data-follower-count>0<"));
+            Assert.That(profile, Does.Contain("data-following-count>0<"));
+            Assert.That(followers, Does.Not.Contain($"data-user-id=\"{goneId}\""));
+            Assert.That(following, Does.Not.Contain($"data-user-id=\"{goneId}\""));
+            Assert.That(mapperFollowers, Is.Zero);
+
+            Assert.That(watching, Does.Not.Contain($"data-user-id=\"{goneId}\""));
+            Assert.That(watching, Does.Contain("Gone But Playable"), "their maps stay in the feed");
+        });
+
+        // Not by its number, its name or its lists; and a post from a page opened before is refused.
+        foreach (string path in new[] { $"/users/{goneId}", "/users/gone%20friend", $"/users/{goneId}/followers", $"/users/{goneId}/following", $"/api/v2/users/{goneId}/typebeat" })
+        {
+            using var page = await client.GetAsync(path);
+            Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.NotFound), path);
+        }
+
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/");
+        using var refused = await client.PostAsync($"/users/{goneStrangerId}?handler=Follow",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }));
+
+        Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await HasFollowAsync(viewerId, goneStrangerId, "user"), Is.False);
+    }
+
     // ---- counts + list pages ----
 
     [Test]
@@ -377,6 +470,44 @@ public class FollowingTest
             // The page is reachable from the chrome: task 70 moved that entry point out of the
             // main nav and into the header bell, which links here.
             Assert.That(html, Does.Contain("href=\"/watching\""));
+        });
+    }
+
+    [Test]
+    public async Task WatchingFeed_PagesPastTheFirst24()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long pagerId = await InsertUserAsync(conn, "feed pager", new PasswordService().Hash(fan_password));
+        long mapperId = await InsertUserAsync(conn, "feed mapper delta");
+        await InsertFollowAsync(conn, pagerId, mapperId, "mapper");
+
+        for (int i = 1; i <= 26; i++)
+            await InsertSetAsync(conn, mapperId, $"Delta Dirge {i:00}", days: -i);
+
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        await WebsiteFixture.LoginAndVerifyAsync(client, "feed pager", fan_password);
+
+        string first = await client.GetStringAsync("/watching");
+        string second = await client.GetStringAsync("/watching?page=2");
+        using var farPast = await client.GetAsync($"/watching?page={int.MaxValue}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first, Does.Contain("Delta Dirge 24"));
+            Assert.That(first, Does.Not.Contain("Delta Dirge 25"));
+            Assert.That(first, Does.Contain("href=\"/watching?page=2\""));
+
+            Assert.That(second, Does.Contain("Delta Dirge 25"));
+            Assert.That(second, Does.Contain("Delta Dirge 26"));
+            Assert.That(second, Does.Not.Contain("Delta Dirge 24"));
+            Assert.That(second, Does.Contain("href=\"/watching?page=1\""), "the way back");
+            Assert.That(second, Does.Not.Contain("href=\"/watching?page=3\""), "nothing further");
+            Assert.That(second, Does.Not.Contain("notif-page__head"), "the notification list is on the first page only");
+
+            Assert.That(farPast.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         });
     }
 

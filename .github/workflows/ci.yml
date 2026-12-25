@@ -9,16 +9,43 @@ jobs:
   # ship-website.ps1 -Fast pushes main together with the moving tag ship-fast, both naming the same
   # commit. When the tag names the commit being built, the tests are skipped and it deploys straight
   # away. A re-run after the tag has moved on is an ordinary run.
+  #
+  # Not with a database migration that is not live yet, since the automatic rollback cannot undo one.
+  # The script refuses those it pushes itself; one that an earlier push brought, and that never got
+  # deployed (its tests failed or were still running), shows only against the commit that is live. The
+  # box names it in deploy/.deployed (see the deploy job). If it cannot be read, the tests run as well.
+  # Only that check may say fast: when it breaks off, the run ends red and nothing is deployed.
   mode:
     runs-on: ubuntu-latest
     outputs:
-      fast: ${{ steps.tag.outputs.fast }}
+      fast: ${{ steps.migrations.outputs.fast || 'false' }}
     steps:
       - id: tag
         run: |
           tag=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY" refs/tags/ship-fast | cut -f1)
           fast=false
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$tag" = "$GITHUB_SHA" ]; then fast=true; fi
+          echo "fast=$fast" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.tag.outputs.fast == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: migrations
+        if: steps.tag.outputs.fast == 'true'
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY_B64 }}" | base64 -d > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          cp deploy/known_hosts ~/.ssh/known_hosts
+          fast=false
+          if live=$(ssh -i ~/.ssh/deploy_key root@46.62.142.5 'cat /opt/typebeat-web/deploy/.deployed') \
+            && new=$(git diff --name-only --no-renames "$live" "$GITHUB_SHA" -- src/Typebeat.Web/Data/Migrations) \
+            && [ -z "$new" ]; then
+            fast=true
+          else
+            echo "::notice::running the tests first: ${new:-the live commit could not be read}"
+          fi
           echo "fast=$fast" | tee -a "$GITHUB_OUTPUT"
 
   test:
@@ -217,6 +244,20 @@ jobs:
           ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null && echo "deploy key parses OK"
           cp deploy/known_hosts ~/.ssh/known_hosts
 
+      # Deploys go one at a time but not always in order: a run whose tests took longer, or an old run
+      # started again, stops here instead of putting its older code over the newer one. .deployed names
+      # the commit that is live (written after the health check). The clone holds main's commits only.
+      - name: Stop if a newer commit is live
+        run: |
+          live=$(ssh -i ~/.ssh/deploy_key root@46.62.142.5 'cat /opt/typebeat-web/deploy/.deployed 2>/dev/null || true')
+          echo "live now: ${live:-not recorded}"
+          git clone -q --bare --single-branch --branch main --filter=tree:0 "https://github.com/$GITHUB_REPOSITORY" "$RUNNER_TEMP/history"
+          if [ -n "$live" ] && [ "$live" != "$GITHUB_SHA" ] \
+            && git -C "$RUNNER_TEMP/history" merge-base --is-ancestor "$GITHUB_SHA" "$live"; then
+            echo "::error::not deploying: the newer $live is live already"
+            exit 1
+          fi
+
       - name: Ship source to server
         run: |
           tar czf - --exclude=.git --exclude=external --exclude=.local --exclude=bin --exclude=obj . \
@@ -306,6 +347,10 @@ jobs:
           curl -fsS --retry 60 --retry-delay 5 --retry-max-time 360 --retry-all-errors https://typebeat.sh/health | grep -qE '^(ok|degraded)'
           curl -fsS --retry 20 --retry-delay 3 --retry-all-errors https://typebeat.mingda.sh/health | grep -qE '^(ok|degraded)'
           echo "healthy"
+
+      # Only now: a deploy that failed or was rolled back is not live, so the name there stays.
+      - name: Note the commit that is live
+        run: ssh -i ~/.ssh/deploy_key root@46.62.142.5 "echo $GITHUB_SHA > /opt/typebeat-web/deploy/.deployed"
 
       # The aligner worker (backlog 413, torch/demucs) is a separate long-lived service, deployed
       # AFTER the app is live and healthy so its heavy build can never gate an app deploy, and

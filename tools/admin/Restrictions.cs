@@ -20,7 +20,8 @@ public static class Restrictions
         string username = args[1];
         string reason = string.Join(' ', args.Skip(2)).Trim();
 
-        long? userId = await conn.ExecuteScalarAsync<long?>("SELECT id FROM users WHERE username = @username", new { username });
+        // The cast: a parameter arrives as text, and citext compared with text minds the case.
+        long? userId = await conn.ExecuteScalarAsync<long?>("SELECT id FROM users WHERE username = @username::citext", new { username });
 
         if (userId is null)
         {
@@ -28,29 +29,42 @@ public static class Restrictions
             return 1;
         }
 
-        await using (var tx = await conn.BeginTransactionAsync())
-        {
-            await conn.ExecuteAsync("SELECT set_config('typebeat.reason', @reason, true)", new { reason }, tx);
-            await conn.ExecuteAsync("UPDATE users SET restricted = @restricted WHERE id = @userId", new { restricted, userId }, tx);
-            await tx.CommitAsync();
-        }
+        await using var tx = await conn.BeginTransactionAsync();
+
+        // The plays that went down with the account and have no other reason to stay down.
+        int comingBack = restricted
+            ? 0
+            : await conn.ExecuteScalarAsync<int>(
+                """
+                SELECT count(*)
+                FROM scores s
+                WHERE s.user_id = @userId AND NOT s.ranked
+                  AND EXISTS (SELECT 1 FROM score_takedowns t WHERE t.score_id = s.id AND t.reason = 'with_account')
+                  AND NOT EXISTS (SELECT 1 FROM score_takedowns t WHERE t.score_id = s.id AND t.reason <> 'with_account')
+                """,
+                new { userId }, tx);
+
+        // Restricting: the database writes down which plays were ranked (migration 097) before they are unranked below. Lifting: it ranks them again.
+        await conn.ExecuteAsync("SELECT set_config('typebeat.reason', @reason, true)", new { reason }, tx);
+        await conn.ExecuteAsync("UPDATE users SET restricted = @restricted WHERE id = @userId", new { restricted, userId }, tx);
 
         if (restricted)
         {
             int unranked = await conn.ExecuteAsync(
                 "UPDATE scores SET ranked = false WHERE user_id = @userId AND ranked",
-                new { userId });
+                new { userId }, tx);
 
             int revoked = await conn.ExecuteAsync(
                 "UPDATE oauth_tokens SET revoked_at = now() WHERE user_id = @userId AND revoked_at IS NULL",
-                new { userId });
+                new { userId }, tx);
 
+            await tx.CommitAsync();
             output.WriteLine($"restricted user '{username}' (id {userId}); unranked {unranked} score(s), revoked {revoked} token(s).");
         }
         else
         {
-            output.WriteLine($"unrestricted user '{username}' (id {userId}).");
-            output.WriteLine("note: previously-unranked scores are NOT automatically re-ranked.");
+            await tx.CommitAsync();
+            output.WriteLine($"unrestricted user '{username}' (id {userId}); ranked {comingBack} score(s) again.");
         }
 
         return 0;

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Dapper;
+using Npgsql;
 using Typebeat.Web.Data;
 
 namespace Typebeat.Web.Auth;
@@ -29,7 +30,9 @@ public sealed record AuthedUser(long Id, string Username, string CountryCode, bo
 ///  - access tokens live 24h (client treats expires_in &lt;= 30 as already invalid);
 ///  - refresh tokens live 30 days and ROTATE on use;
 ///  - the PREVIOUS refresh token stays valid for a 60s grace window after rotation, so a
-///    client retry racing a successful rotation still succeeds.
+///    client retry racing a successful rotation still succeeds;
+///  - after that it stays valid only while no pair it gave has been used: the answer that carried
+///    them may never have arrived, and then the client still holds nothing else.
 /// </summary>
 public sealed class TokenService(Db db)
 {
@@ -53,19 +56,26 @@ public sealed class TokenService(Db db)
     /// </summary>
     public async Task<TokenPair> IssueAsync(long userId, long accessLifetimeSeconds = ACCESS_LIFETIME_SECONDS, bool webSession = false)
     {
+        await using var conn = await db.OpenAsync();
+        return await issueAsync(conn, transaction: null, userId, accessLifetimeSeconds, webSession, replaces: null);
+    }
+
+    /// <param name="replaces">The token whose refresh token this pair is given for, or null at a sign-in.</param>
+    private static async Task<TokenPair> issueAsync(
+        NpgsqlConnection conn, NpgsqlTransaction? transaction, long userId, long accessLifetimeSeconds, bool webSession, long? replaces)
+    {
         (string access, byte[] accessHash) = newToken();
         (string refresh, byte[] refreshHash) = newToken();
 
-        await using var conn = await db.OpenAsync();
-
         await conn.ExecuteAsync(
             """
-            INSERT INTO oauth_tokens (user_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at, web_session)
+            INSERT INTO oauth_tokens (user_id, access_hash, refresh_hash, access_expires_at, refresh_expires_at, web_session, replaces)
             VALUES (@userId, @accessHash, @refreshHash,
                     now() + make_interval(secs => @accessLifetime),
-                    now() + make_interval(days => @refreshDays), @webSession)
+                    now() + make_interval(days => @refreshDays), @webSession, @replaces)
             """,
-            new { userId, accessHash, refreshHash, accessLifetime = (double)accessLifetimeSeconds, refreshDays = REFRESH_LIFETIME_DAYS, webSession });
+            new { userId, accessHash, refreshHash, accessLifetime = (double)accessLifetimeSeconds, refreshDays = REFRESH_LIFETIME_DAYS, webSession, replaces },
+            transaction);
 
         return new TokenPair(access, refresh, accessLifetimeSeconds);
     }
@@ -76,7 +86,10 @@ public sealed class TokenService(Db db)
     /// live out their natural expiry, so a rotation can never log out a live client. The used
     /// refresh token is marked consumed on first use but remains exchangeable within a short
     /// grace window (each use minting an independent pair), so a client retry racing a
-    /// successful rotation also never gets logged out. With <paramref name="needsDiscord"/>, an account
+    /// successful rotation also never gets logged out. It also remains exchangeable until a pair it
+    /// gave is used for the first time (<see cref="ResolveAsync"/>, or a refresh in turn), so an
+    /// answer that got lost costs nobody the sign-in. Using it up and giving the new pair happen
+    /// together or not at all. With <paramref name="needsDiscord"/>, an account
     /// without a linked Discord account (<see cref="DiscordRequirement"/>) gets null too.
     /// </summary>
     public async Task<TokenPair?> RefreshAsync(string refreshToken, bool needsDiscord = false)
@@ -84,26 +97,45 @@ public sealed class TokenService(Db db)
         byte[] hash = Hash(refreshToken);
 
         await using var conn = await db.OpenAsync();
+        await using var transaction = await conn.BeginTransactionAsync();
 
-        // Single statement: consume-or-grace-reuse. Sets consumed_at on first use; matches
-        // again only while inside the grace window. Returns the owning user when valid.
-        long? userId = await conn.ExecuteScalarAsync<long?>(
+        // Single statement: consume-or-reuse. Sets consumed_at on first use; matches again only
+        // while inside the grace window or while no pair it gave has been used.
+        var used = await conn.QuerySingleOrDefaultAsync<UsedToken>(
             $"""
             UPDATE oauth_tokens
             SET consumed_at = COALESCE(consumed_at, now())
             WHERE refresh_hash = @hash
               AND revoked_at IS NULL
               AND refresh_expires_at > now()
-              AND (consumed_at IS NULL OR consumed_at > now() - make_interval(secs => @grace))
+              AND (consumed_at IS NULL OR consumed_at > now() - make_interval(secs => @grace)
+                   OR EXISTS (SELECT 1 FROM oauth_tokens given WHERE given.replaces = oauth_tokens.id AND given.revoked_at IS NULL))
               AND (NOT @needsDiscord OR EXISTS (SELECT 1 FROM users u WHERE u.id = oauth_tokens.user_id AND {DiscordRequirement.SATISFIED_SQL}))
-            RETURNING user_id
+            RETURNING id, user_id AS userId, replaces, consumed_at = now() AS firstUse
             """,
-            new { hash, grace = (double)ROTATION_GRACE_SECONDS, needsDiscord });
+            new { hash, grace = (double)ROTATION_GRACE_SECONDS, needsDiscord }, transaction);
 
-        if (userId is not long id)
+        if (used is null)
             return null;
 
-        return await IssueAsync(id);
+        await markArrivedAsync(conn, used.Replaces, transaction);
+
+        // A reuse in the grace window when an earlier pair is in use already: this one says nothing about the refresh token.
+        bool waiting = used.FirstUse
+                       || await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM oauth_tokens WHERE replaces = @Id)", new { used.Id }, transaction);
+
+        var pair = await issueAsync(conn, transaction, used.UserId, ACCESS_LIFETIME_SECONDS, webSession: false, replaces: waiting ? used.Id : null);
+        await transaction.CommitAsync();
+        return pair;
+    }
+
+    private sealed record UsedToken(long Id, long UserId, long? Replaces, bool FirstUse);
+
+    /// <summary>A pair given for the refresh token of <paramref name="replaced"/> was used, so that token is not needed again.</summary>
+    private static async Task markArrivedAsync(NpgsqlConnection conn, long? replaced, NpgsqlTransaction? transaction = null)
+    {
+        if (replaced is not null)
+            await conn.ExecuteAsync("UPDATE oauth_tokens SET replaces = NULL WHERE replaces = @replaced", new { replaced }, transaction);
     }
 
     /// <summary>
@@ -169,22 +201,28 @@ public sealed class TokenService(Db db)
 
         await using var conn = await db.OpenAsync();
 
-        return await conn.QuerySingleOrDefaultAsync<AuthedUser>(
+        var (user, replaces) = (await conn.QueryAsync<AuthedUser, long?, (AuthedUser?, long?)>(
             $"""
             SELECT u.id, u.username, u.country_code AS countryCode, u.is_admin AS isAdmin, u.restricted,
                    u.map_reviewer AS mapReviewer, u.avatar_key AS avatarKey,
                    u.prefer_original_metadata AS preferOriginalMetadata,
                    u.country_chosen AS countryChosen, u.verified_at IS NOT NULL AS verified,
                    {DiscordRequirement.SATISFIED_SQL} AS discordSatisfied,
-                   t.session_id IS NOT NULL AS webClient
+                   t.session_id IS NOT NULL AS webClient,
+                   t.replaces
             FROM oauth_tokens t
             JOIN users u ON u.id = t.user_id
             WHERE t.access_hash = @hash
               AND t.revoked_at IS NULL
               AND t.access_expires_at > now()
               AND (t.web_session OR NOT @webSessionOnly)
+              AND u.deleted_at IS NULL
             """,
-            new { hash, webSessionOnly });
+            (found, replaced) => (found, replaced),
+            new { hash, webSessionOnly }, splitOn: "replaces")).SingleOrDefault();
+
+        await markArrivedAsync(conn, replaces);
+        return user;
     }
 
     /// <summary>

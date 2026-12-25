@@ -20,8 +20,8 @@ public static class PackageValidator
     /// </summary>
     public const int MaxFiles = 2000;
 
-    /// <summary>~95 MB: Cloudflare-proxied request bodies cap at 100 MB; leave multipart headroom.</summary>
-    public const long MaxPackageBytes = 95L * 1024 * 1024;
+    /// <summary>What the game lets through (its UploadSizeLimit). The request around it may be a little larger (<see cref="Endpoints.BssEndpoints.MaxUploadBodyBytes"/>).</summary>
+    public const long MaxPackageBytes = 100L * 1024 * 1024;
 
     /// <summary>
     /// Per-file cap for a bundled lyric font (backlog 291), mirroring the game editor's own

@@ -13,7 +13,7 @@ namespace Typebeat.Web.Tests.Website;
 /// answers each user's <c>statistics_rulesets.typebeat</c>, whose <c>global_rank</c> the multiplayer
 /// participant panel prints beside the player's name. It is the rank the player's profile serves as
 /// <c>statistics.global_rank</c>, null for an unranked player as the profile has it, ranked on the WHOLE
-/// pp board rather than among the batch, tied players sharing one DENSE rank. users/lookup stays the
+/// pp board rather than among the batch, tied players one after the other. users/lookup stays the
 /// bare compact user, as osu-web's does.
 /// </summary>
 [TestFixture]
@@ -43,8 +43,7 @@ public class UsersRulesetStatisticsTest
         // Tiny figures, so no ordering another test asserts moves; the leader outranks the chaser, so
         // the chaser is never #1 of the board even when asked for alone. The tied pair sits between
         // them, and NOTHING any fixture seeds totals strictly between the pair's 0.25 and the
-        // chaser's 0.1875 (RankingsPageTest's search players sit ON 0.25), so on a dense board the
-        // chaser is exactly one below the tie.
+        // chaser's 0.1875 (RankingsPageTest's search players sit ON 0.25).
         await insertPricedPlayAsync(conn, leaderId, beatmapId, pp: 0.4375);
         await insertPricedPlayAsync(conn, tiedId, beatmapId, pp: 0.25);
         await insertPricedPlayAsync(conn, tiedTwinId, beatmapId, pp: 0.25);
@@ -103,7 +102,7 @@ public class UsersRulesetStatisticsTest
     }
 
     [Test]
-    public async Task TiedPlayers_ShareOneRank_AndTheNextIsOneBelow()
+    public async Task TiedPlayers_FollowEachOther_TheOlderAccountFirst_AsOnTheRankingsPage()
     {
         var byId = await usersAsync($"/api/v2/users?ids[]={tiedId}&ids[]={tiedTwinId}&ids[]={chaserId}");
 
@@ -114,14 +113,14 @@ public class UsersRulesetStatisticsTest
                 $"user {id}: users?ids[]= says {rankEntry(byId[id])["global_rank"]}, the profile {profileRank}");
         }
 
-        // The two checks below pin the SHARED rank itself, which the profile comparison above cannot:
+        // The two checks below pin the ranks themselves, which the profile comparison above cannot:
         // both routes read the one fragment, so a rank() there would move them in step.
         int tied = (int)rankEntry(byId[tiedId])["global_rank"]!;
 
         Assert.Multiple(() =>
         {
-            Assert.That((int)rankEntry(byId[tiedTwinId])["global_rank"]!, Is.EqualTo(tied), "an equal pp total is an equal rank");
-            Assert.That((int)rankEntry(byId[chaserId])["global_rank"]!, Is.EqualTo(tied + 1), "dense: the next total down is one rank below the tie, however many share it");
+            Assert.That((int)rankEntry(byId[tiedTwinId])["global_rank"]!, Is.EqualTo(tied + 1), "an equal pp total is the next rank");
+            Assert.That((int)rankEntry(byId[chaserId])["global_rank"]!, Is.GreaterThan(tied + 1), "and everyone below them has moved down for both");
         });
     }
 

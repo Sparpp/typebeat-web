@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 using SkiaSharp;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
@@ -18,7 +19,8 @@ namespace Typebeat.Web.Endpoints;
 ///    browser-cached cover of a DMCA'd set must age out within a day, see the takedown runbook
 ///    in deploy/README.md).
 ///  - GET /previews/{setId}.mp3: the 30 s preview clip, range-request capable (audio seeking).
-///    NOT version-keyed (the key is stable across re-uploads), so cached one day only.
+///    The file is NOT version-keyed (an update writes over it), so the pages and the API name the
+///    version in the address (?v=), cached one day like the covers. The game asks without a version.
 ///  - GET /beatmapsets/{id}/download: streams the latest version's assembled package with a
 ///    "{artist} - {title}.typb" filename, logs to beatmapset_downloads (user_id NULL when
 ///    anonymous) and bumps the denormalized counter, once per LOGICAL download (ranged
@@ -54,6 +56,9 @@ public static class MediaEndpoints
     // manual Cloudflare purge per the deploy/README.md takedown runbook).
     private const string covers_cache_control = "public, max-age=86400";
     private const string previews_cache_control = "public, max-age=86400";
+
+    // An address without a version stays the same when an update brings a new clip.
+    private const string unversioned_previews_cache_control = "public, max-age=300";
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -121,13 +126,23 @@ public static class MediaEndpoints
         if (!file.EndsWith(".jpg", StringComparison.Ordinal) || !cover_names.Contains(file[..^4]))
             return Results.NotFound();
 
-        if (!await canSeeSetMediaAsync(ctx, db, setId))
+        if (await visibleVersionAsync(ctx, db, setId) is null)
             return Results.NotFound();
 
         var stream = await store.OpenObjectReadAsync(StoreKeys.Cover(setId, version, file[..^4]), ctx.RequestAborted);
 
         if (stream == null)
-            return Results.NotFound();
+        {
+            // CoverPrune keeps the last versions only, while a link preview in a chat keeps the address it was given. It leads to today's picture.
+            await using var conn = await db.OpenAsync(ctx.RequestAborted);
+            string? current = await conn.ExecuteScalarAsync<string?>("SELECT cover_key FROM beatmapsets WHERE id = @setId", new { setId });
+
+            if (current is null || current == StoreKeys.CoverPrefix(setId, version))
+                return Results.NotFound();
+
+            ctx.Response.Headers.CacheControl = covers_cache_control;
+            return Results.Redirect($"/{current}/{file}");
+        }
 
         ctx.Response.Headers.CacheControl = covers_cache_control;
         return Results.Stream(stream, "image/jpeg");
@@ -135,7 +150,7 @@ public static class MediaEndpoints
 
     private static async Task<IResult> GetPreviewAsync(long setId, HttpContext ctx, Db db, IFileStore store)
     {
-        if (!await canSeeSetMediaAsync(ctx, db, setId))
+        if (await visibleVersionAsync(ctx, db, setId) is not { } version)
             return Results.NotFound();
 
         var stream = await store.OpenObjectReadAsync(StoreKeys.Preview(setId), ctx.RequestAborted);
@@ -143,10 +158,11 @@ public static class MediaEndpoints
         if (stream == null)
             return Results.NotFound();
 
-        ctx.Response.Headers.CacheControl = previews_cache_control;
+        ctx.Response.Headers.CacheControl = ctx.Request.Query.ContainsKey("v") ? previews_cache_control : unversioned_previews_cache_control;
 
         // Range processing lets <audio> seek without re-downloading the whole clip.
-        return Results.Stream(stream, "audio/mpeg", enableRangeProcessing: true);
+        return Results.Stream(stream, "audio/mpeg",
+            entityTag: new EntityTagHeaderValue($"\"{version}-{stream.Length}\""), enableRangeProcessing: true);
     }
 
     /// <summary>Serves a version-stamped profile image. The key changes on every upload, so the
@@ -254,11 +270,11 @@ public static class MediaEndpoints
         await using (var conn = await db.OpenAsync(ctx.RequestAborted))
         {
             row = await conn.QuerySingleOrDefaultAsync<DownloadRow>(
-                """
+                $"""
                 SELECT s.status     AS status,
                        s.owner_id   AS ownerId,
-                       s.artist     AS artist,
-                       s.title      AS title,
+                       {MetadataDisplay.RomanizedSql("s", "artist")} AS artist,
+                       {MetadataDisplay.RomanizedSql("s", "title")} AS title,
                        v.package_key AS packageKey,
                        v.public_key  AS publicKey,
                        v.id          AS versionId
@@ -463,7 +479,7 @@ public static class MediaEndpoints
     /// </summary>
     private static async Task<IResult> DownloadSizesAsync(long setId, HttpContext ctx, Db db, IFileStore store, PackageIngest ingest)
     {
-        if (!await canSeeSetMediaAsync(ctx, db, setId))
+        if (await visibleVersionAsync(ctx, db, setId) is null)
             return Results.NotFound();
 
         var manifest = await ingest.GetLatestVersionFilesAsync(setId, ctx.RequestAborted);
@@ -524,23 +540,26 @@ public static class MediaEndpoints
         return Results.Redirect(publicStore.PublicUrl(key), permanent: false);
     }
 
-    /// <summary>Published sets (BeatmapsetEndpoints.IsPublished) are world-readable; hidden/removed media only for the owner.</summary>
-    private static async Task<bool> canSeeSetMediaAsync(HttpContext ctx, Db db, long setId)
+    /// <summary>
+    /// The set's version when the requester may have its media, else null: published sets
+    /// (BeatmapsetEndpoints.IsPublished) are world-readable, hidden/removed media only for the owner.
+    /// </summary>
+    private static async Task<int?> visibleVersionAsync(HttpContext ctx, Db db, long setId)
     {
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
-        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
-            "SELECT owner_id AS OwnerId, status AS Status FROM beatmapsets WHERE id = @setId",
+        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status, int Version)?>(
+            "SELECT owner_id AS OwnerId, status AS Status, current_version AS Version FROM beatmapsets WHERE id = @setId",
             new { setId });
 
         if (set is not { } row)
-            return false;
+            return null;
 
         if (BeatmapsetEndpoints.IsPublished(row.Status))
-            return true;
+            return row.Version;
 
         var requester = ctx.SessionUser() ?? await ctx.ResolveBearerAsync();
-        return BeatmapsetEndpoints.IsVisibleTo(row.Status, row.OwnerId, requester?.Id);
+        return BeatmapsetEndpoints.IsVisibleTo(row.Status, row.OwnerId, requester?.Id) ? row.Version : null;
     }
 
     /// <summary>Strips characters that are invalid in filenames (and CR/LF for header safety).</summary>

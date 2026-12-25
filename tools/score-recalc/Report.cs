@@ -240,7 +240,7 @@ public static class Report
                 output.WriteLine($"    ... and {failures.Count - 40} more");
         }
 
-        var unavailable = skipped.Where(r => r.Skip is SkipReason.BeatmapUnavailable or SkipReason.BeatmapReuploaded)
+        var unavailable = skipped.Where(r => r.Skip is SkipReason.BeatmapUnavailable or SkipReason.BeatmapReuploaded or SkipReason.BeatmapWithdrawn)
                                  .Select(r => r.Detail)
                                  .Distinct()
                                  .ToList();
@@ -451,6 +451,13 @@ public static class Report
         UnreplayableCase.Unreadable =>
             "stored bytes did not decode. This is evidence of a storage or encoding bug, not a fact about the "
             + "play, so investigate rather than rewrite. Ids listed below.",
+        UnreplayableCase.ReplayNotServed =>
+            "the site answers 404 for a replay the row says is stored: the player is restricted (their "
+            + "rows are on no board meanwhile), or the file is gone. Recommended keep. A bare keep|unrank does "
+            + "not cover this case: pass replay-not-served=keep or replay-not-served=unrank.",
+        UnreplayableCase.ReplayNotFetched =>
+            "the replay could not be downloaded, after several attempts: a FETCH failure, fixable by re-running. "
+            + "What was fetched is kept in the cache. supersede-apply refuses while any remain.",
         UnreplayableCase.EmptyReplay =>
             "the file exists but holds no typing frames, so the run was never recorded. Same standing as no-replay.",
         UnreplayableCase.BeatmapMissing =>
@@ -459,6 +466,10 @@ public static class Report
         UnreplayableCase.BeatmapChanged =>
             "the set was re-uploaded, so the exact .osu the run was judged on is gone. Re-running cannot fix it, "
             + "and judging the run against the map's current cells would score a different map.",
+        UnreplayableCase.BeatmapWithdrawn =>
+            "the set was taken down, or the difficulty dropped from it, so the site hands out no .osu for it. "
+            + "Not a fetch failure: re-running cannot fix it. Recommended keep. A bare keep|unrank does not cover "
+            + "this case: pass beatmap-withdrawn=keep or beatmap-withdrawn=unrank.",
         UnreplayableCase.FailedRun =>
             "passed = false. Health is not simulated and both 109 and 133 moved when a cell costs it, so where this "
             + "run would have ended today is not derivable. It is also not competing for a board place.",
@@ -504,7 +515,7 @@ public static class Report
                 + $"{Pair(r.Stored.TotalScore.ToString(CultureInfo.InvariantCulture), r.NewTotalScore.ToString(CultureInfo.InvariantCulture)),-22}"
                 + Pair(
                     r.Stored.PpKnown ? r.Stored.Pp.ToString("0.00", CultureInfo.InvariantCulture) : "n/a",
-                    r.NewPp is double pp ? pp.ToString("0.00", CultureInfo.InvariantCulture) : "unranked"));
+                    NewPp(r)));
         }
 
         if (shown.Count < plan.Rejudged.Count)
@@ -519,7 +530,24 @@ public static class Report
             output.WriteLine("pp before reads n/a where the stored value was not available. An offline run has no pp at");
             output.WriteLine("all unless --scores supplies it: an .osr does not carry one.");
         }
+
+        if (plan.Rejudged.Any(r => r.NewRanked && r.NewPp is null && !r.PpSettled))
+        {
+            output.WriteLine();
+            output.WriteLine("pp after reads no price where the map's ratings were not available. An offline run has them");
+            output.WriteLine("only from the ratings field of --scores.");
+        }
     }
+
+    /// <summary>
+    /// The pp column's right side. No figure means one of three things: the row does not rank, its price
+    /// is settled at nothing (a custom rate), or there was no rating to price it from, which says nothing
+    /// about the play.
+    /// </summary>
+    private static string NewPp(RecalcResult r)
+        => !r.NewRanked ? "unranked"
+            : r.NewPp is null && !r.PpSettled ? "no price"
+            : (r.NewPp ?? 0).ToString("0.00", CultureInfo.InvariantCulture);
 
     private static string Pair(string before, string after) => before == after ? before : $"{before} -> {after}";
 
@@ -646,7 +674,7 @@ public static class Report
         if (ppDeltas.Count > 0)
             PrintDistribution(output, plan.Mode == RecalcMode.Supersede ? "pp delta (stored -> superseding)" : "pp delta attributable to the rule change", ppDeltas, "0.00");
         else
-            output.WriteLine("\npp delta: not priced in this run (no star ratings, or no stored pp to compare against).");
+            output.WriteLine("\npp delta: not priced in this run (no map ratings, or no stored pp to compare against).");
 
         PrintLeaderboardImpact(recalculated, plan, output);
 
@@ -703,6 +731,10 @@ public static class Report
             return;
         }
 
+        var unranked = plan.Unranked.Select(r => r.Stored.ScoreId).ToHashSet();
+
+        bool Ranked(RecalcResult r) => r.Recalculated ? r.NewRanked : r.Stored.Ranked && !unranked.Contains(r.Stored.ScoreId);
+
         int boards = 0, topChanged = 0, leftBoard = 0;
 
         foreach (var board in all.Where(r => r.Stored.BeatmapId != 0).GroupBy(r => r.Stored.BeatmapId))
@@ -737,11 +769,10 @@ public static class Report
         output.WriteLine($"  boards in this run         {boards}");
         output.WriteLine($"  boards whose #1 changes    {topChanged}" + (boards > 0 ? $"  ({Percent(topChanged, boards)})" : string.Empty));
         output.WriteLine($"  rows leaving the board     {leftBoard}");
-        output.WriteLine("  (rows the sweep did not touch are included on BOTH sides at their stored values, since they");
-        output.WriteLine("   stay on the board; leaving them out would invent place changes.)");
+        output.WriteLine("  (rows the sweep does not touch are included on BOTH sides at their stored values, since they");
+        output.WriteLine("   stay on the board; leaving them out would invent place changes. Rows an --unreplayable policy");
+        output.WriteLine("   unranks are taken off the board after it.)");
     }
-
-    private static bool Ranked(RecalcResult r) => r.Recalculated ? r.NewRanked : r.Stored.Ranked;
 
     private static long Total(RecalcResult r) => r.Recalculated ? r.NewTotalScore : r.Stored.TotalScore;
 
@@ -822,8 +853,11 @@ public static class Report
         SkipReason.NoReplay => "no stored replay",
         SkipReason.ReplayPruned => "replay pruned by retention",
         SkipReason.UndecodableReplay => "replay did not decode",
+        SkipReason.ReplayNotServed => "replay not served (404)",
+        SkipReason.ReplayNotFetched => "replay not fetched",
         SkipReason.BeatmapUnavailable => "beatmap not fetched",
         SkipReason.BeatmapReuploaded => "beatmap re-uploaded since",
+        SkipReason.BeatmapWithdrawn => "beatmap no longer on the site",
         SkipReason.EmptyReplay => "replay holds no frames",
         SkipReason.FailedRun => "failed run (not replayable)",
         SkipReason.NotReproducible => "old rule not reproduced",

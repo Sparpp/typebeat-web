@@ -148,10 +148,11 @@ public class JapaneseReadingParityTest
             foreach (string text in Corpus())
             foreach (bool characterTiming in new[] { false, true })
             foreach (bool legacyAlignment in new[] { false, true })
+            foreach (bool legacySyllables in new[] { false, true })
             {
-                object gameResult = call(gamePlan, "Create", text, null, true, true, characterTiming, true, legacyAlignment)!;
-                object serverResult = call(serverPlan, "Create", text, null, true, true, characterTiming, true, legacyAlignment)!;
-                string arm = $"{text} (character timing {characterTiming}, legacy alignment {legacyAlignment})";
+                object gameResult = call(gamePlan, "Create", text, null, true, true, characterTiming, true, legacyAlignment, legacySyllables)!;
+                object serverResult = call(serverPlan, "Create", text, null, true, true, characterTiming, true, legacyAlignment, legacySyllables)!;
+                string arm = $"{text} (character timing {characterTiming}, legacy alignment {legacyAlignment}, legacy syllables {legacySyllables})";
 
                 Assert.That(describe(groups(serverResult)), Is.EqualTo(describe(groups(gameResult))), $"{arm}: groups");
 

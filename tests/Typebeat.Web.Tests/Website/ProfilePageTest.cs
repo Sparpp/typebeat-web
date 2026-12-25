@@ -3,6 +3,7 @@ using Dapper;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Pages.Users;
+using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -31,6 +32,7 @@ public class ProfilePageTest
     private static long starSecondSetId;
     private static long starHiddenSetId;
     private static long starPlaceholderSetId;
+    private static long starBeatmapId;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
@@ -70,6 +72,7 @@ public class ProfilePageTest
         starPlaceholderSetId = await InsertSetAsync(conn, starId, "", "", "hidden", days: -1);
 
         long beatmapA = await InsertBeatmapAsync(conn, starRankedSetId, wpm: 90, stars: 3.6);
+        starBeatmapId = beatmapA;
         long beatmapB = await InsertBeatmapAsync(conn, starSecondSetId, wpm: 60, stars: 2.4);
         // The hidden set the owner DID upload keeps a live difficulty, which is what separates it
         // from the placeholder above.
@@ -83,7 +86,7 @@ public class ProfilePageTest
         await InsertScoreAsync(conn, starId, beatmapB, 100_000, 0.40, "F", passed: false);
 
         // rival's 900k on ranked map A tops star's cumulative ranked score (800k, map B is
-        // pending, so it does not count toward ranked score), making star global rank #2.
+        // pending, so it does not count toward ranked score).
         await InsertScoreAsync(conn, rivalId, beatmapA, 900_000, 0.97, "S");
 
         await conn.ExecuteAsync(
@@ -96,6 +99,10 @@ public class ProfilePageTest
     {
         using var response = await WebsiteFixture.Client.GetAsync($"/users/{starId}");
         string html = await response.Content.ReadAsStringAsync();
+        string rival = await WebsiteFixture.Client.GetStringAsync($"/users/{rivalId}");
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        long? scoreRank = (await GlobalRanking.ForUserAsync(conn, starId)).GlobalRank;
 
         Assert.Multiple(() =>
         {
@@ -108,10 +115,12 @@ public class ProfilePageTest
             // Stats card: the headline rank is the PERFORMANCE one (task 78), and star has no
             // priced play at all (these fixtures insert scores directly, so pp stays at its column
             // default), which is the unranked-on-that-board case: 0pp. The cumulative-score rank,
-            // dense rank #2 because rival's 900k tops star's 800k, is a stat row. Then the totals
+            // behind rival's 900k and whoever else the shared database has above star's 800k, is a
+            // stat row. Then the totals
             // grid and computed accuracy (mean over per-map bests: (0.95 + 0.90) / 2).
             Assert.That(html, Does.Contain(">0pp<"));
-            Assert.That(html, Does.Contain(">#2<"));
+            Assert.That(scoreRank, Is.GreaterThan(1));
+            Assert.That(html, Does.Contain($">#{scoreRank}<"));
             Assert.That(html, Does.Contain("5,000,000"));
             Assert.That(html, Does.Contain(">42<"));
             Assert.That(html, Does.Contain("2h 0m"));
@@ -129,6 +138,7 @@ public class ProfilePageTest
             // Recent scores include the fail; most played counts every play (map A twice).
             Assert.That(html, Does.Contain("100,000"));
             Assert.That(html, Does.Contain("2 plays"));
+            Assert.That(rival, Does.Contain(">1 play<"));
 
             // Maps: own published sets as cards, the pending B-side included; the hidden set
             // never leaks to anonymous viewers.
@@ -160,6 +170,18 @@ public class ProfilePageTest
             Assert.That(html, Does.Contain($"data-set-id=\"{starHiddenSetId}\""));
             Assert.That(html, Does.Not.Contain($"data-set-id=\"{starPlaceholderSetId}\""), "a never-uploaded placeholder has nothing to show, even to its owner");
         });
+    }
+
+    /// <summary>A play's row, and a most played one, open the difficulty that was played.</summary>
+    [TestCase(ProfileSections.BestScores)]
+    [TestCase(ProfileSections.RecentScores)]
+    [TestCase(ProfileSections.MostPlayed)]
+    public async Task Profile_RowsLinkTheDifficultyPlayed(string section)
+    {
+        string html = await WebsiteFixture.Client.GetStringAsync($"/users/{starId}");
+
+        Assert.That(html[html.IndexOf($" id=\"{section}\"", StringComparison.Ordinal)..].Split("</section>")[0],
+            Does.Contain($"href=\"/beatmapsets/{starRankedSetId}?diff={starBeatmapId}\"").And.Contain("<span class=\"score-row__diff\">type!beat</span>"));
     }
 
     [Test]

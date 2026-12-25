@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
@@ -30,13 +31,13 @@ public sealed class ResetPasswordModel(
 {
     public const string GENERIC_CODE_ERROR = "That code is incorrect or has expired. Request a new code below";
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Code { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string NewPassword { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string ConfirmPassword { get; set; } = string.Empty;
 
     public string? Error { get; private set; }
@@ -79,8 +80,10 @@ public sealed class ResetPasswordModel(
             return Page();
         }
 
-        // 3) Verify (and consume) the code. Burned and incorrect share one message on purpose.
-        var result = await codes.VerifyAsync(user.Id, "reset", Code.Trim(), HttpContext.RequestAborted);
+        // 3) Verify the code, and consume it unless step 4 will refuse the password: it is needed
+        //    again then. Burned and incorrect share one message on purpose.
+        var policyErrors = AccountValidation.ValidatePassword(NewPassword, user.Username);
+        var result = await codes.VerifyAsync(user.Id, "reset", Code.Trim(), HttpContext.RequestAborted, consume: policyErrors.Count == 0);
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
             Error = GENERIC_CODE_ERROR;
@@ -89,7 +92,6 @@ public sealed class ResetPasswordModel(
 
         // 4) Full password policy now that we hold the username (catches new-password == username).
         //    Only reachable with a valid code, so it is not an existence oracle.
-        var policyErrors = AccountValidation.ValidatePassword(NewPassword, user.Username);
         if (policyErrors.Count > 0)
         {
             PasswordErrors = policyErrors;
@@ -117,16 +119,22 @@ public sealed class ResetPasswordModel(
     public async Task<IActionResult> OnPostResendAsync()
     {
         var pending = challenge.Read(HttpContext);
-        var user = pending is not null ? await loadPendingAsync(pending.UserId) : null;
+
+        // The challenge ran out while the page stood open: there is nobody left to send a code to.
+        if (pending is null)
+            return Redirect("/forgot-password");
+
+        challenge.Renew(HttpContext, pending);
+        var user = await loadPendingAsync(pending.UserId);
 
         // Real account → issue + send another 'reset' code (subject to the per-user throttle inside
-        // IssueAndSend). Decoy / missing challenge → do nothing. Either way the SAME neutral line is
-        // shown, and the throttle status is never surfaced, so resend can't probe existence either.
+        // IssueAndSend). Decoy → do nothing. Either way the SAME neutral line is shown, and the
+        // throttle status is never surfaced, so resend can't probe existence either.
         if (user is not null)
         {
             try
             {
-                await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "reset", HttpContext.RequestAborted);
+                await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "reset");
             }
             catch (Exception ex)
             {
@@ -141,21 +149,13 @@ public sealed class ResetPasswordModel(
     }
 
     // Fails closed like VerifyModel.loadPendingAsync: a since-deleted or restricted user, or the
-    // id-0 decoy, resolves to null and the challenge is cleared.
+    // id-0 decoy, resolves to null. The challenge stays until it runs out or the password is set.
     private async Task<PendingUser?> loadPendingAsync(long userId)
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
-        var user = await conn.QuerySingleOrDefaultAsync<PendingUser>(
-            "SELECT id, username, email FROM users WHERE id = @userId AND restricted = false",
+        return await conn.QuerySingleOrDefaultAsync<PendingUser>(
+            "SELECT id, username, email FROM users WHERE id = @userId AND restricted = false AND deleted_at IS NULL",
             new { userId });
-
-        if (user is null)
-        {
-            challenge.Clear(HttpContext);
-            return null;
-        }
-
-        return user;
     }
 
     private sealed record PendingUser(long Id, string Username, string Email);

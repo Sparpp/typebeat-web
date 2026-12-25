@@ -133,6 +133,39 @@ public class RestrictedOwnerTest
         });
     }
 
+    /// <summary>The plays on such a map stand, but its page is gone: the title is no link.</summary>
+    [Test]
+    public async Task PlaysOnARestrictedMappersMap_NameItWithoutALink()
+    {
+        const string player = "played banned";
+        long playerId;
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            playerId = await conn.ExecuteScalarAsync<long>(
+                "INSERT INTO users (username, email, password_hash, country_code) VALUES (@player, 'played.banned@example.com', 'x', 'US') RETURNING id",
+                new { player });
+
+            await conn.ExecuteAsync(
+                """
+                INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, completion, max_combo, rank, passed, ranked, mods, statistics, started_at, ended_at, pp)
+                SELECT @playerId, id, 700000, 0.95, 1, 100, 'S', true, true, '[]'::jsonb, '{}'::jsonb, now(), now(), 1 FROM beatmaps WHERE set_id = @setId
+                """,
+                new { playerId, setId = restrictedSetId });
+        }
+
+        string profile = await WebsiteFixture.Client.GetStringAsync($"/users/{playerId}");
+        string topPlays = await WebsiteFixture.Client.GetStringAsync("/rankings?board=plays&q=played%20banned");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.Split("title=\"Restricted Banger").Length - 1, Is.EqualTo(4), "best, first places, recent and most played");
+            Assert.That(profile, Does.Not.Contain($"/beatmapsets/{restrictedSetId}"));
+            Assert.That(topPlays, Does.Contain("Restricted Banger"));
+            Assert.That(topPlays, Does.Not.Contain($"/beatmapsets/{restrictedSetId}"));
+        });
+    }
+
     [Test]
     public async Task FavouriteWalls_OmitRestrictedMappersSets()
     {

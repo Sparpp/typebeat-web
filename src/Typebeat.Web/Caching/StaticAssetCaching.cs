@@ -26,20 +26,47 @@ public static class StaticAssetCaching
 
     private static readonly string[] stable_prefixes = ["/fonts", "/flags"];
 
+    /// <summary>
+    /// The browser game's files under <c>/client</c>. The runtime's carry a hash of their content in their
+    /// names and may be kept. The packs are large and seldom change: main.js names the version of each, and as long as that
+    /// is the version of the file here it may be kept for a year. The page's scripts and <c>dotnet.js</c>, which lists the
+    /// runtime's files, keep one name too and are never kept: a browser going BACK to the page uses what it
+    /// has without asking, and a list from before a release names files that are gone, so the game did
+    /// not start until the page was reloaded.
+    /// </summary>
+    public static string ForBrowserGame(HttpContext ctx)
+    {
+        string path = ctx.Request.Path.Value ?? string.Empty;
+
+        if (path.EndsWith(".pack", StringComparison.OrdinalIgnoreCase))
+            return namesItsVersion(ctx) ? VERSIONED : "no-cache";
+
+        bool hashed = path.StartsWith("/client/_framework/", StringComparison.OrdinalIgnoreCase)
+                      && !path.EndsWith("/dotnet.js", StringComparison.OrdinalIgnoreCase);
+
+        return path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) && !hashed ? "no-store" : "public,max-age=604800,immutable";
+    }
+
     public static void Apply(HttpContext ctx)
     {
-        string version = ctx.Request.Query["v"].ToString();
-
-        if (version.Length > 0)
+        if (ctx.Request.Query["v"].ToString().Length > 0)
         {
-            // The provider's own stamp for this file (cached, and dropped when the file changes).
-            string stamped = ctx.RequestServices.GetRequiredService<IFileVersionProvider>()
-                                .AddFileVersionToPath(ctx.Request.PathBase, ctx.Request.Path);
-
-            if (stamped.EndsWith("?v=" + version, StringComparison.Ordinal))
+            if (namesItsVersion(ctx))
                 ctx.Response.Headers.CacheControl = VERSIONED;
         }
         else if (stable_prefixes.Any(prefix => ctx.Request.Path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase)))
             ctx.Response.Headers.CacheControl = STABLE;
+    }
+
+    /// <summary>Whether the request's <c>v</c> is the version of the file as it is now.</summary>
+    private static bool namesItsVersion(HttpContext ctx)
+    {
+        string version = ctx.Request.Query["v"].ToString();
+
+        // The provider's own stamp for this file (cached, and dropped when the file changes).
+        return version.Length > 0
+               && ctx.RequestServices.GetRequiredService<IFileVersionProvider>()
+                     .AddFileVersionToPath(ctx.Request.PathBase, ctx.Request.Path)
+                     .EndsWith("?v=" + version, StringComparison.Ordinal);
     }
 }

@@ -102,6 +102,41 @@ public class RestrictedBoardsTest
         });
     }
 
+    /// <summary>type=friend: the players the caller follows and the caller, counted and placed among themselves.</summary>
+    [Test]
+    public async Task FriendBoard_HoldsTheFollowedPlayersAndTheCaller_AndDropsARestrictedOne()
+    {
+        var board = await seedBoardAsync(rankedSetId, ranked: true);
+        string bearer = (await tokens.IssueAsync(board.Caller)).AccessToken;
+
+        var alone = await getBoardAsync(board.BeatmapId, bearer, "friend");
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        {
+            await conn.ExecuteAsync("INSERT INTO user_follows (follower_id, followee_id, kind) VALUES (@Caller, @Banned, 'user'), (@Caller, @Third, 'mapper'), (@Third, @Caller, 'user')",
+                new { board.Caller, board.Banned, board.Third });
+        }
+
+        var friends = await getBoardAsync(board.BeatmapId, bearer, "friend");
+        var global = await getBoardAsync(board.BeatmapId, bearer);
+
+        await setRestrictedAsync(board.Banned, true);
+        var restricted = await getBoardAsync(board.BeatmapId, bearer, "friend");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(userIds(alone), Is.EqualTo(new[] { board.Caller }), "nobody followed yet");
+            Assert.That((int)alone["user_score"]!["position"]!, Is.EqualTo(1));
+
+            Assert.That(userIds(friends), Is.EqualTo(new[] { board.Banned, board.Caller }));
+            Assert.That((int)friends["score_count"]!, Is.EqualTo(2));
+            Assert.That((int)friends["user_score"]!["position"]!, Is.EqualTo(2));
+
+            Assert.That(userIds(global), Is.EqualTo(new[] { board.Banned, board.Caller, board.Third }), "the global board is as it was");
+            Assert.That(userIds(restricted), Is.EqualTo(new[] { board.Caller }));
+        });
+    }
+
     [Test]
     public async Task SetPageBoard_DropsARestrictedPlayer()
     {
@@ -160,10 +195,10 @@ public class RestrictedBoardsTest
         Assert.Multiple(() =>
         {
             Assert.That(restricted.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(listed.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently),
+            Assert.That(listed.StatusCode, Is.EqualTo(HttpStatusCode.Found),
                 "a listed player's score on the same map still lands");
-            Assert.That(restored.StatusCode, Is.EqualTo(HttpStatusCode.MovedPermanently));
-            Assert.That(restored.Headers.Location!.OriginalString, Is.EqualTo($"/beatmapsets/{rankedSetId}"));
+            Assert.That(restored.StatusCode, Is.EqualTo(HttpStatusCode.Found));
+            Assert.That(restored.Headers.Location!.OriginalString, Is.EqualTo($"/beatmapsets/{rankedSetId}?diff={board.BeatmapId}"));
         });
     }
 
@@ -238,9 +273,9 @@ public class RestrictedBoardsTest
         return await ScoreSubmission.UserStandingAsync(conn, null, beatmapId, userId, wantRanked: true);
     }
 
-    private static async Task<JObject> getBoardAsync(long beatmapId, string bearer)
+    private static async Task<JObject> getBoardAsync(long beatmapId, string bearer, string type = "global")
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v2/beatmaps/{beatmapId}/scores");
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v2/beatmaps/{beatmapId}/scores?type={type}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
 
         using var response = await WebsiteFixture.Client.SendAsync(request);

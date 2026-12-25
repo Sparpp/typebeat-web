@@ -77,28 +77,30 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     {
         ArgumentNullException.ThrowIfNull(requested);
 
-        await ensureNotRestrictedAsync(userId);
-        await ensureDiscordAsync(userId);
-
-        var settings = (requested.Settings ?? new MultiplayerRoomSettings()).Clone();
-        MultiplayerRules.ValidateSettings(settings);
-
-        var items = (requested.Playlist ?? new List<MultiplayerPlaylistItem>()).Select(i => i?.Clone() ?? throw new InvalidStateException("Invalid playlist item")).ToList();
-
-        if (items.Count == 0)
-            throw new InvalidStateException("A room needs a beatmap to play");
-
-        if (items.Count > MultiplayerRules.HOST_PLAYLIST_LIMIT)
-            throw new InvalidStateException($"Can't enqueue more than {MultiplayerRules.HOST_PLAYLIST_LIMIT} items at once");
-
-        foreach (var item in items)
-            await validateItemAsync(item, userId);
-
+        // Before the first wait: a connection that goes away while the checks below run gives this claim up, where
+        // one claimed after them would belong to nobody and keep the player out of every room.
         var membership = claim(userId, connectionId);
         long roomId = 0;
 
         try
         {
+            await ensureNotRestrictedAsync(userId);
+            await ensureDiscordAsync(userId);
+
+            var settings = (requested.Settings ?? new MultiplayerRoomSettings()).Clone();
+            MultiplayerRules.ValidateSettings(settings);
+
+            var items = (requested.Playlist ?? new List<MultiplayerPlaylistItem>()).Select(i => i?.Clone() ?? throw new InvalidStateException("Invalid playlist item")).ToList();
+
+            if (items.Count == 0)
+                throw new InvalidStateException("A room needs a beatmap to play");
+
+            if (items.Count > MultiplayerRules.HOST_PLAYLIST_LIMIT)
+                throw new InvalidStateException($"Can't enqueue more than {MultiplayerRules.HOST_PLAYLIST_LIMIT} items at once");
+
+            foreach (var item in items)
+                await validateItemAsync(item, userId);
+
             roomId = await store.CreateRoomAsync(userId, settings);
 
             var room = new Room(roomId) { Settings = settings, AppliedQueueMode = settings.QueueMode };
@@ -129,16 +131,8 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                 room.Users.Add(host);
                 room.Host = host;
 
-                bool stillConnected;
-
-                lock (members)
-                {
-                    stillConnected = members.TryGetValue(userId, out var held) && ReferenceEquals(held, membership);
-                    membership.RoomId = roomId;
-                }
-
                 // The connection went away while the room was being made: nobody is left to be in it.
-                if (!stillConnected)
+                if (!enterRoom(userId, membership, roomId))
                     throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
 
                 await writeRowOrThrowAsync(room);
@@ -176,16 +170,17 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
     public async Task<MultiplayerRoom> JoinRoomAsync(int userId, string connectionId, long roomId, string? password)
     {
-        await ensureNotRestrictedAsync(userId);
-        await ensureDiscordAsync(userId);
-
-        if (!rooms.TryGetValue(roomId, out var room))
-            throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
-
+        // First, as in a create.
         var membership = claim(userId, connectionId);
 
         try
         {
+            await ensureNotRestrictedAsync(userId);
+            await ensureDiscordAsync(userId);
+
+            if (!rooms.TryGetValue(roomId, out var room))
+                throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
+
             await room.Gate.WaitAsync();
 
             try
@@ -202,6 +197,11 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                 if (room.Find(userId) != null)
                     throw new InvalidStateException("User is already in the room");
 
+                // The connection went away before its turn came: nobody is told of a player who is not there. One that
+                // goes away from here on leaves the room as any member does, once this gate is free.
+                if (!enterRoom(userId, membership, roomId))
+                    throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
+
                 var member = new Member(new MultiplayerRoomUser(userId), connectionId);
 
                 // As the game's server: the others hear of the joiner before it is in the room, so the
@@ -211,9 +211,6 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                 // Its team and slot, told to the others only: the joiner reads them off its snapshot.
                 await handleUserJoinedMatchAsync(room, member, room.Connections);
                 room.Users.Add(member);
-
-                lock (members)
-                    membership.RoomId = roomId;
 
                 await writeRowAsync(room);
                 await chat.JoinedAsync(roomId, userId);
@@ -266,17 +263,19 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     /// <summary>The connection is gone (or replaced): whatever room it was in, it has left.</summary>
     public async Task DisconnectedAsync(int userId, string connectionId)
     {
-        Membership? membership = current(userId, connectionId);
-
-        if (membership == null)
-            return;
-
-        // A room still being created on this connection: give up the claim, and the create, seeing
-        // it gone, leaves the room it made.
-        if (membership.RoomId == 0)
+        lock (members)
         {
-            release(userId, membership);
-            return;
+            if (!members.TryGetValue(userId, out var membership) || membership.ConnectionId != connectionId)
+                return;
+
+            // A room still being created or joined on this connection: give up the claim, and the create,
+            // seeing it gone, leaves the room it made, or the join does not go in. In one step with the
+            // look at the room, as it may be entered at this very moment.
+            if (membership.RoomId == 0)
+            {
+                members.Remove(userId);
+                return;
+            }
         }
 
         await LeaveRoomAsync(userId, connectionId);
@@ -442,6 +441,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             throw new InvalidStateException("Cannot abort gameplay while not in gameplay");
 
         await changeUserStateAsync(room, user, MultiplayerUserState.Idle);
+        await checkVotesToSkipPassedAsync(room);
         await updateRoomStateIfRequiredAsync(room);
     });
 
@@ -957,6 +957,19 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         }
     }
 
+    /// <summary>Records the room a claim has led to; false when the claim was given up meanwhile (<see cref="DisconnectedAsync"/>).</summary>
+    private bool enterRoom(int userId, Membership membership, long roomId)
+    {
+        lock (members)
+        {
+            if (!members.TryGetValue(userId, out var held) || !ReferenceEquals(held, membership))
+                return false;
+
+            membership.RoomId = roomId;
+            return true;
+        }
+    }
+
     private Membership? current(int userId, string connectionId)
     {
         lock (members)
@@ -976,7 +989,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     {
         public readonly string ConnectionId = connectionId;
 
-        /// <summary>0 while the room is being created on this connection.</summary>
+        /// <summary>0 while the room is being created or joined on this connection.</summary>
         public long RoomId;
     }
 

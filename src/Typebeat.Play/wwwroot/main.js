@@ -1,18 +1,19 @@
 // Loads the type!beat client in the page: the .NET runtime with the game's own assemblies, the game's
 // resources, then the game itself on the browser host (Framework/Browser), driven by animation frames.
-import { createGL } from './gl.js';
+import './sockets.js';
+import { createGL, reloadWhenLost } from './gl.js';
 import { createAudio } from './audio.js';
 import { createHost } from './host.js';
 import { openStorage } from './storage.js';
 import { createSession } from './session.js';
-import { createLibrary, fetchSongs } from './library.js';
+import { createLibrary, fetchSongs, insist, Refused } from './library.js';
 
 // The game is typed with key presses, which the on-screen keyboard of a phone or a tablet does not send. The
 // classic player reads what it writes instead, so they get that one, with the same map.
+const classicUrl = new URL(location.href);
+classicUrl.searchParams.set('classic', '1');
 if (matchMedia('(pointer: coarse)').matches) {
-    const classic = new URL(location.href);
-    classic.searchParams.set('classic', '1');
-    location.replace(classic);
+    location.replace(classicUrl);
     await new Promise(() => { }); // nothing else is to load while the browser leaves
 }
 
@@ -22,13 +23,17 @@ const status = loading.querySelector('.status');
 const bar = loading.querySelector('progress');
 const base = new URL('.', import.meta.url);
 
-function fail(error) {
+// The game did not start, or it ended while it was running.
+function fail(error, running = false) {
     console.error(error, error?.stack);
     loading.hidden = false;
     loading.classList.add('failed');
     const classic = loading.querySelector('.classic-link');
-    if (classic) classic.hidden = false;
-    status.textContent = `type!beat could not start. ${String(error?.message ?? error).split('\n')[0]}`;
+    if (classic) {
+        classic.href = classicUrl;
+        classic.hidden = false;
+    }
+    status.textContent = `${running ? 'type!beat has stopped.' : 'type!beat could not start.'} ${String(error?.message ?? error).split('\n')[0]}`;
     bar.hidden = true;
 }
 
@@ -42,28 +47,26 @@ function report(key, done, total) {
     bar.value = d;
 }
 
-async function fetchBytes(path, key) {
-    const response = await fetch(new URL(path, base));
-    if (!response.ok) throw new Error(`Could not download ${path} (${response.status}).`);
-    const total = Number(response.headers.get('content-length')) || 0;
-    if (!response.body) return new Uint8Array(await response.arrayBuffer());
-
-    // content-length is the compressed size when the server compresses, so collect chunks.
-    const chunks = [];
-    const reader = response.body.getReader();
-    let size = 0;
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        size += value.length;
-        report(key, Math.min(size, total || size), total || size);
-    }
-    const data = new Uint8Array(size);
-    let at = 0;
-    for (const chunk of chunks) { data.set(chunk, at); at += chunk.length; }
-    report(key, size, size);
-    return data;
+// Packs are compressed and asked for by the version of their content (stage.py), so the browser keeps them until they change.
+// One that breaks off is asked for again for half a minute, and the browser goes on from the part it has.
+let packVersions;
+function fetchPack(name) {
+    const path = `packs/${name}.pack`;
+    return insist(async () => {
+        const response = await fetch(new URL(`${path}?v=${packVersions[name]}`, base));
+        if (!response.ok) throw new Refused(path, response.status, `Could not download ${path} (${response.status}).`);
+        const total = Number(response.headers.get('content-length')) || 0;
+        let received = 0;
+        const counted = new TransformStream({
+            transform(chunk, controller) {
+                received += chunk.length;
+                report(name, received, Math.max(received, total));
+                controller.enqueue(chunk);
+            },
+        });
+        const unpacked = response.body.pipeThrough(counted).pipeThrough(new DecompressionStream('gzip'));
+        return new Uint8Array(await new Response(unpacked).arrayBuffer());
+    }, undefined, 6);
 }
 
 const message = document.getElementById('song-status');
@@ -73,6 +76,22 @@ if (fullscreen && document.fullscreenEnabled) {
     fullscreen.hidden = false;
     fullscreen.onclick = () => document.documentElement.requestFullscreen().catch(console.warn);
 }
+
+// The invitation to the website's Discord comes with the results of the first map the player clears in this browser and goes
+// with them. The classic player has it as well (play.js), with the same note that it was shown.
+const invitation = document.getElementById('discord-invitation');
+function clearedMap(shown) {
+    if (!invitation) return;
+    invitation.hidden = true;
+    if (!shown) return;
+    try {
+        if (localStorage.getItem('tb_discord_nudged')) return;
+        localStorage.setItem('tb_discord_nudged', '1');
+    } catch { return; } // a browser that stores nothing would be asked every time
+    invitation.hidden = false;
+}
+// The game keeps the keyboard when the invitation is clicked.
+invitation?.addEventListener('mousedown', event => event.preventDefault());
 
 const query = new URLSearchParams(location.search);
 function id(key) {
@@ -113,34 +132,32 @@ async function loadSongs(client, songs) {
 
 try {
     status.textContent = 'Loading type!beat';
-    const { dotnet } = await import(new URL('_framework/dotnet.js', base).href);
+    let dotnet;
+    [{ dotnet }, { default: packVersions }] = await Promise.all(['_framework/dotnet.js', 'packs.js'].map(file => import(new URL(file, base).href)));
     const storage = openStorage();
     const session = createSession(canvas);
     const signedIn = session.start();
     const songs = fetchSongs();
     songs.catch(() => { }); // told once the game is up
-    const corePack = fetchBytes('packs/core.pack', 'core');
-    const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => {
-        const compressed = await fetchBytes('packs/' + name + '.pack', name);
-        const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
-        return [name, new Uint8Array(await new Response(stream).arrayBuffer())];
-    }));
-    const shaderPack = fetchBytes('packs/shaders.pack', 'shaders');
+    const gamePacks = ['core', 'fonts', 'samples'].map(fetchPack);
+    const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => [name, await fetchPack(name)]));
+    const shaderPack = fetchPack('shaders');
 
     const runtimeTask = dotnet
         .withConfig({ onDownloadResourceProgress: (done, total) => report('runtime', done, total) })
         .create();
 
-    const [runtime, core, shaders, files] = await Promise.all([runtimeTask, corePack, shaderPack, dictionary]);
+    const [runtime, shaders, files, ...packs] = await Promise.all([runtimeTask, shaderPack, dictionary, ...gamePacks]);
     const heap = () => runtime.localHeapViewU8();
     const { api: gl } = createGL(canvas, heap);
+    reloadWhenLost(canvas);
 
     const framework = await runtime.getAssemblyExports('osu.Framework.dll');
     const browser = framework.osu.Framework.Platform.Browser;
     const audio = createAudio(browser.WebAudio);
     const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard, files: browser.BrowserFiles });
 
-    runtime.setModuleImports('catalog', { songStatus });
+    runtime.setModuleImports('catalog', { songStatus, clearedMap });
     runtime.setModuleImports('session', session.imports);
     runtime.setModuleImports('gl', gl);
     runtime.setModuleImports('audio', audio);
@@ -152,7 +169,7 @@ try {
     runtime.setModuleImports('storage', saved.imports);
     const restored = await saved.restore(browser.BrowserStorage);
     if (restored.count) console.log(`Restored ${restored.count} files (${(restored.bytes / 1048576).toFixed(1)} MB).`);
-    browser.BrowserResources.AddGamePack(core);
+    for (const pack of packs) browser.BrowserResources.AddGamePack(pack);
     browser.BrowserShaders.AddPack(shaders);
 
     const { Typebeat } = await runtime.getAssemblyExports('Typebeat.Play.dll');
@@ -193,7 +210,7 @@ try {
     canvas.focus({ preventScroll: true });
 
     // What only some screens use arrives in the background.
-    fetchBytes('packs/extra.pack', 'extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
+    fetchPack('extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
 
     const listed = loadSongs(Typebeat.Play.Program, songs).catch(error => {
         console.warn(error);
@@ -202,20 +219,28 @@ try {
     openSong(Typebeat.Play.Program, listed);
 
     const gameWindow = browser.BrowserWindow;
+    let running = false;
     let stopped = false;
-    const frame = () => {
+    const run = () => {
         if (stopped) return;
         try {
             const scale = size();
             gameWindow.Frame(canvas.width, canvas.height, scale);
+            running = true;
         } catch (error) {
             stopped = true;
-            fail(error);
-            return;
+            fail(error, running);
         }
-        requestAnimationFrame(frame);
+    };
+    const frame = () => {
+        run();
+        if (!stopped) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
+
+    // A hidden tab gets no animation frames, so a timer keeps the game going there, as it goes on behind other windows on
+    // desktop: a song pauses as the player leaves the tab, and a room can start while they look at another one.
+    setInterval(() => { if (document.visibilityState === 'hidden') run(); }, 100);
 } catch (error) {
     fail(error);
 }

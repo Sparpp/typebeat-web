@@ -88,7 +88,11 @@ public static class SyntheticPackage
         // beat divisor (written only when set) and the authored [TimingPoints] rows in place of the
         // one placeholder row (null keeps the placeholder).
         int? beatDivisor = null,
-        IReadOnlyList<string>? timingPoints = null)
+        IReadOnlyList<string>? timingPoints = null,
+        // The map's own volume, [Metadata] AudioGain, written only when it is not 1.
+        double audioGain = 1,
+        // The editor's bookmarks, [Editor] Bookmarks, written only when there are some.
+        string? bookmarks = null)
     {
         var sb = new StringBuilder();
 
@@ -126,6 +130,8 @@ public static class SyntheticPackage
             sb.Append($"Language:{language}\n");
         if (languages.Length > 0)
             sb.Append($"Languages:{languages}\n");
+        if (audioGain != 1)
+            sb.Append($"AudioGain:{audioGain.ToString(System.Globalization.CultureInfo.InvariantCulture)}\n");
 
         if (beatmapId != null)
             sb.Append($"BeatmapID: {beatmapId}\n");
@@ -155,10 +161,13 @@ public static class SyntheticPackage
 
         sb.Append('\n');
 
-        if (beatDivisor != null)
+        if (beatDivisor != null || bookmarks != null)
         {
             sb.Append("[Editor]\n");
-            sb.Append($"BeatDivisor: {beatDivisor}\n");
+            if (bookmarks != null)
+                sb.Append($"Bookmarks: {bookmarks}\n");
+            if (beatDivisor != null)
+                sb.Append($"BeatDivisor: {beatDivisor}\n");
             sb.Append('\n');
         }
 

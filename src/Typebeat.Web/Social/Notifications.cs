@@ -61,17 +61,20 @@ public static class Notifications
     /// A notification pointing at a set is hidden once that set stops being publicly visible: a
     /// takedown ('removed') or a set that somehow went back to 'hidden' would render a card that
     /// 404s for the recipient. Same for an actor who has since been restricted, who is delisted
-    /// everywhere else on the site. Rows whose reference columns are NULL (a future kind that
+    /// everywhere else on the site, and for a comment that has since been deleted (softly, so the
+    /// foreign key's cascade never runs). Rows whose reference columns are NULL (a future kind that
     /// points at nothing) pass, which is why each clause is guarded by an IS NULL test rather
     /// than written as a plain join predicate.
     /// </para>
     ///
-    /// <para>Aliases in play: <c>n</c> = user_notifications, <c>s</c> = beatmapsets, <c>a</c> = actor.</para>
+    /// <para>Aliases in play: <c>n</c> = user_notifications, <c>s</c> = beatmapsets, <c>a</c> = actor,
+    /// <c>c</c> = beatmapset_comments.</para>
     /// </summary>
     private const string visible_predicate =
         """
         (n.set_id IS NULL OR s.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved'))
         AND (n.actor_id IS NULL OR NOT a.restricted)
+        AND (n.comment_id IS NULL OR c.deleted_at IS NULL)
         """;
 
     private const string joins =
@@ -79,6 +82,7 @@ public static class Notifications
         FROM user_notifications n
         LEFT JOIN beatmapsets s ON s.id = n.set_id
         LEFT JOIN users a ON a.id = n.actor_id
+        LEFT JOIN beatmapset_comments c ON c.id = n.comment_id
         """;
 
     // ---- write ----
@@ -151,7 +155,7 @@ public static class Notifications
                 UPDATE user_notifications
                 SET read_at = coalesce(read_at, now())
                 WHERE id = @id AND user_id = @userId
-                RETURNING kind AS Kind, set_id AS SetId
+                RETURNING kind AS Kind, set_id AS SetId, comment_id AS CommentId
                 """,
                 new { id, userId }, cancellationToken: ct));
 
@@ -243,17 +247,28 @@ public static class Notifications
 /// <summary>Where a clicked notification sends the reader, plus the kind that decided it.</summary>
 /// <param name="Kind">The notification's kind, for callers that branch on it.</param>
 /// <param name="SetId">The beatmapset it points at, when it points at one.</param>
-public sealed record NotificationTarget(string Kind, long? SetId)
+/// <param name="CommentId">The comment it points at ('map_comment'), null for every other kind.</param>
+public sealed record NotificationTarget(string Kind, long? SetId, long? CommentId)
 {
     /// <summary>
     /// The page a click lands on. A kind with no set falls back to the notifications home rather
     /// than dead-ending, so adding a kind can never produce a link to nowhere. A comment
-    /// notification lands on the set page's comments section rather than its header.
+    /// notification lands on the comment (<see cref="BeatmapsetComments.UrlAsync"/>) rather than
+    /// on the set page's header.
     /// </summary>
-    public string Url => SetId is long setId
-        ? Kind == Notifications.MapCommentKind ? $"/beatmapsets/{setId}#comments" : $"/beatmapsets/{setId}"
-        : "/watching";
+    public async Task<string> UrlAsync(NpgsqlConnection conn, CancellationToken ct = default)
+        => SetId is not long setId ? "/watching"
+            : CommentId is long commentId ? await BeatmapsetComments.UrlAsync(conn, setId, commentId, ct)
+            : $"/beatmapsets/{setId}";
 }
+
+/// <summary>The dropdown's contents (Pages/Shared/_NotificationPanel.cshtml).</summary>
+/// <param name="Rows">The newest notifications, <see cref="Notifications.PanelSize"/> of them.</param>
+/// <param name="HasUnread">
+/// Whether the badge counts anything. Not the same as an unread row in <paramref name="Rows"/>: the unread ones can all
+/// be older, and "mark all read" has to be there whenever the bell shows a number.
+/// </param>
+public sealed record NotificationPanelModel(IReadOnlyList<NotificationRowModel> Rows, bool HasUnread);
 
 /// <summary>
 /// One rendered notification (Pages/Shared/_NotificationRow.cshtml). Hydrated positionally by

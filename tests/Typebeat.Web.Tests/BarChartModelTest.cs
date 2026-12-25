@@ -14,6 +14,7 @@ public class BarChartModelTest
         => new(
             values.Select((v, i) => new BarChartBar($"m{i}", $"month {i}", v)).ToList(),
             valueNoun: "plays",
+            singularNoun: "play",
             ariaLabel: "Plays per month");
 
     [Test]

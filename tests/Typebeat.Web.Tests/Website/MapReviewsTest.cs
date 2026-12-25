@@ -327,7 +327,7 @@ public partial class MapReviewsTest
 
         for (int i = 0; i < 20; i++)
         {
-            var (ok, okBody) = await submitAsync(reviewer, set, 1, flagJson(set));
+            var (ok, okBody) = await submitAsync(reviewer, set, 1, flagJson(set, f => f["text"] = $"flag {i}"));
             Assert.That(ok, Is.EqualTo(HttpStatusCode.OK), okBody);
         }
 
@@ -350,7 +350,7 @@ public partial class MapReviewsTest
         var set = await setAsync(owner.Id);
 
         var first = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set, f => f["kind"] = "other"));
-        var second = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        var second = await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
 
         Assert.Multiple(() =>
         {
@@ -374,6 +374,84 @@ public partial class MapReviewsTest
             Assert.That(restarted["id"]!.Value<long>(), Is.EqualTo(first["id"]!.Value<long>()));
             Assert.That(restarted["flags"]!.Select(f => (int)f["batch"]!), Is.EqualTo(new[] { 1 }), "no live flags: the batch restarts at 1");
         });
+    }
+
+    /// <summary>
+    /// The answer to a submission can get lost after it was stored. The game keeps the flags then and sends them again,
+    /// with any the reviewer has placed since.
+    /// </summary>
+    [Test]
+    public async Task Submit_SentAgain_AddsOnlyWhatTheReviewDoesNotHold()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var other = await playerAsync("rv other");
+        var set = await setAsync(owner.Id);
+
+        // One of every scope, with and without a detail, and two alike in one submission.
+        JObject[] sent =
+        [
+            flagJson(set),
+            flagJson(set, f => { f["kind"] = "early"; f["part"] = "start"; f["target_ms"] = 900.125; f["text"] = "earlier"; }),
+            flagJson(set, f => { f["kind"] = "subdivisions"; f["target_split"] = "wan|na"; }),
+            new JObject
+            {
+                ["beatmap_id"] = set.BeatmapId, ["beatmap_md5"] = set.Md5.ToUpperInvariant(), ["kind"] = "late", ["severity"] = "suggestion",
+                ["scope"] = "lines", ["line_index"] = 0, ["line_count"] = 2, ["line_text"] = "", ["anchor_ms"] = 0.1,
+            },
+            setFlagJson(f => f["text"] = "too quiet"),
+            setFlagJson(f => f["text"] = "too quiet"),
+            settingFlagJson(set),
+        ];
+
+        var first = await submitOkAsync(reviewer, set, 1, sent);
+        long reviewId = (long)first["id"]!;
+        int changes = await changesAsync(reviewId);
+
+        var again = await submitOkAsync(reviewer, set, 1, sent);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(again["flags"]!.ToString(), Is.EqualTo(first["flags"]!.ToString()), "the answer the first one should have had");
+            Assert.That((DateTime)again["updated_at"]!, Is.EqualTo((DateTime)first["updated_at"]!));
+        });
+
+        Assert.That(await changesAsync(reviewId), Is.EqualTo(changes), "nothing changed, so nothing is announced");
+
+        var withNew = await submitOkAsync(reviewer, set, 1, [.. sent, flagJson(set, f => f["line_index"] = 7)]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(withNew["flags"]!.Count(), Is.EqualTo(sent.Length + 1));
+            Assert.That((int)withNew["flags"]!.Last!["line_index"]!, Is.EqualTo(7));
+            Assert.That((int)withNew["flags"]!.Last!["batch"]!, Is.EqualTo(2));
+        });
+
+        // Another reviewer's flags, and ones taken back or answered since, are no repeat.
+        var others = await submitOkAsync(other, set, 1, flagJson(set));
+        Assert.That(others["flags"]!.Count(), Is.EqualTo(1));
+
+        long[] flags = flagIds(withNew);
+        await withdrawOkAsync(reviewer, set, flags[0]);
+        await resolveOkAsync(owner, set, flags[1], "fixed", null);
+
+        var after = await submitOkAsync(reviewer, set, 1, sent);
+        Assert.That(after["flags"]!.Count(), Is.EqualTo(withNew["flags"]!.Count() - 1 + 2));
+    }
+
+    [Test]
+    public async Task Submit_AFullReviewSentAgain_IsNotOverTheLimit()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var full = Enumerable.Range(0, MapReviews.MaxFlagsPerRequest).Select(i => flagJson(set, f => f["line_index"] = i)).ToArray();
+        await submitOkAsync(reviewer, set, 1, full);
+        var again = await submitOkAsync(reviewer, set, 1, full);
+
+        Assert.That(again["flags"]!.Count(), Is.EqualTo(full.Length));
+        Assert.That(await flagRowsAsync(set.SetId), Is.EqualTo(full.Length));
     }
 
     [Test]
@@ -444,7 +522,7 @@ public partial class MapReviewsTest
 
         // 300 live flags in one go is the cap itself; one more is over it.
         var review = await submitOkAsync(reviewer, set, 1, Enumerable.Range(0, 300).Select(_ => flagJson(set)).ToArray());
-        var overLive = await submitAsync(reviewer, set, 1, flagJson(set));
+        var overLive = await submitAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
 
         Assert.Multiple(() =>
         {
@@ -459,7 +537,7 @@ public partial class MapReviewsTest
         await withdrawAllAsync(reviewId);
 
         await submitOkAsync(reviewer, set, 1, flagJson(set));
-        var overRows = await submitAsync(reviewer, set, 1, flagJson(set));
+        var overRows = await submitAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
 
         Assert.Multiple(() =>
         {
@@ -502,7 +580,7 @@ public partial class MapReviewsTest
         }
 
         var lastOne = await submitAsync(busy, set, 1, flagJson(set));
-        var overDay = await submitAsync(busy, set, 1, flagJson(set));
+        var overDay = await submitAsync(busy, set, 1, flagJson(set, f => f["text"] = "later"));
 
         Assert.Multiple(() =>
         {
@@ -938,7 +1016,7 @@ public partial class MapReviewsTest
         await newVersionAsync(set.SetId, uploaderId: null, versionNo: 2);
 
         var list = await listOkAsync(reviewer, set);
-        var again = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        var again = await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
 
         Assert.Multiple(() =>
         {
@@ -963,7 +1041,7 @@ public partial class MapReviewsTest
         var resolveWhileRanked = await resolveAsync(owner, set, flagId, "fixed", null);
 
         await statusAsync(set.SetId, "pending");
-        var reopened = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        var reopened = await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
 
         Assert.Multiple(() =>
         {
@@ -990,7 +1068,7 @@ public partial class MapReviewsTest
         long reviewId = (long)review["id"]!;
         long[] flags = review["flags"]!.Select(f => (long)f["id"]!).ToArray();
 
-        await submitOkAsync(reviewer, set, 1, flagJson(set));
+        await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
         await withdrawOkAsync(reviewer, set, flags[0]);
         await resolveOkAsync(owner, set, flags[1], "wont_fix", "on purpose");
         await hideAsync(owner, set, reviewId, true);
@@ -1094,7 +1172,7 @@ public partial class MapReviewsTest
         var withdrawLast = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[1]}", reviewer);
         var withdrawOver = await sendAsync(HttpMethod.Delete, $"/api/v2/beatmapsets/{set.SetId}/reviews/flags/{flags[2]}", reviewer);
 
-        long editFlag = flagIds(await submitOkAsync(reviewer, set, 1, flagJson(set)))[^1];
+        long editFlag = flagIds(await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later")))[^1];
         var change = new JObject { ["kind"] = "other", ["severity"] = "suggestion" };
         spend(MapReviews.EditLimiter, reviewer, 299);
         var editLast = await editAsync(reviewer, set, editFlag, change);
@@ -1360,7 +1438,7 @@ public partial class MapReviewsTest
         // A review started after the cursor, its live flags counted.
         var first = await activityOkAsync(owner, cursorAt(now.AddMinutes(-30)));
 
-        await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set), flagJson(set));
+        await submitOkAsync(reviewer, set, 1, Enumerable.Range(0, 4).Select(i => flagJson(set, f => f["text"] = $"flag {i}")).ToArray());
         await backdateBatchAsync(reviewId, batch: 2, minutes: 10);
 
         // Flags added after the cursor to a review started before it, only those counted.
@@ -1528,7 +1606,7 @@ public partial class MapReviewsTest
         var set = await setAsync(owner.Id);
 
         long reviewId = (long)(await submitOkAsync(reviewer, set, 1, flagJson(set), setFlagJson()))["id"]!;
-        await submitOkAsync(reviewer, set, 1, flagJson(set));
+        await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
 
         await using var conn = await dataSource.OpenConnectionAsync();
         DateTime created = await conn.ExecuteScalarAsync<DateTime>("SELECT created_at FROM map_reviews WHERE id = @reviewId", new { reviewId });
@@ -1725,6 +1803,31 @@ public partial class MapReviewsTest
     }
 
     [Test]
+    public async Task Answers_WithdrawingTheLastFlagThatIsNotWontFix_TellsTheRest()
+    {
+        var owner = await playerAsync("rv owner");
+        var reviewer = await playerAsync("rv reviewer");
+        var set = await setAsync(owner.Id);
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set));
+        long[] flags = flagIds(review);
+        await resolveOkAsync(owner, set, flags[0], "wont_fix", "on purpose");
+
+        await withdrawOkAsync(reviewer, set, flags[1]);
+        var halfway = await announcedOfAsync(flags);
+
+        await withdrawOkAsync(reviewer, set, flags[2]);
+        await backdateAnswersAsync((long)review["id"]!, minutes: 10);
+        var told = await answersOkAsync(reviewer, cursorAt((await dbNowAsync()).AddMinutes(-30)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(halfway, Is.All.Null, "the other flag may still be fixed");
+            Assert.That((int)told["items"]!.Single()["wont_fix"]!, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
     public async Task Answers_AChangedAnswerIsToldAgain_TheSameAnswerSentAgainIsNot()
     {
         var owner = await playerAsync("rv owner");
@@ -1754,7 +1857,7 @@ public partial class MapReviewsTest
         await resolveOkAsync(owner, set, flags[0], "open", null);
         var reopenedAgain = await answerOfAsync(flags[0]);
 
-        var untouched = await submitOkAsync(reviewer, set, 1, flagJson(set));
+        var untouched = await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "later"));
         await resolveOkAsync(owner, set, flagIds(untouched).Single(f => !flags.Contains(f)), "open", null);
         var neverAnswered = await answerOfAsync(flagIds(untouched).Single(f => !flags.Contains(f)));
 
@@ -2376,6 +2479,12 @@ public partial class MapReviewsTest
         await using var conn = await dataSource.OpenConnectionAsync();
         return await conn.ExecuteScalarAsync<int>(
             "SELECT count(*)::int FROM map_review_flags f JOIN map_reviews r ON r.id = f.review_id WHERE r.set_id = @setId", new { setId });
+    }
+
+    private static async Task<int> changesAsync(long reviewId)
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+        return await conn.ExecuteScalarAsync<int>("SELECT count(*)::int FROM map_review_changes WHERE review_id = @reviewId", new { reviewId });
     }
 
     private static async Task<int> auditRowsAsync(long setId)

@@ -687,6 +687,56 @@ public static class MapReviews
             new { setId, reviewerId, round, stamp }, transaction: tx, cancellationToken: ct));
 
     /// <summary>
+    /// The flags of a submission that the review does not hold yet: one with the same place, choices and detail as a live
+    /// flag the owner has not answered is a repeat of it. The checksum is left out, since every flag of a round is on the
+    /// same difficulty files. Flags alike within one submission are all kept, as they were sent.
+    /// </summary>
+    public static async Task<List<MapReviewFlagInput>> NotYetSentAsync(
+        NpgsqlConnection conn, long reviewId, IReadOnlyList<MapReviewFlagInput?> flags, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        var held = (await conn.QueryAsync<MapReviewFlagInput>(new CommandDefinition(
+            """
+            SELECT f.beatmap_id AS BeatmapId, f.kind AS Kind, f.severity AS Severity, f.scope AS Scope,
+                   f.line_index AS LineIndex, f.line_count AS LineCount, f.unit_index AS UnitIndex, f.part AS Part,
+                   f.boundary_index AS BoundaryIndex, f.line_text AS LineText, f.word_text AS WordText,
+                   f.anchor_ms AS AnchorMs, f.word_start_ms AS WordStartMs, f.word_end_ms AS WordEndMs,
+                   f.target_ms AS TargetMs, f.target_count AS TargetCount, f.target_split AS TargetSplit,
+                   f.detail_text AS Text, f.setting_screen AS SettingScreen, f.setting_key AS SettingKey,
+                   f.setting_label AS SettingLabel
+            FROM map_review_flags f
+            WHERE f.review_id = @reviewId AND f.withdrawn_at IS NULL AND f.status = 'open'
+            """,
+            new { reviewId }, transaction: tx, cancellationToken: ct))).Select(content).ToHashSet();
+
+        return flags.Select(f => f!).Where(f => !held.Contains(content(f))).ToList();
+
+        static object content(MapReviewFlagInput f) => new
+        {
+            f.BeatmapId,
+            f.Kind,
+            f.Severity,
+            f.Scope,
+            f.LineIndex,
+            f.LineCount,
+            f.UnitIndex,
+            f.Part,
+            f.BoundaryIndex,
+            f.LineText,
+            f.WordText,
+            f.AnchorMs,
+            f.WordStartMs,
+            f.WordEndMs,
+            f.TargetMs,
+            f.TargetCount,
+            f.TargetSplit,
+            f.Text,
+            f.SettingScreen,
+            f.SettingKey,
+            f.SettingLabel,
+        };
+    }
+
+    /// <summary>
     /// Stores flags that passed <see cref="Refusal"/> and <see cref="DifficultyRefusal"/>, all in one batch, and
     /// touches the review. A whole-set or setting flag stores no difficulty and no checksum.
     /// </summary>
@@ -957,9 +1007,10 @@ public static class MapReviews
 
     /// <summary>
     /// Announces a review's answers at once when every flag it has is won't fix: the owner is changing nothing for it, so
-    /// there may never be an upload for <see cref="AnnounceAnswersAsync"/> to tell the reviewer with.
+    /// there may never be an upload for <see cref="AnnounceAnswersAsync"/> to tell the reviewer with. An answer can make
+    /// that true, and so can the reviewer withdrawing the last other flag.
     /// </summary>
-    /// <param name="stamp">The answer's <see cref="StampAsync"/>.</param>
+    /// <param name="stamp">The answer's or the withdrawal's <see cref="StampAsync"/>.</param>
     public static Task AnnounceWontFixAsync(NpgsqlConnection conn, long reviewId, DateTime stamp, NpgsqlTransaction tx, CancellationToken ct)
         => conn.ExecuteAsync(new CommandDefinition(
             $"""
@@ -1093,7 +1144,8 @@ public static class MapReviews
         var submissions = (await conn.QueryAsync<ActivitySubmissionRow>(new CommandDefinition(
             $"""
              SELECT r.id AS ReviewId, f.batch AS Batch, max(f.created_at) AS StampedAt, count(*)::int AS Flags,
-                    r.created_at AS ReviewCreatedAt, r.set_id AS SetId, s.artist AS Artist, s.title AS Title,
+                    r.created_at AS ReviewCreatedAt, r.set_id AS SetId,
+                    {MetadataDisplay.RomanizedSql("s", "artist")} AS Artist, {MetadataDisplay.RomanizedSql("s", "title")} AS Title,
                     r.reviewer_id AS ReviewerId, u.username::text AS Username
              FROM map_review_flags f
              JOIN map_reviews r ON r.id = f.review_id
@@ -1115,7 +1167,8 @@ public static class MapReviews
             : (await conn.QueryAsync<ActivityAnswerRow>(new CommandDefinition(
                 $"""
                  SELECT r.id AS ReviewId, f.id AS FlagId, f.announced_at AS StampedAt, f.status AS Status,
-                        r.set_id AS SetId, s.artist AS Artist, s.title AS Title,
+                        r.set_id AS SetId,
+                        {MetadataDisplay.RomanizedSql("s", "artist")} AS Artist, {MetadataDisplay.RomanizedSql("s", "title")} AS Title,
                         s.owner_id AS OwnerId, o.username::text AS OwnerUsername
                  FROM map_review_flags f
                  JOIN map_reviews r ON r.id = f.review_id

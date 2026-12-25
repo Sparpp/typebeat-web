@@ -37,6 +37,27 @@ public class SessionVerificationTest
     }
 
     [Test]
+    public async Task Me_SendsTheCodeNextTime_WhenItCouldNotBeSent()
+    {
+        const string email = "game.verify.unsent@example.com";
+        string bearer = await bearerForNewUserAsync("verify unsent", email, verified: false);
+
+        WebsiteFixture.Emails.ThrowOnSend = true;
+        try
+        {
+            await getMeAsync(bearer);
+        }
+        finally
+        {
+            WebsiteFixture.Emails.ThrowOnSend = false;
+        }
+
+        await getMeAsync(bearer);
+
+        Assert.That(WebsiteFixture.Emails.CountFor(email), Is.EqualTo(1));
+    }
+
+    [Test]
     public async Task TheEmailedCode_VerifiesTheAccount()
     {
         const string email = "game.verify.good@example.com";
@@ -82,8 +103,7 @@ public class SessionVerificationTest
             Assert.That((string?)JObject.Parse(wrongBody)["error"], Is.EqualTo("That code is incorrect or has expired. You have 4 attempts left"));
 
             Assert.That(expiredResponse.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That((string?)JObject.Parse(expiredBody)["error"],
-                Is.EqualTo("That code is incorrect or has expired. Your next incorrect attempt will require a new code"));
+            Assert.That((string?)JObject.Parse(expiredBody)["error"], Is.EqualTo("That code is incorrect or has expired"));
 
             Assert.That(await isVerifiedAsync(email), Is.False);
         });

@@ -51,9 +51,10 @@ namespace Typebeat.Web.Endpoints;
 ///    toggle, absent = false). It is a display flag only, applied immediately on create and on
 ///    every re-submission, and surfaces as the site's EXPLICIT badge;
 ///  - and the optional <c>song</c>, the mapper's pick of the song the map is of (SongEndpoints, SongStore);
-///  - beatmap rows are NEVER deleted (scores FK); a diff dropped from beatmaps_to_keep, or
-///    absent from an uploaded package, gets <c>filename = NULL</c>, which is the repo-wide
-///    "not part of the current version" marker (live diffs have <c>filename IS NOT NULL</c>);
+///  - beatmap rows are NEVER deleted (scores FK); a diff absent from an uploaded package gets
+///    <c>filename = NULL</c>, which is the repo-wide "not part of the current version" marker
+///    (live diffs have <c>filename IS NOT NULL</c>). Dropping one from beatmaps_to_keep alone
+///    changes nothing: the last version stays whole until the next one is accepted;
 ///  - because nothing is ever deleted, allocation on the create PUT REUSES the set's existing
 ///    NEVER-LIVE placeholder rows before inserting new ones. Without that, every failed upload
 ///    attempt leaks a row per difficulty: the client re-runs the same create on each retry, so
@@ -71,14 +72,13 @@ namespace Typebeat.Web.Endpoints;
 public static class BssEndpoints
 {
     /// <summary>
-    /// Per-endpoint Kestrel body cap for the two package-upload routes only (~100 MB: above
-    /// PackageValidator's 95 MiB package cap + multipart overhead, below Cloudflare's 100 MB
-    /// proxied-body limit). Everything else keeps Kestrel's ~28.6 MB default. Since backlog 189,
-    /// uploads arrive via the direct-origin host (bss.typebeat.sh, not proxied through
-    /// Cloudflare), so the Cloudflare figure motivated this cap but no longer bounds the live
-    /// request path.
+    /// Per-endpoint Kestrel body cap for the two package-upload routes only: PackageValidator's
+    /// 100 MiB package cap and 1 MiB for the multipart around it, so a package the game lets through
+    /// is not refused for its wrapping. Everything else keeps Kestrel's ~28.6 MB default. Since
+    /// backlog 189, uploads arrive via the direct-origin host (bss.typebeat.sh, not proxied through
+    /// Cloudflare), so Cloudflare's 100 MB proxied-body limit does not bound the live request path.
     /// </summary>
-    public const long MaxUploadBodyBytes = 100L * 1024 * 1024;
+    public const long MaxUploadBodyBytes = PackageValidator.MaxPackageBytes + 1024 * 1024;
 
     /// <summary>
     /// Kestrel minimum body data rate for the two package-upload routes only. Kestrel's default
@@ -88,7 +88,7 @@ public static class BssEndpoints
     /// too slowly"), the 4xx lands before the body is drained so the client sees a generic
     /// transport error, and the transport retry burns its attempts against the same floor. A tiny
     /// floor is kept rather than null: slowloris exposure on these routes is already bounded
-    /// (bearer-authed, 12/h per user, 100 MB cap, and legit clients release the connection at
+    /// (bearer-authed, 12/h per user, the body cap, and legit clients release the connection at
     /// their own 600 s request timeout), but a free open-socket sink is still not worth handing
     /// out. Every other route keeps Kestrel's default, which is right for them.
     /// </summary>
@@ -245,11 +245,10 @@ public static class BssEndpoints
             }
             else
             {
-                // Drop diffs the client no longer keeps. Rows stay (scores FK); filename = NULL
-                // marks them as not-part-of-the-current-version.
-                await conn.ExecuteAsync(
-                    "UPDATE beatmaps SET filename = NULL WHERE set_id = @setId AND id <> ALL(@keep)",
-                    new { setId, keep });
+                // The set's row is locked before its difficulties', the order an upload and a score
+                // submission take them in; the other way round could deadlock with either.
+                statusBefore = await conn.ExecuteScalarAsync<string?>(
+                    "SELECT status FROM beatmapsets WHERE id = @setId FOR UPDATE", new { setId });
 
                 // Apply the ranking-intent choice: always record it (so a still-hidden set publishes
                 // to the right status), and for an already-published, non-ranked set switch it now,
@@ -257,9 +256,6 @@ public static class BssEndpoints
                 // A 'loved' set keeps its recorded intent too: the wizard prefills Pending for it, and
                 // overwriting would put a creator-opted-out ('unranked') map in the review queue on Unlove.
                 // A 'ranked' set is never self-demoted here (reviewer-only); 'removed' is unreachable.
-                statusBefore = await conn.ExecuteScalarAsync<string?>(
-                    "SELECT status FROM beatmapsets WHERE id = @setId FOR UPDATE", new { setId });
-
                 string? statusAfter = await conn.ExecuteScalarAsync<string?>(
                     """
                     UPDATE beatmapsets
@@ -287,10 +283,10 @@ public static class BssEndpoints
             // first and insert only the shortfall, which makes the retry idempotent.
             //
             // The predicate is load-bearing on BOTH columns. filename IS NULL also matches a
-            // ONCE-live diff (dropped by the keep UPDATE just above, or by a package that no
-            // longer contains it); those keep their ingest stats and may carry scores, so reusing
-            // one would silently graft a new difficulty onto an old id. word_count is written only
-            // by PackageIngest's upsert and is never nulled again, so word_count IS NULL is the
+            // ONCE-live diff (dropped by a package that no longer contains it); those keep their
+            // ingest stats and may carry scores, so reusing one would silently graft a new
+            // difficulty onto an old id. word_count is written only by PackageIngest's upsert and
+            // is never nulled again, so word_count IS NULL is the
             // "never ingested" marker. The scores NOT EXISTS is belt and braces: it should be
             // vacuous, since a never-live row was never playable.
             //
@@ -612,7 +608,7 @@ public static class BssEndpoints
         {
             logger.LogWarning("Set {SetId}: upload session rejected for user {UserId}, total_bytes {TotalBytes} over the limit.", setId, user.Id, request.TotalBytes);
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity,
-                $"Beatmap is too large ({megabytes(request.TotalBytes)}). It must be {megabytes(MaxUploadBodyBytes)} or smaller");
+                $"Beatmap is too large ({megabytes(request.TotalBytes)}). It must be {megabytes(PackageValidator.MaxPackageBytes)} or smaller");
         }
 
         if (request.TotalBytes <= 0)
@@ -724,8 +720,9 @@ public static class BssEndpoints
     /// <summary>
     /// POST /bss/upload-sessions/{id}/complete: assemble, verify, then run the real upload. The
     /// session survives everything that a retry could still fix (missing chunks, a rate limit, a
-    /// verification or ownership problem) and is dropped once the payload is either proven corrupt
-    /// or actually handed to the ingest, success or failure.
+    /// verification or ownership problem, a connection lost before the answer) and is dropped once the
+    /// payload is either proven corrupt or refused. After a success only its chunks go: the same request
+    /// sent again gets the same answer.
     /// </summary>
     private static async Task<IResult> CompleteUploadSessionAsync(
         string sessionId, HttpContext ctx, Db db, PackageIngest ingest, IFileStore fileStore,
@@ -746,6 +743,9 @@ public static class BssEndpoints
 
         if (session == null || session.UserId != user.Id)
             return unknownUploadSession();
+
+        if (sessions.IsCompleted(session))
+            return Results.NoContent();
 
         int received = sessions.ReceivedIndexes(session).Count;
 
@@ -795,21 +795,21 @@ public static class BssEndpoints
         ctx.Request.ContentLength = buffer.Length;
         ctx.Features.Set<IFormFeature>(new FormFeature(ctx.Request, ctx.RequestServices.GetRequiredService<IOptions<FormOptions>>().Value));
 
-        try
-        {
-            logger.LogInformation("Set {SetId}: session {SessionId} ({Kind}) completing for user {UserId}, {TotalBytes} bytes assembled.",
-                session.SetId, session.SessionId, session.Kind, user.Id, session.TotalBytes);
+        logger.LogInformation("Set {SetId}: session {SessionId} ({Kind}) completing for user {UserId}, {TotalBytes} bytes assembled.",
+            session.SetId, session.SessionId, session.Kind, user.Id, session.TotalBytes);
 
-            return session.Kind == "full"
-                ? await uploadFullPackageCoreAsync(session.SetId, ctx, user, ingest, logger)
-                : await patchPackageCoreAsync(session.SetId, ctx, user, ingest, fileStore, logger);
-        }
-        finally
-        {
-            // The core ran, so the payload has been consumed: whatever it answered, re-completing
-            // the same session would re-submit the same package. Dropped either way.
+        // Without an answer (the connection dropped, the ingest failed) this throws and the session stays:
+        // completing it again is safe, content that is already the latest version cuts no other.
+        var result = session.Kind == "full"
+            ? await uploadFullPackageCoreAsync(session.SetId, ctx, user, ingest, logger)
+            : await patchPackageCoreAsync(session.SetId, ctx, user, ingest, fileStore, logger);
+
+        if (result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status204NoContent })
+            sessions.MarkCompleted(session);
+        else
             sessions.Delete(session);
-        }
+
+        return result;
     }
 
     /// <summary>
@@ -911,8 +911,8 @@ public static class BssEndpoints
     /// The tail both upload routes share, running entirely inside the caller's per-set ingest
     /// scope: Parse → Validate (422 on invariant violations) → IngestAsync with the SAME
     /// seekable stream. Diff-liveness refresh, the publish flip and all artifact publication
-    /// happen inside <see cref="PackageIngest.IngestAsync"/>'s transaction; nothing runs after
-    /// the commit, so a crash at any point leaves either the whole new version or none of it.
+    /// happen inside <see cref="PackageIngest.IngestAsync"/>'s transaction; nothing a version needs runs
+    /// after the commit, so a crash at any point leaves either the whole new version or none of it.
     /// </summary>
     private static async Task<IResult> parseValidateIngestAsync(
         Stream package, long setId, AuthedUser user, PackageIngest ingest, PackageIngest.SetScope scope,
@@ -936,12 +936,10 @@ public static class BssEndpoints
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, e.Message);
         }
 
-        await ingest.IngestAsync(scope, package, parsed, setId, user.Id, ct);
-
-        // The version is committed (IngestAsync commits the scope, publish flip included): every
-        // cached read of the set, the listing, the landing strip, the owner's profile and the
-        // lookup memo goes (backlog 366).
-        await eviction.AfterSetChangedAsync(setId, user.Id);
+        // As soon as the version is committed (publish flip included) every cached read of the set, the
+        // listing, the landing strip, the owner's profile and the lookup memo goes (backlog 366): the
+        // change feed already sends players to look the set up, and the bucket copy can take a while.
+        await ingest.IngestAsync(scope, package, parsed, setId, user.Id, ct, () => eviction.AfterSetChangedAsync(setId, user.Id));
 
         return Results.NoContent();
     }
@@ -999,7 +997,7 @@ public static class BssEndpoints
 
     private static IResult uploadBodyError(Exception e)
         => e is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
-            ? WireJson.Error(StatusCodes.Status413PayloadTooLarge, $"The upload exceeds the {MaxUploadBodyBytes / (1024 * 1024)} MB request limit")
+            ? WireJson.Error(StatusCodes.Status413PayloadTooLarge, $"The upload exceeds the {PackageValidator.MaxPackageBytes / (1024 * 1024)} MB request limit")
             : WireJson.Error(StatusCodes.Status422UnprocessableEntity, "The upload body could not be read as multipart/form-data");
 
     /// <summary>

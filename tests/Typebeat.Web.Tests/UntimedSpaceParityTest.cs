@@ -153,8 +153,7 @@ public class UntimedSpaceParityTest
     /// instead would have made space-mashing free.
     ///
     /// <para>What that press costs changed with backlog 184: with space-skip off (the arm the
-    /// harness declares; since backlog 198 the browser DEFAULTS to skip-on, but this pin is about
-    /// the typed-through typo, not the skip) there is no word for it to skip, so it is nothing but
+    /// harness declares, this pin being about the typed-through typo, not the skip) there is no word for it to skip, so it is nothing but
     /// a wrong character and is TYPED THROUGH as one, taking the cell rather than being refused at
     /// the door. The cell still renders its own expected character in the error red, since the
     /// browser substitutes the typed char for word GAPS only.</para>

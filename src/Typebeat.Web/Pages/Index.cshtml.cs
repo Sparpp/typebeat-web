@@ -1,5 +1,6 @@
 using Dapper;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.Extensions.Caching.Memory;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Storage;
@@ -11,15 +12,17 @@ namespace Typebeat.Web.Pages;
 /// (ranked and unranked sets only: a set still awaiting review is browsable but not front-page
 /// material, owner's call 2026-10-02, and a WIP one, still being worked on, is not either; the
 /// stats line still counts both as available)
-/// of up to 8 published sets rendered with the shared card partial. The download button links to
+/// of up to 8 published sets rendered with the shared card partial, by the day they were first ranked,
+/// loved or published as unranked (100_ranked_date.sql), so a map that waited for its review comes up on its day. The download button links to
 /// the /download page, which picks the platform; it only shows when at least one platform's build
 /// is actually stored, otherwise a signed-out visitor gets the sign-up CTA in its place.
 ///
 /// <para>Output-cached for anonymous visitors for 60 s (backlog 366, Caching/CachePolicies.cs):
-/// the stats line counts every score row on each render.</para>
+/// the stats line counts every score row, which grows with every play. A signed-in view is not cached, so
+/// that count is kept for as long (<see cref="CacheEviction.ScoresTotalMemoTtl"/>).</para>
 /// </summary>
 [OutputCache(PolicyName = CachePolicies.Landing)]
-public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration config) : TypebeatPageModel
+public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration config, CacheEviction eviction) : TypebeatPageModel
 {
     public long Players { get; private set; }
     public long ScoresTotal { get; private set; }
@@ -41,27 +44,27 @@ public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration 
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        // One cheap round trip for the whole stats line. Restricted mappers' sets are invisible
-        // site-wide (mirroring their 404ing profiles), so they don't count either. Players are everyone who
+        // Restricted mappers' sets are invisible site-wide (mirroring their 404ing profiles), so they don't count either. Players are everyone who
         // ever registered: a deleted account keeps its row, so it still counts (Ops/InactiveAccounts.cs).
-        (Players, ScoresTotal, Maps) = await conn.QuerySingleAsync<(long, long, long)>(
+        (Players, Maps) = await conn.QuerySingleAsync<(long, long)>(
             $"""
             SELECT (SELECT count(*) FROM users)                                          AS players,
-                   (SELECT count(*) FROM scores)                                        AS scoresTotal,
                    (SELECT count(*)
                     FROM beatmapsets s
                     JOIN users u ON u.id = s.owner_id
                     WHERE s.status IN {Endpoints.BeatmapsetEndpoints.PublishedSql} AND NOT u.restricted)        AS maps
             """);
 
-        NewestSets = (await conn.QueryAsync<BeatmapsetCardModel>(
-            BeatmapsetCardSql.Select +
-            """
+        ScoresTotal = await eviction.Memo.GetOrCreateAsync(eviction.ScoresTotalKey, entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = CacheEviction.ScoresTotalMemoTtl;
+            return conn.ExecuteScalarAsync<long>("SELECT count(*) FROM scores");
+        });
 
-            WHERE s.status IN ('unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)
-            ORDER BY s.submitted_at DESC, s.id DESC
-            LIMIT 8
-            """,
+        NewestSets = (await conn.QueryAsync<BeatmapsetCardModel>(
+            BeatmapsetCardSql.Page(BeatmapsetCardSql.Select,
+                "WHERE s.status IN ('unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)",
+                "ORDER BY s.released_at DESC, s.id DESC", 8),
             new { viewerId = CurrentUser?.Id ?? 0 })).ToList();
     }
 

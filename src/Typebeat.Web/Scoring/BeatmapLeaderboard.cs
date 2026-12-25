@@ -32,6 +32,9 @@ namespace Typebeat.Web.Scoring;
 /// A loved set's board is ranked but earns no pp: its plays store ranked with pp 0, and the game's
 /// board sends no pp for any of its rows. First places stay confined to 'ranked' sets
 /// (<see cref="FirstPlacesOfUserSql"/>), as do the pp and ranked-score rankings.</item>
+/// <item>A DIFFICULTY THE MAPPER HAS TAKEN OUT of its set has no board, and no play on it counts anywhere
+/// (<see cref="Live"/>), whenever it was made. Decided at read time as well: the rows stay as they are, and
+/// count again if a later upload brings the difficulty back.</item>
 /// <item>A player is represented by their BEST play on the board, one row each
 /// (<c>DISTINCT ON (user_id)</c> in <see cref="Order"/>).</item>
 /// <item>The board sorts by total score descending, and a tie is broken by the EARLIER submission
@@ -108,6 +111,18 @@ public static class BeatmapLeaderboard
     };
 
     /// <summary>
+    /// The difficulty is in its set now. One the mapper has taken out keeps its row and its plays but loses
+    /// its filename (<c>PackageIngest</c>), and gets it back if a later upload brings it back.
+    /// </summary>
+    public static string Live(string beatmap) => $"{beatmap}.filename IS NOT NULL";
+
+    /// <summary>
+    /// The status that decides a map's board (<see cref="BoardFor"/>) and whether its plays rank and earn pp:
+    /// its set's current one, or NULL for a difficulty that is not in the set now.
+    /// </summary>
+    public static string BoardStatus(string beatmap, string set) => $"CASE WHEN {Live(beatmap)} THEN {set}.status END";
+
+    /// <summary>
     /// The board's ordering: highest total score first, the EARLIER submission (lower id) winning a
     /// tie. Used both to fold a player's plays down to their best (as the tail of a
     /// <c>DISTINCT ON (user_id)</c> ordering) and to sort the folded rows into the board.
@@ -124,6 +139,10 @@ public static class BeatmapLeaderboard
     public static string Outranks(string score)
         => $"({score}.total_score > @totalScore OR ({score}.total_score = @totalScore AND {score}.id < @scoreId))";
 
+    /// <summary><see cref="Outranks"/> against another row of the same query instead of the bound parameters.</summary>
+    public static string OutranksRow(string score, string other)
+        => $"({score}.total_score > {other}.total_score OR ({score}.total_score = {other}.total_score AND {score}.id < {other}.id))";
+
     /// <summary>
     /// FIRST PLACES: every ranked map whose leaderboard's rank-1 row belongs to <c>@id</c>, as that
     /// row. Embed as a subquery (aliased <c>best</c> for the profile's score-row SELECT), and join
@@ -139,27 +158,28 @@ public static class BeatmapLeaderboard
     /// </para>
     ///
     /// <para>
-    /// It folds straight to the board's TOP row per map rather than folding per user first: the
+    /// It reads straight for the board's TOP row per map rather than folding per user first: the
     /// board's rank-1 row is the maximum of <see cref="Order"/> over the per-user bests, and a
     /// player's best is itself the maximum of that same ordering over their own plays, so the
-    /// two-step fold and this one-step <c>DISTINCT ON (beatmap_id)</c> select the same row. Taking
-    /// the shortcut keeps the tie-break identical by construction (it is literally
-    /// <see cref="Order"/>) instead of by inspection.
+    /// two-step fold and this one-step <c>LIMIT 1</c> select the same row. Taking the shortcut keeps
+    /// the tie-break identical by construction (it is literally <see cref="Order"/>) instead of by
+    /// inspection.
     /// </para>
     ///
     /// <para>
-    /// The fold reads <see cref="OnBoard"/>, listing rule included, so a restricted player's row is
+    /// The top row is read from <see cref="OnBoard"/>, listing rule included, so a restricted player's row is
     /// never a map's top row and the best LISTED player there holds the #1 instead, exactly as the
     /// board shows it. The candidate-map pruning only needs the play half
     /// (<see cref="PlayQualifies"/>): it is about <c>@id</c>'s own plays, and a restricted
-    /// <c>@id</c> holds nothing anyway because the fold drops their rows.
+    /// <c>@id</c> holds nothing anyway because their rows are on no board.
     /// </para>
     ///
     /// <para>
     /// COMPUTED ON READ, no table and no migration: the candidate maps are pruned to the ones the
     /// user has a board-eligible play on (they cannot hold #1 anywhere else), and each map's top row
     /// is an index-order read of <c>ix_scores_leaderboard (beatmap_id, ranked, total_score DESC)</c>,
-    /// which 001_init.sql already created for the boards themselves.
+    /// which 001_init.sql already created for the boards themselves. The LATERAL is what gets that
+    /// read: a <c>DISTINCT ON (beatmap_id)</c> over the same maps sorts every play on them.
     /// </para>
     /// </summary>
     public static readonly string FirstPlacesOfUserSql =
@@ -168,22 +188,23 @@ public static class BeatmapLeaderboard
                 board.total_score, board.max_combo, board.passed, board.ranked, board.pp,
                 board.ended_at, board.mods, board.statistics, board.maximum_statistics, board.has_replay
          FROM (
-             SELECT DISTINCT ON (sc.beatmap_id)
-                    sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.completion, sc.accuracy,
+             SELECT DISTINCT mine.beatmap_id
+             FROM scores mine
+             JOIN beatmaps bm ON bm.id = mine.beatmap_id
+             JOIN beatmapsets bset ON bset.id = bm.set_id
+             WHERE mine.user_id = @id AND {PlayQualifies("mine", "true")}
+               AND bset.status = 'ranked' AND {Live("bm")}
+         ) candidate
+         CROSS JOIN LATERAL (
+             SELECT sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.completion, sc.accuracy,
                     sc.total_score, sc.max_combo, sc.passed, sc.ranked, sc.pp,
                     sc.ended_at, sc.mods::text AS mods,
                     sc.statistics::text AS statistics, sc.maximum_statistics::text AS maximum_statistics,
                     sc.replay_key IS NOT NULL AS has_replay
              FROM scores sc
-             JOIN beatmaps bm ON bm.id = sc.beatmap_id
-             JOIN beatmapsets bset ON bset.id = bm.set_id
-             WHERE {OnBoard("sc", "true")}
-               AND bset.status = 'ranked'
-               AND sc.beatmap_id IN (
-                   SELECT mine.beatmap_id FROM scores mine
-                   WHERE mine.user_id = @id AND {PlayQualifies("mine", "true")}
-               )
-             ORDER BY sc.beatmap_id, {Order("sc")}
+             WHERE sc.beatmap_id = candidate.beatmap_id AND {OnBoard("sc", "true")}
+             ORDER BY {Order("sc")}
+             LIMIT 1
          ) board
          WHERE board.user_id = @id
          """;

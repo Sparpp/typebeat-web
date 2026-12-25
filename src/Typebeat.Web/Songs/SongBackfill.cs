@@ -4,7 +4,7 @@ using Typebeat.Web.Data;
 namespace Typebeat.Web.Songs;
 
 /// <summary>
-/// Startup sweep that gives a song to every mapset uploaded before there were songs (091_songs.sql), as an upload with no
+/// Startup sweep that gives a song to every mapset uploaded before there were songs (099_songs.sql), as an upload with no
 /// pick gets one (<see cref="SongStore.AssignAsync"/>), and reads the words again of those read in an older way
 /// (<see cref="SongText.PhrasesVersion"/>). Reads the lyrics already in the database, so it runs after PaceBackfill, which
 /// fills them.

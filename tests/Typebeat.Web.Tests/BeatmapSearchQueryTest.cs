@@ -86,6 +86,58 @@ public class BeatmapSearchQueryTest
         });
     }
 
+    /// <summary>A phone's keyboard types curly quotes and apostrophes by itself.</summary>
+    [TestCase("lyrics:\u201Cneon night\u201D x", "lyrics:\"neon night\" x")]
+    [TestCase("title=\u201ENeon Night\u201C!", "title=\"Neon Night\"!")]
+    [TestCase("lyrics:don\u2019t", "lyrics:don't")]
+    [TestCase("title:\u201Cdon\u2019t stop\u201D", "title:\"don't stop\"")]
+    [TestCase("\u201Cexact phrase\u201D", "\"exact phrase\"")]
+    public void CurlyQuotes_ReadAsStraightOnes(string curly, string straight)
+    {
+        var typed = BeatmapSearchQuery.Parse(curly);
+        var plain = BeatmapSearchQuery.Parse(straight);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(typed.FreeText, Is.EqualTo(plain.FreeText));
+            Assert.That(typed.TextFilters, Is.EqualTo(plain.TextFilters));
+        });
+    }
+
+    /// <summary>
+    /// A value after a space, as the game's song select reads it too (its SongSelectSearchFilterTest has the same cases), and the whole name
+    /// in doubled quotes, which is how the game links to a title, an artist or a source.
+    /// </summary>
+    [TestCase("artist: ado", "artist:ado")]
+    [TestCase("tags: \"two words\" x", "tags:\"two words\" x")]
+    [TestCase("x star:  >4", "x star:>4")]
+    [TestCase("bpm> 120", "bpm>120")]
+    [TestCase("artist=\"\"IVE\"\"", "artist=\"IVE\"!")]
+    [TestCase("title=\"\"Neon Night\"\" x", "title=\"Neon Night\"! x")]
+    [TestCase("title=\"\"Say \"yes\"\"\"", "title=\"Say yes\"!")]
+    [TestCase("title=\"\"", "title=\"\"")]
+    public void OtherSpellings_ReadAsTheUsualOnes(string typed, string usual)
+    {
+        var other = BeatmapSearchQuery.Parse(typed);
+        var plain = BeatmapSearchQuery.Parse(usual);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(other.FreeText, Is.EqualTo(plain.FreeText));
+            Assert.That(other.TextFilters, Is.EqualTo(plain.TextFilters));
+            Assert.That(other.NumericFilters, Is.EqualTo(plain.NumericFilters));
+        });
+    }
+
+    [TestCase("wpm: fast", "wpm: fast")]
+    [TestCase("Re: zero", "Re: zero")]
+    [TestCase("title: star:>4", "title:")]
+    [TestCase("artist: re:zero", "artist: re:zero")]
+    [TestCase("star:> 4", "star:> 4")]
+    [TestCase("artist:", "artist:")]
+    public void WhatIsNoValueAfterASpace_StaysFreeText(string typed, string freeText)
+        => Assert.That(BeatmapSearchQuery.Parse(typed).FreeText, Is.EqualTo(freeText));
+
     [Test]
     public void QuotedValue_KeepsSpaces()
     {
@@ -345,8 +397,7 @@ public class BeatmapSearchQueryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sql, Does.Contain("s.title ILIKE @op0"));
-            Assert.That(sql, Does.Contain("s.title_unicode ILIKE @op0"));
+            Assert.That(sql, Does.Contain("s.title_folded ILIKE @op0"), "both scripts, without accents");
             Assert.That(param["op0"], Is.EqualTo("%rhap%"));
         });
     }
@@ -568,9 +619,9 @@ public class BeatmapSearchQueryTest
     {
         Assert.Multiple(() =>
         {
-            Assert.That(BeatmapSearchQuery.Parse("title:\"a>b\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "a>b")));
-            Assert.That(BeatmapSearchQuery.Parse("title=\"x != y\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "x != y")));
-            Assert.That(BeatmapSearchQuery.Parse("artist!=\"stars>4\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Artist, "stars>4", Exclude: true)));
+            Assert.That(BeatmapSearchQuery.Parse("title:\"a>b\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "a>b", WholeWords: true)));
+            Assert.That(BeatmapSearchQuery.Parse("title=\"x != y\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "x != y", WholeWords: true)));
+            Assert.That(BeatmapSearchQuery.Parse("artist!=\"stars>4\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Artist, "stars>4", Exclude: true, WholeWords: true)));
         });
     }
 
@@ -584,6 +635,20 @@ public class BeatmapSearchQueryTest
             Assert.That(BeatmapSearchQuery.Parse("creator=foo").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Creator, "foo")));
             Assert.That(BeatmapSearchQuery.Parse("title!=foo").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "foo", Exclude: true)));
             Assert.That(BeatmapSearchQuery.Parse("mapper!:foo").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Creator, "foo", Exclude: true)));
+        });
+    }
+
+    [Test]
+    public void QuotedTextWithAnExclamationMark_IsTheWholeValue()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(BeatmapSearchQuery.Parse("creator:\"Ann\"!").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Creator, "Ann", Exact: true)));
+            Assert.That(BeatmapSearchQuery.Parse("title!=\"two words\"!").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "two words", Exclude: true, Exact: true)));
+
+            // An exclamation mark of the value's own stays in it.
+            Assert.That(BeatmapSearchQuery.Parse("creator:Ann!").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Creator, "Ann!")));
+            Assert.That(BeatmapSearchQuery.Parse("title:\"Go!\"").TextFilters.Single(), Is.EqualTo(new TextFilter(FilterField.Title, "Go!", WholeWords: true)));
         });
     }
 
@@ -702,7 +767,7 @@ public class BeatmapSearchQueryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sql, Does.Contain("(b.total_length_s > @op0 AND b.total_length_s < @op1)"));
+            Assert.That(sql, Does.Contain("(b.drain_length_s > @op0 AND b.drain_length_s < @op1)"));
             Assert.That(param["op0"], Is.EqualTo(90.0));
             Assert.That(param["op1"], Is.EqualTo(150.0));
             Assert.That(sql, Does.Contain("(s.bpm > @op2 AND s.bpm < @op3)"));
@@ -718,7 +783,7 @@ public class BeatmapSearchQueryTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(sql, Does.Contain("NOT COALESCE((s.title ILIKE @op0 OR s.title_unicode ILIKE @op0), false)"));
+            Assert.That(sql, Does.Contain("NOT COALESCE(s.title_folded ILIKE @op0, false)"));
             Assert.That(param["op0"], Is.EqualTo("%rhap%"));
         });
     }
@@ -771,7 +836,8 @@ public class BeatmapSearchQueryTest
             Assert.That(System.Text.RegularExpressions.Regex.Matches(sql, "EXISTS").Count, Is.EqualTo(1));
             Assert.That(System.Text.RegularExpressions.Regex.Matches(sql, @"b\.lyrics ILIKE").Count, Is.EqualTo(2));
             Assert.That(param["op0"], Is.EqualTo("%neon%"));
-            Assert.That(param["op1"], Is.EqualTo("%night%"));
+            Assert.That(param["op1"], Is.EqualTo(@"\yneon\y"), "in quotes each is a whole word");
+            Assert.That(param["op2"], Is.EqualTo("%night%"));
         });
     }
 
@@ -902,7 +968,7 @@ public class BeatmapSearchQueryTest
         {
             Assert.That(sql, Does.Contain("s.languages @> ARRAY[@op0]::text[]"));
             Assert.That(param["op0"], Is.EqualTo("korean"));
-            Assert.That(sql, Does.Contain("s.artist ILIKE @op1"));
+            Assert.That(sql, Does.Contain("s.artist_folded ILIKE @op1"));
             Assert.That(sql, Does.Contain("b.difficulty_rating > @op2"));
         });
     }

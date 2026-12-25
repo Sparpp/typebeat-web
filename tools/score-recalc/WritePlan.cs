@@ -3,7 +3,7 @@ namespace Typebeat.Tools.ScoreRecalc;
 /// <summary>
 /// A row the sweep could not re-derive, grouped by WHY. Backlog 136 asks for an explicit decision
 /// on these rather than a silent default, and a single "no usable replay" bucket cannot carry one:
-/// the six causes have different fixes, different likelihoods of being the tool's fault rather than
+/// the causes have different fixes, different likelihoods of being the tool's fault rather than
 /// the data's, and different right answers.
 /// </summary>
 public enum UnreplayableCase
@@ -24,6 +24,21 @@ public enum UnreplayableCase
     /// individually in the report for that reason.
     /// </summary>
     Unreadable,
+
+    /// <summary>
+    /// The row names a stored replay and the site answers 404 for it: the player is restricted (whose
+    /// replays are "not found" like their profile), or the file is gone from the store. RECOMMENDED
+    /// POLICY: keep. A restricted player's rows are on no board meanwhile, and have to be what they were
+    /// if the restriction is lifted. Not covered by a bare policy (see
+    /// <see cref="WritePlan.CoveredByABarePolicy"/>): it needs <c>replay-not-served=...</c>.
+    /// </summary>
+    ReplayNotServed,
+
+    /// <summary>
+    /// The replay could not be downloaded. A FETCH FAILURE like <see cref="BeatmapMissing"/>, and
+    /// treated the same: no recommended policy, and <c>supersede-apply</c> refuses while any remain.
+    /// </summary>
+    ReplayNotFetched,
 
     /// <summary>
     /// The replay decodes but holds no typing frames, so the run it claims to describe was never
@@ -49,6 +64,15 @@ public enum UnreplayableCase
     /// cells would score a different map, which is worse than leaving a stale number alone.
     /// </summary>
     BeatmapChanged,
+
+    /// <summary>
+    /// The site hands the map out to nobody: its set was deleted, removed or hidden, or the difficulty
+    /// was dropped from it. RECOMMENDED POLICY: keep. Such a play is on no board while its map is gone,
+    /// and a set that comes back can be swept then, as long as its plays were not unranked. Not covered
+    /// by a bare policy (see <see cref="WritePlan.CoveredByABarePolicy"/>): it needs
+    /// <c>beatmap-withdrawn=...</c>.
+    /// </summary>
+    BeatmapWithdrawn,
 
     /// <summary>
     /// <c>passed = false</c>. A failed run's replay ends where its health ran out, and both backlog
@@ -233,9 +257,12 @@ public sealed class WritePlan
         SkipReason.NoReplay => UnreplayableCase.NoReplay,
         SkipReason.ReplayPruned => UnreplayableCase.Pruned,
         SkipReason.UndecodableReplay => UnreplayableCase.Unreadable,
+        SkipReason.ReplayNotServed => UnreplayableCase.ReplayNotServed,
+        SkipReason.ReplayNotFetched => UnreplayableCase.ReplayNotFetched,
         SkipReason.EmptyReplay => UnreplayableCase.EmptyReplay,
         SkipReason.BeatmapUnavailable => UnreplayableCase.BeatmapMissing,
         SkipReason.BeatmapReuploaded => UnreplayableCase.BeatmapChanged,
+        SkipReason.BeatmapWithdrawn => UnreplayableCase.BeatmapWithdrawn,
         SkipReason.FailedRun => UnreplayableCase.FailedRun,
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "not an unreplayable row"),
     };
@@ -245,20 +272,26 @@ public sealed class WritePlan
     {
         UnreplayableCase.NoReplay => "no-replay",
         UnreplayableCase.Unreadable => "unreadable",
+        UnreplayableCase.ReplayNotServed => "replay-not-served",
+        UnreplayableCase.ReplayNotFetched => "replay-not-fetched",
         UnreplayableCase.EmptyReplay => "empty-replay",
         UnreplayableCase.BeatmapMissing => "beatmap-missing",
         UnreplayableCase.BeatmapChanged => "beatmap-changed",
+        UnreplayableCase.BeatmapWithdrawn => "beatmap-withdrawn",
         UnreplayableCase.FailedRun => "failed-run",
         UnreplayableCase.Pruned => "pruned",
         _ => value.ToString(),
     };
 
     /// <summary>
-    /// The cases a bare <c>--unreplayable keep|unrank</c> sets at once: every case except
-    /// <see cref="UnreplayableCase.Pruned"/>, which always needs its own explicit policy.
+    /// The cases a bare <c>--unreplayable keep|unrank</c> sets at once: every case except these, which
+    /// always need their own explicit policy. <see cref="UnreplayableCase.Pruned"/> for the reason given
+    /// there. <see cref="UnreplayableCase.ReplayNotServed"/> and
+    /// <see cref="UnreplayableCase.BeatmapWithdrawn"/> because what keeps the row from being judged may
+    /// be lifted later, and the tool never gives a rank back.
     /// </summary>
     public static IReadOnlyList<UnreplayableCase> CoveredByABarePolicy { get; } =
-        Enum.GetValues<UnreplayableCase>().Where(c => c != UnreplayableCase.Pruned).ToList();
+        Enum.GetValues<UnreplayableCase>().Where(c => c is not (UnreplayableCase.Pruned or UnreplayableCase.ReplayNotServed or UnreplayableCase.BeatmapWithdrawn)).ToList();
 
     public static bool TryParseCase(string name, out UnreplayableCase value)
     {
