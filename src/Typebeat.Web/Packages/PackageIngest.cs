@@ -328,7 +328,8 @@ public sealed class PackageIngest(
         // The validator holds these alike in every difficulty; the rest are up to each one (SetValues).
         var primary = package.Difficulties[0];
 
-        var setValues = new SetValues(package, latest != null, await readPreviousDifficultiesAsync(package, currentFiles, ct), currentFiles);
+        var previousDifficulties = await readPreviousDifficultiesAsync(currentFiles, ct);
+        var setValues = new SetValues(package, latest != null, previousDifficulties, currentFiles);
         var titleUnicodeFrom = setValues.SourceOf((d, _) => d.TitleUnicode);
         var artistUnicodeFrom = setValues.SourceOf((d, _) => d.ArtistUnicode);
         var languagesFrom = setValues.SourceOf((d, _) => string.Join(',', d.Languages));
@@ -605,6 +606,8 @@ public sealed class PackageIngest(
 
         await demoteIfGameplayChangedAsync(
             conn, setId, status, uploaderId, versionNo, previousFingerprints, incomingFingerprints);
+
+        await dropPlaysOnOldOriginalsAsync(conn, status, package, previousDifficulties, previousFingerprints, incomingFingerprints);
 
         // ---- diff liveness + publish, still inside the transaction (crossing submissions must
         //      never NULL a diff the newer current version contains). ----
@@ -945,6 +948,43 @@ public sealed class PackageIngest(
     }
 
     /// <summary>
+    /// A new spelling of the original lyrics keeps the rank (<see cref="GameplayFingerprint"/> leaves them out), but Polyglot is
+    /// typed on them: its plays on the ones that were there before stop counting. An original where there was none changes
+    /// nothing. A difficulty whose gameplay changed is left to the review its set goes back to.
+    /// </summary>
+    private static async Task dropPlaysOnOldOriginalsAsync(
+        NpgsqlConnection conn,
+        string status,
+        ParsedPackage package,
+        IReadOnlyDictionary<long, ParsedDifficulty> previous,
+        IReadOnlyDictionary<long, string> previousFingerprints,
+        IReadOnlyDictionary<long, string> incomingFingerprints)
+    {
+        if (status is not ("ranked" or "loved"))
+            return;
+
+        long[] changed = package.Difficulties
+                                .Where(d => previous.TryGetValue(d.BeatmapId!.Value, out var before)
+                                            && previousFingerprints.GetValueOrDefault(d.BeatmapId.Value) == incomingFingerprints[d.BeatmapId.Value]
+                                            && originalsChanged(before, d))
+                                .Select(d => d.BeatmapId!.Value)
+                                .ToArray();
+
+        if (changed.Length > 0)
+            await ScoreTakedowns.TakeDownPolyglotAsync(conn, changed);
+    }
+
+    /// <summary>Whether an original the difficulty had is another one now, or gone. Both have the same lines and words.</summary>
+    private static bool originalsChanged(ParsedDifficulty before, ParsedDifficulty after)
+    {
+        return before.Lines.Zip(after.Lines).Any(line =>
+            differ(line.First.Original, line.Second.Original)
+            || line.First.Units.Zip(line.Second.Units).Any(word => differ(word.First.Original, word.Second.Original)));
+
+        static bool differ(string? was, string? now) => !string.IsNullOrWhiteSpace(was) && was != now;
+    }
+
+    /// <summary>
     /// The uploaded package IS the current version: any diff row not in it stops being live
     /// (<c>filename = NULL</c> is the repo-wide marker; validated ids ⊆ allocated, so this only
     /// ever clears rows of this set), and a set still 'hidden' is published by its first
@@ -1081,16 +1121,13 @@ public sealed class PackageIngest(
     }
 
     /// <summary>
-    /// The difficulties of the version being replaced, by beatmap id, for <see cref="SetValues"/>. A set of one
-    /// has nothing to compare; a file that cannot be read is left out.
+    /// The difficulties of the version being replaced, by beatmap id, for <see cref="SetValues"/> and the original
+    /// lyrics. A file that cannot be read is left out.
     /// </summary>
     private async Task<IReadOnlyDictionary<long, ParsedDifficulty>> readPreviousDifficultiesAsync(
-        ParsedPackage package, IReadOnlyList<PackageFileEntry> previousFiles, CancellationToken ct)
+        IReadOnlyList<PackageFileEntry> previousFiles, CancellationToken ct)
     {
         var previous = new Dictionary<long, ParsedDifficulty>();
-
-        if (package.Difficulties.Count < 2)
-            return previous;
 
         foreach (var file in previousFiles.Where(f => f.Filename.EndsWith(".osu", StringComparison.OrdinalIgnoreCase)))
         {

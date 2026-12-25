@@ -2033,6 +2033,65 @@ public class PackageIngestDbTest
         }
     }
 
+    /// <summary>
+    /// Polyglot is typed on the originals. Changing or removing one that a ranked or loved map had keeps the rank and takes its
+    /// Polyglot plays off the boards, ranked now or not; plays without Polyglot stay. Adding one where there was none, or saving
+    /// the map again with the same ones, changes nothing.
+    /// </summary>
+    [TestCase("ranked")]
+    [TestCase("loved")]
+    public async Task ChangedOriginals_TakeOldPolyglotPlaysOffTheBoard_AndNewOnesDoNot(string status)
+    {
+        string original = OriginalTextTest.original_lyrics;
+        var (id, a, _) = await newRankedSetAsync(original, status);
+
+        Task upload(string lyrics, string tags = "tags") => ingestRankedAsync(
+            ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: lyrics, tags: tags))),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+            ("bg.jpg", SyntheticPackage.TinyPng()));
+
+        await using var conn = await db.OpenAsync();
+
+        async Task<long> play(string mods, bool ranked = true) => await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, max_combo, rank, passed, ranked, mods)
+            VALUES (@uploaderId, @a, 500000, 0.97, 40, 'A', true, @ranked, @mods::jsonb)
+            RETURNING id
+            """,
+            new { uploaderId, a, mods, ranked });
+
+        async Task<(bool Ranked, bool Down)> stateOf(long score) => await conn.QuerySingleAsync<(bool, bool)>(
+            "SELECT ranked, EXISTS (SELECT 1 FROM score_takedowns WHERE score_id = scores.id AND reason = 'old_lyrics') FROM scores WHERE id = @score", new { score });
+
+        long plain = await play("[]");
+        long polyglot = await play("""[{"acronym":"LT"},{"acronym":"PG"}]""");
+        long waiting = await play("""[{"acronym":"PG"}]""", ranked: false);
+
+        string added = original.Replace("{\"text\":\"hello world\",", "{\"text\":\"hello world\",\"original\":\"хелло ворлд\",");
+        Assert.That(added, Is.Not.EqualTo(original));
+
+        await upload(added);
+        await upload(added, tags: "other tags");
+
+        Assert.That(await stateOf(polyglot), Is.EqualTo((true, false)), "an original where there was none");
+
+        // The line added above goes again: what was there has changed.
+        await upload(original);
+        long onTheNewest = await play("""[{"acronym":"PG"}]""");
+
+        var states = (await stateOf(plain), await stateOf(polyglot), await stateOf(waiting), await stateOf(onTheNewest));
+
+        await upload(original.Replace("\"original\":\"мир\"", "\"original\":\"миру\""));
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(states, Is.EqualTo(((true, false), (false, true), (false, true), (true, false))));
+            Assert.That(await stateOf(plain), Is.EqualTo((true, false)));
+            Assert.That(await stateOf(onTheNewest), Is.EqualTo((false, true)), "one word spelled otherwise");
+            Assert.That(await statusOfAsync(id), Is.EqualTo(status));
+        });
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Isolated-vocals-stem backfill (backlog 393). The load-bearing claim is rank-safety: attaching
     // a vocals.ogg to a ranked set leaves the gameplay fingerprint byte-identical and does not

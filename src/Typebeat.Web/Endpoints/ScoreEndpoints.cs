@@ -542,6 +542,15 @@ public static class ScoreEndpoints
             """,
             new { beatmapId }, tx);
 
+        // Asked here because the update above waits for an upload of the set that is being stored.
+        bool oldLyrics = passed && polyglot && await ScoreTakedowns.IsOnOldLyricsAsync(conn, tx, tokenId);
+
+        if (oldLyrics)
+        {
+            logger.LogInformation("Score token {TokenId}: the map's original lyrics changed during this Polyglot play, storing unranked.", tokenId);
+            (ranked, held, pp, ppSettled) = (false, false, null, true);
+        }
+
         long scoreId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO scores
@@ -586,6 +595,9 @@ public static class ScoreEndpoints
         // Off the boards for good, whatever happens to its map later.
         if (passed && !(recomputed.StatisticsValid && withinBounds))
             await ScoreTakedowns.RecordAsync(conn, tx, scoreId, ScoreTakedowns.AT_SUBMIT);
+
+        if (oldLyrics)
+            await ScoreTakedowns.RecordAsync(conn, tx, scoreId, ScoreTakedowns.OLD_LYRICS);
 
         // Upsert user_stats, but ONLY for submissions that held up to the tamper checks. The same
         // invariants that withhold ranking must withhold aggregate accumulation, or a rejected

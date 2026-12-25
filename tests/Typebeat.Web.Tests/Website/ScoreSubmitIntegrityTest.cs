@@ -36,6 +36,9 @@ public class ScoreSubmitIntegrityTest
     private static long typistId;
     private static string typistBearer = null!;
 
+    /// <summary>Another account, as each may only start so many plays a minute.</summary>
+    private static string secondBearer = null!;
+
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
@@ -53,6 +56,9 @@ public class ScoreSubmitIntegrityTest
             new { name = typist_name });
 
         typistBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(typistId)).AccessToken;
+
+        long second = await WebsiteFixture.SeedUserAsync("integrity second", "integrity.second@example.com", browser_password, verified: true);
+        secondBearer = (await new TestTokens(new Db(dataSource)).IssueAsync(second)).AccessToken;
 
         await WebsiteFixture.SeedUserAsync(browser_name, "integrity.browser@example.com", browser_password, verified: true);
     }
@@ -92,8 +98,8 @@ public class ScoreSubmitIntegrityTest
     {
         var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Bounds Song");
 
-        var over = await submitScoreAsync(beatmapId, checksum, totalScore: 1_900_000);
-        var unknown = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: [new { acronym = "ZZ" }]);
+        var over = await submitScoreAsync(beatmapId, checksum, totalScore: 1_900_000, bearer: secondBearer);
+        var unknown = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: [new { acronym = "ZZ" }], bearer: secondBearer);
 
         await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
         await using var conn = await dataSource.OpenConnectionAsync();
@@ -108,6 +114,35 @@ public class ScoreSubmitIntegrityTest
         });
     }
 
+    /// <summary>A Polyglot play that was under way while the original lyrics of its map changed was typed on the old ones: it is stored, off the boards.</summary>
+    [Test]
+    public async Task GameRoute_APolyglotPlayFromBeforeItsOriginalsChanged_IsStoredUnranked()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Originals Song");
+        object[] polyglot = [new { acronym = "PG" }];
+
+        async Task changeOriginals()
+        {
+            await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+            await using var conn = await dataSource.OpenConnectionAsync();
+            await ScoreTakedowns.TakeDownPolyglotAsync(conn, [beatmapId]);
+        }
+
+        var before = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: polyglot, bearer: secondBearer);
+        var during = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: polyglot, beforeSubmit: changeOriginals, bearer: secondBearer);
+        var plainDuring = await submitScoreAsync(beatmapId, checksum, totalScore: 900_000, beforeSubmit: changeOriginals, bearer: secondBearer);
+        var after = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, mods: polyglot, bearer: secondBearer);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That((bool)before["ranked"]!, Is.True);
+            Assert.That(await rankedAsync((long)before["id"]!), Is.False);
+            Assert.That((bool)during["ranked"]!, Is.False);
+            Assert.That((bool)plainDuring["ranked"]!, Is.True);
+            Assert.That((bool)after["ranked"]!, Is.True);
+        });
+    }
+
     /// <summary>
     /// A difficulty the mapper has taken out of a map that has a ranked board: nobody can get it any more, so a play with
     /// an old copy of it is stored but ranks nowhere, and the difficulty has no board.
@@ -116,13 +151,13 @@ public class ScoreSubmitIntegrityTest
     public async Task GameRoute_ADifficultyNoLongerInItsSet_IsStoredUnranked_AndHasNoBoard()
     {
         var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Taken Out Song");
-        var before = await submitScoreAsync(beatmapId, checksum, totalScore: 900_000);
+        var before = await submitScoreAsync(beatmapId, checksum, totalScore: 900_000, bearer: secondBearer);
 
         await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
         await using var conn = await dataSource.OpenConnectionAsync();
         await conn.ExecuteAsync("UPDATE beatmaps SET filename = NULL WHERE id = @beatmapId", new { beatmapId });
 
-        var after = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000);
+        var after = await submitScoreAsync(beatmapId, checksum, totalScore: 1_000_000, bearer: secondBearer);
 
         Assert.Multiple(async () =>
         {

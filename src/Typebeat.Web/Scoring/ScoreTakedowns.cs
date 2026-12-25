@@ -22,4 +22,34 @@ public static class ScoreTakedowns
         => conn.ExecuteAsync(
             "INSERT INTO score_takedowns (score_id, reason) VALUES (@scoreId, @reason) ON CONFLICT DO NOTHING",
             new { scoreId, reason }, tx);
+
+    /// <summary>
+    /// Takes every Polyglot play on these difficulties off the boards, as an upload has changed the original lyrics it was
+    /// typed on (migration 098). Also the ones not ranked now, which could be ranked later.
+    /// </summary>
+    public static Task TakeDownPolyglotAsync(NpgsqlConnection conn, long[] beatmapIds)
+        => conn.ExecuteAsync(
+            $"""
+             UPDATE beatmaps SET originals_changed_at = clock_timestamp() WHERE id = ANY(@beatmapIds);
+
+             INSERT INTO score_takedowns (score_id, reason)
+             SELECT s.id, @reason FROM scores s WHERE s.beatmap_id = ANY(@beatmapIds) AND s.passed AND {polyglot}
+             ON CONFLICT DO NOTHING;
+
+             UPDATE scores s SET ranked = false, discord_held = false
+             WHERE s.beatmap_id = ANY(@beatmapIds) AND (s.ranked OR s.discord_held) AND {polyglot}
+             """,
+            new { beatmapIds, reason = OLD_LYRICS, acronym = PerformancePoints.POLYGLOT_ACRONYM });
+
+    /// <summary>Whether the original lyrics of the map changed after this play was started.</summary>
+    public static Task<bool> IsOnOldLyricsAsync(NpgsqlConnection conn, NpgsqlTransaction tx, long tokenId)
+        => conn.ExecuteScalarAsync<bool>(
+            """
+            SELECT coalesce(b.originals_changed_at >= t.created_at, false)
+            FROM score_tokens t JOIN beatmaps b ON b.id = t.beatmap_id
+            WHERE t.id = @tokenId
+            """,
+            new { tokenId }, tx);
+
+    private const string polyglot = "EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(s.mods, '[]'::jsonb)) mod WHERE upper(mod->>'acronym') = @acronym)";
 }
