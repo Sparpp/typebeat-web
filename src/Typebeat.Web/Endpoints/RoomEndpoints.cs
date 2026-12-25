@@ -297,7 +297,7 @@ public static class RoomEndpoints
                    b.total_length_s AS totalLengthSeconds, COALESCE(b.hit_length_s, b.drain_length_s) AS hitLengthSeconds,
                    b.version_name AS version, {MetadataDisplay.RomanizedSql("bs", "title")} AS title, {MetadataDisplay.RomanizedSql("bs", "artist")} AS artist, bs.status AS setStatus, bs.owner_id AS setOwnerId,
                    bs.cover_key AS coverKey, bs.submitted_at AS submittedAt, bs.updated_at AS updatedAt,
-                   cu.username AS creator
+                   cu.username AS creator, bs.ranked_date AS rankedDate
             FROM multiplayer_playlist_items i
             JOIN beatmaps b ON b.id = i.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
@@ -403,7 +403,7 @@ public static class RoomEndpoints
                     UserId = (int)i.SetOwnerId,
                     Covers = BeatmapCovers.FromCoverKey(urlBase, i.CoverKey),
                     SubmittedDate = DateTime.SpecifyKind(i.SubmittedAt, DateTimeKind.Utc),
-                    RankedDate = i.SetStatus is "ranked" or "loved" ? updated : null,
+                    RankedDate = i.RankedDate is DateTime ranked ? DateTime.SpecifyKind(ranked, DateTimeKind.Utc) : null,
                     LastUpdated = updated,
                 },
             },
@@ -436,7 +436,7 @@ public static class RoomEndpoints
         string? RequiredMods, string? AllowedMods, bool Freestyle, bool Expired, int PlaylistOrder, DateTime? PlayedAt, double StarRating,
         long SetId, string Checksum, double DifficultyRating, double TotalLengthSeconds, double HitLengthSeconds,
         string Version, string Title, string Artist, string SetStatus, long SetOwnerId,
-        string? CoverKey, DateTime SubmittedAt, DateTime UpdatedAt, string Creator);
+        string? CoverKey, DateTime SubmittedAt, DateTime UpdatedAt, string Creator, DateTime? RankedDate);
 
     private sealed record UserRow(long Id, string Username, string CountryCode, string? AvatarKey);
 

@@ -221,9 +221,7 @@ public static class BeatmapLookupEndpoints
                 UserId = (int)row.OwnerId,
                 Covers = BeatmapCovers.FromCoverKey(urlBase, row.CoverKey),
                 SubmittedDate = row.SubmittedAt,
-                // Schema has no dedicated ranked-date column; updated_at (when the set was last
-                // touched) is the closest anchor. Pending sets have no ranked date.
-                RankedDate = row.Status is "ranked" or "loved" ? row.UpdatedAt : null,
+                RankedDate = row.RankedDate,
                 LastUpdated = row.UpdatedAt,
                 Explicit = row.Explicit,
                 // Fills a local Unspecified language for maps whose .osu carries no Language: line.
@@ -273,7 +271,8 @@ public static class BeatmapLookupEndpoints
                bs.submitted_at    AS submittedAt,
                bs.updated_at      AS updatedAt,
                bs.language        AS language,
-               array_to_string(bs.languages, ',') AS languages
+               array_to_string(bs.languages, ',') AS languages,
+               bs.ranked_date     AS rankedDate
         FROM beatmaps b
         JOIN beatmapsets bs ON bs.id = b.set_id
         JOIN users u ON u.id = bs.owner_id
@@ -309,5 +308,6 @@ public static class BeatmapLookupEndpoints
         // Appended last: Dapper matches this positional record's constructor by column order.
         string Language,
         // backlog 472, appended after it for the same reason.
-        string Languages);
+        string Languages,
+        DateTime? RankedDate);
 }

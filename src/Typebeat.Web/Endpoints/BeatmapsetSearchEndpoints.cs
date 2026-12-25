@@ -172,6 +172,9 @@ public static class BeatmapsetSearchEndpoints
             where.Append("\nAND ").Append(textWhere);
         }
 
+        // A map without a ranked date goes by its submission.
+        const string by_ranked_date = "COALESCE(s.ranked_date, s.submitted_at)";
+
         // sort=<criteria>_<asc|desc>.
         string[] sortParts = q["sort"].ToString().ToLowerInvariant().Split('_', 2);
         string dir = sortParts.Length > 1 && sortParts[1] == "asc" ? "ASC" : "DESC";
@@ -185,7 +188,8 @@ public static class BeatmapsetSearchEndpoints
             "updated" => $"ORDER BY s.updated_at {dir}, s.id DESC",
             // Free text on relevance or the default (newest) sort: best match tier first, newest within a
             // tier, like the website listing. Explicit sorts keep their own order.
-            "relevance" or "ranked" or "" when tier is not null && dir == "DESC" => $"ORDER BY {tier}, s.submitted_at DESC, s.id DESC",
+            "relevance" or "ranked" or "" when tier is not null && dir == "DESC" => $"ORDER BY {tier}, {(sortParts[0] == "ranked" ? by_ranked_date : "s.submitted_at")} DESC, s.id DESC",
+            "ranked" => $"ORDER BY {by_ranked_date} {dir}, s.id DESC",
             _ => $"ORDER BY s.submitted_at {dir}, s.id DESC",
         };
 

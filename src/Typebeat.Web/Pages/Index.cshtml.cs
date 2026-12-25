@@ -12,7 +12,8 @@ namespace Typebeat.Web.Pages;
 /// (ranked and unranked sets only: a set still awaiting review is browsable but not front-page
 /// material, owner's call 2026-10-02, and a WIP one, still being worked on, is not either; the
 /// stats line still counts both as available)
-/// of up to 8 published sets rendered with the shared card partial. The download button links to
+/// of up to 8 published sets rendered with the shared card partial, by the day they were first ranked,
+/// loved or published as unranked (100_ranked_date.sql), so a map that waited for its review comes up on its day. The download button links to
 /// the /download page, which picks the platform; it only shows when at least one platform's build
 /// is actually stored, otherwise a signed-out visitor gets the sign-up CTA in its place.
 ///
@@ -63,7 +64,7 @@ public sealed class IndexModel(Db db, GameInstallers installers, IConfiguration 
         NewestSets = (await conn.QueryAsync<BeatmapsetCardModel>(
             BeatmapsetCardSql.Page(BeatmapsetCardSql.Select,
                 "WHERE s.status IN ('unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)",
-                "ORDER BY s.submitted_at DESC, s.id DESC", 8),
+                "ORDER BY s.released_at DESC, s.id DESC", 8),
             new { viewerId = CurrentUser?.Id ?? 0 })).ToList();
     }
 

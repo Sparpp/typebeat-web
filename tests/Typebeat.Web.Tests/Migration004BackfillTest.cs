@@ -225,6 +225,7 @@ public class Migration004BackfillTest
             "096_search_follows_rename.sql",
             "097_score_takedowns.sql",
             "098_originals_changed_at.sql",
+            "100_ranked_date.sql",
         }));
     }
 

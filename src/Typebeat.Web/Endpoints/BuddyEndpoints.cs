@@ -99,8 +99,8 @@ public static class BuddyEndpoints
     /// Sets that were RANKED since the caller's cursor, newest last.
     ///
     /// <para>Cursored over <c>moderation_actions.id</c> rather than any column on the set itself.
-    /// That is deliberate: <c>beatmapsets</c> has no ranked-at timestamp, and <c>updated_at</c> is
-    /// bumped by any edit, so it cannot distinguish "was ranked" from "the mapper fixed a typo".
+    /// That is deliberate: <c>beatmapsets</c> only has the FIRST time a set was ranked, and <c>updated_at</c>
+    /// is bumped by any edit, so it cannot distinguish "was ranked" from "the mapper fixed a typo".
     /// The audit row is the only monotonic record of the transition, which also makes this feed
     /// idempotent under re-ranking: unrank-then-rank writes a second row and is announced again,
     /// which is correct, while a set edited after ranking is not.</para>
