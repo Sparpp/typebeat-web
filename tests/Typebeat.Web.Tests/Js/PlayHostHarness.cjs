@@ -88,6 +88,22 @@ const assert = require('node:assert/strict');
     page.key('ShiftLeft', 'Shift', { metaKey: true });
     assert.deepEqual(page.take(), [['KeyEvent', 7, true], ['KeyEvent', A, true], ['KeyEvent', A, false], ['KeyEvent', 1, true]]);
 
+    // In full screen the game gets Escape, where the browser hands it over. One that refuses, or cannot, changes nothing.
+    page = open();
+    const asked = [];
+    const fullScreen = (keyboard, on) => {
+        Object.defineProperty(globalThis, 'navigator', { value: { keyboard }, configurable: true });
+        document.fullscreenElement = on ? new Node() : null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+        return page.take();
+    };
+    const keyboard = { lock: async keys => { asked.push(keys); }, unlock: () => { asked.push('unlock'); } };
+    assert.deepEqual([...fullScreen(keyboard, true), ...fullScreen(keyboard, false)], [['FullscreenChanged', true], ['FullscreenChanged', false]]);
+    assert.deepEqual(asked, [['Escape'], 'unlock']);
+    fullScreen({ lock: async () => { throw new Error('refused'); }, unlock() { } }, true);
+    assert.deepEqual(fullScreen(undefined, false), [['FullscreenChanged', false]]);
+    assert.deepEqual(fullScreen(undefined, true), [['FullscreenChanged', true]]);
+
     // Several mouse buttons at once: those between the first and the last come with a move. The browser hears that each was
     // used, or it would go a page back as well with the mouse's back button.
     page = open();
