@@ -268,7 +268,7 @@ public static class PublicSiteSeed
                 submittedOffset: TimeSpan.FromMinutes(-20), status: "pending");
 
             await InsertBeatmapAsync(conn, PendingId,
-                totalLengthS: 80, stars: 4.2, wpm: 100, wordCount: 130, charCount: 640);
+                lengthS: 80, stars: 4.2, wpm: 100, wordCount: 130, charCount: 640);
 
             HiddenId = await InsertSetAsync(conn,
                 title: "Hidden Gem Nobody", artist: "Should Not Appear",
@@ -292,7 +292,7 @@ public static class PublicSiteSeed
             // the middle and one empty bucket, so the set page's WPM tab has a real bar, a peak bar
             // and a baseline stub to render.
             LeaderboardBeatmapId = await InsertBeatmapAsync(conn, LeaderboardSetId,
-                totalLengthS: 95.5, stars: 3.2, wpm: 80, wordCount: 120, charCount: 600,
+                lengthS: 95.5, stars: 3.2, wpm: 80, wordCount: 120, charCount: 600,
                 lyrics: "Neon LIGHTS are calling\nWe TYPE through the storm\n<i>stage whisper</i>",
                 peakWpm: 143, peakCpm: 702, wpmCurve: [60, 95, 143, 0, 88], targetWpm: 118);
 
@@ -301,7 +301,7 @@ public static class PublicSiteSeed
                 submittedOffset: TimeSpan.FromMinutes(30));
 
             await InsertBeatmapAsync(conn, CoveredSetId,
-                totalLengthS: 120, stars: 5.0, wpm: 125, wordCount: 200, charCount: 950);
+                lengthS: 120, stars: 5.0, wpm: 125, wordCount: 200, charCount: 950);
 
             // The only explicit-flagged set. Tagged "advisoryset" so a search can scope to it (and
             // to its clean twin below) without dragging in the filler wall.
@@ -311,7 +311,7 @@ public static class PublicSiteSeed
                 isExplicit: true);
 
             await InsertBeatmapAsync(conn, ExplicitSetId,
-                totalLengthS: 110, stars: 4.0, wpm: 110, wordCount: 150, charCount: 700);
+                lengthS: 110, stars: 4.0, wpm: 110, wordCount: 150, charCount: 700);
 
             // Clean twin of the above, same tag: proves the badge and the explicit: operator
             // discriminate rather than matching everything in scope.
@@ -320,7 +320,7 @@ public static class PublicSiteSeed
                 submittedOffset: TimeSpan.FromMinutes(-24), tags: "advisoryset");
 
             await InsertBeatmapAsync(conn, CleanTwinSetId,
-                totalLengthS: 110, stars: 4.0, wpm: 110, wordCount: 150, charCount: 700);
+                lengthS: 110, stars: 4.0, wpm: 110, wordCount: 150, charCount: 700);
 
             await conn.ExecuteAsync(
                 """
@@ -343,7 +343,7 @@ public static class PublicSiteSeed
                 submittedOffset: TimeSpan.FromDays(-1));
 
             await InsertBeatmapAsync(conn, PackagelessId,
-                totalLengthS: 100, stars: 2.5, wpm: 60, wordCount: 90, charCount: 420);
+                lengthS: 100, stars: 2.5, wpm: 60, wordCount: 90, charCount: 420);
 
             // The third published status. Everything else about it matches "Waiting Room": a live
             // difficulty and (via the bulk insert below) a package, so only the status differs.
@@ -352,10 +352,10 @@ public static class PublicSiteSeed
                 submittedOffset: TimeSpan.FromMinutes(-18), status: "unranked");
 
             await InsertBeatmapAsync(conn, UnrankedSetId,
-                totalLengthS: 70, stars: 3.1, wpm: 90, wordCount: 110, charCount: 520);
+                lengthS: 70, stars: 3.1, wpm: 90, wordCount: 110, charCount: 520);
 
             UnrankedCollidingDiffId = await InsertBeatmapAsync(conn, UnrankedSetId,
-                totalLengthS: 70, stars: 5.2, wpm: 140, wordCount: 160, charCount: 780,
+                lengthS: 70, stars: 5.2, wpm: 140, wordCount: 160, charCount: 780,
                 versionName: "off the record hard", filename: "hard.osu");
 
             // Two live difficulties plus one dropped row, with REAL stored files (below), so the
@@ -365,7 +365,7 @@ public static class PublicSiteSeed
                 submittedOffset: TimeSpan.FromMinutes(-15));
 
             MultiDiffEasyId = await InsertBeatmapAsync(conn, MultiDiffSetId,
-                totalLengthS: 100, stars: 2.0, wpm: 60, wordCount: 90, charCount: 420,
+                lengthS: 100, stars: 2.0, wpm: 60, wordCount: 90, charCount: 420,
                 versionName: "twin easy", filename: "easy.osu");
 
             // The hard diff carries a target_wpm and the easy one does not, so /play/map/{id}/diffs
@@ -377,12 +377,12 @@ public static class PublicSiteSeed
             // number. These are stored values written straight into the column, not computed ones,
             // which is what lets the fixture take a shape the arithmetic never produces.
             MultiDiffHardId = await InsertBeatmapAsync(conn, MultiDiffSetId,
-                totalLengthS: 100, stars: 6.0, wpm: 180, wordCount: 260, charCount: 1300,
+                lengthS: 100, stars: 6.0, wpm: 180, wordCount: 260, charCount: 1300,
                 targetWpm: 165, versionName: "twin hard", filename: "hard.osu",
                 lyricFont: MultiDiffFontFamily);
 
             MultiDiffDroppedId = await InsertBeatmapAsync(conn, MultiDiffSetId,
-                totalLengthS: 100, stars: 4.0, wpm: 120, wordCount: 150, charCount: 700,
+                lengthS: 100, stars: 4.0, wpm: 120, wordCount: 150, charCount: 700,
                 versionName: "twin dropped", filename: null);
 
             // The two video fixtures (their manifests are stored below).
@@ -393,7 +393,7 @@ public static class PublicSiteSeed
             // A live difficulty as well, so this set reaches the /play picker: that is where the
             // card renders in PLAY mode, and the download expand must not appear there.
             await InsertBeatmapAsync(conn, VideoSetId,
-                totalLengthS: 105, stars: 4.4, wpm: 115, wordCount: 140, charCount: 680,
+                lengthS: 105, stars: 4.4, wpm: 115, wordCount: 140, charCount: 680,
                 versionName: "cinematic", filename: "video.osu");
 
             // No difficulty row for this one: it exists for the mp4-as-audio guard, which is read
@@ -413,14 +413,14 @@ public static class PublicSiteSeed
             // under an average of 200) is one the arithmetic cannot produce, and that is on
             // purpose: these are values written straight into the column rather than computed.
             await InsertBeatmapAsync(conn, OpAlphaId,
-                totalLengthS: 90, stars: 4.5, wpm: 100, wordCount: 100, charCount: 500,
+                lengthS: 90, stars: 4.5, wpm: 100, wordCount: 100, charCount: 500,
                 lyrics: "neon skyline glowing all night", targetWpm: 180);
 
             OpBravoId = await InsertSetAtAsync(conn,
                 title: "Operator Bravo Ballad", artist: "Piano Operator",
                 tags: "operatorset", submittedAt: new DateTime(2022, 11, 1, 0, 0, 0, DateTimeKind.Utc));
             await InsertBeatmapAsync(conn, OpBravoId,
-                totalLengthS: 240, stars: 7.0, wpm: 200, wordCount: 100, charCount: 700,
+                lengthS: 240, stars: 7.0, wpm: 200, wordCount: 100, charCount: 700,
                 lyrics: "quiet rain falls on the piano at night", targetWpm: 130);
 
             // Fixed 2021 dates, so none of the five reaches the listing's first page.
@@ -431,7 +431,7 @@ public static class PublicSiteSeed
                     title: $"Star Operator {i + 1}", artist: "The Hundredths",
                     tags: "staropset", submittedAt: new DateTime(2021, 6, 1 + i, 0, 0, 0, DateTimeKind.Utc));
                 await InsertBeatmapAsync(conn, setId,
-                    totalLengthS: 100, stars: StarOpRatings[i], wpm: 100, wordCount: 100, charCount: 500);
+                    lengthS: 100, stars: StarOpRatings[i], wpm: 100, wordCount: 100, charCount: 500);
                 starOps.Add(setId);
             }
 
@@ -444,19 +444,19 @@ public static class PublicSiteSeed
                 submittedOffset: TimeSpan.FromDays(-3));
 
             StackEasyId = await InsertBeatmapAsync(conn, StackSetId,
-                totalLengthS: 100, stars: 2.2, wpm: 70, wordCount: 100, charCount: 480,
+                lengthS: 100, stars: 2.2, wpm: 70, wordCount: 100, charCount: 480,
                 versionName: "stack easy", filename: "stack-easy.osu");
 
             StackHardId = await InsertBeatmapAsync(conn, StackSetId,
-                totalLengthS: 100, stars: 6.4, wpm: 150, wordCount: 240, charCount: 1150,
+                lengthS: 100, stars: 6.4, wpm: 150, wordCount: 240, charCount: 1150,
                 versionName: "stack hard", filename: "stack-hard.osu");
 
             StackNormalId = await InsertBeatmapAsync(conn, StackSetId,
-                totalLengthS: 100, stars: 4.1, wpm: 120, wordCount: 180, charCount: 860,
+                lengthS: 100, stars: 4.1, wpm: 120, wordCount: 180, charCount: 860,
                 targetWpm: 195, versionName: "stack normal", filename: "stack-normal.osu");
 
             await InsertBeatmapAsync(conn, StackSetId,
-                totalLengthS: 100, stars: 9.5, wpm: 300, wordCount: 400, charCount: 2000,
+                lengthS: 100, stars: 9.5, wpm: 300, wordCount: 400, charCount: 2000,
                 versionName: "stack dropped", filename: null);
 
             StaircaseSetId = await InsertSetAsync(conn,
@@ -467,7 +467,7 @@ public static class PublicSiteSeed
             for (int step = 0; step < 6; step++)
             {
                 staircase.Add(await InsertBeatmapAsync(conn, StaircaseSetId,
-                    totalLengthS: 90, stars: 1.5 + step, wpm: 60 + 20 * step, wordCount: 100, charCount: 500,
+                    lengthS: 90, stars: 1.5 + step, wpm: 60 + 20 * step, wordCount: 100, charCount: 500,
                     versionName: $"step {step + 1}", filename: $"step-{step + 1}.osu"));
             }
 
@@ -563,6 +563,7 @@ public static class PublicSiteSeed
             new { ownerId = MapperId, title, artist, tags, status, submittedAt });
 
     /// <summary>
+    /// <paramref name="lengthS"/> is from the first line, which comes ten seconds into the song, to the last.
     /// <paramref name="peakWpm"/> / <paramref name="wpmCurve"/> are the 028_wpm_curve.sql columns
     /// and <paramref name="targetWpm"/> is 033_target_wpm.sql's. All left NULL by default, which is
     /// the state of every row the pace backfill has not reached (and of every map too short to
@@ -571,7 +572,7 @@ public static class PublicSiteSeed
     /// fixtures carry them, so both paths are covered.
     /// </summary>
     private static async Task<long> InsertBeatmapAsync(NpgsqlConnection conn, long setId,
-        double totalLengthS, double stars, double wpm, int wordCount, int charCount,
+        double lengthS, double stars, double wpm, int wordCount, int charCount,
         string lyrics = "", double? peakWpm = null, double? peakCpm = null, float[]? wpmCurve = null,
         double? targetWpm = null,
         string versionName = "type!beat", string? filename = "map.osu", string? lyricFont = null)
@@ -589,8 +590,8 @@ public static class PublicSiteSeed
             """,
             new
             {
-                setId, versionName, checksum = Guid.NewGuid().ToString("N"), totalLengthS,
-                drainLengthS = totalLengthS * 0.9, stars, filename, wordCount, charCount, wpm, lyrics,
+                setId, versionName, checksum = Guid.NewGuid().ToString("N"),
+                totalLengthS = lengthS + 10, drainLengthS = lengthS, stars, filename, wordCount, charCount, wpm, lyrics,
                 peakWpm, peakCpm, wpmCurve, targetWpm, lyricFont,
             });
 

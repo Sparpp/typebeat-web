@@ -45,7 +45,7 @@ public static class BeatmapsetCards
             : (await conn.QueryAsync<BeatmapRow>(new CommandDefinition(
                 """
                 SELECT set_id AS setId, id AS id, ruleset_id AS rulesetId, checksum_md5 AS checksum,
-                       total_length_s AS totalLengthSeconds, COALESCE(hit_length_s, drain_length_s) AS hitLengthSeconds,
+                       drain_length_s AS totalLengthSeconds, COALESCE(hit_length_s, drain_length_s) AS hitLengthSeconds,
                        difficulty_rating AS difficultyRating, version_name AS version, play_count AS playCount
                 FROM beatmaps
                 WHERE set_id = ANY(@ids) AND filename IS NOT NULL

@@ -140,7 +140,7 @@ public static class BuddyEndpoints
                    (SELECT count(*) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL)          AS DifficultyCount,
                    (SELECT min(b.difficulty_rating) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL) AS MinStars,
                    (SELECT max(b.difficulty_rating) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL) AS MaxStars,
-                   (SELECT max(b.total_length_s) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL)    AS LengthSeconds
+                   (SELECT max(b.drain_length_s) FROM beatmaps b WHERE b.set_id = bs.id AND b.filename IS NOT NULL)    AS LengthSeconds
             FROM moderation_actions ma
             JOIN beatmapsets bs ON bs.id = ma.set_id
             JOIN users owner    ON owner.id = bs.owner_id

@@ -226,7 +226,7 @@ public static class ProfileScoreEndpoints
     private const string beatmap_select =
         """
         b.id AS BeatmapId, b.set_id AS SetId, b.ruleset_id AS RulesetId, b.checksum_md5 AS Checksum,
-        b.total_length_s AS TotalLengthS, COALESCE(b.hit_length_s, b.drain_length_s) AS HitLengthS,
+        b.drain_length_s AS TotalLengthS, COALESCE(b.hit_length_s, b.drain_length_s) AS HitLengthS,
         b.difficulty_rating AS DifficultyRating, b.version_name AS Version, b.filename IS NOT NULL AS Live,
         s.owner_id AS OwnerId, s.title AS Title, s.artist AS Artist,
         s.title_unicode AS TitleUnicode, s.artist_unicode AS ArtistUnicode,

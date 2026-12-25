@@ -64,8 +64,8 @@ public class PlayLibraryTest
             Assert.That((double)difficulties[1]["wpm"]!, Is.EqualTo(180), "the plain average, beside the target");
             Assert.That(difficulties[0]["targetWpm"], Is.Null, "not measured yet");
 
-            // The game's length is first line to last (the seed's 100 s set starts at 10 s).
-            Assert.That((double)difficulties[0]["length"]!, Is.EqualTo(90).Within(1e-9));
+            // The game's length is first line to last (the seed's sets start at 10 s).
+            Assert.That((double)difficulties[0]["length"]!, Is.EqualTo(100).Within(1e-9));
         });
     }
 

@@ -270,7 +270,7 @@ public static class BeatmapLookupEndpoints
                b.set_id           AS beatmapSetId,
                b.ruleset_id       AS rulesetId,
                b.checksum_md5     AS checksum,
-               b.total_length_s   AS totalLengthSeconds,
+               b.drain_length_s   AS totalLengthSeconds,
                COALESCE(b.hit_length_s, b.drain_length_s) AS hitLengthSeconds,
                b.difficulty_rating AS difficultyRating,
                b.version_name     AS version,

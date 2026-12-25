@@ -44,7 +44,8 @@ public sealed class APIBeatmapResponse
     [JsonProperty("difficulty_rating")]
     public required double DifficultyRating { get; init; }
 
-    // total_length / hit_length are consumed as SECONDS (the client converts to ms on read).
+    // total_length / hit_length are consumed as SECONDS (the client converts to ms on read). total_length is the
+    // length of the map, from its first line to its last (beatmaps.drain_length_s), as song select counts it.
     [JsonProperty("total_length")]
     public required double TotalLength { get; init; }
 
