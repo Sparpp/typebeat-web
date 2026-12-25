@@ -221,6 +221,7 @@ public class HoldKeysLiveParityTest
             {
                 var map = playable();
                 var game = desktop(map, scenario.Value.GetProperty("events"));
+        replay.Frames.Add(TypeBeatReplayFrame.CreateThirdConfigFrame(0, inputEra3: true));
                 var browser = scenario.Value.GetProperty("calls").EnumerateArray().ToList();
 
                 Assert.That(browser.Count, Is.EqualTo(game.Count), $"{scenario.Name}: engine call count");

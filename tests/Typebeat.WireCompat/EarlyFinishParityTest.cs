@@ -105,6 +105,7 @@ public class EarlyFinishParityTest
         // Backlog 347, the first bit of the SECOND CONFIG flags word: the browser takes it unconditionally.
         RushCapCostsAccuracy = true,
         InputEra2 = true,
+        InputEra3 = true,
         AuthoredSyllablesOnly = true,
         AlignSubdivisionTargets = true,
         // THIS FILE'S SUBJECT: bit 4 of that same word.
