@@ -90,9 +90,16 @@ public sealed class VerifyModel(
         // needs the reviewer/admin role.
         await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
         {
-            await conn.ExecuteAsync(
-                "UPDATE users SET verified_at = now() WHERE id = @id AND verified_at IS NULL",
+            int still = await conn.ExecuteAsync(
+                "UPDATE users SET verified_at = COALESCE(verified_at, now()) WHERE id = @id AND deleted_at IS NULL",
                 new { id = pending.UserId });
+
+            // Erased since the code was read, by a new sign-up that took its name (AccountCreation).
+            if (still == 0)
+            {
+                challenge.Clear(HttpContext);
+                return Redirect(returning.SignInAgain(HttpContext));
+            }
         }
 
         // "Remember me" (carried from the login form through the challenge cookie) mints a 30-day
@@ -170,13 +177,13 @@ public sealed class VerifyModel(
             ? $"That code is incorrect or has expired. You have {attemptsRemaining} attempt{(attemptsRemaining == 1 ? "" : "s")} left"
             : "That code is incorrect or has expired";
 
-    // Fails closed: restricted users are treated as non-existent here (no session is ever minted
+    // Fails closed: restricted and erased users are treated as non-existent here (no session is ever minted
     // for them), matching the bearer/cookie auth paths.
     private async Task<PendingUser?> loadPendingAsync(long userId)
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
         var user = await conn.QuerySingleOrDefaultAsync<PendingUser>(
-            "SELECT email, restricted FROM users WHERE id = @userId",
+            "SELECT email, restricted FROM users WHERE id = @userId AND deleted_at IS NULL",
             new { userId });
 
         if (user is null || user.Restricted)

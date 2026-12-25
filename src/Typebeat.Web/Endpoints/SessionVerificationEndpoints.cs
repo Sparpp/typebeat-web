@@ -88,7 +88,7 @@ public static class SessionVerificationEndpoints
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, VerifyModel.CodeRefusal(result));
 
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
-        await conn.ExecuteAsync("UPDATE users SET verified_at = now() WHERE id = @id AND verified_at IS NULL", new { id = user.Id });
+        await conn.ExecuteAsync("UPDATE users SET verified_at = now() WHERE id = @id AND verified_at IS NULL AND deleted_at IS NULL", new { id = user.Id });
 
         return Results.NoContent();
     }
