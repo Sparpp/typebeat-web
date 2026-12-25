@@ -171,7 +171,7 @@ public class BuddyReviewContributorsTest
             // One live, one an update left out, one that was never uploaded.
             await conn.ExecuteAsync(
                 """
-                INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, difficulty_rating, filename) VALUES
+                INSERT INTO beatmaps (set_id, version_name, checksum_md5, drain_length_s, difficulty_rating, filename) VALUES
                     (@quietSet, 'live', @a, 100, 5, 'live.osu'),
                     (@quietSet, 'left out', @b, 300, 8, NULL),
                     (@quietSet, '', @c, 0, 0, NULL)
