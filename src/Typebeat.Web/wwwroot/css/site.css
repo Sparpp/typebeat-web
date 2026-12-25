@@ -2564,7 +2564,7 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     font-weight: 700;
 }
 
-.score-row__map:hover { color: var(--violet-bright); }
+a.score-row__map:hover { color: var(--violet-bright); }
 
 .score-row__artist {
     color: var(--text-muted);

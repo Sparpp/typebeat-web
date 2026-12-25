@@ -261,9 +261,18 @@
                         </div>
                         <div class="score-row__mapcol">
                             <span class="score-row__titlerow">
-                                <a class="score-row__map" href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@mpTitle [@mpArtist]">
-                                    @mpTitle <span class="score-row__artist">[@mpArtist]</span>
-                                </a>
+                                @if (row.OwnerRestricted)
+                                {
+                                    <span class="score-row__map" title="@mpTitle [@mpArtist]">
+                                        @mpTitle <span class="score-row__artist">[@mpArtist]</span>
+                                    </span>
+                                }
+                                else
+                                {
+                                    <a class="score-row__map" href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@mpTitle [@mpArtist]">
+                                        @mpTitle <span class="score-row__artist">[@mpArtist]</span>
+                                    </a>
+                                }
                             </span>
                             @if (!string.IsNullOrEmpty(row.Version))
                             {

@@ -30,7 +30,8 @@ public static class ProfileQueries
                best.total_score AS TotalScore,
                best.ended_at   AS Date,
                best.mods       AS ModsJson,
-               b.id            AS BeatmapId
+               b.id            AS BeatmapId,
+               (SELECT mapper.restricted FROM users mapper WHERE mapper.id = s.owner_id) AS OwnerRestricted
         """;
 
     // What each section's row-set fragment (Scoring/ProfileScores) has to project for the
@@ -206,7 +207,8 @@ public static class ProfileQueries
                     CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                     mp.plays AS Plays,
                     b.id     AS BeatmapId,
-                    b.version_name AS Version
+                    b.version_name AS Version,
+                    (SELECT mapper.restricted FROM users mapper WHERE mapper.id = s.owner_id) AS OwnerRestricted
              FROM ({ProfileScores.MostPlayedOfUserSql}) mp
              JOIN beatmaps b ON b.id = mp.beatmap_id
              JOIN beatmapsets s ON s.id = b.set_id

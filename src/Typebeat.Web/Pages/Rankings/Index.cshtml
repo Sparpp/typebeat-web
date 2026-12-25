@@ -138,7 +138,14 @@
                         <td class="num">#@row.BoardRank</td>
                         <td class="player-cell"><span class="player-cell__who"><partial name="_Flag" model="row.CountryCode" /><a href="/users/@row.UserId">@row.Username</a></span></td>
                         <td>
-                            <a href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@displayTitle [@displayArtist]">@displayTitle</a>
+                            @if (row.OwnerRestricted)
+                            {
+                                <span title="@displayTitle [@displayArtist]">@displayTitle</span>
+                            }
+                            else
+                            {
+                                <a href="/beatmapsets/@row.SetId?diff=@row.BeatmapId" title="@displayTitle [@displayArtist]">@displayTitle</a>
+                            }
                             @if (row.Explicit)
                             {
                                 <partial name="_ExplicitBadge" />
