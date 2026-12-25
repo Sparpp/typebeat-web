@@ -1797,14 +1797,16 @@
         // for BOTH widths, exactly as on the desktop: this branch returns above the e.repeat
         // guard, so holding either erases.
         //
-        // CTRL takes the whole word. A live SELECTION takes precedence over either width: an
+        // CTRL takes the whole word, and with no word before the caret on its line it is a plain
+        // backspace, which goes back up a line. A live SELECTION takes precedence over either width: an
         // erase key over one collapses it and types nothing, which is the same mass erase a
         // letter would do before landing.
         if (e.key === 'Backspace') {
             e.preventDefault();
             if (!engine.allowWrongInput && !host.getSelection()) return;
             if (!collapseSelection(host)) {
-                if (wordGesture) eraseBackTo(engine, engine.wordBackspaceTarget);
+                const target = wordGesture ? engine.wordBackspaceTarget : engine.caretIndex;
+                if (engine.caretIndex > target) eraseBackTo(engine, target);
                 else engine.processBackspace();
             }
             return;

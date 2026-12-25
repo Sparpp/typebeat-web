@@ -244,7 +244,7 @@ public class HoldKeysLiveParityTest
     {
         var scenarios = harness.Value;
 
-        Assert.That(scenarios.EnumerateObject().Count(), Is.GreaterThanOrEqualTo(13), "the harness should carry every scenario");
+        Assert.That(scenarios.EnumerateObject().Count(), Is.GreaterThanOrEqualTo(14), "the harness should carry every scenario");
 
         Assert.Multiple(() =>
         {

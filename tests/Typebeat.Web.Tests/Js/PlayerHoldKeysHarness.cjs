@@ -91,8 +91,12 @@ const SCENARIOS = {
     // One that types, the wrong letter included, and the spacebar end it.
     aWrongLetterReleasesFirst: [down(1000.2, 'l'), down(1300.4, 'o'), down(1700.5, 'x'), up(1750.4, 'o')],
     aSpaceReleasesFirst: [down(1000.2, 'l'), down(1300.4, 'o'), down(1700.5, ' '), up(1750.4, 'o')],
-    // Ctrl+Backspace ends a hold and takes the word.
-    wordBackspaceReleasesFirst: [down(1000.2, 'l'), down(1300.4, 'o'), down(1500.4, 'Backspace', { ctrl: true }), up(1600.2, 'o')]
+    // Ctrl+Backspace ends a hold and takes the word. At the head of a line it goes back up one, as the
+    // plain key does, and there takes the word before it.
+    wordBackspaceReleasesFirst: [down(1000.2, 'l'), down(1300.4, 'o'), down(1500.4, 'Backspace', { ctrl: true }), up(1600.2, 'o')],
+    wordBackspaceGoesBackUpALine: [down(1000.2, 'l'), down(1300.4, 'o'), down(1900.6, 'v'), down(1950.3, 'e'), down(2200.2, ' '), down(2300.3, 'm'),
+        down(2600.2, 'e'), up(2990.1, 'e'), down(3100.2, ' '), down(3200.2, 'Backspace', { ctrl: true }), down(3300.2, 'Backspace', { ctrl: true }),
+        down(3400.2, 'm'), down(3500.2, 'e')]
 };
 
 function run(events) {
