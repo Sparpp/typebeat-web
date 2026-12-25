@@ -14,7 +14,7 @@ namespace Typebeat.Web.Pages.GoogleSignIn;
 /// The account is made by <see cref="AccountCreation.CreateExternalAsync"/>: the same username
 /// rules and uniqueness /register applies, no password, email already verified. Register's only
 /// sign-up gate, its per-IP rate limit, is honoured by drawing on the SAME budget
-/// (<see cref="RegisterModel.RegisterAttempts"/>), so Google is not a way around it. Success signs
+/// (<see cref="RegisterModel.SignUps"/>), so Google is not a way around it. Success signs
 /// in with the same session every other sign-in path mints.
 /// </summary>
 public sealed class UsernameModel(
@@ -55,7 +55,9 @@ public sealed class UsernameModel(
 
         Email = pending.Email;
 
-        if (!RegisterModel.RegisterAttempts.Allow(HttpContext.GetRateLimitIp()))
+        string ip = HttpContext.GetRateLimitIp();
+
+        if (!RegisterModel.SignUps.Take(ip))
         {
             Error = "Too many registration attempts. Please try again later";
             return Page();
@@ -65,6 +67,7 @@ public sealed class UsernameModel(
 
         if (!result.Succeeded)
         {
+            RegisterModel.SignUps.Refused(ip);
             UsernameErrors = result.UsernameErrors;
             EmailErrors = result.EmailErrors;
             return Page();

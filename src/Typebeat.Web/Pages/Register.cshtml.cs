@@ -16,9 +16,9 @@ public sealed class RegisterModel(
     Db db, PasswordService passwords, EmailCodeService codes, IEmailSender email, ChallengeCookie challenge, ReturnAddress returning,
     ILogger<RegisterModel> logger) : TypebeatPageModel
 {
-    // Same budget as the in-client registration endpoint: 3 per IP per hour. Shared with the Google
-    // sign-up's username step (GoogleSignIn/Username), so a new account costs the same either way.
-    internal static readonly FixedWindowLimiter RegisterAttempts = new(3, TimeSpan.FromHours(1));
+    // Same numbers as the in-client registration endpoint. Shared with the Google sign-up's username
+    // step (GoogleSignIn/Username), so a new account costs the same either way.
+    internal static readonly SignUpAllowance SignUps = SignUpAllowance.PerHour();
 
     [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Username { get; set; } = string.Empty;
@@ -46,7 +46,9 @@ public sealed class RegisterModel(
 
     public async Task<IActionResult> OnPostAsync()
     {
-        if (!RegisterAttempts.Allow(HttpContext.GetRateLimitIp()))
+        string ip = HttpContext.GetRateLimitIp();
+
+        if (!SignUps.Take(ip))
         {
             Error = "Too many registration attempts. Please try again later";
             return Page();
@@ -57,6 +59,7 @@ public sealed class RegisterModel(
 
         if (!result.Succeeded)
         {
+            SignUps.Refused(ip);
             UsernameErrors = result.UsernameErrors;
             EmailErrors = result.EmailErrors;
             PasswordErrors = result.PasswordErrors;
