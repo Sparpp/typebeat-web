@@ -86,7 +86,7 @@ public static class ProfileWpm
 
     /// <summary>
     /// The plays the figure chooses from: the player's most accurate ranked play of each map under each
-    /// mod stack, eligible as the Best performance list is (loved sets and difficulties taken out of their set excluded), each with its map's
+    /// mod stack (loved sets and difficulties taken out of their set excluded), each with its map's
     /// target pace (its average while the backfill has not reached it). Not the best score alone: a better
     /// score at a slower rate, or under the accuracy floor, would hide the faster play. Every map is
     /// returned: picking the fastest needs the rate a play's mods carry, which is read in C#. Columns are

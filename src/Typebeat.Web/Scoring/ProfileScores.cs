@@ -87,15 +87,16 @@ public static class ProfileScores
     /// </para>
     ///
     /// <para>
-    /// LOVED SETS ARE THE ONE EXCLUSION, as on osu!. A loved play sits on its map's ranked board
-    /// (so it passes the eligibility above) but loved is "leaderboard, no pp": it is not a play the
-    /// pp board counts, not even as a 0pp tail entry, so it has no place in a section that reads as
-    /// the pp board's view of the player. It stays visible on the map's board and in Recent.
+    /// ONLY A SET THAT IS RANKED NOW, as in the total: once a set is unranked, or goes back for a new
+    /// review, its plays leave the list as they leave the total, and they return with its rank. A LOVED
+    /// set is out as well, as on osu!. A loved play sits on its map's ranked board (so it passes the
+    /// eligibility above) but loved is "leaderboard, no pp": it is not a play the pp board counts, not
+    /// even as a 0pp tail entry. All of them stay visible in Recent.
     /// </para>
     ///
     /// <para>
     /// The join to <c>beatmaps</c> is here only to reach <c>set_id</c> (and, through it, the set's
-    /// status for the loved exclusion) and to leave out a difficulty that is not in its set now
+    /// status) and to leave out a difficulty that is not in its set now
     /// (<see cref="BeatmapLeaderboard.Live"/>), and is aliased <c>bm</c>/<c>bms</c> rather than
     /// <c>b</c>/<c>s</c> because every caller joins its own <c>beatmaps b</c> outside this
     /// subquery for display columns. The tie-break is unchanged (<c>pp DESC</c> then
@@ -117,7 +118,7 @@ public static class ProfileScores
          JOIN beatmaps bm ON bm.id = sc.beatmap_id
          JOIN beatmapsets bms ON bms.id = bm.set_id
          WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
-           AND bms.status <> 'loved' AND {BeatmapLeaderboard.Live("bm")}
+           AND bms.status = 'ranked' AND {BeatmapLeaderboard.Live("bm")}
          ORDER BY bm.set_id, sc.pp DESC, {BeatmapLeaderboard.Order("sc")}
          """;
 
