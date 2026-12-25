@@ -90,6 +90,9 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     /// <summary>Set from the ?pin= redirect after a refused pin (PRG); shown above the section.</summary>
     public string? PinNotice { get; private set; }
 
+    /// <summary>Set from the ?follow= redirect after a refused follow, in the words the game shows; for a signed-in visitor only.</summary>
+    public string? FollowNotice { get; private set; }
+
     /// <summary>
     /// The user's best plays BY PP (task 77): their best-pp play on each map, pp descending, capped
     /// at <see cref="score_section_size"/>. The only section that fills
@@ -166,7 +169,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     /// </summary>
     public ProfileFollowState FollowState { get; private set; } = ProfileFollowState.Empty;
 
-    public async Task<IActionResult> OnGetAsync(string idOrName, string? pin = null)
+    public async Task<IActionResult> OnGetAsync(string idOrName, string? pin = null, string? follow = null)
     {
         // Refused pins come back here by redirect (PRG), same shape as /settings?saved=.
         PinNotice = pin switch
@@ -175,6 +178,16 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
             "unranked" => "Only ranked scores can be pinned",
             _ => null,
         };
+
+        if (CurrentUser is not null)
+        {
+            FollowNotice = follow switch
+            {
+                "limit" => Friends.TOO_MANY_MESSAGE,
+                "slow" => Friends.RATE_LIMITED_MESSAGE,
+                _ => null,
+            };
+        }
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
@@ -569,15 +582,16 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
 
         // A player follow IS a game friend (Social.Friends), so it shares the game's list size and add rate
         // limits. Unfollowing is never limited: CheckAddAsync passes an edge that already exists.
+        // A refusal leads back to the profile, which says why; follow.js goes along with a redirect.
         if (kind == Follows.UserKind && wanted != false)
         {
             switch (await Friends.CheckAddAsync(conn, CurrentUser.Id, targetId, HttpContext.RequestAborted))
             {
                 case Friends.AddRefusal.TooMany:
-                    return StatusCode(StatusCodes.Status422UnprocessableEntity);
+                    return Redirect($"/users/{targetId}?follow=limit");
 
                 case Friends.AddRefusal.RateLimited:
-                    return StatusCode(StatusCodes.Status429TooManyRequests);
+                    return Redirect($"/users/{targetId}?follow=slow");
             }
         }
 

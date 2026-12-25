@@ -5,8 +5,8 @@
 @using Typebeat.Web.Scoring
 @model Typebeat.Web.Pages.Users.ProfileModel
 @{
-    // Where a no-JS follow/watch submit sends the user back to (this profile, query string kept).
-    string followReturnUrl = Model.Request.Path + Model.Request.QueryString;
+    // Where a no-JS follow/watch submit sends the user back to (this profile, query string kept, but not that of a refused follow).
+    string followReturnUrl = Model.Request.Path + (Model.FollowNotice is null ? Model.Request.QueryString : QueryString.Empty);
 
     // Owner-only chrome: the reorder handles, the hidden form that carries their antiforgery
     // token, and the script that wires them. Everything else on this page is identical for
@@ -105,6 +105,11 @@
         }
     </div>
 </section>
+
+@if (Model.FollowNotice is string followNotice)
+{
+    <div class="alert-error">@followNotice</div>
+}
 
 @if (!string.IsNullOrWhiteSpace(Model.ProfileUser.Description))
 {

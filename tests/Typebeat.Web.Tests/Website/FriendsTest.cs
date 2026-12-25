@@ -221,9 +221,15 @@ public class FriendsTest
         using var response = await client.PostAsync($"/users/{another}?handler=Follow",
             new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token, ["returnUrl"] = $"/users/{another}" }));
 
+        // Back on the profile, which says why in the game's words; the other refusal comes back the same way.
+        string full = await response.Content.ReadAsStringAsync();
+        string fast = await client.GetStringAsync($"/users/{another}?follow=slow");
+
         Assert.Multiple(async () =>
         {
-            Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+            Assert.That(response.RequestMessage!.RequestUri!.PathAndQuery, Is.EqualTo($"/users/{another}?follow=limit"));
+            Assert.That(full, Does.Contain($"<div class=\"alert-error\">{Friends.TOO_MANY_MESSAGE}</div>"));
+            Assert.That(fast, Does.Contain($"<div class=\"alert-error\">{Friends.RATE_LIMITED_MESSAGE}</div>"));
             Assert.That(await countAsync(me), Is.EqualTo(Friends.MAX_FRIENDS), "no follow row written");
         });
     }
