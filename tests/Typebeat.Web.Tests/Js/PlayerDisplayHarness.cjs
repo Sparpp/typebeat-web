@@ -548,39 +548,26 @@ function nudgeOn(storage, passed) {
 
 // --- rolling WPM ---
 //
-// The presses and readings of the game's RollingWpmReadsTheLastFiveSeconds (TypingEngineTest): 12
+// The presses and readings of the game's RollingWpmReadsTheLastThirtyKeypressesAndUpdatesOnPress (TypingEngineTest): 12
 // presses one per 500 ms, then 24 one per 100 ms, then nothing, read on every 100 ms frame.
 function rollingReadings() {
     const r = D.makeRollingWpm();
     const presses = [];
     for (let i = 0; i < 12; i++) presses.push(1000 + i * 500);
     for (let i = 0; i < 24; i++) presses.push(6600 + i * 100);
-    const readings = { empty: r.value(0) };
+    const readings = { empty: r.value() };
     for (let t = 100, next = 0; t <= 14000; t += 100) {
         if (presses[next] === t) { r.push(t); next++; }
-        readings[t] = r.value(t);
+        readings[t] = r.value();
     }
     return readings;
 }
 
-// The readings of the game's SteadyWpmReadoutTest: a measurement flickering between two numbers, one
-// that jumps to 100 and then to 0, and one read at an earlier time than the last.
-function steadyReadings() {
-    const flicker = D.makeSteadyWpm();
-    const changes = [];
-    let last = Math.round(flicker.read(0, 0));
-    for (let t = 10; t <= 6000; t += 10) {
-        const text = Math.round(flicker.read(Math.floor(t / 50) % 2 === 0 ? 120 : 122.4, t));
-        if (text !== last) changes.push(t);
-        last = text;
-    }
-    const step = D.makeSteadyWpm();
-    const shown = { 0: step.read(0, 0) };
-    for (let t = 10; t <= 10000; t += 10) shown[t] = step.read(t <= 5000 ? 100 : 0, t);
-    const back = D.makeSteadyWpm();
-    back.read(0, 0);
-    back.read(100, 4000);
-    return { flickerChanges: changes, flickerSettled: last, shown: shown, earlier: back.read(37, 1000) };
+// The presses of the game's RollingWpmResetsAfterLongInstrumentalBreak: three a second apart, then
+// two after a 17 s break. The reading after each press.
+function rollingBreakReadings() {
+    const r = D.makeRollingWpm();
+    return [1000, 2000, 3000, 20000, 20500].map((t) => { r.push(t); return r.value(); });
 }
 
 // --- the key handler (backlog 305), driven through the shipped router ---
@@ -1326,8 +1313,8 @@ const out = {
     caretAlphaNoBlink: D.caretAlpha(99999, false, false),
 
     rolling: rollingReadings(),
-    steady: steadyReadings(),
-    rollingFirstTwoPresses: (() => { const r = D.makeRollingWpm(); r.push(1000); r.push(1001); return r.value(1001); })(),
+    rollingBreak: rollingBreakReadings(),
+    rollingFirstTwoPresses: (() => { const r = D.makeRollingWpm(); r.push(1000); r.push(1001); return r.value(); })(),
 
     // Backlog 251 removed the browser's sync quality readout and its tint ramp (syncQuality,
     // syncTintFill, SYNC_TINT_FLOOR are gone from typebeat-player.js), so there is nothing left to
@@ -1991,10 +1978,12 @@ function typoHookRun(subscribe) {
     const engine = skipOnEngine();
     const typos = [];
     const judged = [];
+    let gapsCrossed = 0;
     engine.onCharJudged = (index, type) => judged.push({ index: index, type: type });
+    engine.onTypoGapCrossed = () => gapsCrossed++;
     if (subscribe) engine.onTypoLanded = (index, lineIndex) => typos.push({ index: index, line: lineIndex, state: engine.lines[lineIndex].cells[index].state });
     for (const [c, t] of TYPO_SCRIPT) { engine.update(t); engine.processKey(c, t); }
-    return { typos: typos, judged: judged, wrongChar: engine.counts.WrongChar || 0, health: engine.health, paint: paint(engine, 0) };
+    return { typos: typos, judged: judged, gapsCrossed: gapsCrossed, wrongChar: engine.counts.WrongChar || 0, health: engine.health, paint: paint(engine, 0) };
 }
 
 // A Gatekeeper REJECTION lands nothing, so it raises no typo either.

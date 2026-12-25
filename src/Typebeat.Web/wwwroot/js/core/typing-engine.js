@@ -387,6 +387,9 @@
             // A wrong key TYPED THROUGH into a cell (the C#'s CharJudged(WrongChar)), carrying the
             // cell index and the line index it landed on. Display only (backlog 316).
             this.onTypoLanded = null;
+            // A space crossed a word gap holding a typo: an accepted press that judges no cell. Display
+            // only, for the rolling WPM (the C# calls pushRollingSample there directly).
+            this.onTypoGapCrossed = null;
             // TypingEngine.ComboRestored: a corrected typo just resumed the streak its wrong
             // keypress broke, carrying how much combo was put back. Raised with combo and maxCombo
             // already restored and BEFORE the corrected retype is judged.
@@ -2181,6 +2184,7 @@
             if (c === ' ' && cell.expected === ' ' && cell.state === 'wrong') {
                 this.totalKeypresses++;
                 this.correctKeypresses++;
+                if (this.onTypoGapCrossed) this.onTypoGapCrossed();
 
                 this.caretIndex++;
                 this.autoSkipForward();
