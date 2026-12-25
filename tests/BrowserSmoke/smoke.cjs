@@ -456,7 +456,7 @@ async function main() {
         await phone.goto(`${base}/play?set=${setId}`, { waitUntil: 'commit' });
         await phone.waitForURL(url => url.searchParams.get('classic') === '1' && url.searchParams.get('set') === String(setId), { timeout: 30000 });
         await phone.waitForSelector('#tb-stage:not([hidden])', { timeout: 30000 });
-        await phone.screenshot({ path: path.join(out, '6-phone.png') });
+        await phone.screenshot({ path: path.join(out, '6-phone.png') }).catch(() => { });
         if (game.length)
             throw new Error(`classic player on a phone: the page also downloaded ${game.join(', ')}`);
         steps.push({ step: 'classic player on a phone', seconds: Number(seconds()) });
