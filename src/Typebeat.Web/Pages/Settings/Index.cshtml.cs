@@ -384,10 +384,10 @@ public sealed class IndexModel(
                 ? await ProfileMedia.WriteBannerAsync(upload, id, version, store, HttpContext.RequestAborted)
                 : await ProfileMedia.WriteAvatarAsync(upload, id, version, store, HttpContext.RequestAborted);
         }
-        catch (UnreadableImageException)
+        catch (UnreadableImageException ex)
         {
-            // Not an image, an unsupported format, corrupt bytes, or above the pixel budget.
-            return await failAsync(id, "Must be PNG/JPEG");
+            // Above CoverGenerator.MaxSourcePixels, or not an image, an unsupported format or corrupt bytes.
+            return await failAsync(id, ex.TooManyPixels ? "Too many pixels (at most 8192 x 8192)" : "Must be PNG, JPEG or WebP");
         }
 
         string? previousKey;

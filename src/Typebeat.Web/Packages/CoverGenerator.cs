@@ -85,7 +85,7 @@ public sealed class CoverGenerator
         var info = codec.Info;
 
         if ((long)info.Width * info.Height > maxPixels)
-            throw new UnreadableImageException($"The image is {info.Width}x{info.Height}, above the {maxPixels} pixel budget.");
+            throw new UnreadableImageException($"The image is {info.Width}x{info.Height}, above the {maxPixels} pixel budget.", tooManyPixels: true);
 
         // Null when the pixel data is corrupt past the header.
         using var bitmap = SKBitmap.Decode(codec)

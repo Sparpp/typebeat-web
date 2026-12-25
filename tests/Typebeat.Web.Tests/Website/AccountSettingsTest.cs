@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.RegularExpressions;
 using Dapper;
 using Newtonsoft.Json.Linq;
 using Npgsql;
@@ -150,6 +152,55 @@ public class AccountSettingsTest
             Assert.That(image.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             Assert.That(image.Content.Headers.ContentType?.MediaType, Is.EqualTo("image/jpeg"));
         });
+    }
+
+    [Test]
+    public async Task ARefusedPicture_IsToldApart_WrongFileOrTooManyPixels()
+    {
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        await SeedAndLoginAsync(client);
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(await refusalAsync(client, "Avatar", "not a picture"u8.ToArray()), Is.EqualTo("Must be PNG, JPEG or WebP"));
+            Assert.That(await refusalAsync(client, "Banner", pngOf(10_000, 8_000)), Is.EqualTo("Too many pixels (at most 8192 x 8192)"));
+        });
+    }
+
+    private static async Task<string> refusalAsync(HttpClient client, string handler, byte[] bytes)
+    {
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/settings");
+        using var form = new MultipartFormDataContent { { new StringContent(token), "__RequestVerificationToken" } };
+        form.Add(new ByteArrayContent(bytes), handler.ToLowerInvariant(), "picture.png");
+
+        using var response = await client.PostAsync($"/settings?handler={handler}", form);
+        string html = await response.Content.ReadAsStringAsync();
+        return Regex.Match(html, "<div class=\"alert-error\">([^<]*)</div>").Groups[1].Value;
+    }
+
+    /// <summary>The small PNG with other dimensions in its header, which is all that is read of a picture too large.</summary>
+    private static byte[] pngOf(int width, int height)
+    {
+        byte[] png = Convert.FromBase64String(PngBase64);
+        BinaryPrimitives.WriteInt32BigEndian(png.AsSpan(16), width);
+        BinaryPrimitives.WriteInt32BigEndian(png.AsSpan(20), height);
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(29), crc32(png.AsSpan(12, 17)));
+        return png;
+
+        static uint crc32(ReadOnlySpan<byte> data)
+        {
+            uint crc = 0xFFFFFFFF;
+
+            foreach (byte b in data)
+            {
+                crc ^= b;
+                for (int i = 0; i < 8; i++)
+                    crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+            }
+
+            return ~crc;
+        }
     }
 
     [Test]
