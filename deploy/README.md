@@ -225,7 +225,7 @@ report a transport failure client-side, is this runbook's case.
    channel that is not our origin (DM, drive link). Land it on the box, then verify it before
    touching the API:
    ```
-   ls -l /root/ingest/package.osz                # must be under 95 MiB (PackageValidator cap)
+   ls -l /root/ingest/package.osz                # at most 100 MiB (PackageValidator cap)
    sha256sum /root/ingest/package.osz            # cross-check against the user's own hash
    unzip -t /root/ingest/package.osz             # archive must be intact
    unzip -p /root/ingest/package.osz '*.osu' | grep -iE 'BeatmapID|BeatmapSetID'
@@ -315,7 +315,7 @@ Caveats:
 - **Rate limit: 12 uploads per hour per user** on the two upload routes, in-memory per app
   process. The user's failed attempts never reached the app so they did not count, but ask them
   to stop retrying while you work, and note the window resets when the app container restarts.
-- **Body cap: 100 MB** on the upload routes, with the package itself capped at 95 MiB. Going
+- **Body cap: 101 MiB** on the upload routes, with the package itself capped at 100 MiB. Going
   through `app:8080` bypasses Cloudflare's 100 MB proxied-body limit but neither of these.
 - The normal gates still apply: an unverified account 422s, a non-owner 403s, and a set already
   taken down (`status = 'removed'`) 422s. The token grants no extra authority.
