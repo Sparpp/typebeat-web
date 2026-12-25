@@ -112,6 +112,32 @@ public class SongReviewTest
     }
 
     [Test]
+    public async Task AReviewerWhoMadeADifficultyOfTheMap_DoesNotChangeItsSong()
+    {
+        await using var conn = await openAsync();
+        long guestId = await WebsiteFixture.SeedUserAsync("song guest", "song.guest@example.com", password);
+        await conn.ExecuteAsync("UPDATE users SET map_reviewer = true WHERE id = @guestId", new { guestId });
+        using var guest = await signedInAsync("song guest");
+        Assert.That(await guest.GetStringAsync($"/beatmapsets/{cover}"), Does.Contain("song-box"));
+
+        // Also after they left it.
+        await conn.ExecuteAsync(
+            """
+            WITH map AS (
+                INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+                VALUES (@cover, 'guest', 'guest', 60, 55, 2.0, 'guest.osu') RETURNING id)
+            INSERT INTO beatmap_collaborators (beatmap_id, user_id, accepted_at, ended_at) SELECT id, @guestId, now(), now() FROM map
+            """, new { cover, guestId });
+
+        long? before = await SongStore.SongOfAsync(conn, cover);
+        using var saved = await saveAsync(guest, cover, (await SongStore.SongOfAsync(conn, original)).ToString()!);
+
+        Assert.That(saved.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
+        Assert.That(await SongStore.SongOfAsync(conn, cover), Is.EqualTo(before));
+        Assert.That(await guest.GetStringAsync($"/beatmapsets/{cover}"), Does.Not.Contain("song-box"));
+    }
+
+    [Test]
     public async Task ASearch_ListsWhatItFinds_AndEscapesWhatWasTyped()
     {
         string found = await reviewer.GetStringAsync($"/beatmapsets/{cover}?song=tide+tables");

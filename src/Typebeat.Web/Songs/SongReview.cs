@@ -5,6 +5,7 @@ using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Scoring;
+using Typebeat.Web.Social;
 
 namespace Typebeat.Web.Songs;
 
@@ -28,8 +29,9 @@ public sealed record SongChoice(IReadOnlyList<SongChoice.Row> Songs, int Similar
 /// </summary>
 public sealed class SongReview(Db db, SongFinder finder, SongCatalogueService catalogue, CacheEviction eviction)
 {
-    /// <summary>Whether someone may change the song of a map: as with ranking it, not of their own unless they are an administrator.</summary>
-    public static bool MayChange(AuthedUser? user, long ownerId) => user?.CanReviewMaps == true && (user.IsAdmin || user.Id != ownerId);
+    /// <summary>Whether someone may change the song of a map: as with ranking it, not of one they worked on unless they are an administrator.</summary>
+    /// <param name="involved"><see cref="Collaborators.IsInvolvedAsync"/>.</param>
+    public static bool MayChange(AuthedUser? user, bool involved) => user?.CanReviewMaps == true && (user.IsAdmin || !involved);
 
     /// <summary>The mapset's song and the ones it may be of instead, or null while it has none.</summary>
     public async Task<SongChoice?> LoadAsync(NpgsqlConnection conn, long setId, string? search, CancellationToken ct = default)
@@ -87,7 +89,7 @@ public sealed class SongReview(Db db, SongFinder finder, SongCatalogueService ca
         long? ownerId = await conn.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
             $"SELECT s.owner_id FROM beatmapsets s WHERE s.id = @setId AND {ProfileScores.OnVisibleSet("s")} FOR UPDATE", new { setId }, tx, cancellationToken: ct));
 
-        if (ownerId is not { } owner || !MayChange(reviewer, owner))
+        if (ownerId is not { } owner || !MayChange(reviewer, await Collaborators.IsInvolvedAsync(conn, setId, reviewer.Id, tx, ct)))
             return false;
 
         var (before, after) = await SongStore.PickAsync(conn, catalogue.Current, setId, pick, ct);
