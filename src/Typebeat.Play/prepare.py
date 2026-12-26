@@ -244,6 +244,67 @@ for file in sorted((fw / 'Graphics/OpenGL').rglob('*.cs')):
     if 'using osuTK.Graphics.ES30;' in text:
         file.write_text(text.replace('using osuTK.Graphics.ES30;', 'using osuTK.Graphics.ES30;\nusing GL = osu.Framework.Platform.Browser.WebGL;', 1))
 
+# Mono WASM AOT's gsharedvt canonicalizer mismatches empty structs with explicit [StructLayout(Size=...)]
+# against LLVM's ABI, causing RuntimeError: function signature mismatch when EqualityComparer<T> crosses
+# AOT/interpreter boundaries. Give the padding structs explicit fields of the exact same size.
+shaders_types = fw / 'Graphics/Shaders/Types'
+patch(shaders_types / 'UniformPadding4.cs', '''    [StructLayout(LayoutKind.Sequential, Size = 4)]
+    public record struct UniformPadding4;''', '''    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 4)]
+    public record struct UniformPadding4
+    {
+        private readonly int pad;
+        public bool Equals(UniformPadding4 other) => true;
+        public override int GetHashCode() => 0;
+    }''')
+patch(shaders_types / 'UniformPadding8.cs', '''    [StructLayout(LayoutKind.Sequential, Size = 8)]
+    public record struct UniformPadding8;''', '''    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 8)]
+    public record struct UniformPadding8
+    {
+        private readonly long pad;
+        public bool Equals(UniformPadding8 other) => true;
+        public override int GetHashCode() => 0;
+    }''')
+patch(shaders_types / 'UniformPadding12.cs', '''    [StructLayout(LayoutKind.Sequential, Size = 12)]
+    public record struct UniformPadding12;''', '''    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 12)]
+    public record struct UniformPadding12
+    {
+        private readonly int pad0;
+        private readonly int pad1;
+        private readonly int pad2;
+        public bool Equals(UniformPadding12 other) => true;
+        public override int GetHashCode() => 0;
+    }''')
+
+# Avoid reallocating GPU uniform buffers on every update (use BufferSubData after initial allocation),
+# compare unmanaged uniform structs by raw bytes (faster and avoids generic EqualityComparer gsharedvt calls),
+# and skip unnecessary unbinding on WebGL2 where WebGL.cs tracks buffer state.
+ubo = fw / 'Graphics/OpenGL/Buffers/GLUniformBuffer.cs'
+patch(ubo, '        private int uboId;', '        private int uboId;\n        private bool initialised;')
+patch(ubo, '''                if (value.Equals(data))
+                    return;''', f'''                if ({browser}
+                    ? MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref value, 1)).SequenceEqual(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)))
+                    : value.Equals(data))
+                    return;''')
+patch(ubo, '''            GL.BindBuffer(BufferTarget.UniformBuffer, uboId);
+            GL.BufferData(BufferTarget.UniformBuffer, size, ref data, BufferUsageHint.DynamicDraw);
+            GL.BindBuffer(BufferTarget.UniformBuffer, 0);''', f'''            GL.BindBuffer(BufferTarget.UniformBuffer, uboId);
+            if ({browser} && initialised)
+                GL.BufferSubData(BufferTarget.UniformBuffer, IntPtr.Zero, size, ref data);
+            else
+            {{
+                GL.BufferData(BufferTarget.UniformBuffer, size, ref data, BufferUsageHint.DynamicDraw);
+                initialised = true;
+            }}
+            if (!{browser})
+                GL.BindBuffer(BufferTarget.UniformBuffer, 0);''')
+
+# On WebGL2, renderbuffer contents are preserved across binds within the context, so avoid
+# reallocating GPU storage and invalidating attachments on every framebuffer bind/unbind.
+rbo = fw / 'Graphics/OpenGL/Buffers/GLRenderBuffer.cs'
+patch(rbo, 'if (renderer.IsEmbedded || internalSize.X < size.X || internalSize.Y < size.Y)',
+      f'if ((renderer.IsEmbedded && !{browser}) || internalSize.X < size.X || internalSize.Y < size.Y)')
+patch(rbo, 'if (renderer.IsEmbedded)', f'if (renderer.IsEmbedded && !{browser})')
+
 # Audio: Web Audio components in place of BASS. Everything shares one thread, so audio work runs inline.
 audio = fw / 'Audio'
 patch(audio / 'AudioComponent.cs', 'protected bool CanPerformInline =>\n            ThreadSafety.IsAudioThread', f'protected bool CanPerformInline =>\n            {browser} || ThreadSafety.IsAudioThread')
@@ -308,6 +369,16 @@ for model in sorted(client.rglob('*.cs')):
 # The resource assembly's payload is served from memory packs (see BrowserResources).
 patch(client / 'OsuGameBase.cs', 'Resources.AddStore(new DllResourceStore(OsuResources.ResourceAssembly));',
       f'Resources.AddStore({browser} ? osu.Framework.Platform.Browser.BrowserResources.Game : new DllResourceStore(OsuResources.ResourceAssembly));')
+# LocalCachedBeatmapMetadataSource is already disabled (Available => false); skip its native SQLite P/Invoke on browser
+# so SQLitePCLRaw can be safely trimmed without invoking missing varargs native imports.
+patch(client / 'Beatmaps/LocalCachedBeatmapMetadataSource.cs', '''                // required to initialise native SQLite libraries on some platforms.
+                Batteries_V2.Init();
+                raw.sqlite3_config(2 /*SQLITE_CONFIG_MULTITHREAD*/);''', f'''                if (!{browser})
+                {{
+                    // required to initialise native SQLite libraries on some platforms.
+                    Batteries_V2.Init();
+                    raw.sqlite3_config(2 /*SQLITE_CONFIG_MULTITHREAD*/);
+                }}''')
 
 # A map's own volume, which the game bakes into the song's samples through BASS, is applied by the page as the song plays.
 patch(client / 'Audio/ScaledAudioStore.cs', 'return ScaledAudio.Open(source, gain);',

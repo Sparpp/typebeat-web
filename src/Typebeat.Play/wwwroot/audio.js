@@ -174,6 +174,10 @@ export function createAudio(exports) {
                 source.loopEnd = buffer.duration;
             }
             source.connect(voice.input);
+            source.onended = () => {
+                source.disconnect();
+                if (voice.source === source) voice.source = null;
+            };
             source.start(0, Math.min(Math.max(0, offset), buffer.duration));
             voice.source = source;
             voice.rate = rate;
@@ -216,21 +220,32 @@ export function createAudio(exports) {
         amplitudes(id, view) {
             const voice = voices.get(id);
             if (!voice?.analyser) return;
-            const out = voice.out ??= new Float64Array(view.length);
+            const isFloat = view instanceof Float64Array || view instanceof Float32Array;
+            const floats = isFloat ? view.length : (view.length >>> 2);
+            const out = isFloat ? view : (voice.out?.length === floats ? voice.out : (voice.out = new Float32Array(floats), voice.outBytes = new Uint8Array(voice.out.buffer), voice.out));
             const analyser = voice.analyser;
-            voice.time ??= new Float32Array(analyser.fftSize);
-            voice.frequency ??= new Float32Array(analyser.frequencyBinCount);
-            analyser.getFloatTimeDomainData(voice.time);
-            analyser.getFloatFrequencyData(voice.frequency);
+            const time = voice.time ??= new Float32Array(analyser.fftSize);
+            const freq = voice.frequency ??= new Float32Array(analyser.frequencyBinCount);
+            analyser.getFloatTimeDomainData(time);
+            analyser.getFloatFrequencyData(freq);
             let peak = 0;
-            for (const sample of voice.time) peak = Math.max(peak, Math.abs(sample));
-            out[0] = out[1] = Math.min(1, peak);
-            const count = Math.min(voice.frequency.length, out.length - 2);
-            for (let i = 0; i < count; i++) {
-                const db = voice.frequency[i];
-                out[i + 2] = Number.isFinite(db) ? Math.min(1, Math.pow(10, db / 20)) : 0;
+            for (let i = 0; i < time.length; i++) {
+                const s = time[i];
+                const a = s < 0 ? -s : s;
+                if (a > peak) peak = a;
             }
-            view.set(out);
+            out[0] = out[1] = peak > 1 ? 1 : peak;
+            const count = Math.min(freq.length, floats - 2);
+            // ln(10) / 20 ~= 0.11512925464970229
+            for (let i = 0; i < count; i++) {
+                const db = freq[i];
+                if (db <= -160 || !Number.isFinite(db)) out[i + 2] = 0;
+                else {
+                    const amp = Math.exp(db * 0.11512925464970229);
+                    out[i + 2] = amp > 1 ? 1 : amp;
+                }
+            }
+            if (!isFloat) view.set(voice.outBytes);
         },
     };
 }

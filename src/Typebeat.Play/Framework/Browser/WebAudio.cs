@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.JavaScript;
 using System.Threading.Tasks;
 using ManagedBass;
@@ -22,7 +23,20 @@ namespace osu.Framework.Platform.Browser
         private const string module = "audio";
 
         [JSImport("now", module)]
-        internal static partial double Now();
+        private static partial double nowNative();
+
+        private static bool hasFrameNow;
+        private static double frameNow;
+
+        internal static void BeginFrame(double now)
+        {
+            frameNow = now;
+            hasFrameNow = true;
+        }
+
+        internal static void EndFrame() => hasFrameNow = false;
+
+        internal static double Now() => hasFrameNow ? frameNow : nowNative();
 
         [JSImport("decode", module)]
         private static partial int decode([JSMarshalAs<JSType.MemoryView>] Span<byte> data);
@@ -61,7 +75,7 @@ namespace osu.Framework.Platform.Browser
         internal static partial void DisposeVoice(int voice);
 
         [JSImport("amplitudes", module)]
-        private static partial void amplitudes(int voice, [JSMarshalAs<JSType.MemoryView>] Span<double> data);
+        private static partial void amplitudes(int voice, [JSMarshalAs<JSType.MemoryView>] Span<byte> data);
 
         private static readonly Dictionary<int, Action<double>> pending = new Dictionary<int, Action<double>>();
 
@@ -118,16 +132,15 @@ namespace osu.Framework.Platform.Browser
             release(buffer);
         }
 
-        private static readonly double[] amplitude_data = new double[ChannelAmplitudes.AMPLITUDES_SIZE + 2];
+        private static readonly float[] amplitude_data = new float[ChannelAmplitudes.AMPLITUDES_SIZE + 2];
 
         internal static ChannelAmplitudes Amplitudes(int voice)
         {
-            amplitudes(voice, amplitude_data);
+            amplitudes(voice, MemoryMarshal.AsBytes(amplitude_data.AsSpan()));
 
             var frequencies = new float[ChannelAmplitudes.AMPLITUDES_SIZE];
-            for (int i = 0; i < frequencies.Length; i++)
-                frequencies[i] = (float)amplitude_data[i + 2];
-            return new ChannelAmplitudes((float)amplitude_data[0], (float)amplitude_data[1], frequencies);
+            Array.Copy(amplitude_data, 2, frequencies, 0, frequencies.Length);
+            return new ChannelAmplitudes(amplitude_data[0], amplitude_data[1], frequencies);
         }
 
         internal static byte[] ReadAll(Stream stream)
@@ -250,6 +263,8 @@ namespace osu.Framework.Platform.Browser
         private bool sounding;
 
         private double currentTime;
+        private ChannelAmplitudes cachedAmplitudes;
+        private bool amplitudesValid;
 
         public TrackWebAudio(Stream data, string name)
             : base(name)
@@ -332,6 +347,7 @@ namespace osu.Framework.Platform.Browser
         protected override void UpdateState()
         {
             base.UpdateState();
+            amplitudesValid = false;
 
             if (!isLoaded)
             {
@@ -449,7 +465,22 @@ namespace osu.Framework.Platform.Browser
             return Task.FromResult(clamped == seek);
         }
 
-        public override ChannelAmplitudes CurrentAmplitudes => voice != 0 && sounding ? WebAudio.Amplitudes(voice) : ChannelAmplitudes.Empty;
+        public override ChannelAmplitudes CurrentAmplitudes
+        {
+            get
+            {
+                if (voice == 0 || !sounding)
+                    return ChannelAmplitudes.Empty;
+
+                if (!amplitudesValid)
+                {
+                    cachedAmplitudes = WebAudio.Amplitudes(voice);
+                    amplitudesValid = true;
+                }
+
+                return cachedAmplitudes;
+            }
+        }
 
         protected override void Dispose(bool disposing)
         {

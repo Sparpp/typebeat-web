@@ -4,7 +4,7 @@
 
 ## Build from a clean checkout
 
-Use Git, Python 3.12 or later, curl and the .NET 10 SDK. CI also installs .NET 8 for the resource project. The untrimmed client uses the SDK's WebAssembly runtime without the optional wasm-tools workload. Follow the [website instructions](../README.md#building) for PostgreSQL.
+Use Git, Python 3.12 or later, curl and the .NET 10 SDK. CI also installs .NET 8 for the resource project and the `wasm-tools` workload so release builds compile hot game and framework paths with Profile-Guided WebAssembly AOT + SIMD (using `src/Typebeat.Play/typebeat.aotprofile.gz`). Locally, `stage.py` automatically enables AOT when `wasm-tools` is installed and falls back to the interpreted runtime otherwise (`--no-aot` skips AOT; `--require-aot` fails if `wasm-tools` is absent). Follow the [website instructions](../README.md#building) for PostgreSQL.
 
 From the repository root, with read access to the private assets repository, run
 
@@ -81,7 +81,7 @@ Online covers, avatars, backgrounds and flags use the game's trusted-domain chec
 
 ## Japanese lyrics
 
-The build compresses the four IPAdic 0.10.0 files separately. Together they download as about 13 MiB and occupy about 50.5 MiB after decompression. Before boot, the page supplies them to the browser version of LibNMeCab 0.10.1. The tagger pins those arrays in place of memory-mapped files. The importer's two reading indexes share the same bytes. The ruleset calls the IPA tagger, Kawazu text classifier and Hepburn division constructor directly so a synchronous lyric lookup never waits on a queued parse task. The browser copy of Kawazu 1.1.4 exposes that classifier. Dictionary and NMeCab notices are in `/client/packs/notices.txt`.
+The build compresses the four IPAdic 0.10.0 files separately. Together they download as about 13 MiB and occupy about 50.5 MiB in JavaScript memory after decompression. The browser version of LibNMeCab 0.10.1 reads slices directly from JavaScript on demand instead of copying the full dictionary into WebAssembly linear memory at boot. The ruleset calls the IPA tagger, Kawazu text classifier and Hepburn division constructor directly so a synchronous lyric lookup never waits on a queued parse task. The browser copy of Kawazu 1.1.4 exposes that classifier. Dictionary and NMeCab notices are in `/client/packs/notices.txt`.
 
 To check the actual ruleset in a running page, use the browser console after loading `/play`.
 

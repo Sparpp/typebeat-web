@@ -149,6 +149,9 @@ jobs:
             8.0.x
             10.0.x
 
+      - name: Install wasm-tools workload for WebAssembly AOT
+        run: dotnet workload install wasm-tools
+
       - name: Build and stage the WebAssembly client
         run: python3 src/Typebeat.Play/build.py --automation
 
@@ -219,6 +222,9 @@ jobs:
           dotnet-version: |
             8.0.x
             10.0.x
+
+      - name: Install wasm-tools workload for WebAssembly AOT
+        run: dotnet workload install wasm-tools
 
       # Only the published browser files and the pinned aligner enter the server
       # build context. Both submodules and the generated source stay on the runner.

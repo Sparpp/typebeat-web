@@ -69,6 +69,18 @@ function fetchPack(name) {
     }, undefined, 6);
 }
 
+// Extract only the TBPK header bytes so BrowserResources can index a pack while the payload stays in JS.
+function packHeader(pack) {
+    const view = new DataView(pack.buffer, pack.byteOffset, pack.byteLength);
+    const count = view.getInt32(4, true);
+    let pos = 8;
+    for (let i = 0; i < count; i++) {
+        const nameLen = view.getUint16(pos, true);
+        pos += 2 + nameLen + 4;
+    }
+    return pack.subarray(0, pos);
+}
+
 const message = document.getElementById('song-status');
 const fullscreen = document.getElementById('game-fullscreen');
 if (window.self !== window.top) document.body.classList.add('embedded');
@@ -140,23 +152,70 @@ try {
     const songs = fetchSongs();
     songs.catch(() => { }); // told once the game is up
     const gamePacks = ['core', 'fonts', 'samples'].map(fetchPack);
-    const dictionary = Promise.all(['char.bin', 'matrix.bin', 'sys.dic', 'unk.dic'].map(async name => [name, await fetchPack(name)]));
+    // Download & decompress IPAdic files sequentially to minimize peak JS memory, and keep them
+    // in JS memory until a Japanese lyric lookup actually requests them into WebAssembly.
+    const dictionary = (async () => {
+        const map = new Map();
+        for (const name of ['char.bin', 'unk.dic', 'matrix.bin', 'sys.dic'])
+            map.set(name, await fetchPack(name));
+        return map;
+    })();
     const shaderPack = fetchPack('shaders');
 
+    // Warm up Mono's jiterpreter much faster for a 60fps game loop (defaults wait for 5000 hits,
+    // which takes ~83s for per-frame methods) and raise trace/table caps for osu-framework's footprint.
     const runtimeTask = dotnet
-        .withConfig({ onDownloadResourceProgress: (done, total) => report('runtime', done, total) })
+        .withConfig({
+            onDownloadResourceProgress: (done, total) => report('runtime', done, total),
+            runtimeOptions: [
+                '--jiterpreter-minimum-trace-hit-count=250',
+                '--jiterpreter-minimum-trace-value=12',
+                '--jiterpreter-jit-call-hit-count=100',
+                '--jiterpreter-interp-entry-hit-count=100',
+                '--jiterpreter-table-size=16384',
+                '--jiterpreter-wasm-bytes-limit=33554432',
+            ],
+        })
         .create();
 
     const [runtime, shaders, files, ...packs] = await Promise.all([runtimeTask, shaderPack, dictionary, ...gamePacks]);
     const heap = () => runtime.localHeapViewU8();
-    const { api: gl } = createGL(canvas, heap);
+    const { api: gl, software } = createGL(canvas, heap);
     reloadWhenLost(canvas);
 
     const framework = await runtime.getAssemblyExports('osu.Framework.dll');
     const browser = framework.osu.Framework.Platform.Browser;
     const audio = createAudio(browser.WebAudio);
-    const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard, files: browser.BrowserFiles });
+    const host = createHost(canvas, { window: browser.BrowserWindow, clipboard: browser.BrowserClipboard, files: browser.BrowserFiles, software });
 
+    const jsPacks = [];
+    const registerPack = (resources, data) => {
+        if (typeof resources.AddGamePackIndex === 'function' && data.byteLength >= 8) {
+            const id = jsPacks.length;
+            jsPacks.push(data);
+            resources.AddGamePackIndex(id, packHeader(data));
+        } else {
+            resources.AddGamePack(data);
+        }
+    };
+
+    const dictFiles = files;
+    runtime.setModuleImports('resources', {
+        readPack(packId, offset, dest) {
+            const pack = jsPacks[packId];
+            if (pack) dest.set(pack.subarray(offset, offset + dest.length));
+        },
+        dictionaryLength(name) {
+            return dictFiles.get(name)?.byteLength ?? 0;
+        },
+        readDictionary(name, dest) {
+            const data = dictFiles.get(name);
+            if (!data) return;
+            dest.set(data);
+            // Once copied into WASM linear memory, free the JS copy.
+            dictFiles.delete(name);
+        },
+    });
     runtime.setModuleImports('catalog', { songStatus, clearedMap });
     runtime.setModuleImports('session', session.imports);
     runtime.setModuleImports('gl', gl);
@@ -169,31 +228,40 @@ try {
     runtime.setModuleImports('storage', saved.imports);
     const restored = await saved.restore(browser.BrowserStorage);
     if (restored.count) console.log(`Restored ${restored.count} files (${(restored.bytes / 1048576).toFixed(1)} MB).`);
-    for (const pack of packs) browser.BrowserResources.AddGamePack(pack);
+    for (const pack of packs) registerPack(browser.BrowserResources, pack);
     browser.BrowserShaders.AddPack(shaders);
 
     const { Typebeat } = await runtime.getAssemblyExports('Typebeat.Play.dll');
-    if (Typebeat.Play.Program.AutomationState) globalThis.typebeat = { runtime }; // for tests/BrowserSmoke
-    for (const [name, data] of files)
-        Typebeat.Play.Program.InstallDictionary(name, data);
-    files.length = 0; // the shared managed arrays now own the dictionary
+    if (Typebeat.Play.Program.AutomationState) globalThis.typebeat = { runtime, audio }; // for tests/BrowserSmoke
 
     status.textContent = 'Starting';
 
     // Main does nothing, but running it makes Typebeat.Play the entry assembly, as on desktop.
     await runtime.runMain();
 
-    const size = () => {
-        const scale = host.scale();
-        const width = Math.max(1, Math.round(canvas.clientWidth * scale));
-        const height = Math.max(1, Math.round(canvas.clientHeight * scale));
-        if (canvas.width !== width || canvas.height !== height) {
-            canvas.width = width;
-            canvas.height = height;
+    let canvasScale = 1;
+    let canvasWidth = 1;
+    let canvasHeight = 1;
+    let sizeDirty = true;
+    const markSizeDirty = () => { sizeDirty = true; };
+    window.addEventListener('resize', markSizeDirty, { passive: true });
+    document.addEventListener('fullscreenchange', markSizeDirty);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(markSizeDirty).observe(canvas);
+
+    const syncSize = () => {
+        if (!sizeDirty) return;
+        sizeDirty = false;
+        const cssW = canvas.clientWidth || window.innerWidth || 1;
+        const cssH = canvas.clientHeight || window.innerHeight || 1;
+        canvasScale = host.scale(cssW, cssH);
+        canvasWidth = Math.max(1, Math.round(cssW * canvasScale));
+        canvasHeight = Math.max(1, Math.round(cssH * canvasScale));
+        if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) {
+            canvas.width = canvasWidth;
+            canvas.height = canvasHeight;
         }
-        return scale;
     };
-    size();
+    syncSize();
 
     Typebeat.Play.Program.Boot(location.origin, await signedIn);
     session.attach(Typebeat.Play.Program);
@@ -210,7 +278,7 @@ try {
     canvas.focus({ preventScroll: true });
 
     // What only some screens use arrives in the background.
-    fetchPack('extra').then(pack => browser.BrowserResources.AddGamePack(pack)).catch(console.warn);
+    fetchPack('extra').then(pack => registerPack(browser.BrowserResources, pack)).catch(console.warn);
 
     const listed = loadSongs(Typebeat.Play.Program, songs).catch(error => {
         console.warn(error);
@@ -224,8 +292,8 @@ try {
     const run = () => {
         if (stopped) return;
         try {
-            const scale = size();
-            gameWindow.Frame(canvas.width, canvas.height, scale);
+            if (sizeDirty) syncSize();
+            gameWindow.Frame(canvasWidth, canvasHeight, canvasScale, audio.now?.() ?? 0);
             running = true;
         } catch (error) {
             stopped = true;

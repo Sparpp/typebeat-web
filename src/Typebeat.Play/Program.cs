@@ -39,6 +39,23 @@ public static partial class Program
     [JSExport]
     public static void InstallDictionary(string name, byte[] data) => NMeCab.Core.MemoryMappedFileLoader.Install(name, data);
 
+    [JSImport("dictionaryLength", "resources")]
+    private static partial int dictionaryLength(string name);
+
+    [JSImport("readDictionary", "resources")]
+    private static partial void readDictionary(string name, [JSMarshalAs<JSType.MemoryView>] Span<byte> destination);
+
+    private static byte[]? fetchDictionary(string name)
+    {
+        int length = dictionaryLength(name);
+        if (length <= 0)
+            return null;
+
+        byte[] data = new byte[length];
+        readDictionary(name, data);
+        return data;
+    }
+
     [JSExport]
     public static string Romanise(string text) => typebeat.Game.Rulesets.TypeBeat.Beatmaps.LyricOriginals.RomaniseWord(text, "ja").Text;
 
@@ -82,6 +99,10 @@ public static partial class Program
     [JSExport]
     public static void Boot(string apiUrl, string? session)
     {
+        NMeCab.Core.MemoryMappedFileLoader.ExternalReader = fetchDictionary;
+        SixLabors.ImageSharp.Configuration.Default.MemoryAllocator = SixLabors.ImageSharp.Memory.MemoryAllocator.Create(
+            new SixLabors.ImageSharp.Memory.MemoryAllocatorOptions { MaximumPoolSizeMegabytes = 16 });
+
         // The game talks to the server that served the page.
         if (!string.IsNullOrEmpty(apiUrl))
             Environment.SetEnvironmentVariable("TYPEBEAT_API_URL", apiUrl);

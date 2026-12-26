@@ -1,5 +1,6 @@
 // WebGL2 answers for the GL calls of the framework's OpenGL renderer (see Framework/Browser/WebGL.cs).
 // Objects are handed to managed code as small integers; 0 is GL's "none".
+// Void draw/state commands arrive batched via flush(cmdPtr, cmdLen, dataPtr) once per frame.
 export function createGL(canvas, heap) {
     const gl = canvas.getContext('webgl2', {
         alpha: false,
@@ -29,43 +30,235 @@ export function createGL(canvas, heap) {
         return object;
     };
 
-    // Uniform locations belong to a program; they are numbered per program and looked up through it.
     const locations = [null];
-    let currentProgram = 0;
+    const invAttach = [0];
 
-    let u8 = heap(), f32 = new Float32Array(u8.buffer);
-    const bytes = () => {
-        if (u8.buffer.byteLength === 0 || u8.buffer !== heap().buffer) {
+    let u8 = heap();
+    let i32 = new Int32Array(u8.buffer);
+    let f32 = new Float32Array(u8.buffer);
+    const refreshHeap = () => {
+        // WebAssembly.Memory.grow() detaches the previous ArrayBuffer (byteLength becomes 0).
+        if (u8.buffer.byteLength === 0) {
             u8 = heap();
+            i32 = new Int32Array(u8.buffer);
             f32 = new Float32Array(u8.buffer);
         }
-        return u8;
     };
-    const floats = () => (bytes(), f32);
 
     const extensions = gl.getSupportedExtensions() || [];
     for (const name of ['EXT_color_buffer_float', 'OES_texture_float_linear', 'EXT_texture_filter_anisotropic'])
         if (extensions.includes(name)) gl.getExtension(name);
 
+    // Detect software rasterizers (SwiftShader / llvmpipe / Basic Render Driver) so the host can
+    // avoid multiplying pixel fill rate on HiDPI displays.
+    let software = false;
+    try {
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        const renderer = String((dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) ?? '');
+        software = /swiftshader|llvmpipe|software|basic render driver|lavapipe/i.test(renderer);
+    } catch { }
+
     const api = {
-        enable: cap => gl.enable(cap),
-        disable: cap => gl.disable(cap),
-        hint: (target, mode) => gl.hint(target, mode),
+        // Executes a flat command buffer written by WebGL.cs in a single WASM->JS call.
+        flush(cmdPtr, cmdLen, dataPtr) {
+            refreshHeap();
+            const cmd = i32;
+            const flt = f32;
+            const mem = u8;
+            const dataBase = dataPtr >>> 0;
+            let i = (cmdPtr >>> 0) >>> 2;
+            const end = i + cmdLen;
+
+            while (i < end) {
+                switch (cmd[i++]) {
+                    case 1: // ENABLE
+                        gl.enable(cmd[i++]);
+                        break;
+                    case 2: // DISABLE
+                        gl.disable(cmd[i++]);
+                        break;
+                    case 3: // HINT
+                        gl.hint(cmd[i++], cmd[i++]);
+                        break;
+                    case 4: // VIEWPORT
+                        gl.viewport(cmd[i++], cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 5: // SCISSOR
+                        gl.scissor(cmd[i++], cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 6: // CLEAR
+                        gl.clear(cmd[i++]);
+                        break;
+                    case 7: // CLEAR_COLOR
+                        gl.clearColor(flt[i], flt[i + 1], flt[i + 2], flt[i + 3]);
+                        i += 4;
+                        break;
+                    case 8: // CLEAR_DEPTH
+                        gl.clearDepth(flt[i++]);
+                        break;
+                    case 9: // CLEAR_STENCIL
+                        gl.clearStencil(cmd[i++]);
+                        break;
+                    case 10: { // COLOR_MASK
+                        const m = cmd[i++];
+                        gl.colorMask((m & 1) !== 0, (m & 2) !== 0, (m & 4) !== 0, (m & 8) !== 0);
+                        break;
+                    }
+                    case 11: // DEPTH_MASK
+                        gl.depthMask(cmd[i++] !== 0);
+                        break;
+                    case 12: // DEPTH_FUNC
+                        gl.depthFunc(cmd[i++]);
+                        break;
+                    case 13: // STENCIL_FUNC
+                        gl.stencilFunc(cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 14: // STENCIL_OP
+                        gl.stencilOp(cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 15: // BLEND_EQ_SEP
+                        gl.blendEquationSeparate(cmd[i++], cmd[i++]);
+                        break;
+                    case 16: // BLEND_FUNC_SEP
+                        gl.blendFuncSeparate(cmd[i++], cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 17: // PIXEL_STORE
+                        gl.pixelStorei(cmd[i++], cmd[i++]);
+                        break;
+                    case 18: { // BIND_BUFFER
+                        const target = cmd[i++], id = cmd[i++];
+                        gl.bindBuffer(target, id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 19: { // BIND_BUFFER_BASE
+                        const target = cmd[i++], index = cmd[i++], id = cmd[i++];
+                        gl.bindBufferBase(target, index, id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 20: // BUFFER_DATA_ZERO
+                        gl.bufferData(cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 21: { // BUFFER_DATA_INLINE
+                        const target = cmd[i++], size = cmd[i++], off = cmd[i++], usage = cmd[i++];
+                        gl.bufferData(target, mem, usage, dataBase + off, size);
+                        break;
+                    }
+                    case 22: { // BUFFER_SUB_INLINE
+                        const target = cmd[i++], offset = cmd[i++], size = cmd[i++], off = cmd[i++];
+                        gl.bufferSubData(target, offset, mem, dataBase + off, size);
+                        break;
+                    }
+                    case 23: { // BIND_VAO
+                        const id = cmd[i++];
+                        gl.bindVertexArray(id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 24: // ENABLE_ATTRIB
+                        gl.enableVertexAttribArray(cmd[i++]);
+                        break;
+                    case 25: // VERTEX_ATTRIB_PTR
+                        gl.vertexAttribPointer(cmd[i++], cmd[i++], cmd[i++], cmd[i++] !== 0, cmd[i++], cmd[i++]);
+                        break;
+                    case 26: // VERTEX_ATTRIB_IPTR
+                        gl.vertexAttribIPointer(cmd[i++], cmd[i++], cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 27: // DRAW_ELEMENTS
+                        gl.drawElements(cmd[i++], cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 28: // ACTIVE_TEXTURE
+                        gl.activeTexture(cmd[i++]);
+                        break;
+                    case 29: { // BIND_TEXTURE
+                        const target = cmd[i++], id = cmd[i++];
+                        gl.bindTexture(target, id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 30: { // TEX_PARAM_I
+                        const target = cmd[i++], name = cmd[i++], value = cmd[i++];
+                        if (name === 0x813A || name === 0x813B) gl.texParameterf(target, name, value);
+                        else if (name === 0x2800 && value !== 0x2600 && value !== 0x2601) break;
+                        else gl.texParameteri(target, name, value);
+                        break;
+                    }
+                    case 31: // GENERATE_MIPMAP
+                        gl.generateMipmap(cmd[i++]);
+                        break;
+                    case 32: { // BIND_FRAMEBUFFER
+                        const target = cmd[i++], id = cmd[i++];
+                        gl.bindFramebuffer(target, id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 33: { // FB_TEXTURE_2D
+                        const target = cmd[i++], attach = cmd[i++], texTarget = cmd[i++], id = cmd[i++], level = cmd[i++];
+                        gl.framebufferTexture2D(target, attach, texTarget, id === 0 ? null : objects[id], level);
+                        break;
+                    }
+                    case 34: { // INVALIDATE_FB
+                        const target = cmd[i++];
+                        invAttach[0] = cmd[i++];
+                        gl.invalidateFramebuffer(target, invAttach);
+                        break;
+                    }
+                    case 35: { // BIND_RENDERBUFFER
+                        const target = cmd[i++], id = cmd[i++];
+                        gl.bindRenderbuffer(target, id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 36: // RB_STORAGE
+                        gl.renderbufferStorage(cmd[i++], cmd[i++], cmd[i++], cmd[i++]);
+                        break;
+                    case 37: { // FB_RENDERBUFFER
+                        const target = cmd[i++], attach = cmd[i++], rbTarget = cmd[i++], id = cmd[i++];
+                        gl.framebufferRenderbuffer(target, attach, rbTarget, id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 38: { // USE_PROGRAM
+                        const id = cmd[i++];
+                        gl.useProgram(id === 0 ? null : objects[id]);
+                        break;
+                    }
+                    case 39: { // UNIFORM_BLOCK_BIND
+                        const prog = cmd[i++], idx = cmd[i++], binding = cmd[i++];
+                        gl.uniformBlockBinding(objects[prog], idx, binding);
+                        break;
+                    }
+                    case 40: // UNIFORM_1I
+                        gl.uniform1i(locations[cmd[i++]], cmd[i++]);
+                        break;
+                    case 41: // UNIFORM_1F
+                        gl.uniform1f(locations[cmd[i++]], flt[i++]);
+                        break;
+                    case 42: { // UNIFORM_2F
+                        const loc = locations[cmd[i++]];
+                        gl.uniform2f(loc, flt[i], flt[i + 1]);
+                        i += 2;
+                        break;
+                    }
+                    case 43: { // UNIFORM_3F
+                        const loc = locations[cmd[i++]];
+                        gl.uniform3f(loc, flt[i], flt[i + 1], flt[i + 2]);
+                        i += 3;
+                        break;
+                    }
+                    case 44: { // UNIFORM_4F
+                        const loc = locations[cmd[i++]];
+                        gl.uniform4f(loc, flt[i], flt[i + 1], flt[i + 2], flt[i + 3]);
+                        i += 4;
+                        break;
+                    }
+                    case 45: { // UNIFORM_MATRIX
+                        const loc = locations[cmd[i++]], size = cmd[i++], transpose = cmd[i++] !== 0, off = cmd[i++];
+                        const floatOff = (dataBase + off) >>> 2;
+                        if (size === 2) gl.uniformMatrix2fv(loc, transpose, flt, floatOff, 4);
+                        else if (size === 3) gl.uniformMatrix3fv(loc, transpose, flt, floatOff, 9);
+                        else gl.uniformMatrix4fv(loc, transpose, flt, floatOff, 16);
+                        break;
+                    }
+                }
+            }
+        },
+
         finish: () => gl.finish(),
-        viewport: (x, y, w, h) => gl.viewport(x, y, w, h),
-        scissor: (x, y, w, h) => gl.scissor(x, y, w, h),
-        clear: mask => gl.clear(mask),
-        clearColor: (r, g, b, a) => gl.clearColor(r, g, b, a),
-        clearDepth: d => gl.clearDepth(d),
-        clearStencil: s => gl.clearStencil(s),
-        colorMask: (r, g, b, a) => gl.colorMask(r, g, b, a),
-        depthMask: flag => gl.depthMask(flag),
-        depthFunc: func => gl.depthFunc(func),
-        stencilFunc: (func, ref, mask) => gl.stencilFunc(func, ref, mask),
-        stencilOp: (fail, zfail, zpass) => gl.stencilOp(fail, zfail, zpass),
-        blendEquationSeparate: (rgb, alpha) => gl.blendEquationSeparate(rgb, alpha),
-        blendFuncSeparate: (sr, dr, sa, da) => gl.blendFuncSeparate(sr, dr, sa, da),
-        pixelStore: (name, value) => gl.pixelStorei(name, value),
 
         getString: name => {
             const value = String(gl.getParameter(name) ?? '');
@@ -77,53 +270,41 @@ export function createGL(canvas, heap) {
 
         createBuffer: () => add(gl.createBuffer()),
         deleteBuffer: id => gl.deleteBuffer(remove(id)),
-        bindBuffer: (target, id) => gl.bindBuffer(target, get(id)),
-        bindBufferBase: (target, index, id) => gl.bindBufferBase(target, index, get(id)),
         bufferData: (target, size, pointer, usage) => {
+            refreshHeap();
             if (pointer === 0) gl.bufferData(target, size, usage);
-            else gl.bufferData(target, bytes(), usage, pointer >>> 0, size);
+            else gl.bufferData(target, u8, usage, pointer >>> 0, size);
         },
-        bufferSubData: (target, offset, size, pointer) => gl.bufferSubData(target, offset, bytes(), pointer >>> 0, size),
+        bufferSubData: (target, offset, size, pointer) => {
+            refreshHeap();
+            gl.bufferSubData(target, offset, u8, pointer >>> 0, size);
+        },
 
         createVertexArray: () => add(gl.createVertexArray()),
         deleteVertexArray: id => gl.deleteVertexArray(remove(id)),
-        bindVertexArray: id => gl.bindVertexArray(get(id)),
-        enableVertexAttribArray: index => gl.enableVertexAttribArray(index),
-        vertexAttribPointer: (index, size, type, normalized, stride, offset) => gl.vertexAttribPointer(index, size, type, normalized, stride, offset),
-        vertexAttribIPointer: (index, size, type, stride, offset) => gl.vertexAttribIPointer(index, size, type, stride, offset),
-        drawElements: (mode, count, type, offset) => gl.drawElements(mode, count, type, offset),
 
         createTexture: () => add(gl.createTexture()),
         deleteTexture: id => gl.deleteTexture(remove(id)),
-        activeTexture: unit => gl.activeTexture(unit),
-        bindTexture: (target, id) => gl.bindTexture(target, get(id)),
-        texParameteri: (target, name, value) => {
-            // Level-of-detail limits are float parameters in WebGL.
-            if (name === 0x813A || name === 0x813B) gl.texParameterf(target, name, value);
-            // The framework sets the magnification filter to its own enum's value (0 or 1), which
-            // desktop GL rejects and leaves at the default; do the same without the console warning.
-            else if (name === 0x2800 && value !== 0x2600 && value !== 0x2601) return;
-            else gl.texParameteri(target, name, value);
-        },
         texImage2D: (target, level, internalFormat, width, height, format, type, pointer) => {
             if (pointer === 0) gl.texImage2D(target, level, internalFormat, width, height, 0, format, type, null);
-            else gl.texImage2D(target, level, internalFormat, width, height, 0, format, type, bytes(), pointer >>> 0);
+            else {
+                refreshHeap();
+                gl.texImage2D(target, level, internalFormat, width, height, 0, format, type, u8, pointer >>> 0);
+            }
         },
-        texSubImage2D: (target, level, x, y, width, height, format, type, pointer) =>
-            gl.texSubImage2D(target, level, x, y, width, height, format, type, bytes(), pointer >>> 0),
-        generateMipmap: target => gl.generateMipmap(target),
-        readPixels: (x, y, width, height, format, type, pointer) => gl.readPixels(x, y, width, height, format, type, bytes(), pointer >>> 0),
+        texSubImage2D: (target, level, x, y, width, height, format, type, pointer) => {
+            refreshHeap();
+            gl.texSubImage2D(target, level, x, y, width, height, format, type, u8, pointer >>> 0);
+        },
+        readPixels: (x, y, width, height, format, type, pointer) => {
+            refreshHeap();
+            gl.readPixels(x, y, width, height, format, type, u8, pointer >>> 0);
+        },
 
         createFramebuffer: () => add(gl.createFramebuffer()),
         deleteFramebuffer: id => gl.deleteFramebuffer(remove(id)),
-        bindFramebuffer: (target, id) => gl.bindFramebuffer(target, get(id)),
-        framebufferTexture2D: (target, attachment, textureTarget, id, level) => gl.framebufferTexture2D(target, attachment, textureTarget, get(id), level),
-        invalidateFramebuffer: (target, attachment) => gl.invalidateFramebuffer(target, [attachment]),
         createRenderbuffer: () => add(gl.createRenderbuffer()),
         deleteRenderbuffer: id => gl.deleteRenderbuffer(remove(id)),
-        bindRenderbuffer: (target, id) => gl.bindRenderbuffer(target, get(id)),
-        renderbufferStorage: (target, format, width, height) => gl.renderbufferStorage(target, format, width, height),
-        framebufferRenderbuffer: (target, attachment, renderbufferTarget, id) => gl.framebufferRenderbuffer(target, attachment, renderbufferTarget, get(id)),
 
         createShader: type => add(gl.createShader(type)),
         deleteShader: id => gl.deleteShader(remove(id)),
@@ -138,10 +319,6 @@ export function createGL(canvas, heap) {
         linkProgram: id => gl.linkProgram(get(id)),
         getProgramParameter: (id, name) => Number(gl.getProgramParameter(get(id), name)),
         getProgramInfoLog: id => gl.getProgramInfoLog(get(id)) ?? '',
-        useProgram: id => {
-            currentProgram = id;
-            gl.useProgram(get(id));
-        },
         getUniformLocation: (program, name) => {
             const location = gl.getUniformLocation(get(program), name);
             if (location === null) return -1;
@@ -149,22 +326,9 @@ export function createGL(canvas, heap) {
             return locations.length - 1;
         },
         getUniformBlockIndex: (program, name) => gl.getUniformBlockIndex(get(program), name),
-        uniformBlockBinding: (program, index, binding) => gl.uniformBlockBinding(get(program), index, binding),
-        uniform1i: (location, value) => location >= 0 && gl.uniform1i(locations[location], value),
-        uniform1f: (location, value) => location >= 0 && gl.uniform1f(locations[location], value),
-        uniform2f: (location, x, y) => location >= 0 && gl.uniform2f(locations[location], x, y),
-        uniform3f: (location, x, y, z) => location >= 0 && gl.uniform3f(locations[location], x, y, z),
-        uniform4f: (location, x, y, z, w) => location >= 0 && gl.uniform4f(locations[location], x, y, z, w),
-        uniformMatrix: (location, size, transpose, pointer) => {
-            if (location < 0) return;
-            const data = floats(), offset = (pointer >>> 0) / 4, count = size * size;
-            if (size === 2) gl.uniformMatrix2fv(locations[location], transpose, data, offset, count);
-            else if (size === 3) gl.uniformMatrix3fv(locations[location], transpose, data, offset, count);
-            else gl.uniformMatrix4fv(locations[location], transpose, data, offset, count);
-        },
     };
 
-    return { gl, api };
+    return { gl, api, software };
 }
 
 // The browser takes the graphics away when the driver restarts, or as some computers wake up, and all that the game had
