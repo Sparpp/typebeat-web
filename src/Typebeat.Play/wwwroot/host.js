@@ -52,7 +52,7 @@ const usKeys = (() => {
 // The letters which a French and a German keyboard have in other places. One of them tells the others.
 const movedLetters = [{ KeyQ: 'a', KeyA: 'q', KeyW: 'z', KeyZ: 'w' }, { KeyY: 'z', KeyZ: 'y' }];
 
-export function createHost(canvas, { window: win, clipboard, files }) {
+export function createHost(canvas, { window: win, clipboard, files, software = false }) {
     let textActive = false;
     let composing = false;
     let locked = false;
@@ -72,9 +72,26 @@ export function createHost(canvas, { window: win, clipboard, files }) {
     field.className = 'text-input';
     document.body.append(field);
 
-    const scale = () => Math.min(window.devicePixelRatio || 1, 2);
+    // Cap backing pixels on extreme HiDPI displays (4K/3x) and software WebGL renderers so
+    // fragment-bound blur/masking shaders don't stall low-end GPUs, while keeping crisp 1440p+.
+    const maxPixels = software ? 1280 * 720 : 2560 * 1440;
+    const scale = (cssW = canvas.clientWidth, cssH = canvas.clientHeight) => {
+        const dpr = software ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+        const area = Math.max(1, cssW * cssH);
+        const cap = Math.sqrt(maxPixels / area);
+        return Math.min(dpr, Math.max(1, cap));
+    };
+
+    let cachedRect = null;
+    const invalidateRect = () => { cachedRect = null; };
+    const getRect = () => cachedRect ?? (cachedRect = canvas.getBoundingClientRect());
+    window.addEventListener('resize', invalidateRect, { passive: true });
+    window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
+    document.addEventListener('fullscreenchange', invalidateRect);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(invalidateRect).observe(canvas);
+
     const point = event => {
-        const rect = canvas.getBoundingClientRect();
+        const rect = getRect();
         return [(event.clientX - rect.left) * canvas.width / rect.width, (event.clientY - rect.top) * canvas.height / rect.height];
     };
 
@@ -319,7 +336,7 @@ export function createHost(canvas, { window: win, clipboard, files }) {
             field.value = '';
         },
         setTextInputRect: (x, y, width, height) => {
-            const bounds = canvas.getBoundingClientRect();
+            const bounds = getRect();
             field.style.left = `${bounds.left + x}px`;
             field.style.top = `${bounds.top + y + height}px`;
         },

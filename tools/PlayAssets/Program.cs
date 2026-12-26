@@ -59,7 +59,16 @@ foreach (string name in new[] { "char.bin", "matrix.bin", "sys.dic", "unk.dic" }
 string[] extraPrefixes =
 {
     "Samples.Multiplayer.",
+    "Samples.Results.",
+    "Samples.Gameplay.Argon.",
+    "Samples.Gameplay.ArgonPro.",
+    "Samples.Gameplay.drum-",
+    "Samples.Gameplay.soft-",
+    "Samples.Gameplay.normal-",
     "Skins.Legacy.",
+    "Skins.Retro.",
+    "Textures.Flags.",
+    "Textures.Gameplay.catch.",
 };
 
 // Sounds of osu!'s other modes and of screens this game does not have. No code can ask for them, so they are in no pack.

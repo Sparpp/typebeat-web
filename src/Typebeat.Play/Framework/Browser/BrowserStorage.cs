@@ -169,36 +169,57 @@ namespace osu.Framework.Platform.Browser
                 return;
 
             var present = new HashSet<string>(StringComparer.Ordinal);
+            var stack = new Stack<string>();
+            stack.Push(BrowserGameHost.STORAGE_ROOT);
 
-            foreach (string path in Directory.EnumerateFiles(BrowserGameHost.STORAGE_ROOT, "*", SearchOption.AllDirectories))
+            while (stack.Count > 0)
             {
-                if (!isKept(path))
-                    continue;
-
-                present.Add(path);
-                bool failed = false;
+                string dir = stack.Pop();
 
                 try
                 {
-                    var info = new FileInfo(path);
-                    var state = (info.Length, info.LastWriteTimeUtc.Ticks);
+                    foreach (string sub in Directory.EnumerateDirectories(dir))
+                    {
+                        string name = Path.GetFileName(sub);
+                        if (name.Equals("logs", StringComparison.Ordinal) || name.Equals("cache", StringComparison.Ordinal) || name.Equals("exports", StringComparison.Ordinal))
+                            continue;
+                        stack.Push(sub);
+                    }
 
-                    if (saved.TryGetValue(path, out var known) && (known == state || (!retry && known == not_stored && refused[path].State == state && Environment.TickCount64 < refused[path].Until)))
-                        continue;
+                    foreach (string path in Directory.EnumerateFiles(dir))
+                    {
+                        if (!isKept(path))
+                            continue;
 
-                    failed = known == not_stored;
-                    byte[] data = File.ReadAllBytes(path);
-                    saved[path] = state;
-                    storeFile(path, data);
-                }
-                catch (JSException e)
-                {
-                    Console.Error.WriteLine($"Could not save {path}: {e}");
-                    NotStored(path, failed);
+                        present.Add(path);
+                        bool failed = false;
+
+                        try
+                        {
+                            var info = new FileInfo(path);
+                            var state = (info.Length, info.LastWriteTimeUtc.Ticks);
+
+                            if (saved.TryGetValue(path, out var known) && (known == state || (!retry && known == not_stored && refused[path].State == state && Environment.TickCount64 < refused[path].Until)))
+                                continue;
+
+                            failed = known == not_stored;
+                            byte[] data = File.ReadAllBytes(path);
+                            saved[path] = state;
+                            storeFile(path, data);
+                        }
+                        catch (JSException e)
+                        {
+                            Console.Error.WriteLine($"Could not save {path}: {e}");
+                            NotStored(path, failed);
+                        }
+                        catch (IOException)
+                        {
+                            // Removed or being replaced in the meantime; the next sync sees how it ended up.
+                        }
+                    }
                 }
                 catch (IOException)
                 {
-                    // Removed or being replaced in the meantime; the next sync sees how it ended up.
                 }
             }
 
