@@ -10,7 +10,9 @@ namespace Typebeat.Web;
 /// members (and its <c>[Description]</c> names) minus the ones that are not ISO 3166-1 countries:
 /// <c>Unknown</c>, the old GeoIP pseudo-codes <c>A1</c> (anonymous proxy), <c>A2</c> (satellite),
 /// <c>AP</c> (Asia/Pacific), <c>O1</c> (other), and <c>EU</c>, <c>AN</c> and <c>FX</c> (Europe, the
-/// dissolved Netherlands Antilles and metropolitan France). <c>WireCompat</c>'s country pin compiles
+/// dissolved Netherlands Antilles and metropolitan France). Eight codes ISO only reserves are countries
+/// here too, because there is a flag for each: <c>AC</c>, <c>CP</c>, <c>CQ</c>, <c>DG</c>, <c>EA</c>,
+/// <c>IC</c>, <c>TA</c> and <c>UN</c>. <c>WireCompat</c>'s country pin compiles
 /// both and fails on any drift in either direction. A country the enum does not have yet (South
 /// Sudan, <c>SS</c>, is the one Cloudflare can send today) is therefore stored as unknown until the
 /// enum gains it first.</para>
@@ -40,6 +42,7 @@ public static class Countries
     /// <summary>Code to display name. Ordinal keys: codes are stored upper-case and compared exactly.</summary>
     public static readonly IReadOnlyDictionary<string, string> Names = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        ["AC"] = "Ascension Island",
         ["AD"] = "Andorra",
         ["AE"] = "United Arab Emirates",
         ["AF"] = "Afghanistan",
@@ -89,6 +92,8 @@ public static class Countries
         ["CM"] = "Cameroon",
         ["CN"] = "China",
         ["CO"] = "Colombia",
+        ["CP"] = "Clipperton Island",
+        ["CQ"] = "Sark",
         ["CR"] = "Costa Rica",
         ["CU"] = "Cuba",
         ["CV"] = "Cabo Verde",
@@ -97,11 +102,13 @@ public static class Countries
         ["CY"] = "Cyprus",
         ["CZ"] = "Czechia",
         ["DE"] = "Germany",
+        ["DG"] = "Diego Garcia",
         ["DJ"] = "Djibouti",
         ["DK"] = "Denmark",
         ["DM"] = "Dominica",
         ["DO"] = "Dominican Republic",
         ["DZ"] = "Algeria",
+        ["EA"] = "Ceuta and Melilla",
         ["EC"] = "Ecuador",
         ["EE"] = "Estonia",
         ["EG"] = "Egypt",
@@ -140,6 +147,7 @@ public static class Countries
         ["HR"] = "Croatia",
         ["HT"] = "Haiti",
         ["HU"] = "Hungary",
+        ["IC"] = "Canary Islands",
         ["ID"] = "Indonesia",
         ["IE"] = "Ireland",
         ["IL"] = "Israel",
@@ -253,6 +261,7 @@ public static class Countries
         ["SX"] = "Sint Maarten",
         ["SY"] = "Syrian Arab Republic",
         ["SZ"] = "Eswatini",
+        ["TA"] = "Tristan da Cunha",
         ["TC"] = "Turks and Caicos Islands",
         ["TD"] = "Chad",
         ["TF"] = "French Southern Territories",
@@ -272,6 +281,7 @@ public static class Countries
         ["UA"] = "Ukraine",
         ["UG"] = "Uganda",
         ["UM"] = "United States Minor Outlying Islands",
+        ["UN"] = "United Nations",
         ["US"] = "United States",
         ["UY"] = "Uruguay",
         ["UZ"] = "Uzbekistan",
