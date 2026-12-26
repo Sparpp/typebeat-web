@@ -277,7 +277,7 @@ hard top-10 cutoff):
 
 ```
 total_pp = Σ pp_i · decay^i     (best play i = 0, over ALL deduped plays)
-decay = 0.92, raised from the opening 0.85 (backlog 293), toward osu's 0.95 as the pool grows
+decay = 0.95, the same as osu!
 ```
 
 Which mapsets are of one song is stored (`beatmapsets.song_id`, `Songs/SongStore.cs`): the
@@ -286,16 +286,17 @@ its cuts, sped-up, slowed, live and acoustic versions, and covers with the same 
 song. A remix, mashup, medley, translation or parody is a song of its own. The profile's WPM
 counts the same way.
 
-With decay 0.92 the tail fades without ever hitting a cliff (the 10th play carries ~43% weight,
-the 20th ~19%, the 50th ~1.5%), so a deep pool of clears counts while the best plays stay
+With decay 0.95 the tail fades without ever hitting a cliff (the 10th play carries ~63% weight,
+the 20th ~38%, the 50th ~8%), so a deep pool of clears counts while the best plays stay
 dominant, and there is still no point where the next-best play contributes exactly nothing.
 
 The decay opened low (0.85, where the 10th play carried ~20% and the 20th ~3.9%) to keep the
-top plays dominant while the map count was small, with the standing instruction to raise it as
-there were more maps for depth to matter; backlog 293 took that step to 0.92. Only totals move
+top plays dominant while the map count was small, and rose as there were more maps for depth to
+matter: to 0.92 (backlog 293), then to osu!'s 0.95. Only totals move
 (everyone's rises, a deeper tail counting for more): per-play pp is untouched, so `VERSION`
-stays put and no stored row reprices. `total_pp` is **computed on read**, not stored, so this
-was, and the next bump stays, a one-line config change with no migration or recompute job.
+stays put and no stored row reprices. `total_pp` is **computed on read**, not stored, so a change
+is one line, with no migration or recompute job. The game's profile has its own copy of the number
+(`pp_weight_decay` in `PaginatedScoreContainer`), for the weight it shows beside each best play.
 
 ## What the system values
 
@@ -321,10 +322,11 @@ the opposite of what cumulative score rewards today.
   2026-09-06 one deleted it; this line is the rule again, without an exception.)
 * Custom DT/HT rates are **pp-ineligible only**; score-leaderboard ranking at every rate is
   preserved, nothing retroactively unranked.
-* Aggregation: **best play per song, weighted sum over all** with decay 0.92; no hard top-10
+* Aggregation: **best play per song, weighted sum over all** with decay 0.95; no hard top-10
   truncation. (Amended by backlog 162: the dedup unit was the beatmap until then, so clearing
   three difficulties of one song banked three weighted entries. Amended by backlog 293: decay
-  raised 0.85 to 0.92 as the ranked pool grew, moving totals only; per-play pp untouched.
+  raised 0.85 to 0.92 as the ranked pool grew, moving totals only; per-play pp untouched. Later
+  raised to osu!'s 0.95, in the same way.
   Amended by backlog 650: the unit was the mapset until then, so one song mapped by two mappers
   banked two entries.)
 * **NF priced at × 0.90** for pp (osu's value); omission would have made it a free mod.

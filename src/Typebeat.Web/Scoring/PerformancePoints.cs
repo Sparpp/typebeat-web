@@ -390,15 +390,15 @@ public static class PerformancePoints
     /// Decay of the per-play weighting in the total (see <see cref="PpRanking"/>): the i-th best
     /// deduped play contributes <c>pp_i · DECAY^i</c>.
     ///
-    /// <para>0.92 sits between the 0.85 the ranked pool started on and osu's 0.95: the tail counts
-    /// for real now (the 10th play carries ~43%, the 20th ~19%), so depth in a player's clears
-    /// moves the total while the best plays still dominate, and there is still no hard cutoff
-    /// where the 11th-best contributes exactly nothing. Raised from 0.85 (backlog 293) exactly as
-    /// the note here always said to do once the pool grew, and only totals moved: per-play pp is
-    /// untouched, so VERSION stays put and no stored row reprices. The last step towards 0.95
-    /// stays the same one-line change, the total being computed on read.</para>
+    /// <para>0.95 is osu!'s own number: the 10th play carries ~63% and the 20th ~38%, so depth in a
+    /// player's clears moves the total while the best plays still count most, and there is no hard
+    /// cutoff where the 11th-best contributes exactly nothing. It was 0.85 while there were few
+    /// maps, then 0.92. Only totals follow it: per-play pp is untouched, so a change needs no new
+    /// VERSION and reprices no stored row, the total being computed on read. The game's profile has
+    /// its own copy, for the weight it shows beside each play (pp_weight_decay in
+    /// PaginatedScoreContainer).</para>
     /// </summary>
-    public const double DECAY = 0.92;
+    public const double DECAY = 0.95;
 
     // ---- formula constants (v29 calibrated dials) ----
 
