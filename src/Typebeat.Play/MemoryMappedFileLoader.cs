@@ -9,9 +9,19 @@ namespace NMeCab.Core;
 public sealed class MemoryMappedFileLoader : IDisposable
 {
     // The importer, surface index and tagger all read the same immutable arrays.
+    // Arrays are pulled from JS on first Japanese lookup so players who do not load
+    // Japanese lyrics never allocate 50+ MB inside WebAssembly linear memory.
     private static readonly Dictionary<string, byte[]> files = new();
 
+    public static Func<string, byte[]?>? ExternalReader { get; set; }
+
     public static void Install(string name, byte[] data)
+    {
+        validate(name, data);
+        files[name] = data;
+    }
+
+    private static void validate(string name, byte[] data)
     {
         int size = name switch
         {
@@ -23,10 +33,22 @@ public sealed class MemoryMappedFileLoader : IDisposable
         };
         if (data.Length != size)
             throw new InvalidDataException($"Invalid IPAdic file {name}");
-        files.Add(name, data);
     }
 
-    public static byte[] Read(string path) => files[Path.GetFileName(path)];
+    public static byte[] Read(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (files.TryGetValue(name, out var cached))
+            return cached;
+
+        byte[]? loaded = ExternalReader?.Invoke(name);
+        if (loaded == null)
+            throw new KeyNotFoundException($"IPAdic file '{name}' is not installed.");
+
+        validate(name, loaded);
+        files[name] = loaded;
+        return loaded;
+    }
 
     private GCHandle handle;
     public long FileSize { get; private set; }

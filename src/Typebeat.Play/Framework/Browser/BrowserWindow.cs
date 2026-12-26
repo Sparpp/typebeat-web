@@ -66,13 +66,22 @@ namespace osu.Framework.Platform.Browser
 
         /// <summary>Runs one frame of the game. Called by the page from requestAnimationFrame.</summary>
         [JSExport]
-        internal static void Frame(int width, int height, double scale)
+        internal static void Frame(int width, int height, double scale, double audioNow)
         {
             var window = Current;
             if (window == null) return;
 
-            window.resize(width, height, (float)scale);
-            window.Update?.Invoke();
+            WebAudio.BeginFrame(audioNow);
+            try
+            {
+                window.resize(width, height, (float)scale);
+                window.Update?.Invoke();
+            }
+            finally
+            {
+                WebGL.Flush();
+                WebAudio.EndFrame();
+            }
         }
 
         [JSExport]
@@ -450,10 +459,8 @@ namespace osu.Framework.Platform.Browser
         public IntPtr CurrentContext => new IntPtr(1);
         public int? BackbufferFramebuffer => null;
 
-        /// <summary>The browser presents the canvas when the animation frame returns.</summary>
-        public void SwapBuffers()
-        {
-        }
+        /// <summary>Flushes batched WebGL2 commands before the browser presents the canvas.</summary>
+        public void SwapBuffers() => WebGL.Flush();
 
         public void CreateContext()
         {

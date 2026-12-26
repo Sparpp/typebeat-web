@@ -123,6 +123,11 @@ namespace osu.Framework.Platform.Browser
             var executionMode = Config.GetBindable<ExecutionMode>(FrameworkSetting.ExecutionMode);
             executionMode.Value = ExecutionMode.SingleThread;
             executionMode.Disabled = true;
+
+            // Skip the front-to-back opaque depth pre-pass: type!beat is almost entirely blended 2D
+            // UI/text, so traversing the DrawNode tree twice per frame in the WASM interpreter adds
+            // significant CPU and state-change overhead for minimal overdraw savings.
+            DebugConfig.SetValue(DebugSetting.BypassFrontToBackPass, true);
         }
     }
 

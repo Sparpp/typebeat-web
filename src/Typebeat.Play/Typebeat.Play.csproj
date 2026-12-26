@@ -8,13 +8,57 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <DebugType>none</DebugType>
-    <PublishTrimmed>false</PublishTrimmed>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
     <WasmBuildNative>false</WasmBuildNative>
     <InvariantGlobalization>false</InvariantGlobalization>
     <UseSystemResourceKeys>false</UseSystemResourceKeys>
     <WasmDebugLevel>0</WasmDebugLevel>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Preserve reflection-heavy game/framework/resource assemblies when partial trimming is enabled. -->
+    <TrimmerRootAssembly Include="Typebeat.Play" />
+    <TrimmerRootAssembly Include="osu.Framework" />
+    <TrimmerRootAssembly Include="typebeat.Game" />
+    <TrimmerRootAssembly Include="typebeat.Game.Rulesets.TypeBeat" />
+    <TrimmerRootAssembly Include="typebeat.Game.Resources" />
+    <TrimmerRootAssembly Include="Realm" />
+    <TrimmerRootAssembly Include="LibNMeCab" />
+    <TrimmerRootAssembly Include="Kawazu" />
+    <TrimmerRootAssembly Include="Newtonsoft.Json" />
+    <TrimmerRootAssembly Include="MessagePack" />
+    <TrimmerRootAssembly Include="System.Runtime.InteropServices.JavaScript" Condition="'$(WasmProfilers)' != ''" />
+    <!-- Desktop-only/unused binding assemblies: trim unused types (e.g. desktop GL/SDL/FFmpeg/Bass/Veldrid/Vortice)
+         while keeping game/framework/serialization assemblies untouched under TrimMode=partial. -->
+    <TrimmableAssembly Include="osuTK" />
+    <TrimmableAssembly Include="FFmpeg.AutoGen" />
+    <TrimmableAssembly Include="Commons.Music.Midi" />
+    <TrimmableAssembly Include="HidSharpCore" />
+    <TrimmableAssembly Include="SDL3-CS" />
+    <TrimmableAssembly Include="SDL2-CS" />
+    <TrimmableAssembly Include="alsa-sharp" />
+    <TrimmableAssembly Include="vk" />
+    <TrimmableAssembly Include="OpenTabletDriver" />
+    <TrimmableAssembly Include="OpenTabletDriver.Plugin" />
+    <TrimmableAssembly Include="OpenTabletDriver.Configurations" />
+    <TrimmableAssembly Include="OpenTabletDriver.Native" />
+    <TrimmableAssembly Include="ppy.ManagedBass" />
+    <TrimmableAssembly Include="ppy.ManagedBass.Fx" />
+    <TrimmableAssembly Include="ppy.ManagedBass.Mix" />
+    <TrimmableAssembly Include="ppy.ManagedBass.Wasapi" />
+    <TrimmableAssembly Include="ppy.Veldrid.MetalBindings" />
+    <TrimmableAssembly Include="ppy.Veldrid.OpenGLBindings" />
+    <TrimmableAssembly Include="Vortice.D3DCompiler" />
+    <TrimmableAssembly Include="Vortice.Direct3D11" />
+    <TrimmableAssembly Include="Vortice.DirectX" />
+    <TrimmableAssembly Include="Vortice.DXGI" />
+    <TrimmableAssembly Include="SQLitePCLRaw.provider.e_sqlite3" />
+    <TrimmableAssembly Include="SQLitePCLRaw.core" />
+    <TrimmableAssembly Include="SQLitePCLRaw.batteries_v2" />
+    <TrimmableAssembly Include="Microsoft.Diagnostics.Runtime" />
+    <TrimmableAssembly Include="nunit.framework" />
+    <!-- Desktop-only/unused assemblies never run in the browser; keep them interpreted so AOT stays fast and clean. -->
+    <_AOT_InternalForceInterpretAssemblies Include="alsa-sharp.dll;SDL3-CS.dll;SDL2-CS.dll;FFmpeg.AutoGen.dll;vk.dll;nunit.framework.dll;Microsoft.Diagnostics.Runtime.dll;HidSharpCore.dll;Commons.Music.Midi.dll;DiffPlex.dll;HtmlAgilityPack.dll;Markdig.dll;SQLitePCLRaw.provider.e_sqlite3.dll;SQLitePCLRaw.core.dll;SQLitePCLRaw.batteries_v2.dll;OpenTabletDriver.dll;OpenTabletDriver.Plugin.dll;OpenTabletDriver.Configurations.dll;OpenTabletDriver.Native.dll;ppy.ManagedBass.dll;ppy.ManagedBass.Fx.dll;ppy.ManagedBass.Mix.dll;ppy.ManagedBass.Wasapi.dll;ppy.Veldrid.dll;ppy.Veldrid.MetalBindings.dll;ppy.Veldrid.OpenGLBindings.dll;ppy.Veldrid.SPIRV.dll;Vortice.D3DCompiler.dll;Vortice.Direct3D11.dll;Vortice.DirectX.dll;Vortice.DXGI.dll" />
     <!-- Framework/ compiles into osu.Framework (see prepare.py). -->
     <Compile Remove="Framework/**/*.cs;Game/**/*.cs;MemoryMappedFileLoader.cs" />
     <!-- What the browser smoke test drives the game through (stage.py sets this with its automation option). -->
@@ -24,6 +68,8 @@
     <Content Include="../../.local/play/assets/*.pack" Link="wwwroot/packs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../.local/play/assets/logo.png;../../.local/play/assets/menu-background-4.jpg" Link="wwwroot/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../.local/play/assets/notices.txt" Link="wwwroot/packs/notices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Reference Include="typebeat.Game.Resources"><HintPath>../../.local/play/assets/typebeat.Game.Resources.dll</HintPath></Reference>
+    <Reference Include="Kawazu"><HintPath>../../.local/play/assets/Kawazu.dll</HintPath></Reference>
     <ProjectReference Include="../../.local/play/game/typebeat.Game.Rulesets.TypeBeat/typebeat.Game.Rulesets.TypeBeat.csproj" />
   </ItemGroup>
 </Project>
