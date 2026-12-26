@@ -298,13 +298,6 @@ patch(ubo, '''            GL.BindBuffer(BufferTarget.UniformBuffer, uboId);
             if (!{browser})
                 GL.BindBuffer(BufferTarget.UniformBuffer, 0);''')
 
-# On WebGL2, renderbuffer contents are preserved across binds within the context, so avoid
-# reallocating GPU storage and invalidating attachments on every framebuffer bind/unbind.
-rbo = fw / 'Graphics/OpenGL/Buffers/GLRenderBuffer.cs'
-patch(rbo, 'if (renderer.IsEmbedded || internalSize.X < size.X || internalSize.Y < size.Y)',
-      f'if ((renderer.IsEmbedded && !{browser}) || internalSize.X < size.X || internalSize.Y < size.Y)')
-patch(rbo, 'if (renderer.IsEmbedded)', f'if (renderer.IsEmbedded && !{browser})')
-
 # Audio: Web Audio components in place of BASS. Everything shares one thread, so audio work runs inline.
 audio = fw / 'Audio'
 patch(audio / 'AudioComponent.cs', 'protected bool CanPerformInline =>\n            ThreadSafety.IsAudioThread', f'protected bool CanPerformInline =>\n            {browser} || ThreadSafety.IsAudioThread')

@@ -4,7 +4,7 @@
 
 ## Build from a clean checkout
 
-Use Git, Python 3.12 or later, curl and the .NET 10 SDK. CI also installs .NET 8 for the resource project and the `wasm-tools` workload so release builds compile hot game and framework paths with Profile-Guided WebAssembly AOT + SIMD (using `src/Typebeat.Play/typebeat.aotprofile.gz`). Locally, `stage.py` automatically enables AOT when `wasm-tools` is installed and falls back to the interpreted runtime otherwise (`--no-aot` skips AOT; `--require-aot` fails if `wasm-tools` is absent). Follow the [website instructions](../README.md#building) for PostgreSQL.
+Use Git, Python 3.12 or later, curl and the .NET 10 SDK. CI also installs .NET 8 for the resource project and the `wasm-tools` workload so release builds compile hot game and framework paths with Profile-Guided WebAssembly AOT + SIMD (using `src/Typebeat.Play/typebeat.aotprofile.gz`). Locally, `stage.py` automatically enables AOT when `wasm-tools` is installed and falls back to the interpreted runtime otherwise (`--no-aot` skips AOT; `--require-aot` fails if `wasm-tools` is absent, as in CI, so a release is never the interpreted one). A change to the game does not need a new profile: whatever the profile does not name is interpreted, and [aot-calls.c](../src/Typebeat.Play/Native/aot-calls.c) keeps the calls between the two from failing. Follow the [website instructions](../README.md#building) for PostgreSQL.
 
 From the repository root, with read access to the private assets repository, run
 

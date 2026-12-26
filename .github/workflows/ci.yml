@@ -153,7 +153,7 @@ jobs:
         run: dotnet workload install wasm-tools
 
       - name: Build and stage the WebAssembly client
-        run: python3 src/Typebeat.Play/build.py --automation
+        run: python3 src/Typebeat.Play/build.py --automation --require-aot
 
       # Not the whole solution: the wire tests in it compile the game a second time.
       - name: Build the site and the seed tool
@@ -229,7 +229,7 @@ jobs:
       # Only the published browser files and the pinned aligner enter the server
       # build context. Both submodules and the generated source stay on the runner.
       - name: Build and stage the WebAssembly client
-        run: python3 src/Typebeat.Play/build.py
+        run: python3 src/Typebeat.Play/build.py --require-aot
 
       - name: Stage the aligner from the game pin
         run: |

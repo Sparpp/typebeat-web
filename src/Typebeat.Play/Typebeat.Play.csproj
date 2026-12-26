@@ -15,6 +15,15 @@
     <UseSystemResourceKeys>false</UseSystemResourceKeys>
     <WasmDebugLevel>0</WasmDebugLevel>
   </PropertyGroup>
+  <!-- An AOT build (stage.py): what the profile does not name is interpreted, and calls the compiled rest. Native/aot-calls.c keeps a
+       call that the compiler did not prepare from ending the game, for which every method has to keep its IL. -->
+  <PropertyGroup Condition="'$(RunAOTCompilation)' == 'true'">
+    <WasmStripILAfterAOT>false</WasmStripILAfterAOT>
+    <EmccExtraLDFlags>$(EmccExtraLDFlags) -Wl,--wrap=mono_jit_call_can_be_supported_by_interp</EmccExtraLDFlags>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RunAOTCompilation)' == 'true'">
+    <NativeFileReference Include="Native/aot-calls.c" />
+  </ItemGroup>
   <ItemGroup>
     <!-- Preserve reflection-heavy game/framework/resource assemblies when partial trimming is enabled. -->
     <TrimmerRootAssembly Include="Typebeat.Play" />
