@@ -12,7 +12,9 @@ using typebeat.Game.Scoring;
 using Typebeat.Tools.ScoreRecalc;
 using Typebeat.Web.Packages;
 using Typebeat.Web.Scoring;
+using ClientHold = typebeat.Game.Rulesets.TypeBeat.Beatmaps.WordHold;
 using ClientLine = typebeat.Game.Rulesets.TypeBeat.Beatmaps.LyricLine;
+using ClientObjects = typebeat.Game.Rulesets.TypeBeat.Beatmaps.WordObjects;
 using ClientPp = typebeat.Game.Rulesets.TypeBeat.Scoring.PerformancePoints;
 using ClientTypingLine = typebeat.Game.Rulesets.TypeBeat.Gameplay.TypingLine;
 using ClientUnit = typebeat.Game.Rulesets.TypeBeat.Beatmaps.TimedUnit;
@@ -48,12 +50,16 @@ namespace Typebeat.WireCompat;
 public class PolyglotParityTest
 {
     private static ClientUnit unit(string text, double start, double end, string? original = null, double[]? boundaries = null,
-                                   int[]? splits = null, ClientWordPause[]? pauses = null)
+                                   int[]? splits = null, ClientWordPause[]? pauses = null, params ClientHold[] holds)
         => new ClientUnit
         {
             Text = text, StartTime = start, EndTime = end, Source = TimingSource.Explicit, Original = original,
             SyllableBoundaries = boundaries ?? [], SyllableSplits = splits ?? [], Pauses = pauses ?? [],
+            Objects = holds.Length == 0 ? ClientObjects.None : new ClientObjects { Holds = holds },
         };
+
+    private static ClientHold hold(int at, double start, double end, int? original, params double[] ticks)
+        => new ClientHold(at, start, end) { OriginalChar = original, Ticks = ticks };
 
     private static ClientLine line(string raw, double start, double end, string? original, params ClientUnit[] units)
         => new ClientLine { RawText = raw, Original = original, StartTime = start, EndTime = end, SingEndTime = units[^1].EndTime, Units = units };
@@ -123,11 +129,55 @@ public class PolyglotParityTest
             unit("kachoufuugetsu", 37000, 38500, "花鳥風月"), unit("sho", 38500, 39200, "小夜"), unit("hyakunen", 39200, 40500, "100年")),
     ];
 
+    /// <summary>
+    /// The Russian map's words with holds marked in the original: on one letter written with two, on the first letter, on a
+    /// letter without an original, before and after a rest, in a subdivided word, twice in a word with ticks, and one the
+    /// mapper did not mark, which stays a plain press.
+    /// </summary>
+    private static ClientLine[] russianHolds() =>
+    [
+        line("Privet, mir!", 1000, 3000, "Привет, мир!",
+            unit("Privet,", 1000, 1900, "Привет,", holds: hold(4, 1500, 1800, 4)), unit("mir!", 1900, 2800, "мир!", holds: hold(1, 2100, 2600, null))),
+        line("Rastsvetali yabloni i grushi", 3000, 7000, null,
+            unit("Rastsvetali", 3000, 4400, "Расцветали", boundaries: [3500, 4000], splits: [4, 7], holds: hold(6, 3700, 3950, 5)),
+            unit("yabloni", 4400, 5400, "яблони", pauses: [new ClientWordPause(4700, 4900, 3)], holds: [hold(0, 4400, 4600, 0), hold(6, 5200, 5400, 5)]),
+            unit("i", 5400, 5600, "и"),
+            unit("grushi", 5600, 6800, "груши", holds: [hold(2, 5800, 6200, 2, 5900, 6000), hold(5, 6500, 6800, 4, 6600)])),
+        line("hello world", 7000, 9000, null, unit("hello", 7000, 7900, holds: hold(1, 7100, 7500, 1)), unit("world", 7900, 8800, holds: hold(1, 8100, 8500, null))),
+        line("Shchuka, Yozh!", 9000, 11000, null, unit("Shchuka,", 9000, 9900, "Щука,", holds: hold(4, 9400, 9700, 1)), unit("Yozh!", 9900, 10800, "Ёж!", holds: hold(1, 10100, 10500, 0))),
+    ];
+
+    /// <summary>
+    /// The Japanese map's words with holds: on kanji and kana of several keys, on ん before a character that could take its n, on
+    /// a kana with a small one, on one of the characters of a drawn out vowel, in subdivided and paused words, on a word whose
+    /// original is only the line's, and in words the dictionary joins.
+    /// </summary>
+    private static ClientLine[] japaneseHolds() =>
+    [
+        line("kimi ga suki", 1000, 3200, "君がすき",
+            unit("kimi", 1000, 1700, "君", holds: hold(3, 1400, 1650, 0)), unit("ga", 1700, 2100, "が", holds: hold(1, 1800, 2050, 0)), unit("suki", 2100, 3000, "すき", holds: hold(1, 2300, 2600, 0, 2400))),
+        line("toukyou no sora wa aoi", 3200, 7000, "東京の空は青い",
+            unit("toukyou", 3200, 4300, holds: hold(1, 3400, 3700, 1)), unit("no", 4300, 4600), unit("sora", 4600, 5300), unit("wa", 5300, 5600), unit("aoi", 5600, 6600)),
+        line("kitto ashita mo", 7000, 10000, null,
+            unit("kitto", 7000, 7900, "きっと", boundaries: [7400], splits: [2], holds: hold(4, 7600, 7900, 2)),
+            unit("ashita", 7900, 9000, "明日", pauses: [new ClientWordPause(8300, 8500, 2)], holds: hold(5, 8800, 9000, 1)),
+            unit("mo", 9000, 9500, "も", holds: hold(1, 9100, 9500, 0, 9200, 9300))),
+        line("honda sanyo", 10000, 13000, null, unit("honda", 10000, 11000, "ほんだ", holds: hold(2, 10300, 10700, 1)), unit("sanyo", 11000, 12800, "さんよ", holds: [hold(2, 11400, 12000, 1), hold(4, 12300, 12700, 2)])),
+        line("kyori na", 13000, 17000, null, unit("kyori", 13000, 14500, "距離", holds: hold(2, 13300, 13800, 0)), unit("na", 14500, 16500, "なぁぁぁ", holds: hold(1, 14800, 16300, 3))),
+        line("kyou love jigoku", 17000, 21000, null, unit("kyou", 17000, 18000, "きょう", holds: hold(2, 17200, 17600, 1)), unit("love", 18000, 19000, holds: hold(1, 18200, 18700, 1)),
+            unit("jigoku", 19000, 20500, "地獄", holds: hold(5, 20000, 20400, null))),
+        line("nakushita kotoba", 21000, 25000, "失くした言葉",
+            unit("nakushita", 21000, 22500), unit("kotoba", 22500, 24500, "言葉", holds: hold(5, 23500, 24500, 1))),
+        line("utawan", 25000, 28000, null, unit("utawan", 25000, 27500, "歌わん", holds: hold(5, 26800, 27500, 2))),
+    ];
+
     private static (string Name, ClientLine[] Lines, BeatmapLanguage Language)[] fixtures() =>
     [
         ("russian", russian(), BeatmapLanguage.Russian),
         ("latin", latin(), BeatmapLanguage.Other),
         ("japanese", japanese(), BeatmapLanguage.Japanese),
+        ("russian holds", russianHolds(), BeatmapLanguage.Russian),
+        ("japanese holds", japaneseHolds(), BeatmapLanguage.Japanese),
     ];
 
     internal static string encode(ClientLine[] lines, BeatmapLanguage language)
@@ -194,11 +244,13 @@ public class PolyglotParityTest
 
     private static string describe(ClientUnit u)
         => $"{u.Text}|{u.StartTime}|{u.EndTime}|{u.Original}|{string.Join(",", u.SyllableBoundaries)}|{string.Join(",", u.SyllableSplits)}|"
-           + $"{string.Join(",", u.Pauses.Select(p => $"{p.StartTime}-{p.EndTime}@{p.SplitChar}"))}|{string.Join(",", u.OriginalSplits.Select(o => $"{o.TextIndex}>{o.OriginalIndex}"))}|{u.Source}|{u.Confidence}";
+           + $"{string.Join(",", u.Pauses.Select(p => $"{p.StartTime}-{p.EndTime}@{p.SplitChar}"))}|{string.Join(",", u.OriginalSplits.Select(o => $"{o.TextIndex}>{o.OriginalIndex}"))}|{u.Source}|{u.Confidence}|"
+           + string.Join(",", u.Objects.Holds.Select(h => $"{h.Char}:{h.StartTime}-{h.EndTime}>{h.OriginalChar}+{string.Join("/", h.Ticks)}"));
 
     private static string describe(Typebeat.Web.Packages.Lyrics.TimedUnit u)
         => $"{u.Text}|{u.StartTime}|{u.EndTime}|{u.Original}|{string.Join(",", u.SyllableBoundaries)}|{string.Join(",", u.SyllableSplits)}|"
-           + $"{string.Join(",", u.Pauses.Select(p => $"{p.StartTime}-{p.EndTime}@{p.SplitChar}"))}|{string.Join(",", u.OriginalSplits.Select(o => $"{o.TextIndex}>{o.OriginalIndex}"))}|{u.Source}|{u.Confidence}";
+           + $"{string.Join(",", u.Pauses.Select(p => $"{p.StartTime}-{p.EndTime}@{p.SplitChar}"))}|{string.Join(",", u.OriginalSplits.Select(o => $"{o.TextIndex}>{o.OriginalIndex}"))}|{u.Source}|{u.Confidence}|"
+           + string.Join(",", u.Objects.Holds.Select(h => $"{h.Char}:{h.StartTime}-{h.EndTime}>{h.OriginalChar}+{string.Join("/", h.Ticks)}"));
 
     [TestCaseSource(nameof(names))]
     public void TheServersPolyglotCellsAreTheGamesCells(string name)
@@ -212,36 +264,78 @@ public class PolyglotParityTest
 
         Assert.That(server.Ratings.Polyglot?.Language, Is.EqualTo(lang), "both sides romanise under the same language");
 
-        int japaneseCells = 0;
+        int japaneseCells = 0, heldCells = 0;
 
         Assert.Multiple(() =>
         {
             foreach (bool literate in new[] { false, true })
             foreach (bool aligned in new[] { false, true })
+            foreach (bool leadIn in new[] { false, true })
             {
                 for (int i = 0; i < client.Count; i++)
                 {
-                    var c = ClientTypingLine.ForMods(client[i], literate, true, lang, alignSubdivisionTargets: aligned, japaneseCharacterTiming: true);
-                    var s = ServerTypingLine.ForMods(server.PolyglotLines[i], literate, true, lang, alignSubdivisionTargets: aligned, japaneseCharacterTiming: true);
-                    string arm = $"{name} line {i} {(literate ? "literate" : "plain")} {(aligned ? "aligned" : "legacy")}";
+                    var c = ClientTypingLine.ForMods(client[i], literate, true, lang, alignSubdivisionTargets: aligned, japaneseCharacterTiming: true, holdLeadIn: leadIn);
+                    var s = ServerTypingLine.ForMods(server.PolyglotLines[i], literate, true, lang, alignSubdivisionTargets: aligned, japaneseCharacterTiming: true, holdLeadIn: leadIn);
+                    string arm = $"{name} line {i} {(literate ? "literate" : "plain")} {(aligned ? "aligned" : "legacy")} {(leadIn ? "led in" : "not led in")}";
 
                     Assert.That(s.DisplayText, Is.EqualTo(c.DisplayText), $"{arm}: display text");
                     Assert.That(s.Cells.Select(x => (x.Expected, x.IsTypeable, x.TargetTime, x.EndTargetTime, x.MinimumRomajiInputs)),
                         Is.EqualTo(c.Cells.Select(x => (x.Expected, x.IsTypeable, x.TargetTime, x.EndTargetTime, x.MinimumRomajiInputs))), $"{arm}: cells");
 
+                    Assert.That(s.Cells.Select(x => (x.HoldStart, x.HoldEnd, keyTime(x), string.Join(",", x.HoldTickTimes ?? []))),
+                        Is.EqualTo(c.Cells.Select(x => (x.HoldStart, x.HoldEnd, keyTime(x), string.Join(",", x.HoldTickTimes ?? [])))), $"{arm}: holds");
+
                     japaneseCells += c.Cells.Count(x => x.MinimumRomajiInputs > 0);
+                    heldCells += c.Cells.Count(x => x.HoldEnd != null);
                 }
             }
         });
 
         // The premise: the Japanese fixture really reaches the input-scored path, and the others do not.
-        if (name == "japanese")
+        if (name.StartsWith("japanese", StringComparison.Ordinal))
             Assert.That(japaneseCells, Is.GreaterThan(0), "the Japanese fixture must carry input-scored characters");
         else
             Assert.That(japaneseCells, Is.Zero);
+
+        // And that every marked hold is played, on each of the eight streams: all but the one on "toukyou", which has no original of its own.
+        int unplayed = name == "japanese holds" ? 1 : 0;
+        Assert.That(heldCells, Is.EqualTo(8 * (lines.Sum(l => l.Units.Sum(u => u.Objects.Holds.Count(h => h.OriginalChar != null))) - unplayed)));
+        Assert.That(server.Ratings.Polyglot!.Holds, Is.EqualTo(heldCells > 0));
     }
 
-    private static readonly string[] names = ["russian", "latin", "japanese"];
+    /// <summary>When a held cell's own key is due, which is internal on both sides.</summary>
+    private static double? keyTime(object cell)
+        => (double?)cell.GetType().GetProperty("HoldKeyTime", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(cell);
+
+    private static readonly string[] names = ["russian", "latin", "japanese", "russian holds", "japanese holds"];
+
+    /// <summary>
+    /// Marking the holds in the originals keeps the rank on both sides: the game's status check and the server's fingerprint
+    /// take the map and its unmarked twin for the same one, and one with a hold moved for another.
+    /// </summary>
+    [TestCase("russian holds")]
+    [TestCase("japanese holds")]
+    public void TheStatusCheckAndTheFingerprintExcludeTheSameMarks(string name)
+    {
+        var (_, lines, language) = fixtures().Single(f => f.Name == name);
+        string osu = encode(lines, language);
+        string unmarked = LyricOsuFormat.StripOriginalHolds(osu);
+        string moved = osu.Replace(name == "russian holds" ? "\"end_ms\":1800," : "\"end_ms\":1650,", "\"end_ms\":1640,");
+        var files = new List<PackageFileEntry> { new PackageFileEntry(new byte[32], 5, "audio.mp3") };
+        string fingerprint(string of) => GameplayFingerprint.Compute(serverParse(of), files);
+
+        Assert.That(osu, Does.Contain("original_char"));
+        Assert.That(unmarked, Does.Not.Contain("original_char"));
+        Assert.That(moved, Is.Not.EqualTo(osu));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(new TypeBeatRuleset().NativeEncodingsEquivalentForStatus(osu, unmarked), Is.True);
+            Assert.That(fingerprint(osu), Is.EqualTo(fingerprint(unmarked)));
+            Assert.That(new TypeBeatRuleset().NativeEncodingsEquivalentForStatus(osu, moved), Is.False);
+            Assert.That(fingerprint(osu), Is.Not.EqualTo(fingerprint(moved)));
+        });
+    }
 
     [TestCaseSource(nameof(names))]
     public void TheStoredJudgementStreamIsWhatTheGamesProcessorCounts(string name)
@@ -263,7 +357,7 @@ public class PolyglotParityTest
                 string arm = $"{name} {(literate ? "literate" : "plain")}";
 
                 Assert.That(stream.Combo, Is.EqualTo(TypeBeatScoreProcessor.MaximumComboFor(map)), $"{arm}: full combo");
-                Assert.That(stream.Cells, Is.EqualTo(map.HitObjects.OfType<TypeBeatHitObject>().SelectMany(h => h.NestedHitObjects.OfType<TypeBeatCharObject>()).Count(c => c.Phase == 0)),
+                Assert.That(stream.Cells, Is.EqualTo(map.HitObjects.OfType<TypeBeatHitObject>().SelectMany(h => h.NestedHitObjects).Count(n => n is not TypeBeatCharObject { Phase: not 0 })),
                     $"{arm}: scoring objects");
 
                 int maximum = gameMaximum(map, mods);

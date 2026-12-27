@@ -58,7 +58,10 @@ namespace Typebeat.Web.Packages;
 /// <c>LyricOsuFormat.StripOriginals</c>, which its local ranked-status check applies. Since <see cref="VERSION"/> 3 (backlog 445)
 /// every line's <c>"backing"</c> array is out too: a line's BACKING VOCALS are words shown above the
 /// lyric and never typed, judged or rated, so adding, retiming or placing them is a display edit and
-/// keeps the rank (the mirror of <c>LyricOsuFormat.StripBacking</c>). The beatdrop exclusion is not a judgement call made here:
+/// keeps the rank (the mirror of <c>LyricOsuFormat.StripBacking</c>). A hold's <c>"original_char"</c>, the
+/// character of the original it is played on under Polyglot, is out with the originals themselves (the mirror of
+/// <c>LyricOsuFormat.StripOriginalHolds</c>), without a new <see cref="VERSION"/>: no map stored before it has one.
+/// The beatdrop exclusion is not a judgement call made here:
 /// it mirrors the game's own <c>TypeBeatRuleset.NativeEncodingsEquivalentForStatus</c>, which
 /// normalises <c>beatdrop_ms</c> out precisely so a beatdrop-only editor save cannot demote a
 /// ranked map locally, on the grounds that the beatdrop only soundtracks the main-menu intro and
@@ -118,16 +121,20 @@ public static class GameplayFingerprint
     private static readonly Regex original_field =
         new Regex(@",""original"":""(?:[^""\\]|\\.)*""", RegexOptions.Compiled);
 
+    // Mirror of LyricOsuFormat.StripOriginalHolds: the encoder writes the key straight after the hold's "end_ms".
+    private static readonly Regex original_hold_field =
+        new Regex(@"(""end_ms"":[-+.\deE]+),""original_char"":-?\d+", RegexOptions.Compiled);
+
     // What opens a line's "backing" array. The encoder writes it as the LAST key of a line object, so
     // the leading comma is what is stripped with it.
     private const string backing_opening = ",\"backing\":[";
 
     /// <summary>
-    /// One [Lyrics] line as the fingerprint hashes it: the beatdrop, every original and the backing
-    /// vocals removed. A line that carries none of them comes back as the very same string.
+    /// One [Lyrics] line as the fingerprint hashes it: the beatdrop, every original, the characters holds
+    /// are marked on in them and the backing vocals removed. A line that carries none of them comes back as the very same string.
     /// </summary>
     public static string CanonicalLyricLine(string line)
-        => stripBacking(original_field.Replace(beatdrop_field.Replace(line, string.Empty), string.Empty));
+        => stripBacking(original_hold_field.Replace(original_field.Replace(beatdrop_field.Replace(line, string.Empty), string.Empty), "$1"));
 
     /// <summary>
     /// Mirror of LyricOsuFormat.StripBacking (backlog 445): exactly what replacing

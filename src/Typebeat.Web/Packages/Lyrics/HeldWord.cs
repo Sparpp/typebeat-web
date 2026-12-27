@@ -72,6 +72,21 @@ namespace Typebeat.Web.Packages.Lyrics
             => hold.Char < rest.SplitChar ? hold.EndTime <= rest.StartTime : hold.StartTime >= rest.EndTime;
 
         /// <summary>
+        /// Whether one of the word's rests cuts between letter <paramref name="charIndex"/> and the word's next
+        /// cell: that cell opens a new stretch, so it is not handed off from a hold on this letter.
+        /// </summary>
+        internal static bool RestFollows(TimedUnit unit, int charIndex, Func<char, bool>? isCell = null)
+        {
+            isCell ??= Typeability.IsCell;
+            int next = charIndex + 1;
+
+            while (next < unit.Text.Length && !isCell(unit.Text[next]))
+                next++;
+
+            return RestsOf(unit, isCell).Any(rest => rest.SplitChar > charIndex && rest.SplitChar <= next);
+        }
+
+        /// <summary>
         /// The word's cuts as (character, time). On a paused word, each stretch's own cuts against its own
         /// boundaries (<see cref="PausedWord.Of"/>); the rests themselves are <see cref="ClearOfRest"/>'s.
         /// </summary>

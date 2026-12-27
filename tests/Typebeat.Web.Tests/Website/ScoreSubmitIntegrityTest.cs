@@ -591,6 +591,48 @@ public class ScoreSubmitIntegrityTest
         });
     }
 
+    /// <summary>
+    /// A Polyglot play of a map with holds marked in its originals needs a build that plays them; the game on /play always does.
+    /// A play without Polyglot asks for no version, and neither does one that was under way when the marks came.
+    /// </summary>
+    [Test]
+    public async Task GameRoute_PolyglotOnHoldsMarkedInTheOriginals_NeedsABuildThatPlaysThem()
+    {
+        var (beatmapId, checksum) = await seedLovedMapAsync("Integrity Original Holds Song");
+        var ratings = Packages.BeatmapPackageParser.ParseDifficulty("m.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: OriginalTextTest.marked_lyrics, language: "russian")));
+        var counts = new Dictionary<string, int> { ["great"] = ratings.Ratings.Polyglot!.Plain.Cells };
+        object[] polyglot = [new { acronym = "PG" }];
+        string before = $"{ScoreSubmission.ORIGINAL_HOLDS_API_VERSION - 1}", from = $"{ScoreSubmission.ORIGINAL_HOLDS_API_VERSION}";
+
+        await using var dataSource = NpgsqlDataSource.Create(WebsiteFixture.ConnectionString);
+        var tokens = new TokenService(new Db(dataSource));
+        // A player of its own: the shared one's tokens are close to the per-account limit.
+        long player = await WebsiteFixture.SeedUserAsync("integrity original holds", "integrity.original.holds@example.com", browser_password, verified: true);
+        string installed = (await new TestTokens(new Db(dataSource)).IssueAsync(player)).AccessToken;
+        string session = (await tokens.IssueAsync(player, webSession: true)).AccessToken;
+        string onPlay = (await tokens.ForSessionAsync(session, current: null))!.AccessToken;
+
+        async Task mark()
+        {
+            await using var conn = await dataSource.OpenConnectionAsync();
+            await conn.ExecuteAsync("UPDATE beatmaps SET ratings = @json::jsonb, checksum_md5 = @checksum WHERE id = @beatmapId",
+                new { beatmapId, checksum = $"{beatmapId:x32}", json = ratings.RatingsJson });
+        }
+
+        // Counted without the holds, which the map did not have when it started.
+        await submitScoreAsync(beatmapId, checksum, 1_000_000, polyglot, bearer: installed, apiVersion: before, beforeSubmit: mark);
+        checksum = $"{beatmapId:x32}";
+
+        var old = await submitScoreAsync(beatmapId, checksum, 1_000_000, polyglot, counts, counts, HttpStatusCode.UnprocessableEntity, bearer: installed, apiVersion: before);
+        await submitScoreAsync(beatmapId, checksum, 1_000_000, polyglot, counts, counts, HttpStatusCode.UnprocessableEntity, bearer: installed);
+        await submitScoreAsync(beatmapId, checksum, 1_000_000, polyglot, counts, counts, bearer: installed, apiVersion: from);
+        await submitScoreAsync(beatmapId, checksum, 1_000_000, polyglot, counts, counts, bearer: onPlay, apiVersion: before);
+        await submitScoreAsync(beatmapId, checksum, 1_000_000, bearer: installed, apiVersion: before);
+
+        Assert.That((string?)old["error"], Is.EqualTo("outdated client"));
+        Assert.That(await scoreRowsAsync(beatmapId), Is.EqualTo(4));
+    }
+
     /// <summary>A play knows whether it was made on /play; both kinds rank by the same rules.</summary>
     [Test]
     public async Task APlay_KnowsWhetherItWasMadeOnPlay()
@@ -815,7 +857,7 @@ public class ScoreSubmitIntegrityTest
     /// </summary>
     private static async Task<JObject> submitScoreAsync(long beatmapId, string checksum, long totalScore,
         object[]? mods = null, Dictionary<string, int>? statistics = null, Dictionary<string, int>? maximumStatistics = null,
-        HttpStatusCode expected = HttpStatusCode.OK, Func<Task>? beforeSubmit = null, string? bearer = null)
+        HttpStatusCode expected = HttpStatusCode.OK, Func<Task>? beforeSubmit = null, string? bearer = null, string? apiVersion = null)
     {
         long tokenId;
 
@@ -841,6 +883,8 @@ public class ScoreSubmitIntegrityTest
         using (var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v2/beatmaps/{beatmapId}/solo/scores/{tokenId}"))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer ?? typistBearer);
+            if (apiVersion != null)
+                request.Headers.Add("x-api-version", apiVersion);
             request.Content = new StringContent(JsonConvert.SerializeObject(new
             {
                 passed = true,

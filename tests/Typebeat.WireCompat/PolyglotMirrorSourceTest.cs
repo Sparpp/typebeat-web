@@ -88,6 +88,9 @@ public class PolyglotMirrorSourceTest
             // Backing vocals are display-only and the server's line does not carry them.
             ("SealGraceMs = line.SealGraceMs, Estimated = line.Estimated, BackingVocals = line.BackingVocals,",
              "SealGraceMs = line.SealGraceMs, Estimated = line.Estimated,"),
+            // The server's hold takes its ticks with the rest.
+            ("heldCell.HoldKeyTime ?? start, end) { Ticks = heldCell.HoldTickTimes ?? Array.Empty<double>() });",
+             "heldCell.HoldKeyTime ?? start, end, heldCell.HoldTickTimes ?? Array.Empty<double>()));"),
         ],
         ["PolyglotRatingSupport"] =
         [
@@ -169,6 +172,20 @@ public class PolyglotMirrorSourceTest
         ]),
         ("TypingLine", "TypingLine", "private void configureJapaneseEndpoints()", []),
         ("TypingLine", "TypingLine", "internal double JapaneseCharacterEnd(int cell)", []),
+        ("TypingLine", "TypingLine", "internal double JapaneseSungEnd(int cell)", []),
+        ("TypingLine", "TypingLine", "private int? nextLetterIn(TimedUnit unit, int offset, int cell)", []),
+        ("TypingLine", "TypingLine", "private static double[] leadIntoHolds(double[] ramp, int[] segments, string token, IReadOnlyList<WordHold> holds, Func<char, bool> isCell)", []),
+        ("TypingLine", "TypingLine", "private static Dictionary<int, WordHold>? heldCellsOf(IReadOnlyList<TimedUnit> units, (int Token, int Offset)[] positions, TypingCell[] cells, Func<char, bool> isCell,", []),
+        ("TypingLine", "TypingLine", "private static (int Token, int Offset)[] cellPositions(string[] tokens, int rawLength, int cellCount, List<int>? defaultSources)", []),
+        ("TypingLine", "TypingLine", "private static int[] tokenCellSegments(string token, double unitStart, double unitEnd, TimedUnit? unit, int k, Func<char, bool>? isCell, bool alignSubdivisions)", []),
+        ("TypingLine", "TypingLine", "private static int syllableCharSegment(IReadOnlyList<double> boundaries, int k, int j, IReadOnlyList<int>? cellCuts)", []),
+        ("OriginalHolds", "OriginalHolds", "internal static IReadOnlyList<Run> RunsOf(TimedUnit unit, string? language)", []),
+        ("OriginalHolds", "OriginalHolds", "internal static IReadOnlyList<WordHold> InOriginal(TimedUnit source, TimedUnit word, IReadOnlyList<int> sourceIndex, string? language)", []),
+        ("OriginalHolds", "OriginalHolds", "internal static IReadOnlyList<WordHold> InText(TimedUnit unit)", []),
+        ("OriginalHolds", "OriginalHolds", "internal static TimedUnit Resolve(TimedUnit word, IReadOnlyList<WordHold> holds)", []),
+        ("OriginalHolds", "OriginalHolds", "private static bool sungOnInside(TimedUnit source, IReadOnlyList<Run> runs, int character, WordHold hold)", []),
+        ("OriginalHolds", "OriginalHolds", "private static int? cellOf(string original, int character, IReadOnlyList<int> sourceIndex)", []),
+        ("OriginalHolds", "OriginalHolds", "private static double? dueAt(TimedUnit source, IReadOnlyList<Run> runs, IReadOnlyList<double> due, int character, WordHold hold)", []),
         ("TypingLine", "TypingLine", "internal sealed class CellRules", []),
         ("TypingLine", "TypingLine", "private static void interpolateUntimedTargets(double?[] targets, int start, int count, double fallback,", []),
         ("TypingLine", "TypingLine", "internal static double syllableCharTarget(double unitStart, double unitEnd, IReadOnlyList<double> boundaries, int k, int j, IReadOnlyList<int>? cellCuts = null)", []),

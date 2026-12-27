@@ -2092,6 +2092,40 @@ public class PackageIngestDbTest
         });
     }
 
+    /// <summary>Marking the holds of a ranked map in its originals keeps the rank and every play on the board, those with Polyglot too.</summary>
+    [Test]
+    public async Task HoldsMarkedInTheOriginals_KeepTheRank_AndTheBoard()
+    {
+        var (id, a, _) = await newRankedSetAsync(OriginalTextTest.held_lyrics);
+
+        await using var conn = await db.OpenAsync();
+        long score = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, max_combo, rank, passed, ranked, mods)
+            VALUES (@uploaderId, @a, 500000, 0.97, 40, 'A', true, true, '[{"acronym":"PG"}]'::jsonb)
+            RETURNING id
+            """,
+            new { uploaderId, a });
+
+        await ingestRankedAsync(
+            ("a.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(beatmapId: a, beatmapSetId: id, lyrics: OriginalTextTest.marked_lyrics))),
+            ("audio.mp3", SyntheticPackage.Audio("fake audio bytes")),
+            ("bg.jpg", SyntheticPackage.TinyPng()));
+
+        var after = await conn.QuerySingleAsync<(int Version, bool Ranked, string Ratings)>(
+            "SELECT s.current_version, p.ranked, b.ratings::text FROM scores p JOIN beatmaps b ON b.id = p.beatmap_id JOIN beatmapsets s ON s.id = b.set_id WHERE p.id = @score",
+            new { score });
+
+        Assert.Multiple(async () =>
+        {
+            Assert.That(await statusOfAsync(id), Is.EqualTo("ranked"));
+            Assert.That(await auditOfAsync(id), Is.Empty);
+            Assert.That(after.Version, Is.EqualTo(2));
+            Assert.That(after.Ranked, Is.True);
+            Assert.That(BeatmapRatings.Parse(after.Ratings)!.Polyglot!.Holds, Is.True, "and Polyglot is rated with them");
+        });
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Isolated-vocals-stem backfill (backlog 393). The load-bearing claim is rank-safety: attaching
     // a vocals.ogg to a ranked set leaves the gameplay fingerprint byte-identical and does not

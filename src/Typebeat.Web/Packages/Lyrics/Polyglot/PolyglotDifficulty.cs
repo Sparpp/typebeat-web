@@ -44,10 +44,8 @@ namespace Typebeat.Web.Packages.Lyrics
             var lines = source as IReadOnlyList<LyricLine> ?? source.ToArray();
             if (!PolyglotRatingSupport.Enabled(mods))
                 return lines;
-            // Polyglot plays no word object (TypingLine.ForMods), so its rating reads none.
-            lines = withoutWordObjects(lines);
             if (!PolyglotRatingSupport.Supports(lines, mods, language))
-                return lines;
+                return withoutWordObjects(lines);
             language = PolyglotRatingSupport.LanguageFor(lines, language);
             bool japanese = JapaneseReading.IsJapanese(language);
             bool literate = mods?.Any(m => string.Equals(m, "LT", StringComparison.OrdinalIgnoreCase)) == true;
@@ -69,11 +67,12 @@ namespace Typebeat.Web.Packages.Lyrics
 
         private static LyricLine project(LyricLine line, string? language, bool literate, bool japanese, bool forPace)
         {
-            if (line.Original == null && line.UnromanisedWords.Count == 0 && line.Units.All(u => u.Original == null))
+            if (line.Original == null && line.UnromanisedWords.Count == 0 && line.Units.All(u => u.Original == null && u.Objects.IsEmpty))
                 return line;
-            var derived = PolyglotLine.Derive(line, language, japaneseCharacterTiming: japanese).Line;
-            if (ReferenceEquals(derived, line))
-                return line;
+            var derivation = PolyglotLine.Derive(line, language, japaneseCharacterTiming: japanese);
+            var derived = derivation.Line;
+            if (derivation.NaturalSplits == null)
+                return derived; // As typed, with the holds the mapper marked.
             if (japanese)
                 return projectJapanese(line, language, literate, forPace);
             var units = new List<TimedUnit>();
@@ -127,6 +126,8 @@ namespace Typebeat.Web.Packages.Lyrics
                     SyllableSplits = forPace ? unit.SyllableSplits.Select(c => positions[Math.Clamp(c, 0, unit.Text.Length)]).ToArray() : unit.SyllableSplits,
                     SyllableBoundaries = unit.SyllableBoundaries,
                     Pauses = forPace ? unit.Pauses.Select(p => p with { SplitChar = positions[Math.Clamp(p.SplitChar, 0, unit.Text.Length)] }).ToArray() : unit.Pauses,
+                    // A composed letter is held with its last key.
+                    Objects = unit.Objects.IsEmpty ? WordObjects.None : new WordObjects { Holds = unit.Objects.Holds.Select(h => h with { Char = positions[h.Char + 1] - 1 }).ToArray() },
                 };
                 if (!forPace)
                     costs.Add(projected, new InputCost(unit.Text.Where(c => Typeability.IsPolyglotTypeCell(c) || literate && Typeability.IsPolyglotPunctuation(c)).Sum(c => CompositionInputs(c, language))));
@@ -152,10 +153,11 @@ namespace Typebeat.Web.Packages.Lyrics
 
         private static LyricLine projectJapanese(LyricLine line, string? language, bool literate, bool forPace)
         {
-            var typing = TypingLine.ForMods(line, literate, true, language, alignSubdivisionTargets: true, japaneseCharacterTiming: true);
+            var typing = TypingLine.ForMods(line, literate, true, language, alignSubdivisionTargets: true, japaneseCharacterTiming: true, holdLeadIn: true);
             var plan = typing.JapaneseInput!;
             var inputs = new List<(char Key, double Start, double End)>();
             var segments = new List<(int First, int Count, double Start, double End, bool IsJapaneseKana)>();
+            var holds = new List<WordHold>(); // Char is the held key's place in the inputs.
             var typDef = new StringBuilder();
             var typLit = new StringBuilder();
             var typDefWords = new StringBuilder();
@@ -240,6 +242,7 @@ namespace Typebeat.Web.Packages.Lyrics
                         char c = literate ? typing.Source.RawText[cell] : cur.Expected; // the cell of an escaped mark no longer says it is one
                         char key = forPace && Typeability.IsPolyglotPunctuation(c) ? 'a' : proxy(c, language);
                         inputs.Add((key, cur.TargetTime, end));
+                        addHold(cur);
                         segEnd = Math.Max(segEnd, end);
 
                         if (!forPace && CharUnicodeInfo.GetUnicodeCategory(cur.Expected) != UnicodeCategory.NonSpacingMark)
@@ -304,21 +307,32 @@ namespace Typebeat.Web.Packages.Lyrics
                         : g == group.EndCellExclusive - 1 ? input.Length : previous;
                     end = Math.Clamp(end, previous, input.Length);
                     double startTime = typing.Cells[g].TargetTime;
-                    double endTime = typing.JapaneseCharacterEnd(g);
+                    double endTime = typing.JapaneseSungEnd(g);
+                    bool held = typing.Cells[g].HoldEnd != null;
+                    // The keys of a held character lead up to its last one, the key that is held.
+                    double lastKey = held ? typing.JapaneseCharacterEnd(g) : endTime;
                     int count = end - previous;
                     if (count > 0)
                         segments.Add((inputs.Count, count, startTime, endTime, true));
                     for (int key = 0; key < count; key++)
                     {
-                        double target = startTime + Math.Max(0, endTime - startTime) * key / Math.Max(1, count > 2 ? count - 1 : count);
+                        double target = startTime + Math.Max(0, lastKey - startTime) * key / Math.Max(1, held || count > 2 ? count - 1 : count);
                         // Romaji punctuation (the long-vowel hyphen) is an actual Japanese input,
                         // even without Literate. Give it a letter cell on the default rating surface.
                         char inputKey = input[previous + key];
                         inputs.Add(((!literate || forPace) && !Typeability.IsTypeable(inputKey) ? 'a' : inputKey, target, endTime));
                     }
+                    if (count > 0)
+                        addHold(typing.Cells[g]);
                     previous = end;
                 }
                 cell = group.EndCellExclusive - 1;
+            }
+
+            void addHold(TypingCell heldCell)
+            {
+                if (heldCell is { HoldStart: double start, HoldEnd: double end })
+                    holds.Add(new WordHold(inputs.Count - 1, heldCell.HoldKeyTime ?? start, end, heldCell.HoldTickTimes ?? Array.Empty<double>()));
             }
 
             // Every input gets an authored subdivision, so rhythm sees the same key targets as
@@ -354,6 +368,7 @@ namespace Typebeat.Web.Packages.Lyrics
                     Text = new string(run.Select(k => k.Key).ToArray()), StartTime = start, EndTime = end,
                     SyllableSplits = Enumerable.Range(1, boundaries.Length).ToArray(),
                     SyllableBoundaries = boundaries, Pauses = pauses,
+                    Objects = new WordObjects { Holds = holds.Where(h => h.Char >= first && h.Char < at).Select(h => h with { Char = h.Char - first }).ToArray() },
                 };
                 var windows = segments.Where(s => s.First >= first && s.First < at).Select(s =>
                 {

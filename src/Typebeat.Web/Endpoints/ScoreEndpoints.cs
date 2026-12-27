@@ -190,6 +190,12 @@ public static class ScoreEndpoints
                 new { beatmapId, playsHolds = ScoreSubmission.PlaysHoldsUnder100Ms(apiVersion), readsEscapes = ScoreSubmission.ReadsEscapedMarks(apiVersion) })))
             return WireJson.Error(status_unprocessable, "outdated client");
 
+        // Holds marked in the original lyrics are only played under Polyglot. A room names the mods here; the
+        // mods of a play on its own are not known until it is submitted (CompleteTokenAsync).
+        if (!user.WebClient && roomMods?.Contains(PerformancePoints.POLYGLOT_ACRONYM, StringComparer.OrdinalIgnoreCase) == true
+            && !ScoreSubmission.PlaysOriginalHolds(apiVersion) && BeatmapRatings.Parse(beatmap.Ratings)?.Polyglot?.Holds == true)
+            return WireJson.Error(status_unprocessable, "outdated client");
+
         long tokenId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO score_tokens (user_id, beatmap_id, ruleset_id, beatmap_hash, build_id, playlist_item_id, room_mods, web)
@@ -272,7 +278,8 @@ public static class ScoreEndpoints
         var token = await conn.QuerySingleOrDefaultAsync<TokenRow>(
             """
             SELECT id, user_id AS userId, beatmap_id AS beatmapId, build_id AS buildId,
-                   score_id AS scoreId, created_at AS createdAt, playlist_item_id AS playlistItemId, room_mods::text AS roomMods, web
+                   score_id AS scoreId, created_at AS createdAt, playlist_item_id AS playlistItemId, room_mods::text AS roomMods, web,
+                   beatmap_hash AS beatmapHash
             FROM score_tokens
             WHERE id = @tokenId
             FOR UPDATE
@@ -374,8 +381,16 @@ public static class ScoreEndpoints
         // count: Shorthand already completes every space, so the game's cells are Shorthand's.
         bool spaceless = mods.Any(m => m.Acronym == ScoreSubmission.SPACELESS_ACRONYM);
 
-        if (polyglot)
+        // The summary is of the version the site has now. A play of another one, under way while the map was updated,
+        // is not held to it, as a judged-cell count is not (MapJudgedCellsAsync).
+        if (polyglot && string.Equals(token.BeatmapHash, beatmap.ChecksumMd5, StringComparison.OrdinalIgnoreCase))
         {
+            if (polyglotSummary?.Holds == true && !token.Web && !ScoreSubmission.PlaysOriginalHolds(ctx.Request.Headers["x-api-version"].ToString()))
+            {
+                logger.LogInformation("Score token {TokenId}: Polyglot on holds this build does not play, refusing.", tokenId);
+                return WireJson.Error(status_unprocessable, "outdated client");
+            }
+
             if (!ScoreSubmission.PolyglotMaximumMatchesMap(maximumStatistics, polyglotSummary, literate))
             {
                 logger.LogInformation("Score token {TokenId}: Polyglot maximum_statistics claims {Claimed} judgement(s), the map judges {Cells}, refusing.",
@@ -383,7 +398,7 @@ public static class ScoreEndpoints
                 return WireJson.Error(status_unprocessable, ScoreSubmission.MAP_MISMATCH_REFUSAL);
             }
         }
-        else
+        else if (!polyglot)
         {
             int? mapJudgedCells = await ScoreSubmission.MapJudgedCellsAsync(conn, tx, tokenId, literate, shorthand, spaceless);
 
@@ -1066,7 +1081,7 @@ public static class ScoreEndpoints
 
     // timestamptz arrives from Npgsql as UTC DateTime; DateTimeOffset ctor params break
     // Dapper's constructor matching at runtime ("no matching signature").
-    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt, long? PlaylistItemId, string? RoomMods, bool Web);
+    private sealed record TokenRow(long Id, long UserId, long BeatmapId, long BuildId, long? ScoreId, DateTime CreatedAt, long? PlaylistItemId, string? RoomMods, bool Web, string? BeatmapHash);
 
     private sealed record LeaderboardRow(
         long ScoreId,
