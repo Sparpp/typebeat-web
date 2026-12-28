@@ -3385,8 +3385,8 @@ a.score-row__map:hover { color: var(--violet-bright); }
 .tb-meta-title { color: var(--text); font-weight: 700; }
 .tb-meta-artist { color: var(--text-muted); }
 
-.tb-shake { animation: tbShake .18s linear; }
-@keyframes tbShake {
+.tb-shake { animation: tbStageShake .18s linear; }
+@keyframes tbStageShake {
     0%, 100% { transform: translateX(0); }
     25% { transform: translateX(-4px); }
     75% { transform: translateX(4px); }
