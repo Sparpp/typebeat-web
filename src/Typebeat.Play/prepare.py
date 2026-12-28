@@ -401,8 +401,20 @@ patch(client / 'Beatmaps/LocalCachedBeatmapMetadataSource.cs', '''              
                 }}''')
 
 # A map's own volume, which the game bakes into the song's samples through BASS, is applied by the page as the song plays.
-patch(client / 'Audio/ScaledAudioStore.cs', 'return ScaledAudio.Open(source, gain);',
-      f'return {browser} ? new osu.Framework.Platform.Browser.GainedAudio(source, gain) : ScaledAudio.Open(source, gain);')
+# A game that opens the gained song on a pool thread (DeferredStream) gets the page's version ahead of it: GainedAudio reads
+# the whole song when it is made, and the song is closed after it, as the game before that change did inside its using block.
+scaled_store = client / 'Audio/ScaledAudioStore.cs'
+if 'new DeferredStream(' in text_of(scaled_store):
+    patch(scaled_store, '            return new DeferredStream(() => ScaledAudio.OpenOrAsImported(source, gain, path));', f'''            if ({browser})
+            {{
+                using (source)
+                    return new osu.Framework.Platform.Browser.GainedAudio(source, gain);
+            }}
+
+            return new DeferredStream(() => ScaledAudio.OpenOrAsImported(source, gain, path));''')
+else:
+    patch(scaled_store, 'return ScaledAudio.Open(source, gain);',
+          f'return {browser} ? new osu.Framework.Platform.Browser.GainedAudio(source, gain) : ScaledAudio.Open(source, gain);')
 
 api = client / 'Online/API/APIAccess.cs'
 patch(api, 'new WebException(', f'{net}.WebException(', count=2)
@@ -880,13 +892,29 @@ patch(working_maps, '                foreach (var difficulty in BeatmapSetInfo.B
 
                 foreach (var difficulty in BeatmapSetInfo.Beatmaps)''')
 # How long a song is, is only known once it is here. The chart says it well enough to start from the right place.
-patch(client / 'Beatmaps/WorkingBeatmap.cs', '''            if (Track.RestartPoint < 0 || Track.RestartPoint > Track.Length)
+# A game that applies the restart point once the track has loaded (ApplyPreviewRestartPoint) takes the chart's length the
+# same way, passed in by both of its callers, since a song here can still report no length then.
+working_beatmap = client / 'Beatmaps/WorkingBeatmap.cs'
+if 'ApplyPreviewRestartPoint(' in text_of(working_beatmap):
+    patch(working_beatmap, 'internal static void ApplyPreviewRestartPoint(Track target, int previewTime, double offset)',
+          'internal static void ApplyPreviewRestartPoint(Track target, int previewTime, double offset, double fallbackLength = 0)')
+    patch(working_beatmap, 'ApplyPreviewRestartPoint(target, previewTime, offset);',
+          'ApplyPreviewRestartPoint(target, previewTime, offset, BeatmapInfo.Length);', count=2)
+    patch(working_beatmap, '''            if (restartPoint < 0 || restartPoint > target.Length)
+                restartPoint = 0.4f * target.Length;''', '''            double length = target.Length > 0 ? target.Length : fallbackLength;
+
+            if (restartPoint < 0 || restartPoint > length)
+                restartPoint = 0.4f * length;''')
+    patch(working_beatmap, 'target.RestartPoint = Math.Clamp(restartPoint + offset, 0, target.Length);',
+          'target.RestartPoint = Math.Clamp(restartPoint + offset, 0, length);')
+else:
+    patch(working_beatmap, '''            if (Track.RestartPoint < 0 || Track.RestartPoint > Track.Length)
                 Track.RestartPoint = 0.4f * Track.Length;''', '''            double length = Track.Length > 0 ? Track.Length : BeatmapInfo.Length;
 
             if (Track.RestartPoint < 0 || Track.RestartPoint > length)
                 Track.RestartPoint = 0.4f * length;''')
-patch(client / 'Beatmaps/WorkingBeatmap.cs', 'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, Track.Length);',
-      'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, length);')
+    patch(working_beatmap, 'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, Track.Length);',
+          'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, length);')
 # The rating of a map which has not been read is the site's.
 patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            if (localBeatmapInfo == null || localRulesetInfo == null)',
       f'            if (localBeatmapInfo == null || localRulesetInfo == null || {library}.NeedsFiles(localBeatmapInfo))')
