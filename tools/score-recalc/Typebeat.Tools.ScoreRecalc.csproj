@@ -59,6 +59,18 @@
     <TypebeatRulesetProject Condition="'$(TypebeatRulesetProject)' == ''">..\..\external\typebeat-osu\typebeat.Game.Rulesets.TypeBeat\typebeat.Game.Rulesets.TypeBeat.csproj</TypebeatRulesetProject>
   </PropertyGroup>
 
+  <!-- The game restores ppy.osu.Framework from its own build/framework/packages folder (a patched release at a
+       version ppy never publishes; see build/framework/README.md in the game repo). NuGet resolves this
+       project's whole package graph from THIS project's sources, so without the folder it silently takes the
+       next stock release from nuget.org, and the game's code runs against a framework without the patches.
+       Only where the folder exists: a game pin from before it has none, and a missing local source fails every
+       restore (NU1301).
+       The same block as tests/Typebeat.WireCompat, derived from the game project above. -->
+  <PropertyGroup>
+    <TypebeatFrameworkPackages>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$([System.IO.Path]::GetDirectoryName($(TypebeatGameProject)))', '..', 'build', 'framework', 'packages'))</TypebeatFrameworkPackages>
+    <RestoreAdditionalProjectSources Condition="Exists('$(TypebeatFrameworkPackages)')">$(RestoreAdditionalProjectSources);$(TypebeatFrameworkPackages)</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="$(TypebeatGameProject)" />
     <ProjectReference Include="$(TypebeatRulesetProject)" />

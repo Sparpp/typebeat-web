@@ -8,7 +8,9 @@ Every patch is tried before the build stops, so one run lists all the patches an
 
 upstream.json pins the osu-framework release (its commit and archive digest) and the payload digest of
 the typebeat.Game.Resources version, both of which must be the ones the pinned game references;
-src/Typebeat.Play/update.py moves them with the game.
+src/Typebeat.Play/update.py moves them with the game. A game that ships a patched osu-framework
+(build/framework in the game repo) references it at a version of its own: the release it was built from is
+then the one in build/framework/framework-package.json, and its patches are applied here too.
 
     python3 src/Typebeat.Play/prepare.py            prepare the overlay and build the packs
     python3 src/Typebeat.Play/prepare.py --check    only apply the patches and report the ones that fail
@@ -17,6 +19,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -53,8 +56,23 @@ game_project = upstream / 'typebeat.Game/typebeat.Game.csproj'
 resources_version = package_version(game_project, 'typebeat.Game.Resources')
 framework = json.loads((src / 'upstream.json').read_text())['osu-framework']
 rev = framework['commit']
-if package_version(game_project, 'ppy.osu.Framework') != framework['version']:
-    raise SystemExit(f"The game references osu-framework {package_version(game_project, 'ppy.osu.Framework')} but "
+framework_reference = package_version(game_project, 'ppy.osu.Framework')
+framework_release = framework_reference
+framework_patches = []
+# The game's patched osu-framework: the release it was built from, and the patches the browser needs as well.
+framework_record = upstream / 'build/framework/framework-package.json'
+if framework_record.exists():
+    record = json.loads(framework_record.read_text())
+    if record['version'] != framework_reference:
+        raise SystemExit(f"The game references osu-framework {framework_reference} but its build/framework/framework-package.json "
+                         f"records {record['version']}")
+    framework_release = record['upstreamTag']
+    if framework_release == framework['version'] and record['upstreamCommit'] != rev:
+        raise SystemExit(f"The game's osu-framework is built from {framework_release} at {record['upstreamCommit']}, "
+                         f"but src/Typebeat.Play/upstream.json pins that release at {rev}")
+    framework_patches = sorted((upstream / 'build/framework/patches').glob('*.patch'))
+if framework_release != framework['version']:
+    raise SystemExit(f"The game's osu-framework is release {framework_release} but "
                      f"src/Typebeat.Play/upstream.json pins {framework['version']}: run python3 src/Typebeat.Play/update.py --sync")
 
 archive = build / f'framework-{rev}.tar.gz'
@@ -75,6 +93,15 @@ with tarfile.open(archive) as tar:
         if f.isfile() and len(parts) > 1 and parts[1] in ['osu.Framework', 'LICENCE', 'CodeAnalysis', 'Directory.Build.props', 'osu-framework.licenseheader', 'assets']:
             f.name = '/'.join(['osu-framework', *parts[1:]])
             tar.extract(f, build, filter='data')
+# The game's framework patches, in file name order as the game applies them, before the browser's own. The
+# archive's .cs files are CRLF and the patches LF. The ceiling stops git from finding this repository above:
+# inside it, git apply skips every path outside the current folder and still succeeds, so a skip fails too.
+for framework_patch in framework_patches:
+    applied = subprocess.run(['git', 'apply', '--verbose', '--ignore-whitespace', framework_patch], cwd=fw_root, capture_output=True, text=True,
+                             env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(build.resolve()), 'LC_ALL': 'C'})
+    if applied.returncode != 0 or 'Skipped patch' in applied.stdout + applied.stderr:
+        raise SystemExit(f"The game's framework patch {framework_patch.name} does not apply to osu-framework {framework_release}:\n"
+                         + applied.stderr)
 
 # The browser build reports the pinned client's release version (YYYY.MDD.0 from its commit date), so
 # the server sees the same API version as that desktop release and a version hash of its own.
@@ -342,7 +369,7 @@ patch(request, '                    reportForwardProgress();\n\n                
 client = game / 'typebeat.Game'
 
 csproj = client / 'typebeat.Game.csproj'
-patch(csproj, f'<PackageReference Include="ppy.osu.Framework" Version="{framework["version"]}"/>', '<ProjectReference Include="../../osu-framework/osu.Framework/osu.Framework.csproj"/>')
+patch(csproj, f'<PackageReference Include="ppy.osu.Framework" Version="{framework_reference}"/>', '<ProjectReference Include="../../osu-framework/osu.Framework/osu.Framework.csproj"/>')
 # Realm is native; the client's models are kept by a managed in-memory database with the same API.
 patch(csproj, f'<PackageReference Include="Realm" Version="{package_version(csproj, "Realm")}"/>', '<ProjectReference Include="../../../../src/Typebeat.Realm/Realm.csproj"/>')
 # The resources are read from the assembly the packs below are cut from.

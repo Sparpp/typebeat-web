@@ -67,7 +67,7 @@ Maps are made in the installed game. In the browser the map editor, **Import** (
 
 ## Source and assets
 
-The game is the `external/typebeat-osu` gitlink and the private resources are the `external/type-beat-assets` gitlink, at the tag of the package version the game references. [upstream.json](../src/Typebeat.Play/upstream.json) pins the osu-framework release the game references (its tag's commit and the archive's digest) and the payload digest of the resources version. [prepare.py](../src/Typebeat.Play/prepare.py) copies the game and extracts digest-checked osu-framework and NMeCab archives into `.local/play`. It stops when the game references a framework or resources version other than the pinned one. Edit the overlay, never the generated files. Each replacement checks its expected upstream match count, and every replacement is tried before the build stops, so one run lists everything an upstream change broke. `prepare.py --check` applies them all and stops before the packs.
+The game is the `external/typebeat-osu` gitlink and the private resources are the `external/type-beat-assets` gitlink, at the tag of the package version the game references. [upstream.json](../src/Typebeat.Play/upstream.json) pins the osu-framework release the game references (its tag's commit and the archive's digest) and the payload digest of the resources version. [prepare.py](../src/Typebeat.Play/prepare.py) copies the game and extracts digest-checked osu-framework and NMeCab archives into `.local/play`. It stops when the game references a framework or resources version other than the pinned one. A game that ships a patched osu-framework (`build/framework` in the game repo) references it at a version of its own: the release it was built from is then the one its `framework-package.json` records, and prepare.py applies the game's `build/framework/patches` to the extracted framework, in file name order, before its own replacements. Edit the overlay, never the generated files. Each replacement checks its expected upstream match count, and every replacement is tried before the build stops, so one run lists everything an upstream change broke. `prepare.py --check` applies them all and stops before the packs.
 
 [PlayAssets](../tools/PlayAssets/Program.cs) checks every embedded resource against the payload digest pinned in upstream.json. It hashes each resource, then hashes the UTF-8 names followed by their binary digests in ordinal name order. Building the same files on a different machine can change the DLL header. A mismatch in the payload still stops the build. When the resources version moves, the updater takes the new digest from what the assets tag builds (`dotnet run --project tools/PlayAssets -c Release -- --payload-of <nupkg>` prints it). Before that update is merged, compare the embedded files against the new official client.
 
@@ -95,7 +95,7 @@ const { Typebeat } = await getDotnetRuntime(0).getAssemblyExports('Typebeat.Play
 
 [update.py](../src/Typebeat.Play/update.py) moves the game gitlink to a newer game commit and does what follows from it:
 
-- it moves the osu-framework pin when the game references another framework release;
+- it moves the osu-framework pin when the game references another framework release (for a patched one, the release its `framework-package.json` records);
 - it moves the assets gitlink to the tag of a new resources version, and takes the new payload digest from it;
 - it tries every browser patch against the new code.
 

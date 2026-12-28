@@ -7,7 +7,8 @@
 What is done here, in the working tree (nothing is committed):
   - external/typebeat-osu moves to the new commit;
   - when the game references another osu-framework release, src/Typebeat.Play/upstream.json moves to that
-    release's tag (commit and archive digest);
+    release's tag (commit and archive digest); for a game that ships a patched osu-framework, the release
+    is the one its build/framework/framework-package.json was built from;
   - when the game references another typebeat.Game.Resources version, external/type-beat-assets moves to
     the tag of that version, and the payload digest pinned for it in upstream.json is taken from what that
     tag builds (and reported, for a person to check against the official client);
@@ -174,6 +175,10 @@ def main():
     pins = json.loads(pins_file.read_text())
     before, after = packages(pinned), packages(target)
     framework = after.get('ppy.osu.Framework')
+    # A patched osu-framework (build/framework in the game) has a version of its own; the pin is the release it was built from.
+    record = show(target, 'build/framework/framework-package.json')
+    if framework and record:
+        framework = json.loads(record)['upstreamTag']
     if framework and framework != pins['osu-framework']['version']:
         try:
             old = pins['osu-framework']['version']
@@ -261,6 +266,10 @@ def main():
                          'port the change too; the parity and wire-compat tests compare most of them with the game:\n' + '\n'.join(lines))
     if any(path.startswith('lyriclab/') for path in changed):
         automatic.append('The aligner (lyriclab/) changed; deploy rebuilds the aligner image from the new pin.')
+    if any(path.startswith('build/framework/patches/') for path in changed):
+        report.append('- The game\'s osu-framework patches changed (build/framework/patches). prepare.py applies them to the '
+                      'browser\'s framework as well; the WebGL, Web Audio and threading code in src/Typebeat.Play/Framework is '
+                      'worth a look against what they change.')
     if any(path.startswith('typebeat.Game/Online/') for path in changed):
         report.append('- The game\'s online code changed; the wire-compat tests check the site against its request and response models.')
 
