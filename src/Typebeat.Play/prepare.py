@@ -401,17 +401,24 @@ patch(client / 'Beatmaps/LocalCachedBeatmapMetadataSource.cs', '''              
                 }}''')
 
 # A map's own volume, which the game bakes into the song's samples through BASS, is applied by the page as the song plays.
-# A game that opens the gained song on a pool thread (DeferredStream) gets the page's version ahead of it: GainedAudio reads
-# the whole song when it is made, and the song is closed after it, as the game before that change did inside its using block.
+# A game that opens the gained song on a pool thread (DeferredStream) gets the page's version ahead of it, and ahead of its
+# check for an empty file: a song here is empty until it has arrived (LateSong), and must keep its volume all the same.
+# GainedAudio reads what there is of the song when it is made, and the song is closed after it, as the game before that change
+# did inside its using block. It also says that the volume was applied, as the game does where it opens the song.
 scaled_store = client / 'Audio/ScaledAudioStore.cs'
 if 'new DeferredStream(' in text_of(scaled_store):
-    patch(scaled_store, '            return new DeferredStream(() => ScaledAudio.OpenOrAsImported(source, gain, path));', f'''            if ({browser})
+    empty_check = "            // An empty file is the caller's cue to fall back, as a missing one is"
+    patch(scaled_store, empty_check, f'''            if ({browser})
             {{
                 using (source)
-                    return new osu.Framework.Platform.Browser.GainedAudio(source, gain);
+                {{
+                    var gained = new osu.Framework.Platform.Browser.GainedAudio(source, gain);
+                    osu.Framework.Logging.Logger.Log($@"Audio gain {{gain:0.##}}x applied to {{path}}.");
+                    return gained;
+                }}
             }}
 
-            return new DeferredStream(() => ScaledAudio.OpenOrAsImported(source, gain, path));''')
+{empty_check}''')
 else:
     patch(scaled_store, 'return ScaledAudio.Open(source, gain);',
           f'return {browser} ? new osu.Framework.Platform.Browser.GainedAudio(source, gain) : ScaledAudio.Open(source, gain);')
