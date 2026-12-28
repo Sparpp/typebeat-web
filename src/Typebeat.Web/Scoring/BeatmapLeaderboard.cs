@@ -32,6 +32,9 @@ namespace Typebeat.Web.Scoring;
 /// A loved set's board is ranked but earns no pp: its plays store ranked with pp 0, and the game's
 /// board sends no pp for any of its rows. First places stay confined to 'ranked' sets
 /// (<see cref="FirstPlacesOfUserSql"/>), as do the pp and ranked-score rankings.</item>
+/// <item>A MAP TAKEN DOWN WHILE IT WAS RANKED has no board, but the plays on it still count for their
+/// players: the totals, first places and lists of a player's plays read <c>beatmapsets.scoring_status</c>
+/// (104_plays_outlive_takedowns.sql), which stays what it was at the takedown, never <c>status</c>.</item>
 /// <item>A DIFFICULTY THE MAPPER HAS TAKEN OUT of its set has no board, and no play on it counts anywhere
 /// (<see cref="Live"/>), whenever it was made. Decided at read time as well: the rows stay as they are, and
 /// count again if a later upload brings the difficulty back.</item>
@@ -193,7 +196,7 @@ public static class BeatmapLeaderboard
              JOIN beatmaps bm ON bm.id = mine.beatmap_id
              JOIN beatmapsets bset ON bset.id = bm.set_id
              WHERE mine.user_id = @id AND {PlayQualifies("mine", "true")}
-               AND bset.status = 'ranked' AND {Live("bm")}
+               AND bset.scoring_status = 'ranked' AND {Live("bm")}
          ) candidate
          CROSS JOIN LATERAL (
              SELECT sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.completion, sc.accuracy,

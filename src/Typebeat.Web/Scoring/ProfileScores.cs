@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Endpoints;
 
 namespace Typebeat.Web.Scoring;
 
@@ -44,10 +45,12 @@ public static class ProfileScores
     /// <summary>
     /// A set whose scores are allowed to show at all: published, in the sense the rest of the site
     /// uses. Hidden and removed sets must not leak their titles through somebody's score list, and
-    /// 'pending' sets are browsable, so plays on them legitimately appear.
+    /// 'pending' sets are browsable, so plays on them legitimately appear. A set taken down while its
+    /// plays ranked is the exception: they still count, so they are listed, without a link, a cover or
+    /// a replay (<see cref="BeatmapsetEndpoints.NoPageSql"/>).
     /// </summary>
     public static string OnVisibleSet(string set)
-        => $"{set}.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved')";
+        => $"{set}.scoring_status IN {BeatmapsetEndpoints.PublishedSql}";
 
     /// <summary>
     /// PINNED: the user's own curation (022_score_pins.sql), gated by exactly the filters the other
@@ -87,7 +90,7 @@ public static class ProfileScores
     /// </para>
     ///
     /// <para>
-    /// ONLY A SET THAT IS RANKED NOW, as in the total: once a set is unranked, or goes back for a new
+    /// ONLY A SET THAT IS RANKED NOW, or was when it was taken down, as in the total: once a set is unranked, or goes back for a new
     /// review, its plays leave the list as they leave the total, and they return with its rank. A LOVED
     /// set is out as well, as on osu!. A loved play sits on its map's ranked board (so it passes the
     /// eligibility above) but loved is "leaderboard, no pp": it is not a play the pp board counts, not
@@ -118,7 +121,7 @@ public static class ProfileScores
          JOIN beatmaps bm ON bm.id = sc.beatmap_id
          JOIN beatmapsets bms ON bms.id = bm.set_id
          WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
-           AND bms.status = 'ranked' AND {BeatmapLeaderboard.Live("bm")}
+           AND bms.scoring_status = 'ranked' AND {BeatmapLeaderboard.Live("bm")}
          ORDER BY {PpRanking.SongOf("bms")}, sc.pp DESC, {BeatmapLeaderboard.Order("sc")}
          """;
 

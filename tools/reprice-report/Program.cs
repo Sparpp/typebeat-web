@@ -256,7 +256,7 @@ internal static class RepriceCli
                         b.version_name      AS VersionName,
                         bs.title            AS Title,
                         bs.artist           AS Artist,
-                        bs.status           AS SetStatus,
+                        bs.scoring_status   AS SetStatus,
                         b.pace_version      AS PaceVersion,
                         b.char_count        AS CharCount,
                         b.difficulty_rating AS DifficultyRating,
@@ -331,7 +331,7 @@ internal static class RepriceCli
                  JOIN beatmapsets bs ON bs.id = b.set_id
                  JOIN users u ON u.id = s.user_id
                  WHERE {BeatmapLeaderboard.PlayQualifies("s", "true")}
-                   AND bs.status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
+                   AND bs.scoring_status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
                    AND NOT u.restricted AND u.deleted_at IS NULL
                  """,
                 cancellationToken: ct))).ToHashSet();

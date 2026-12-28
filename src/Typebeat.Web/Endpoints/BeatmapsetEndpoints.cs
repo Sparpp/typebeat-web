@@ -363,6 +363,14 @@ public static class BeatmapsetEndpoints
     /// </summary>
     public const string PublishedSql = "('pending', 'wip', 'unranked', 'ranked', 'loved')";
 
+    /// <summary>
+    /// Whether a set's page answers 404 to a visitor, as SQL over its <c>beatmapsets</c> row: it is not
+    /// <see cref="IsPublished"/>, or its mapper is restricted. For the lists that still name such a map
+    /// (a player's plays, the rankings), which then link to nothing.
+    /// </summary>
+    public static string NoPageSql(string set)
+        => $"({set}.status NOT IN {PublishedSql} OR (SELECT mapper.restricted FROM users mapper WHERE mapper.id = {set}.owner_id))";
+
     /// <summary>DB status → the wire string the client's BeatmapOnlineStatus binds by name.</summary>
     public static string StatusString(string dbStatus) => dbStatus switch
     {

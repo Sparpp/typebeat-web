@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Endpoints;
 using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Pages.Users;
@@ -13,17 +14,17 @@ namespace Typebeat.Web.Pages.Users;
 public static class ProfileQueries
 {
     /// <summary>The score row every score section reads back off its <c>best</c> subquery (<see cref="ScoreRowModel"/>, positional).</summary>
-    private const string score_row_select =
-        """
+    private static readonly string score_row_select =
+        $"""
         SELECT best.id         AS ScoreId,
-               best.has_replay AS HasReplay,
+               best.has_replay AND s.status IN {BeatmapsetEndpoints.PublishedSql} AS HasReplay,
                s.id            AS SetId,
                s.title         AS Title,
                s.artist        AS Artist,
                s.title_unicode  AS TitleUnicode,
                s.artist_unicode AS ArtistUnicode,
                b.version_name   AS Version,
-               CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
+               CASE WHEN s.cover_key IS NOT NULL AND s.status IN {BeatmapsetEndpoints.PublishedSql} THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                best.rank       AS Rank,
                best.completion AS Completion,
                best.accuracy   AS Accuracy,
@@ -31,7 +32,7 @@ public static class ProfileQueries
                best.ended_at   AS Date,
                best.mods       AS ModsJson,
                b.id            AS BeatmapId,
-               (SELECT mapper.restricted FROM users mapper WHERE mapper.id = s.owner_id) AS OwnerRestricted
+               {BeatmapsetEndpoints.NoPageSql("s")} AS NoPage
         """;
 
     // What each section's row-set fragment (Scoring/ProfileScores) has to project for the
@@ -204,11 +205,11 @@ public static class ProfileQueries
                     s.artist AS Artist,
                     s.title_unicode  AS TitleUnicode,
                     s.artist_unicode AS ArtistUnicode,
-                    CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
+                    CASE WHEN s.cover_key IS NOT NULL AND s.status IN {BeatmapsetEndpoints.PublishedSql} THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                     mp.plays AS Plays,
                     b.id     AS BeatmapId,
                     b.version_name AS Version,
-                    (SELECT mapper.restricted FROM users mapper WHERE mapper.id = s.owner_id) AS OwnerRestricted
+                    {BeatmapsetEndpoints.NoPageSql("s")} AS NoPage
              FROM ({ProfileScores.MostPlayedOfUserSql}) mp
              JOIN beatmaps b ON b.id = mp.beatmap_id
              JOIN beatmapsets s ON s.id = b.set_id

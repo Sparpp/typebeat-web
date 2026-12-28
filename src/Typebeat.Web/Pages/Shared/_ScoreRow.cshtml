@@ -23,7 +23,7 @@
     </div>
     <div class="score-row__mapcol">
         <span class="score-row__titlerow">
-            @if (Model.OwnerRestricted)
+            @if (Model.NoPage)
             {
                 <span class="score-row__map" title="@displayTitle [@displayArtist]">
                     @displayTitle <span class="score-row__artist">[@displayArtist]</span>

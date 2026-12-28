@@ -57,7 +57,8 @@ public static class PpRanking
     /// <item>the play qualifies for its map's RANKED board (<see cref="BeatmapLeaderboard.PlayQualifies"/>:
     /// it passed and its stored <c>ranked</c> flag is set);</item>
     /// <item>its set is CURRENTLY <c>'ranked'</c>, re-read per request rather than trusted from the
-    /// stored flag, so un-ranking a set takes effect with no recompute;</item>
+    /// stored flag, so un-ranking a set takes effect with no recompute. A set taken down while it was
+    /// ranked still is one here (<c>scoring_status</c>, 104_plays_outlive_takedowns.sql);</item>
     /// <item>its difficulty is in that set now (<see cref="BeatmapLeaderboard.Live"/>);</item>
     /// <item>it was priced above zero. Per docs/pp.md a custom-rate play is pp-INELIGIBLE (it still
     /// ranks on the score boards), and a not-yet-priced row is stored 0, so both are excluded by
@@ -88,7 +89,7 @@ public static class PpRanking
          JOIN beatmapsets bs ON bs.id = b.set_id
          JOIN users u ON u.id = s.user_id
          WHERE {BeatmapLeaderboard.PlayQualifies("s", "true")}
-           AND bs.status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
+           AND bs.scoring_status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
            AND s.pp > 0
            AND NOT u.restricted AND u.deleted_at IS NULL
          """;
