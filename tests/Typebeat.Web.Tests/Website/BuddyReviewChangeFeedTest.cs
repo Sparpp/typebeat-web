@@ -8,6 +8,7 @@ using Npgsql;
 using Typebeat.Tools.Admin;
 using Typebeat.Web.Data;
 using Typebeat.Web.Endpoints;
+using Typebeat.Web.Social;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -96,8 +97,8 @@ public class BuddyReviewChangeFeedTest
             Assert.That((string)answered["kind"]!, Is.EqualTo("late"));
             Assert.That((string)answered["severity"]!, Is.EqualTo("suggestion"));
             Assert.That((double)answered["targetMs"]!, Is.EqualTo(1200));
-            Assert.That((string)answered["status"]!, Is.EqualTo("wont_fix"));
-            Assert.That((string)answered["resolutionNote"]!, Is.EqualTo("sung that way"));
+            Assert.That((string)answered["status"]!, Is.EqualTo("open"), "an answer is not sent before the upload that announces it");
+            Assert.That(answered["resolutionNote"]!.Type, Is.EqualTo(JTokenType.Null));
             Assert.That((string)answered["difficulty"]!, Is.EqualTo("review diff"));
             Assert.That((string)answered["wordText"]!, Is.EqualTo("wanna"));
             Assert.That((double)answered["anchorMs"]!, Is.EqualTo(1000.25));
@@ -149,6 +150,44 @@ public class BuddyReviewChangeFeedTest
             // The set route lists only the current round's listed reviews.
             Assert.That((long)setReviews["setId"]!, Is.EqualTo(set.SetId));
             Assert.That(setReviews["reviews"]!.Select(r => (long)r["id"]!), Is.EqualTo(new[] { current }));
+        });
+    }
+
+    [Test]
+    public async Task AnAnswer_IsSentOnceItIsAnnounced()
+    {
+        var owner = await playerAsync("rc owner");
+        var reviewer = await playerAsync("rc reviewer");
+        var set = await setAsync(owner.Id);
+
+        long start = await latestAsync();
+
+        var review = await okAsync(submitAsync(reviewer, set, flagJson(set), setFlagJson()));
+        long reviewId = (long)review["id"]!;
+        long[] flags = review["flags"]!.Select(f => (long)f["id"]!).ToArray();
+
+        await okAsync(resolveAsync(owner, set, flags[0], "fixed", null));
+        await okAsync(resolveAsync(owner, set, flags[1], "wont_fix", "sung that way"));
+        var working = stateOf(await changesAsync(start), reviewId);
+
+        long[] announced;
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+        await using (var tx = await conn.BeginTransactionAsync())
+        {
+            announced = await MapReviews.AnnounceAnswersAsync(conn, set.SetId, tx, CancellationToken.None);
+            await tx.CommitAsync();
+        }
+
+        var uploaded = stateOf(await changesAsync(start), reviewId);
+
+        static (string, string?)[] answers(JToken state) => state["flags"]!.Select(f => ((string)f["status"]!, (string?)f["resolutionNote"])).ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(answers(working), Is.EqualTo(new (string, string?)[] { ("open", null), ("open", null) }));
+            Assert.That(announced, Is.EqualTo(new[] { reviewId }), "one change to record, however many flags were answered");
+            Assert.That(answers(uploaded), Is.EqualTo(new (string, string?)[] { ("fixed", null), ("wont_fix", "sung that way") }));
         });
     }
 

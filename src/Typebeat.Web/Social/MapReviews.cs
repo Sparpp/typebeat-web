@@ -22,6 +22,12 @@ namespace Typebeat.Web.Social;
 /// </para>
 ///
 /// <para>
+/// An answer is stored when the owner gives it, but only the people making the map see it before it is announced, with
+/// the owner's next upload (<see cref="AnnounceAnswersAsync"/>). Until then the map everyone else can open does not have
+/// the fix, so for them the flag stays as it was last announced (<see cref="AnnouncedStatusSql"/>).
+/// </para>
+///
+/// <para>
 /// Every read drops deleted reviews, withdrawn flags and reviews whose author has since been restricted, the
 /// site-wide delisting convention. Permission is the SQL's WHERE wherever it can be, so an unpermitted target
 /// matches no row and the route answers 404, never 401 or 403 (the game signs the player out on those).
@@ -570,10 +576,13 @@ public static class MapReviews
 
     /// <summary>
     /// Reviews and their live flags in the wire shape, in the order of <paramref name="reviewIds"/>.
-    /// <paramref name="round"/> decides <c>current</c>; <paramref name="ownerView"/> whether <c>hidden</c> is told.
+    /// <paramref name="round"/> decides <c>current</c>; <paramref name="ownerView"/> whether <c>hidden</c> is told;
+    /// <paramref name="makerView"/> whether the flags carry the owner's answers as they stand, for the people making the
+    /// map, or as they were last announced, for everyone else.
     /// </summary>
     public static async Task<List<MapReviewWire>> LoadAsync(
-        NpgsqlConnection conn, long[] reviewIds, int round, bool ownerView, string urlBase, NpgsqlTransaction? tx, CancellationToken ct)
+        NpgsqlConnection conn, long[] reviewIds, int round, bool ownerView, bool makerView, string urlBase, NpgsqlTransaction? tx,
+        CancellationToken ct)
     {
         if (reviewIds.Length == 0)
             return [];
@@ -589,15 +598,21 @@ public static class MapReviews
             """,
             new { reviewIds }, transaction: tx, cancellationToken: ct))).ToDictionary(r => r.Id);
 
+        string answer = makerView
+            ? "f.status AS Status, f.resolution_note AS ResolutionNote, f.resolved_at AS ResolvedAt"
+            : $"""
+               {AnnouncedStatusSql} AS Status, f.announced_note AS ResolutionNote,
+               CASE WHEN {AnnouncedStatusSql} <> 'open' THEN f.announced_at END AS ResolvedAt
+               """;
+
         var flags = (await conn.QueryAsync<FlagRow>(new CommandDefinition(
-            """
+            $"""
             SELECT f.id AS Id, f.review_id AS ReviewId, f.beatmap_id AS BeatmapId, f.kind AS Kind, f.severity AS Severity,
                    f.scope AS Scope, f.line_index AS LineIndex, f.line_count AS LineCount, f.unit_index AS UnitIndex,
                    f.part AS Part, f.boundary_index AS BoundaryIndex, f.line_text AS LineText, f.word_text AS WordText,
                    f.anchor_ms AS AnchorMs, f.word_start_ms AS WordStartMs, f.word_end_ms AS WordEndMs,
                    f.target_ms AS TargetMs, f.target_count AS TargetCount, f.target_split AS TargetSplit,
-                   f.detail_text AS Text, f.status AS Status, f.resolution_note AS ResolutionNote,
-                   f.resolved_at AS ResolvedAt, f.batch AS Batch, f.created_at AS CreatedAt,
+                   f.detail_text AS Text, {answer}, f.batch AS Batch, f.created_at AS CreatedAt,
                    f.setting_screen AS SettingScreen, f.setting_key AS SettingKey, f.setting_label AS SettingLabel,
                    COALESCE(f.beatmap_md5 <> lower(b.checksum_md5), false) AS Outdated
             FROM map_review_flags f
@@ -964,8 +979,8 @@ public static class MapReviews
     ///
     /// <para>
     /// <c>answered_at</c> (072) moves to <paramref name="stamp"/> only when the status or the reason actually changes,
-    /// reopening included; the same answer sent again leaves it, so the reviewer is not told twice. The reviewer hears of
-    /// it when it is announced: <see cref="AnnounceAnswersAsync"/>, <see cref="AnnounceWontFixAsync"/>.
+    /// reopening included; the same answer sent again leaves it, so the reviewer is not told twice. The reviewer sees it
+    /// and hears of it when it is announced: <see cref="AnnounceAnswersAsync"/>, <see cref="AnnounceWontFixAsync"/>.
     /// </para>
     /// </summary>
     /// <param name="stamp">
@@ -1005,6 +1020,17 @@ public static class MapReviews
     }
 
     /// <summary>
+    /// SQL: the status of a flag <c>f</c> to everyone who is not making the map: the owner's answer as it was last
+    /// announced (106), open before a first one is. Its won't fix reason is <c>f.announced_note</c>.
+    /// </summary>
+    public const string AnnouncedStatusSql = $"COALESCE(f.announced_status, '{StatusOpen}')";
+
+    /// <summary>
+    /// SQL: what announcing the answer a flag <c>f</c> holds sets, at <c>@stamp</c>.
+    /// </summary>
+    private const string announce_set = "announced_at = @stamp, announced_status = f.status, announced_note = f.resolution_note";
+
+    /// <summary>
     /// A flag <c>f</c> holding an answer its reviewer has not been told of: never announced, or changed since. One
     /// answered and taken back to open before it was ever announced has nothing to tell.
     /// </summary>
@@ -1013,9 +1039,9 @@ public static class MapReviews
 
     /// <summary>
     /// Announces the owner's answers to the set's reviews (077): called by the upload of a new version, so a reviewer
-    /// is told (<see cref="ActivityAsync"/>) when the map with the fixes in it is there to open, not while the owner is
-    /// still marking flags. No answer can slip in behind it: one is given under a lock on the set's row that the upload
-    /// holds by now, so it comes before the upload or waits for the next.
+    /// is told (<see cref="ActivityAsync"/>), and sees the flags answered, when the map with the fixes in it is there to
+    /// open, not while the owner is still marking flags. No answer can slip in behind it: one is given under a lock on the
+    /// set's row that the upload holds by now, so it comes before the upload or waits for the next.
     /// </summary>
     /// <param name="beatmapIds">
     /// The difficulties a collaborator's upload changed, whose answers alone are announced. Null announces all.
@@ -1023,11 +1049,12 @@ public static class MapReviews
     /// <remarks>
     /// The time is read after the flags' rows are locked (<see cref="StampAsync"/>), for the reason a submission's is.
     /// </remarks>
-    public static async Task AnnounceAnswersAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction tx, CancellationToken ct, long[]? beatmapIds = null)
+    /// <returns>The reviews whose answers were announced, each for the caller to record (<see cref="MapReviewChanges.RecordAsync"/>).</returns>
+    public static async Task<long[]> AnnounceAnswersAsync(NpgsqlConnection conn, long setId, NpgsqlTransaction tx, CancellationToken ct, long[]? beatmapIds = null)
     {
-        long[] flags = (await conn.QueryAsync<long>(new CommandDefinition(
+        var flags = (await conn.QueryAsync<(long Id, long ReviewId)>(new CommandDefinition(
             $"""
-             SELECT f.id
+             SELECT f.id, r.id
              FROM map_review_flags f
              JOIN map_reviews r ON r.id = f.review_id
              WHERE r.set_id = @setId AND {unannounced_predicate}
@@ -1038,12 +1065,14 @@ public static class MapReviews
             new { setId, beatmapIds }, transaction: tx, cancellationToken: ct))).ToArray();
 
         if (flags.Length == 0)
-            return;
+            return [];
 
         DateTime stamp = await StampAsync(conn, tx, ct);
         await conn.ExecuteAsync(new CommandDefinition(
-            "UPDATE map_review_flags SET announced_at = @stamp WHERE id = ANY(@flags)",
-            new { stamp, flags }, transaction: tx, cancellationToken: ct));
+            $"UPDATE map_review_flags f SET {announce_set} WHERE f.id = ANY(@flags)",
+            new { stamp, flags = flags.Select(f => f.Id).ToArray() }, transaction: tx, cancellationToken: ct));
+
+        return flags.Select(f => f.ReviewId).Distinct().ToArray();
     }
 
     /// <summary>
@@ -1056,7 +1085,7 @@ public static class MapReviews
         => conn.ExecuteAsync(new CommandDefinition(
             $"""
              UPDATE map_review_flags f
-             SET announced_at = @stamp
+             SET {announce_set}
              WHERE f.review_id = @reviewId AND {unannounced_predicate}
                AND NOT EXISTS (
                    SELECT 1 FROM map_review_flags other
@@ -1148,7 +1177,7 @@ public static class MapReviews
     /// With <paramref name="answers"/> (backlog 572), also one <see cref="ActivityAnswers"/> item per review of the
     /// caller's whose flags the set's owner answered, once the answers are announced (<c>announced_at</c>, 077: with the
     /// next upload that carries them, or at once when the whole review is won't fix) after the cursor: each such flag is
-    /// counted once, by the answer it holds now (fixed, won't fix, or open again after an announced answer). Withdrawn flags never
+    /// counted once, by the answer last announced (fixed, won't fix, or open again after an announced one). Withdrawn flags never
     /// count. Left out entirely: deleted reviews, the caller's reviews while they are restricted (the same delisting,
     /// which also stops their owner answering), sets no longer published (deleted, or taken back to the owner alone,
     /// which the reviewer can no longer open) and sets whose owner is restricted. A review the owner hid from their
@@ -1214,12 +1243,12 @@ public static class MapReviews
             new { ownerId = userId, after, until, take = MaxActivitySubmissions + 1 }, cancellationToken: ct))).ToList();
 
         // One row per announced flag of the caller's own reviews. A flag carries only the time it was last announced, so
-        // it is in at most one window, counted as the answer it holds now.
+        // it is in at most one window, counted as the answer announced then.
         List<ActivityAnswerRow> answered = !answers
             ? []
             : (await conn.QueryAsync<ActivityAnswerRow>(new CommandDefinition(
                 $"""
-                 SELECT r.id AS ReviewId, f.id AS FlagId, f.announced_at AS StampedAt, f.status AS Status,
+                 SELECT r.id AS ReviewId, f.id AS FlagId, f.announced_at AS StampedAt, {AnnouncedStatusSql} AS Status,
                         r.set_id AS SetId,
                         {MetadataDisplay.RomanizedSql("s", "artist")} AS Artist, {MetadataDisplay.RomanizedSql("s", "title")} AS Title,
                         s.owner_id AS OwnerId, o.username::text AS OwnerUsername

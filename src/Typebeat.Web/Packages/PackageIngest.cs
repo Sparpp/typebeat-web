@@ -631,10 +631,10 @@ public sealed class PackageIngest(
             """,
             new { coverKey, previewKey, setId });
 
-        // ---- the owner's answers to this map's reviews: the reviewers are told now that the version
-        //      carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
+        // ---- the owner's answers to this map's reviews: the reviewers see them and are told now that the
+        //      version carrying the fixes is up (077_map_review_answers_on_upload.sql). ----
 
-        await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct, onlyDifficulties?.ToArray());
+        long[] answeredReviews = await MapReviews.AnnounceAnswersAsync(conn, setId, scope.Transaction, ct, onlyDifficulties?.ToArray());
 
         // ---- everyone else on the map is told (103_map_collaborators.sql). published_at comes last: the
         //      game's feed allows only a short time from it to the commit (MapReviews.ActivitySettle). ----
@@ -648,6 +648,12 @@ public sealed class PackageIngest(
         //      mapper picked one or an earlier upload got one. ----
 
         await SongStore.AssignAsync(conn, setId, wordsOf(package), ct);
+
+        // ---- the reviews whose answers were announced above, for the bot that shows them. Late, and before
+        //      the change feed, for the lock it takes (MapReviewChanges.RecordAsync). ----
+
+        foreach (long reviewId in answeredReviews)
+            await MapReviewChanges.RecordAsync(conn, scope.Transaction, reviewId, MapReviewChanges.ActionResolve, ct);
 
         // ---- the change feed (backlog 560), the last statement before the commit (it takes the
         //      feed's lock, held to the commit): players holding the set look it up again. ----

@@ -107,7 +107,7 @@ public static class MapReviewEndpoints
             CanModerate = MapReviews.IsModerator(user, user.CanReviewMaps && await Collaborators.IsInvolvedAsync(conn, setId, user.Id, null, ct)),
             VersionNo = round,
             Beatmaps = await MapReviews.LiveBeatmapsAsync(conn, setId, ct),
-            Reviews = await MapReviews.LoadAsync(conn, ids, round, user.Id == set.OwnerId, urlBase(ctx), null, ct),
+            Reviews = await MapReviews.LoadAsync(conn, ids, round, user.Id == set.OwnerId, await makesAsync(conn, set, user, ct), urlBase(ctx), null, ct),
             OsuHistory = await MapReviews.OsuHistoryAsync(conn, setId, ct),
         });
     }
@@ -499,7 +499,7 @@ public static class MapReviewEndpoints
         if (!await MapReviews.ResolveAsync(conn, flag, setId, user.Id, body.Status!, body.Note, stamp, tx, ct))
             return notFound();
 
-        // The reviewer is told with the next upload that carries it, unless the review leaves nothing to upload.
+        // The reviewer sees it with the next upload that carries it, unless the review leaves nothing to upload.
         await MapReviews.AnnounceWontFixAsync(conn, flag.ReviewId, stamp, tx, ct);
 
         await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionResolve, ct);
@@ -647,6 +647,10 @@ public static class MapReviewEndpoints
     /// <summary>A reviewable set: pending or WIP as stored, with a round to review.</summary>
     private static bool reviewable(MapReviewSet set, int round) => round > 0 && MapReviews.IsReviewableStatus(set.Status);
 
+    /// <summary>The owner or a collaborator, who see the owner's answers before the upload that announces them.</summary>
+    private static async Task<bool> makesAsync(NpgsqlConnection conn, MapReviewSet set, AuthedUser user, CancellationToken ct)
+        => set.OwnerId == user.Id || await Collaborators.HasAcceptedAsync(conn, set.Id, user.Id, null, ct);
+
     private static bool allow(Auth.FixedWindowLimiter limiter, AuthedUser user)
         => limiter.Allow(user.Id.ToString(CultureInfo.InvariantCulture));
 
@@ -664,7 +668,8 @@ public static class MapReviewEndpoints
     /// <summary>One review as its answer, after the write committed.</summary>
     private static async Task<IResult> reviewAsync(HttpContext ctx, NpgsqlConnection conn, MapReviewSet set, long reviewId, int round, AuthedUser user)
     {
-        var reviews = await MapReviews.LoadAsync(conn, [reviewId], round, user.Id == set.OwnerId, urlBase(ctx), null, ctx.RequestAborted);
+        bool makes = await makesAsync(conn, set, user, ctx.RequestAborted);
+        var reviews = await MapReviews.LoadAsync(conn, [reviewId], round, user.Id == set.OwnerId, makes, urlBase(ctx), null, ctx.RequestAborted);
         return reviews.Count == 1 ? WireJson.Ok(reviews[0]) : notFound();
     }
 

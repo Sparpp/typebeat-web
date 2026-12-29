@@ -1648,17 +1648,17 @@ public class PackageIngestDbTest
     }
 
     /// <summary>A reviewer hears of the owner's answers when the owner uploads a changed map (077), and an upload
-    /// that changes nothing is not one.</summary>
+    /// that changes nothing is not one. The upload is a change to the review, for the bot that shows it.</summary>
     [Test]
     [Order(22)]
     public async Task AnUploadThatCutsAVersion_AnnouncesTheOwnersAnswers()
     {
         var (id, a, _) = await newRankedSetAsync(status: "pending");
-        long answered, open;
+        long reviewId, answered, open;
 
         await using (var conn = await db.OpenAsync())
         {
-            long reviewId = await conn.ExecuteScalarAsync<long>(
+            reviewId = await conn.ExecuteScalarAsync<long>(
                 "INSERT INTO map_reviews (set_id, reviewer_id, version_no) VALUES (@id, @uploaderId, 1) RETURNING id", new { id, uploaderId });
             answered = await conn.ExecuteScalarAsync<long>(
                 """
@@ -1685,12 +1685,20 @@ public class PackageIngestDbTest
             return await conn.ExecuteScalarAsync<DateTime?>("SELECT announced_at FROM map_review_flags WHERE id = @flag", new { flag });
         }
 
+        async Task<string[]> changesAsync()
+        {
+            await using var conn = await db.OpenAsync();
+            return (await conn.QueryAsync<string>("SELECT action FROM map_review_changes WHERE review_id = @reviewId", new { reviewId })).ToArray();
+        }
+
         await ingestRankedAsync(package(null));
         Assert.That(await announcedAsync(answered), Is.Null, "the same map again");
+        Assert.That(await changesAsync(), Is.Empty);
 
         await ingestRankedAsync(package(retimed_lyrics));
         Assert.That(await announcedAsync(answered), Is.Not.Null);
         Assert.That(await announcedAsync(open), Is.Null);
+        Assert.That(await changesAsync(), Is.EqualTo(new[] { "resolve" }));
     }
 
     [Test]
