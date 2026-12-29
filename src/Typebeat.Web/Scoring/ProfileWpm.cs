@@ -104,6 +104,6 @@ public static class ProfileWpm
             ) best
             JOIN beatmaps b ON b.id = best.beatmap_id
             JOIN beatmapsets s ON s.id = b.set_id
-            WHERE {ProfileScores.OnVisibleSet("s")} AND s.scoring_status <> 'loved' AND {BeatmapLeaderboard.Live("b")}
+            WHERE {ProfileScores.OnVisibleSet("s")} AND s.status <> 'loved' AND {BeatmapLeaderboard.Live("b")}
             """;
 }

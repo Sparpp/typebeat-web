@@ -30,7 +30,7 @@ public class ScoreTakedownsTest
     public async Task TearDown()
     {
         // Off the rankings again, which other fixtures pin.
-        await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'hidden' WHERE id = ANY(@sets)", new { sets = sets.ToArray() });
+        await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'removed' WHERE id = ANY(@sets)", new { sets = sets.ToArray() });
         await conn.DisposeAsync();
         await dataSource.DisposeAsync();
     }

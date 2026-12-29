@@ -15,7 +15,7 @@ namespace Typebeat.Web.Pages;
 /// <param name="HasReplay">A replay was uploaded for this score (scores.replay_key IS NOT NULL),
 /// so the row can offer the .osr download at /api/v2/scores/{ScoreId}/replay.</param>
 /// <param name="BeatmapId">The difficulty played, which the set link opens on.</param>
-/// <param name="NoPage">The map's page answers 404 (it was taken down, or its mapper is restricted), so the title is no link.</param>
+/// <param name="OwnerRestricted">The mapper is restricted: the map's page answers 404, so the title is no link.</param>
 public sealed record ScoreRowModel(
     long ScoreId,
     bool HasReplay,
@@ -33,7 +33,7 @@ public sealed record ScoreRowModel(
     DateTime Date,
     string ModsJson,
     long BeatmapId,
-    bool NoPage)
+    bool OwnerRestricted)
 {
     /// <summary>
     /// Render the pin/unpin control on this row (the profile does, for the signed-in owner of the

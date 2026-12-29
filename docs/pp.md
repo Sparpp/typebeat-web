@@ -147,8 +147,7 @@ Factor by factor, in descending priority:
 
 pp is computed **only for ranked scores on ranked maps**. That inherits the existing gates for
 free: fails, unranked-mod plays (RX/WU/WD/Mashing) and out-of-bounds submissions are already
-stored `ranked = false` and therefore earn no pp. A map taken down while it was ranked still counts as
-one for the plays already on it (`scoring_status`, `104_plays_outlive_takedowns.sql`).
+stored `ranked = false` and therefore earn no pp.
 
 ## Mods
 

@@ -7,7 +7,7 @@ namespace Typebeat.Web.Scoring;
 /// The one CUMULATIVE-SCORE ranking definition, shared by the /rankings Score tab and the website
 /// profile stats card, so both agree on a player's score rank. A player's "ranked score" is the sum
 /// of their best score per RANKED map (a best-per-(user, beatmap) fold over ranked+passed scores on
-/// difficulties still in a set whose plays rank, <c>scoring_status</c> 'ranked'), and their rank is their row by that score among non-restricted,
+/// difficulties still in a set in status 'ranked'), and their rank is their row by that score among non-restricted,
 /// non-deleted users, the older account first of two that tie (the order of the page's Score tab). A player with no qualifying score is unranked (null).
 ///
 /// <para>
@@ -42,7 +42,7 @@ public static class GlobalRanking
             FROM scores s
             JOIN beatmaps b ON b.id = s.beatmap_id
             JOIN beatmapsets bs ON bs.id = b.set_id
-            WHERE s.ranked AND s.passed AND bs.scoring_status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
+            WHERE s.ranked AND s.passed AND bs.status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
             ORDER BY s.user_id, s.beatmap_id, s.total_score DESC, s.id ASC
         ) best
         JOIN users u ON u.id = best.user_id

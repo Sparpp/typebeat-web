@@ -5,7 +5,6 @@ using Typebeat.Web.Caching;
 using Newtonsoft.Json.Linq;
 using Npgsql;
 using Typebeat.Web.Data;
-using Typebeat.Web.Endpoints;
 using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Pages.Rankings;
@@ -190,7 +189,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         long BoardRank,
         long Population,
         long BeatmapId,
-        bool NoPage)
+        bool OwnerRestricted)
     {
         /// <summary>Title, or its original non-romanized text when the viewer prefers that.</summary>
         public string DisplayTitle(bool preferOriginal) => MetadataDisplay.Pick(Title, TitleUnicode, preferOriginal);
@@ -495,13 +494,13 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                             sc.ended_at AS EndedAt,
                             sc.mods::text AS ModsJson,
                             sc.statistics::text AS StatisticsJson,
-                            sc.replay_key IS NOT NULL AND bs.status IN {BeatmapsetEndpoints.PublishedSql} AS HasReplay,
+                            sc.replay_key IS NOT NULL AS HasReplay,
                             b.ratings::text AS Ratings,
                             u.country_code::text AS CountryCode,
                             top.board_rank AS BoardRank,
                             top.population AS Population,
                             b.id AS BeatmapId,
-                            {BeatmapsetEndpoints.NoPageSql("bs")} AS NoPage
+                            (SELECT mapper.restricted FROM users mapper WHERE mapper.id = bs.owner_id) AS OwnerRestricted
                      FROM (
                          SELECT ranked.id, ranked.user_id, ranked.beatmap_id, ranked.pp, ranked.board_rank,
                                 count(*) OVER () AS population

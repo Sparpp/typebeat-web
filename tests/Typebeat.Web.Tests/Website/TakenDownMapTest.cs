@@ -11,8 +11,8 @@ using Typebeat.Web.Storage;
 namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
-/// A ranked map that is taken down (104_plays_outlive_takedowns.sql): its plays keep counting for their players, and nothing
-/// of the map is served to anybody, the replays of those plays included.
+/// A ranked map that is taken down: its plays stop counting for their players until it is back and ranked, and nothing of the map
+/// is served to anybody, the replays of those plays included.
 /// </summary>
 [NonParallelizable]
 public class TakenDownMapTest
@@ -50,7 +50,7 @@ public class TakenDownMapTest
     }
 
     [Test]
-    public async Task ItsPlaysCountAsBefore_UntilItIsBackAndUnranked()
+    public async Task ItsPlaysStopCounting_UntilItIsBackAndRanked()
     {
         var ranked = await readAsync();
 
@@ -58,38 +58,15 @@ public class TakenDownMapTest
         var removed = await readAsync();
         await setStatusAsync("deleted");
         var deleted = await readAsync();
-        await setStatusAsync("pending");
-        var pending = await readAsync();
+        await setStatusAsync("ranked");
+        var back = await readAsync();
 
         Assert.Multiple(() =>
         {
             Assert.That(ranked, Is.EqualTo(new Seen(5, 2_000, new(0, 1, 1, 1, 1), 1)));
-            Assert.That(removed, Is.EqualTo(ranked));
-            Assert.That(deleted, Is.EqualTo(ranked));
-            Assert.That(pending, Is.EqualTo(new Seen(0, 0, new(0, 0, 0, 1, 1), 1)), "back on the site, it is what it is now");
-        });
-    }
-
-    [Test]
-    public async Task ItsPlaysStopCounting_WhenStaffSaySo()
-    {
-        await setStatusAsync("removed");
-        await conn.ExecuteAsync("UPDATE beatmapsets SET taken_down_from = NULL WHERE id = @setId", new { setId });
-
-        Assert.That(await readAsync(), Is.EqualTo(new Seen(0, 0, new(0, 0, 0, 0, 0), 0)));
-    }
-
-    [Test]
-    public async Task AMapThatNeverRanked_LeavesItsPlayersListsWithTheSite()
-    {
-        var (waiting, _, _) = await playedMapAsync("Waiting Song", "pending");
-        var before = await ProfileScores.CountsForUserAsync(conn, player);
-        await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'removed' WHERE id = @waiting", new { waiting });
-
-        Assert.Multiple(async () =>
-        {
-            Assert.That(before.MostPlayed, Is.EqualTo(2));
-            Assert.That((await ProfileScores.CountsForUserAsync(conn, player)).MostPlayed, Is.EqualTo(1));
+            Assert.That(removed, Is.EqualTo(new Seen(0, 0, new(0, 0, 0, 0, 0), 0)));
+            Assert.That(deleted, Is.EqualTo(removed));
+            Assert.That(back, Is.EqualTo(ranked));
         });
     }
 
@@ -110,24 +87,13 @@ public class TakenDownMapTest
 
         string profile = await WebsiteFixture.Client.GetStringAsync($"/users/{player}");
         string plays = await WebsiteFixture.Client.GetStringAsync($"/rankings?board=plays&q={name}");
-        var best = (JObject)JArray.Parse(await WebsiteFixture.Client.GetStringAsync($"/api/v2/users/{player}/scores/best")).Single();
+        var best = JArray.Parse(await WebsiteFixture.Client.GetStringAsync($"/api/v2/users/{player}/scores/best"));
 
         Assert.Multiple(async () =>
         {
-            foreach (string page in new[] { profile, plays })
-            {
-                Assert.That(page, Does.Contain("Taken Down Song"));
-                Assert.That(page, Does.Contain("5pp"));
-                Assert.That(page, Does.Not.Contain($"/beatmapsets/{setId}"));
-                Assert.That(page, Does.Not.Contain($"covers/{setId}"));
-                Assert.That(page, Does.Not.Contain($"/scores/{scoreId}/replay"));
-            }
-
-            // The game shows a play's pp only on a map that reads as ranked.
-            Assert.That(best.Value<double>("pp"), Is.EqualTo(5));
-            Assert.That(best["beatmap"]!.Value<string>("status"), Is.EqualTo("ranked"));
-            Assert.That(best.Value<bool>("has_replay"), Is.False);
-            Assert.That(best.ToString(), Does.Not.Contain($"covers/{setId}"));
+            Assert.That(profile, Does.Not.Contain("Taken Down Song"));
+            Assert.That(plays, Does.Not.Contain("Taken Down Song"));
+            Assert.That(best, Is.Empty);
 
             foreach (string gone in new[] { $"/beatmapsets/{setId}", $"/scores/{scoreId}", $"/api/v2/scores/{scoreId}/replay", $"/api/v2/beatmapsets/{setId}" })
                 Assert.That(await statusOfAsync(gone), Is.EqualTo(HttpStatusCode.NotFound), gone);

@@ -51,7 +51,7 @@ public class TakenOutDifficultyTest
     [OneTimeTearDown]
     public async Task OneTimeTearDown()
     {
-        await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'hidden' WHERE id = @setId", new { setId });
+        await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'removed' WHERE id = @setId", new { setId });
         await conn.DisposeAsync();
         await dataSource.DisposeAsync();
     }
