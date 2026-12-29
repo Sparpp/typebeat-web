@@ -1220,6 +1220,9 @@ patch(project, '<PackageReference Include="LibNMeCab.IpaDicBin" Version="0.10.0"
 for suffix, count in [('', 2), ('.SurfaceReadings', 1)]:
     patch(rules / f'Import/JapaneseLyricGenerator{suffix}.cs', 'File.ReadAllBytes(', 'NMeCab.Core.MemoryMappedFileLoader.Read(', count)
 
+# Only making a map looks up how Chinese characters are read, so that dictionary is left out.
+shutil.rmtree(rules / 'Resources/mandarin', ignore_errors=True)
+
 # Maps are made in the installed game: the map editor, Import (a song and its lyrics), submitting a map
 # and reviewing one. Whatever would open them says that they are unavailable instead, as does a way in
 # that is missing here (see BrowserGame). Playing a finished map from a file still works.
