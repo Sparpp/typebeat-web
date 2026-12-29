@@ -100,7 +100,48 @@ public class BuddyReportFeedTest
             Assert.That(all["reports"]!.Select(r => ((long)r["id"]!, (string?)r["kind"])), Is.EqualTo(new[] { (ids[0], "beatmapset"), (ids[1], "message"), (ids[2], "beatmapset") }));
             Assert.That(((long)chat["messageId"]!, (string?)chat["channel"], (string?)chat["sender"], (string?)chat["content"], (string?)chat["reason"], (string?)chat["comments"]),
                 Is.EqualTo((messageId, "#typebeat", sender, "rude words", "Insults", "they were rude")));
+            Assert.That((string?)chat["channelType"], Is.EqualTo("PUBLIC"));
+            Assert.That(all["reports"]!.Where(r => (string?)r["kind"] == "beatmapset").Select(r => r["channelType"]), Is.All.Null, "a map report has no channel");
             Assert.That(all["cursor"]!.Value<long>(), Is.EqualTo(ids[2]));
         });
+    }
+
+    [Test]
+    public async Task AReportedPrivateMessage_IsServedWithItsChannelType()
+    {
+        const string key = "buddy-report-key";
+
+        await PublicSiteSeed.EnsureSeededAsync();
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long low = Math.Min(PublicSiteSeed.TypistOneId, WebsiteFixture.SeededUserId);
+        long high = Math.Max(PublicSiteSeed.TypistOneId, WebsiteFixture.SeededUserId);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO chat_channels (type, name, pm_low_id, pm_high_id) VALUES ('PM', @name, @low, @high)
+            ON CONFLICT (pm_low_id, pm_high_id) WHERE type = 'PM' DO NOTHING
+            """,
+            new { name = $"#pm_{low}-{high}", low, high });
+
+        long reportId = await conn.ExecuteScalarAsync<long>(
+            """
+            WITH m AS (
+                INSERT INTO chat_messages (channel_id, user_id, content)
+                SELECT id, @senderId, 'private words' FROM chat_channels WHERE type = 'PM' AND pm_low_id = @low AND pm_high_id = @high
+                RETURNING id)
+            INSERT INTO reports (message_id, reporter_id, reason) SELECT id, @reporterId, 'Spam' FROM m
+            RETURNING id
+            """,
+            new { senderId = PublicSiteSeed.TypistOneId, reporterId = WebsiteFixture.SeededUserId, low, high });
+
+        using var factory = WebsiteFixture.CreateSecondaryHost(builder => builder.UseSetting("TYPEBEAT_BUDDY_KEY", key));
+        using var client = factory.CreateDefaultClient(WebsiteFixture.BaseAddress);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v2/reports/recent?after_id={reportId - 1}&include=messages");
+        request.Headers.Add(BuddyEndpoints.KEY_HEADER, key);
+        using var response = await client.SendAsync(request);
+        var report = JObject.Parse(await response.Content.ReadAsStringAsync())["reports"]!.Single();
+
+        Assert.That(((long)report["id"]!, (string?)report["kind"], (string?)report["channelType"]), Is.EqualTo((reportId, "message", "PM")));
     }
 }

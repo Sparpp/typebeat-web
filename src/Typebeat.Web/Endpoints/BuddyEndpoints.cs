@@ -55,7 +55,7 @@ public static class BuddyEndpoints
     ///
     /// <para>Chat messages the game reported (<see cref="ReportEndpoints"/>) are in the same rows, cursored
     /// over the same id, for a caller that asks for them with <c>include=messages</c>: a row of
-    /// <c>kind</c> <c>message</c> carries the message (its id, channel, sender and text), the reason the game
+    /// <c>kind</c> <c>message</c> carries the message (its id, channel and the channel's type, sender and text), the reason the game
     /// sent and the reporter's own words, and no set. Without it they are passed over, so a caller that
     /// reads map reports alone is served exactly what it was.</para>
     /// </summary>
@@ -90,7 +90,8 @@ public static class BuddyEndpoints
                    NULL::text        AS Channel,
                    NULL::text        AS Sender,
                    NULL::text        AS Content,
-                   NULL::text        AS Comments
+                   NULL::text        AS Comments,
+                   NULL::text        AS ChannelType
             FROM reports r
             JOIN beatmapsets bs      ON bs.id = r.set_id
             JOIN users owner         ON owner.id = bs.owner_id
@@ -98,7 +99,7 @@ public static class BuddyEndpoints
             WHERE r.id > @afterId
             UNION ALL
             SELECT r.id, 'message', NULL, NULL, NULL, NULL, reporter.username::text, r.reason,
-                   m.id, c.name, sender.username::text, m.content, r.comments
+                   m.id, c.name, sender.username::text, m.content, r.comments, c.type
             FROM reports r
             JOIN chat_messages m     ON m.id = r.message_id
             JOIN chat_channels c     ON c.id = m.channel_id
@@ -344,6 +345,10 @@ public static class BuddyEndpoints
         /// <summary>The reporter's own words, beside the reason the game sent.</summary>
         [JsonProperty("comments", NullValueHandling = NullValueHandling.Ignore)]
         public string? Comments { get; set; }
+
+        /// <summary>The reported message's channel type (<c>chat_channels.type</c>: <c>PUBLIC</c>, <c>PM</c> or <c>MULTIPLAYER</c>); on a chat message's row only.</summary>
+        [JsonProperty("channelType", NullValueHandling = NullValueHandling.Ignore)]
+        public string? ChannelType { get; set; }
     }
 
     /// <summary>Mapped by NAME, as with <see cref="RecentScoreRow"/>.</summary>
