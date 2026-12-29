@@ -6,11 +6,12 @@ the site's link to a map (song select has both maps in it, and the map's song an
 themselves, at the volume the map sets for its song), a whole play on autoplay to the results screen, a
 play of the other map that is started before its song is there, sign in on the website, which signs the
 game in, the realtime connections, a typed play whose score the site stores, and signing out and in from
-either side. The editor and Import must say that they are unavailable. Last, it imports the map's full
-package, video included, and plays it on autoplay without the video loading, and opens the map's link on
-a phone, which gets the classic player. It fails on any page error, on a page that stops painting (a
-blocking wait the browser cannot finish), when anything downloads a map's package, and on a score that
-does not reach the database.
+either side. The invitation to the Discord comes with the results of that play. The editor and Import
+must say that they are unavailable. Last, it imports the map's full package, video included, and plays
+it on autoplay without the video loading, comes back on a Mac in a browser that stores nothing any more,
+which the game says, and opens the map's link on a phone, which gets the classic player. It fails on any
+page error, on a page that stops painting (a blocking wait the browser cannot finish), when anything
+downloads a map's package, and on a score that does not reach the database.
 
     python3 src/Typebeat.Play/build.py --automation   build and stage a client the test can drive
     dotnet build typebeat-web.slnx -c Release         and the site and the seed tool

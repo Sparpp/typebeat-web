@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OutputCaching;
 using Typebeat.Web.Caching;
 using Newtonsoft.Json.Linq;
+using Npgsql;
 using Typebeat.Web.Data;
+using Typebeat.Web.Endpoints;
 using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Pages.Rankings;
@@ -27,7 +29,7 @@ namespace Typebeat.Web.Pages.Rankings;
 /// All three share the same eligibility rules, because each metric is defined by one SQL constant:
 /// pending/hidden/removed sets contribute nothing, unranked and failed scores never count, and
 /// restricted or deleted accounts are delisted like everywhere else. The plays board reuses
-/// <see cref="PpRanking.BestPerSetSql"/> outright, which is literally the row set the performance
+/// <see cref="PpRanking.BestPerSongSql"/> outright, which is literally the row set the performance
 /// board's total is summed over, so a play can never appear on one and be invisible to the other.
 ///
 /// <para>
@@ -35,10 +37,11 @@ namespace Typebeat.Web.Pages.Rankings;
 /// paging: rankings are small (hundreds of rows), the order is a computed rank rather than a
 /// stored column, and numbered random access is the point of the page. Each board's page count
 /// comes from a <c>count(*)</c> over THE SAME shared fragment its rows are read from
-/// (<see cref="PerformanceCountSql"/> and friends), so the pager and the rows cannot disagree
-/// about the population. An out-of-range or unparseable <c>?page</c> clamps into range rather
-/// than 404ing, for the same reason an unknown <c>?board</c> falls back to the main board: the
-/// URL is linked-to and shareable, and a stale query string must still render something.
+/// (<see cref="PerformanceCountSql"/> and friends; the rows carry it themselves, so the
+/// fragment is read once), so the pager and the rows cannot disagree about the population. An
+/// out-of-range or unparseable <c>?page</c> clamps into range rather than 404ing, for the same
+/// reason an unknown <c>?board</c> falls back to the main board: the URL is linked-to and
+/// shareable, and a stale query string must still render something.
 /// </para>
 ///
 /// <para>
@@ -78,7 +81,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
     public static readonly string ScoreCountSql = $"SELECT count(*) FROM ({GlobalRanking.PerUserCumulativeSql}) totals";
 
     /// <inheritdoc cref="PerformanceCountSql"/>
-    public static readonly string PlaysCountSql = $"SELECT count(*) FROM ({PpRanking.BestPerSetSql}) plays";
+    public static readonly string PlaysCountSql = $"SELECT count(*) FROM ({PpRanking.BestPerSongSql}) plays";
 
     /// <summary>
     /// The longest search the page honours, in characters. Comfortably past the 15-character
@@ -104,7 +107,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
 
     /// <summary><see cref="PlaysCountSql"/> narrowed to the plays whose PLAYER's name matches the search.</summary>
     public static readonly string PlaysSearchCountSql =
-        $"SELECT count(*) FROM ({PpRanking.BestPerSetSql}) plays JOIN users u ON u.id = plays.user_id WHERE {usernameMatches("u")}";
+        $"SELECT count(*) FROM ({PpRanking.BestPerSongSql}) plays JOIN users u ON u.id = plays.user_id WHERE {usernameMatches("u")}";
 
     /// <summary>
     /// The search as the page uses it: trimmed, clamped to <see cref="MaxQueryLength"/>, and null
@@ -136,7 +139,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         double TotalPp,
         long PpPlayCount,
         long CumulativeScore,
-        long BoardRank);
+        long BoardRank,
+        long Population);
 
     public sealed record ScoreRow(
         long UserId,
@@ -146,7 +150,8 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         long CumulativeScore,
         long TotalCumulativeScore,
         long RankedScoreCount,
-        long BoardRank);
+        long BoardRank,
+        long Population);
 
     /// <summary>
     /// One row of the top-plays board: a single score, with the player and the map it was set on.
@@ -182,7 +187,10 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         bool HasReplay,
         string? Ratings,
         string CountryCode,
-        long BoardRank)
+        long BoardRank,
+        long Population,
+        long BeatmapId,
+        bool NoPage)
     {
         /// <summary>Title, or its original non-romanized text when the viewer prefers that.</summary>
         public string DisplayTitle(bool preferOriginal) => MetadataDisplay.Pick(Title, TitleUnicode, preferOriginal);
@@ -311,8 +319,9 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
     /// print: every row carries its own <c>BoardRank</c>, its position in the WHOLE board's total
     /// order, so ranks continue across pages and a searched row shows the rank it truly holds. On
     /// an unsearched board the two agree (row i of page p is rank <c>RankOffset + i + 1</c>).
+    /// In long: until it is clamped, the page number is the URL's own, which times the page size can pass an int.
     /// </summary>
-    public int RankOffset => (PageNumber - 1) * PageSize;
+    public long RankOffset => (long)(PageNumber - 1) * PageSize;
 
     /// <summary>The pager renders only when there is somewhere else to go.</summary>
     public bool ShowPager => LastPage > 1;
@@ -398,55 +407,41 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         // unsearched query carries no predicate at all.
         string? pattern = Query is null ? null : LikePattern(Query);
 
-        // The pager's population, counted over the very fragment the rows below are read from.
-        // Counted FIRST because the page number clamps against it: ?page=0, ?page=garbage (which
-        // fails binding and arrives null) and ?page=999999 all land on a real page, the same
-        // never-404 stance the board fallback above takes.
-        long total = await conn.ExecuteScalarAsync<long>((Board, pattern is null) switch
+        // Every board's rows carry the population they were cut from, so the usual request folds
+        // every player's plays once. The population is only counted on its own when the asked-for
+        // page has no rows (past the end), which then reads the page it clamps to: ?page=0,
+        // ?page=garbage (which fails binding and arrives null) and ?page=999999 all land on a real
+        // page, the same never-404 stance the board fallback above takes.
+        PageNumber = Math.Max(1, page ?? 1);
+        long population = await readPageAsync(conn, pattern);
+
+        if (population == 0 && PageNumber > 1)
         {
-            (ScoreBoard, true) => ScoreCountSql,
-            (ScoreBoard, false) => ScoreSearchCountSql,
-            (PlaysBoard, true) => PlaysCountSql,
-            (PlaysBoard, false) => PlaysSearchCountSql,
-            (_, true) => PerformanceCountSql,
-            _ => PerformanceSearchCountSql,
-        }, new { pattern });
+            clampPage(page, await conn.ExecuteScalarAsync<long>((Board, pattern is null) switch
+            {
+                (PerformanceBoard, true) => PerformanceCountSql,
+                (PerformanceBoard, false) => PerformanceSearchCountSql,
+                (ScoreBoard, true) => ScoreCountSql,
+                (ScoreBoard, false) => ScoreSearchCountSql,
+                (_, true) => PlaysCountSql,
+                _ => PlaysSearchCountSql,
+            }, new { pattern }));
+            population = await readPageAsync(conn, pattern);
+        }
 
-        LastPage = (int)Math.Max(1, (total + PageSize - 1) / PageSize);
-        PageNumber = Math.Clamp(page ?? 1, 1, LastPage);
+        clampPage(page, population);
+    }
 
+    /// <summary>
+    /// Reads the showing board's rows on <see cref="PageNumber"/>, and returns the population they were cut from: 0 when
+    /// there are none, which is also what a page past the end reads.
+    /// </summary>
+    private async Task<long> readPageAsync(NpgsqlConnection conn, string? pattern)
+    {
         if (Board == PerformanceBoard)
         {
-            // Cumulative score rides along as a secondary column so the two boards can be compared
-            // at a glance; it is a LEFT JOIN because a pp-earning player always has a cumulative
-            // total, but the reverse framing keeps the query honest if that ever stops holding.
-            //
-            // BoardRank is numbered over the WHOLE board inside the subquery, and the search
-            // filters the numbered rows afterwards, so a matched player keeps the rank they hold.
-            PerformanceRows = (await conn.QueryAsync<PerformanceRow>(
-                    $"""
-                     SELECT ranked.*
-                     FROM (
-                         SELECT u.id AS UserId,
-                                u.username AS Username,
-                                u.avatar_key AS AvatarKey,
-                                u.country_code AS CountryCode,
-                                p.total_pp AS TotalPp,
-                                p.pp_play_count AS PpPlayCount,
-                                COALESCE(t.ranked_score, 0) AS CumulativeScore,
-                                ROW_NUMBER() OVER (ORDER BY p.total_pp DESC, u.id ASC) AS BoardRank
-                         FROM ({PpRanking.PerUserTotalSql}) p
-                         JOIN users u ON u.id = p.user_id
-                         LEFT JOIN ({GlobalRanking.PerUserCumulativeSql}) t ON t.user_id = p.user_id
-                     ) ranked
-                     {(pattern is null ? "" : "WHERE " + usernameMatches("ranked"))}
-                     ORDER BY ranked.BoardRank
-                     LIMIT @limit OFFSET @offset
-                     """,
-                    new { limit = PageSize, offset = RankOffset, pattern }))
-                .ToList();
-
-            return;
+            PerformanceRows = await performanceRowsAsync(conn, pattern);
+            return PerformanceRows.Count == 0 ? 0 : PerformanceRows[0].Population;
         }
 
         if (Board == PlaysBoard)
@@ -456,20 +451,21 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
             // "top plays" board (the Performance tab is already the one-row-per-player view).
             //
             // There IS a per-(user, SONG) fold, and it is not a hand-rolled one: PpRanking.
-            // BestPerSetSql is the exact row set the pp total is summed over, so this board shows
+            // BestPerSongSql is the exact row set the pp total is summed over, so this board shows
             // the plays that actually count, and twenty near-identical retries of one map by one
-            // player (or one clear each of a song's Easy, Normal and Insane) collapse to the single
-            // best of them instead of filling the page.
+            // player (or one clear each of a song's Easy, Normal and Insane, or of its mapsets)
+            // collapse to the single best of them instead of filling the page.
             //
             // The rank is numbered over every eligible play and the search (by the PLAY's player)
             // filters the numbered rows, so a searched play keeps its true position on the board.
+            // Population is counted after the search, so the pager follows it.
             //
             // The LIMIT and OFFSET land BEFORE the display joins: the inner select reads only four
-            // of the five columns the pp fragments carry (id / user_id / beatmap_id / pp; set_id
+            // of the five columns the pp fragments carry (id / user_id / beatmap_id / pp; song
             // has done its job in the fold), and just the page's survivors are hydrated by primary
             // key. The
-            // per-map stage underneath the set
-            // fold is served by ix_scores_pp (020_performance_points.sql); this board's global pp
+            // per-map stage underneath the song
+            // fold is served by ix_scores_pp (091_pp_index_has_id.sql); this board's global pp
             // ordering is NOT, since that index leads with user_id, so the folded set is sorted. It
             // is a sort over the eligible plays, the same set the Performance board already folds
             // on every render.
@@ -499,16 +495,20 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                             sc.ended_at AS EndedAt,
                             sc.mods::text AS ModsJson,
                             sc.statistics::text AS StatisticsJson,
-                            sc.replay_key IS NOT NULL AS HasReplay,
+                            sc.replay_key IS NOT NULL AND bs.status IN {BeatmapsetEndpoints.PublishedSql} AS HasReplay,
                             b.ratings::text AS Ratings,
                             u.country_code::text AS CountryCode,
-                            top.board_rank AS BoardRank
+                            top.board_rank AS BoardRank,
+                            top.population AS Population,
+                            b.id AS BeatmapId,
+                            {BeatmapsetEndpoints.NoPageSql("bs")} AS NoPage
                      FROM (
-                         SELECT ranked.id, ranked.user_id, ranked.beatmap_id, ranked.pp, ranked.board_rank
+                         SELECT ranked.id, ranked.user_id, ranked.beatmap_id, ranked.pp, ranked.board_rank,
+                                count(*) OVER () AS population
                          FROM (
                              SELECT best.id, best.user_id, best.beatmap_id, best.pp,
                                     ROW_NUMBER() OVER (ORDER BY {PpRanking.TopPlaysOrder("best")}) AS board_rank
-                             FROM ({PpRanking.BestPerSetSql}) best
+                             FROM ({PpRanking.BestPerSongSql}) best
                          ) ranked
                          {(pattern is null ? "" : "JOIN users fu ON fu.id = ranked.user_id WHERE " + usernameMatches("fu"))}
                          ORDER BY ranked.board_rank
@@ -523,7 +523,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                     new { limit = PageSize, offset = RankOffset, pattern }))
                 .ToList();
 
-            return;
+            return PlayRows.Count == 0 ? 0 : PlayRows[0].Population;
         }
 
         // Same cumulative-ranked-score metric as the profile stats card and the client user
@@ -531,7 +531,7 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
         // Ranked over the whole board first and searched afterwards, as the performance board is.
         ScoreRows = (await conn.QueryAsync<ScoreRow>(
                 $"""
-                 SELECT ranked.*
+                 SELECT ranked.*, count(*) OVER () AS Population
                  FROM (
                      SELECT u.id AS UserId,
                             u.username AS Username,
@@ -551,5 +551,64 @@ public sealed class IndexModel(Db db) : TypebeatPageModel
                  """,
                 new { limit = PageSize, offset = RankOffset, pattern }))
             .ToList();
+
+        return ScoreRows.Count == 0 ? 0 : ScoreRows[0].Population;
     }
+
+    /// <summary>Settles <see cref="LastPage"/> and <see cref="PageNumber"/> for a population of <paramref name="total"/> rows.</summary>
+    private void clampPage(int? page, long total)
+    {
+        LastPage = (int)Math.Max(1, (total + PageSize - 1) / PageSize);
+        PageNumber = Math.Clamp(page ?? 1, 1, LastPage);
+    }
+
+    /// <summary>The performance board's rows on <see cref="PageNumber"/>, none when it is past the end.</summary>
+    private async Task<List<PerformanceRow>> performanceRowsAsync(NpgsqlConnection conn, string? pattern)
+        // Cumulative score rides along as a secondary column so the two boards can be compared
+        // at a glance; it is a LEFT JOIN because a pp-earning player always has a cumulative
+        // total, but the reverse framing keeps the query honest if that ever stops holding. It is
+        // joined after the LIMIT, one player at a time (the LIMIT 1 inside it is what keeps the
+        // user_id condition on the plays), so only the listed players' plays are added up.
+        //
+        // BoardRank is numbered over the WHOLE board inside the subquery, and the search
+        // filters the numbered rows afterwards, so a matched player keeps the rank they hold.
+        // Population is counted after the search, so the pager follows it.
+        => (await conn.QueryAsync<PerformanceRow>(
+                $"""
+                 SELECT listed.UserId,
+                        listed.Username,
+                        listed.AvatarKey,
+                        listed.CountryCode,
+                        listed.TotalPp,
+                        listed.PpPlayCount,
+                        COALESCE(t.ranked_score, 0) AS CumulativeScore,
+                        listed.BoardRank,
+                        listed.Population
+                 FROM (
+                     SELECT ranked.*, count(*) OVER () AS Population
+                     FROM (
+                         SELECT u.id AS UserId,
+                                u.username AS Username,
+                                u.avatar_key AS AvatarKey,
+                                u.country_code AS CountryCode,
+                                p.total_pp AS TotalPp,
+                                p.pp_play_count AS PpPlayCount,
+                                ROW_NUMBER() OVER (ORDER BY {PpRanking.BoardOrder("p")}) AS BoardRank
+                         FROM ({PpRanking.PerUserTotalSql}) p
+                         JOIN users u ON u.id = p.user_id
+                     ) ranked
+                     {(pattern is null ? "" : "WHERE " + usernameMatches("ranked"))}
+                     ORDER BY ranked.BoardRank
+                     LIMIT @limit OFFSET @offset
+                 ) listed
+                 LEFT JOIN LATERAL (
+                     SELECT own.ranked_score
+                     FROM ({GlobalRanking.PerUserCumulativeSql}) own
+                     WHERE own.user_id = listed.UserId
+                     LIMIT 1
+                 ) t ON true
+                 ORDER BY listed.BoardRank
+                 """,
+                new { limit = PageSize, offset = RankOffset, pattern }))
+            .ToList();
 }

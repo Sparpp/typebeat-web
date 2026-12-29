@@ -66,6 +66,21 @@ public class PackageParserTest
         });
     }
 
+    /// <summary>The map's own volume, by the game decoder's rule, as the player in the browser reads it (AudioGainTest).</summary>
+    [TestCase("AudioGain:2.5", 2.5)]
+    [TestCase("AudioGain: 0.5 ", 0.5)]
+    [TestCase("AudioGain:9", 4)]
+    [TestCase("AudioGain:-1", 0)]
+    [TestCase("AudioGain:NaN", 1)]
+    [TestCase("AudioGain:2x", 1)]
+    [TestCase("", 1)]
+    public void Parse_AudioGain(string line, double expected)
+    {
+        string text = SyntheticPackage.OsuText().Replace("[Metadata]\n", $"[Metadata]\n{line}\n");
+
+        Assert.That(BeatmapPackageParser.ParseDifficulty("map.osu", SyntheticPackage.Utf8(text)).AudioGain, Is.EqualTo(expected));
+    }
+
     /// <summary>
     /// The two map-font keys (backlog 291): [General] "LyricFont: &lt;family&gt;" and
     /// "LyricFontFile: &lt;filename&gt;", surfaced like Title/Source, both empty when the file states
@@ -124,7 +139,7 @@ public class PackageParserTest
 
     /// <summary>
     /// PR 3's EDITOR TIMING, in a file shaped like the game's new writer output: an [Editor] section
-    /// with BeatDivisor and several [TimingPoints] rows (a kiai effect row, negative beat length,
+    /// with bookmarks, BeatDivisor and several [TimingPoints] rows (a kiai effect row, negative beat length,
     /// folded in) in place of the one placeholder row. The parser takes the set's BPM from the
     /// first uninherited row as it always did and ignores the rest; the lyrics, pace, ratings and
     /// gameplay fingerprint are exactly those of the same map without editor timing. The game's
@@ -136,7 +151,7 @@ public class PackageParserTest
         string[] rows = ["-123.456789,468.75,4,2,0,100,1,0", "8012.345678,666.75,7,2,0,100,1,8", "9000.25,-100,4,2,0,100,0,1"];
 
         var edited = BeatmapPackageParser.ParseDifficulty("map.osu",
-            SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: SyntheticPackage.RatedLyrics, beatDivisor: 3, timingPoints: rows)));
+            SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: SyntheticPackage.RatedLyrics, beatDivisor: 3, timingPoints: rows, bookmarks: "1000,2500,90000")));
         var plain = BeatmapPackageParser.ParseDifficulty("map.osu",
             SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: SyntheticPackage.RatedLyrics)));
 
@@ -182,7 +197,7 @@ public class PackageParserTest
             // floor priced at EXACTLY ZERO from v22. The floor is gone at v25, so it rates again
             // (0.93; 0.82 on the v21 chunked grid, 0.67 under the envelope model at the 12.0 anchor,
             // 0.59 at the 10.6 anchor, 0.63 under the strain model before that).
-            Assert.That(diff.Pace.DifficultyRating, Is.EqualTo(0.96220845166766023).Within(1e-9));
+            Assert.That(diff.Pace.DifficultyRating, Is.EqualTo(0.93550596192827318).Within(1e-9));
 
             // The rolling-window columns (028_wpm_curve.sql) are NULL here, and that is the
             // unmeasurable arm of their contract rather than an omission: "ab cd" is 5 cells

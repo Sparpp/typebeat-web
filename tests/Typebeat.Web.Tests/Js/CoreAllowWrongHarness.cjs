@@ -91,7 +91,7 @@ const WRONG_KEY = 'z';
 function play(script, probeAt, osu) {
     const beatmap = TB.buildBeatmap(TB.parseLyricOsu(osu || OSU), false);
     const engine = new TB.TypingEngine(beatmap);
-    // Authored on the skip-OFF arm; declared since backlog 198 flipped the engine default to skip-on.
+    // Authored on the skip-OFF arm; declared rather than taken from the engine's default.
     engine.spaceSkipsWord = false;
 
     const cells = [];

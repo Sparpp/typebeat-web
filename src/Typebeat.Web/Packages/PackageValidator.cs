@@ -20,8 +20,8 @@ public static class PackageValidator
     /// </summary>
     public const int MaxFiles = 2000;
 
-    /// <summary>~95 MB: Cloudflare-proxied request bodies cap at 100 MB; leave multipart headroom.</summary>
-    public const long MaxPackageBytes = 95L * 1024 * 1024;
+    /// <summary>What the game lets through (its UploadSizeLimit). The request around it may be a little larger (<see cref="Endpoints.BssEndpoints.MaxUploadBodyBytes"/>).</summary>
+    public const long MaxPackageBytes = 100L * 1024 * 1024;
 
     /// <summary>
     /// Per-file cap for a bundled lyric font (backlog 291), mirroring the game editor's own
@@ -49,12 +49,15 @@ public static class PackageValidator
     /// <param name="package">The parsed upload.</param>
     /// <param name="targetSetId">The set being submitted to (route id).</param>
     /// <param name="allocatedBeatmapIds">Beatmap ids the server has allocated for this set.</param>
-    /// <param name="uploaderUsername">Current username of the authenticated uploader.</param>
+    /// <param name="uploaderUsername">
+    /// Current username of the authenticated uploader. Null for a collaborator, whose chart keeps the creator it has
+    /// online (<see cref="CollaboratorUpload"/>).
+    /// </param>
     public static void Validate(
         ParsedPackage package,
         long targetSetId,
         IReadOnlyCollection<long> allocatedBeatmapIds,
-        string uploaderUsername)
+        string? uploaderUsername)
     {
         if (package.PackageSize > MaxPackageBytes)
             throw new PackageValidationException($"The package exceeds the {MaxPackageBytes / (1024 * 1024)} MB size limit");
@@ -128,7 +131,7 @@ public static class PackageValidator
         // (case-insensitive: users.username is citext).
         string creator = package.Difficulties[0].Creator;
 
-        if (!string.Equals(creator, uploaderUsername, StringComparison.OrdinalIgnoreCase))
+        if (uploaderUsername != null && !string.Equals(creator, uploaderUsername, StringComparison.OrdinalIgnoreCase))
             throw new PackageValidationException($"Beatmap creator \"{creator}\" does not match the uploader \"{uploaderUsername}\".");
 
         var usedBeatmapIds = new HashSet<long>();
@@ -189,7 +192,7 @@ public static class PackageValidator
             {
                 throw new PackageValidationException(
                     $"\"{diff.Filename}\" has {diff.UnromanisedWords.Count} word(s) with no romanisation: "
-                    + string.Join(", ", diff.UnromanisedWords.Distinct().Take(5)));
+                    + string.Join(", ", diff.UnromanisedWords.Distinct().Take(5).Select(Typeability.Escape)));
             }
         }
     }

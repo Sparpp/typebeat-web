@@ -12,7 +12,7 @@
     <section class="profile-section">
         <div class="notif-page__head">
             <h2>Recent</h2>
-            @if (Model.Notes.Any(note => note.IsUnread))
+            @if (Model.HasUnread)
             {
                 <form class="js-notif-readall" method="post" asp-page="/Watching" asp-page-handler="ReadAll">
                     <button type="submit" class="btn btn-ghost btn-small">mark all read</button>
@@ -38,7 +38,8 @@
     </section>
 }
 
-@if (Model.WatchedCount == 0)
+@* A deleted mapper is not counted or listed, but their maps are still there to play. *@
+@if (Model.WatchedCount == 0 && Model.Sets.Count == 0)
 {
     <div class="empty-state">
         <h3>Not watching anyone</h3>
@@ -46,15 +47,18 @@
 }
 else
 {
-    <section class="profile-section">
-        <h2>Watching @Model.WatchedCount</h2>
-        <div class="user-list">
-            @foreach (var mapper in Model.Mappers)
-            {
-                <partial name="_UserRow" model="mapper" />
-            }
-        </div>
-    </section>
+    @if (Model.WatchedCount > 0)
+    {
+        <section class="profile-section">
+            <h2>Watching @Model.WatchedCount</h2>
+            <div class="user-list">
+                @foreach (var mapper in Model.Mappers)
+                {
+                    <partial name="_UserRow" model="mapper" />
+                }
+            </div>
+        </section>
+    }
 
     <section class="profile-section">
         <h2>Recent uploads</h2>

@@ -4,7 +4,7 @@
  * The bell is an <a href="/watching"> and every notification row is a plain form POST, so the
  * whole feature already works with scripting off. This file adds exactly two things on top:
  *
- *   1. clicking the bell opens a dropdown (fetching its contents once, from
+ *   1. clicking the bell opens a dropdown (fetching its contents from
  *      /watching?handler=Panel, which returns the SAME server-rendered partial the /watching page
  *      uses) instead of navigating;
  *   2. "mark all read" clears the badge in place rather than reloading the page.
@@ -14,10 +14,14 @@
  * a way for it to fail.
  *
  * Every failure path falls back to the no-JS behaviour (navigate to /watching, or let the form
- * submit normally). Vanilla JS, same shape as favourite.js / follow.js; no framework anywhere.
+ * submit normally), except on the browser game's page: the game runs in it, and leaving would close
+ * the game. There the bell can be clicked again. Vanilla JS, same shape as favourite.js /
+ * follow.js; no framework anywhere.
  */
 (function () {
     'use strict';
+
+    function inGame() { return document.body.classList.contains('game-page'); }
 
     // ---- open / close the dropdown ----
 
@@ -42,6 +46,12 @@
         if (root && !root.contains(target)) closePanel(root);
     });
 
+    // Tab out of the open list goes on in the page, which the list would cover.
+    document.addEventListener('focusout', function (e) {
+        var root = document.querySelector('[data-notif].is-open');
+        if (root && root.contains(e.target) && e.relatedTarget && !root.contains(e.relatedTarget)) closePanel(root);
+    });
+
     document.addEventListener('keydown', function (e) {
         if (e.key !== 'Escape') return;
 
@@ -49,6 +59,14 @@
         if (!root) return;
 
         closePanel(root);
+
+        if (!root.contains(document.activeElement)) return;
+
+        // Back to the game, which gets no keys while the header has the focus.
+        if (inGame()) {
+            document.activeElement.blur();
+            return;
+        }
 
         var toggle = root.querySelector('[data-notif-toggle]');
         if (toggle) toggle.focus();
@@ -79,36 +97,60 @@
         root.classList.remove('is-open');
         if (panel) panel.hidden = true;
         if (toggle) toggle.setAttribute('aria-expanded', 'false');
+        latest++;
+        loading = false;
     }
 
-    // ---- contents, fetched once per page ----
+    // ---- contents, fetched on every opening ----
+
+    var latest = 0; // the number of the newest load: the answer of an older one is dropped
+    var loading = false;
 
     function loadPanel(root, panel) {
-        // Loaded already, or a load is in flight: the panel keeps whatever it has. Reopening
-        // does not refetch, because nothing on the page can have changed the list in between
-        // (marking read is handled locally, and clicking a row navigates away).
-        if (root.dataset.loaded || root.dataset.loading) return;
-        root.dataset.loading = '1';
+        // Others upload and comment while a page stays open (the browser game is one page for a
+        // whole session), so an old list would hide what came since, and "mark all read" would
+        // mark it unseen. The rows of the last opening stay up until the answer is there.
+        var mine = ++latest;
+        loading = true;
 
         fetch('/watching?handler=Panel', {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'fetch' }
         }).then(function (res) {
+            if (mine !== latest) return null;
+
             // Session expired mid-page: the handler redirects to /login. Honour it.
             if (res.redirected) { window.location.href = res.url; return null; }
             if (!res.ok) throw new Error('panel failed: ' + res.status);
             return res.text();
         }).then(function (html) {
-            if (html === null) return;
+            if (html === null || mine !== latest) return;
             panel.innerHTML = html;
             root.dataset.loaded = '1';
+            // Read in another tab since this page was opened.
+            if (!panel.querySelector('.js-notif-readall')) clearBadge();
         }).catch(function (err) {
             console.error(err);
+            // Closed meanwhile, or still showing the list of an earlier opening.
+            if (mine !== latest || root.dataset.loaded) return;
+
             // Fall back to the page the bell links to, which renders the same list.
-            window.location.href = '/watching';
+            if (inGame()) closePanel(root);
+            else window.location.href = '/watching';
         }).then(function () {
-            delete root.dataset.loading;
+            if (mine === latest) loading = false;
         });
+    }
+
+    function clearBadge() {
+        var badge = document.querySelector('[data-notif-badge]');
+        if (badge) badge.remove();
+
+        var bell = document.querySelector('.notif-bell__btn');
+        if (bell) {
+            bell.classList.remove('is-on');
+            bell.setAttribute('aria-label', 'Notifications');
+        }
     }
 
     // ---- mark all read ----
@@ -132,22 +174,23 @@
             if (res.redirected) { window.location.href = res.url; return; }
             if (!res.ok) throw new Error('mark all read failed: ' + res.status);
 
-            clearUnread(form);
+            clearUnread();
+
+            // A list asked for in the meantime may still hold the rows as unread.
+            var root = document.querySelector('[data-notif].is-open');
+            if (root && loading) loadPanel(root, root.querySelector('[data-notif-panel]'));
         }).catch(function (err) {
             console.error(err);
-            form.submit(); // plain submit so the action still happens
+            // Plain submit so the action still happens; the form of an earlier list is no longer on the page.
+            if (!inGame()) (document.querySelector('.js-notif-readall') || form).submit();
         }).then(function () {
             if (btn) delete btn.dataset.busy;
         });
     });
 
-    function clearUnread(form) {
+    function clearUnread() {
         // The badge is absent at zero rather than styled away, so clearing it is a removal.
-        var badge = document.querySelector('[data-notif-badge]');
-        if (badge) badge.remove();
-
-        var bell = document.querySelector('.notif-bell__btn');
-        if (bell) bell.classList.remove('is-on');
+        clearBadge();
 
         var rows = document.querySelectorAll('.notif-row.is-unread');
         for (var i = 0; i < rows.length; i++) {
@@ -157,8 +200,9 @@
             if (dot) dot.remove();
         }
 
-        // The control has nothing left to do; it comes back on the next page render if new
-        // notifications have arrived.
-        form.remove();
+        // The control has nothing left to do; it comes back with the next list that holds new
+        // notifications.
+        var forms = document.querySelectorAll('.js-notif-readall');
+        for (var j = 0; j < forms.length; j++) forms[j].remove();
     }
 })();

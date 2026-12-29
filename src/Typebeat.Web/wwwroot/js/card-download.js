@@ -69,10 +69,11 @@
                 // The server refuses an audio-only package when it would be a broken one: a map
                 // imported from an mp4 alone has no separate audio file, so leaving the video out
                 // would leave it silent. There is nothing to choose between then, so the button
-                // goes back to being an ordinary download.
+                // goes back to being an ordinary download. Only for a panel that still waits for the
+                // answer, though: by now it may have been closed, or its first option clicked.
                 if (!data.audioOnlyAvailable) {
                     panel.dataset.dlUnavailable = '1';
-                    directDownload(panel);
+                    if (panel === openPanel) directDownload(panel);
                     return;
                 }
 
@@ -128,6 +129,11 @@
         // Anywhere else, including the options themselves: the panel has done its job once one of
         // them is clicked, and the navigation it starts is a download, so the card stays put.
         close();
+    });
+
+    // Tab out of the choice goes on in the page, which it would cover.
+    document.addEventListener('focusout', function (e) {
+        if (openPanel && openPanel.contains(e.target) && e.relatedTarget && !openPanel.contains(e.relatedTarget) && e.relatedTarget !== openToggle) close();
     });
 
     document.addEventListener('keydown', function (e) {

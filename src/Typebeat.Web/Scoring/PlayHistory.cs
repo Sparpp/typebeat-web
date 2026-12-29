@@ -127,8 +127,9 @@ public static class PlayHistory
         return new BarChartModel(
             bars,
             valueNoun: "plays",
+            singularNoun: "play",
             ariaLabel: "Plays per month",
-            caption: $"{range} · {total.ToString("N0", CultureInfo.InvariantCulture)} plays");
+            caption: $"{range} · {BarChartModel.Count(total, "play", "plays")}");
     }
 
     /// <summary>One month of the chart. <paramref name="Month"/> is the first of the month, UTC.</summary>

@@ -131,6 +131,25 @@ public class NotificationFanOutTest
     }
 
     [Test]
+    public async Task FirstPublish_DatesTheSet_AndAnUpdateDoesNot()
+    {
+        long setId = await createHiddenSetAsync();
+
+        await using var conn = await db.OpenAsync();
+        Task age() => conn.ExecuteAsync("UPDATE beatmapsets SET submitted_at = now() - interval '20 days' WHERE id = @setId", new { setId });
+        Task<double> days() => conn.ExecuteScalarAsync<double>(
+            "SELECT extract(epoch FROM now() - submitted_at)::float8 / 86400 FROM beatmapsets WHERE id = @setId", new { setId });
+
+        await age(); // opened by an upload that never arrived
+        await ingestAsync(setId, beatmapId: 2151);
+        Assert.That(await days(), Is.EqualTo(0).Within(1), "a new map on the day it is published");
+
+        await age();
+        await ingestAsync(setId, beatmapId: 2151, tags: "typebeat lyrics typing revised");
+        Assert.That(await days(), Is.EqualTo(20).Within(1), "an update is no new map");
+    }
+
+    [Test]
     public async Task ReUpload_DoesNotNotifyAgain()
     {
         long setId = await createHiddenSetAsync();

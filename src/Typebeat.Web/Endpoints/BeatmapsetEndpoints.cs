@@ -4,6 +4,7 @@ using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Packages.Lyrics;
 using Typebeat.Web.Wire;
 
 namespace Typebeat.Web.Endpoints;
@@ -162,7 +163,7 @@ public static class BeatmapsetEndpoints
                    s.explicit        AS explicit,
                    s.has_video       AS hasVideo,
                    s.cover_key       AS coverKey,
-                   s.preview_key     AS previewKey,
+                   s.preview_key || '?v=' || s.current_version AS previewKey,
                    s.bpm             AS bpm,
                    s.play_count      AS playCount,
                    s.favourite_count AS favouriteCount,
@@ -175,7 +176,8 @@ public static class BeatmapsetEndpoints
                    EXISTS (SELECT 1 FROM set_versions v WHERE v.set_id = s.id AND v.package_key IS NOT NULL) AS hasPackage,
                    u.country_code::text AS creatorCountryCode,
                    u.avatar_key      AS creatorAvatarKey,
-                   array_to_string(s.languages, ',') AS languages
+                   array_to_string(s.languages, ',') AS languages,
+                   s.ranked_date     AS rankedDate
             FROM beatmapsets s
             JOIN users u ON u.id = s.owner_id
             WHERE s.id = @setId
@@ -196,7 +198,7 @@ public static class BeatmapsetEndpoints
             SELECT id                AS id,
                    ruleset_id        AS rulesetId,
                    checksum_md5      AS checksum,
-                   total_length_s    AS totalLengthSeconds,
+                   drain_length_s    AS totalLengthSeconds,
                    COALESCE(hit_length_s, drain_length_s) AS hitLengthSeconds,
                    difficulty_rating AS difficultyRating,
                    version_name      AS version,
@@ -216,6 +218,9 @@ public static class BeatmapsetEndpoints
             ORDER BY difficulty_rating, id
             """,
             new { setId })).ToList();
+
+        var credited = (await Social.Collaborators.ListAsync(conn, setId, ctx.RequestAborted)).Where(c => c.Credited).ToList();
+        var owners = credited.ToLookup(c => c.BeatmapId, c => new BeatmapOwnerWire(c.UserId, c.Username));
 
         bool hasFavourited = requester != null && await conn.ExecuteScalarAsync<bool>(
             "SELECT EXISTS (SELECT 1 FROM favourites WHERE user_id = @userId AND set_id = @setId)",
@@ -238,7 +243,7 @@ public static class BeatmapsetEndpoints
         // read off the same list: the same set-level values the lookup emits. The client's offer reads
         // the manifest; the submission wizard's update flow and older clients read the flag. Computed
         // once on the single set this route serves.
-        string fileManifest = await SetFileManifest.CurrentVersionAsync(db, setId, ctx.RequestAborted);
+        string fileManifest = (await SetFileManifest.CurrentVersionAsync(db, setId, ctx.RequestAborted)).Manifest;
         bool hasVocalsStem = SetFileManifest.Names(fileManifest, SetFileManifest.VocalsStem);
 
         string urlBase = $"{ctx.Request.Scheme}://{ctx.Request.Host}";
@@ -255,8 +260,7 @@ public static class BeatmapsetEndpoints
             User = UserWire.Compact(urlBase, set.OwnerId, set.Creator, set.CreatorCountryCode, set.CreatorAvatarKey),
             Covers = BeatmapCovers.FromCoverKey(urlBase, set.CoverKey),
             SubmittedDate = set.SubmittedAt,
-            // No dedicated ranked-date column; updated_at is the same anchor the lookup uses.
-            RankedDate = set.Status is "ranked" or "loved" ? set.UpdatedAt : null,
+            RankedDate = set.RankedDate,
             LastUpdated = set.UpdatedAt,
             MetadataRevision = set.MetadataRevision,
             PackageRevision = set.PackageRevision,
@@ -279,6 +283,7 @@ public static class BeatmapsetEndpoints
             Description = set.Description,
             DownloadCount = set.DownloadCount,
             HasPackage = set.HasPackage,
+            RelatedUsers = credited.Count == 0 ? null : credited.Select(c => new BeatmapOwnerWire(c.UserId, c.Username)).Distinct().ToList(),
             Beatmaps = beatmaps.Select(b => new APIBeatmapResponse
             {
                 Id = (int)b.Id,
@@ -302,8 +307,9 @@ public static class BeatmapsetEndpoints
                 PeakWpm = b.PeakWpm,
                 WpmCurve = b.WpmCurve as float[],
                 LyricFont = b.LyricFont,
-                Lyrics = b.Lyrics,
-                LyricsOriginal = b.LyricsOriginal,
+                Lyrics = b.Lyrics is { } lyrics ? Typeability.ToPlain(lyrics) : null,
+                LyricsOriginal = b.LyricsOriginal is { } originals ? Typeability.ToPlain(originals) : null,
+                Owners = owners.Contains(b.Id) ? owners[b.Id].ToList() : null,
                 Beatmapset = null, // the outer object is the set; no back-reference.
             }).ToList(),
         });
@@ -357,6 +363,14 @@ public static class BeatmapsetEndpoints
     /// </summary>
     public const string PublishedSql = "('pending', 'wip', 'unranked', 'ranked', 'loved')";
 
+    /// <summary>
+    /// Whether a set's page answers 404 to a visitor, as SQL over its <c>beatmapsets</c> row: it is not
+    /// <see cref="IsPublished"/>, or its mapper is restricted. For the lists that still name such a map
+    /// (a player's plays, the rankings), which then link to nothing.
+    /// </summary>
+    public static string NoPageSql(string set)
+        => $"({set}.status NOT IN {PublishedSql} OR (SELECT mapper.restricted FROM users mapper WHERE mapper.id = {set}.owner_id))";
+
     /// <summary>DB status → the wire string the client's BeatmapOnlineStatus binds by name.</summary>
     public static string StatusString(string dbStatus) => dbStatus switch
     {
@@ -400,7 +414,8 @@ public static class BeatmapsetEndpoints
         string CreatorCountryCode,
         string? CreatorAvatarKey,
         // backlog 472. Appended last: Dapper matches this positional record's constructor by column order.
-        string Languages);
+        string Languages,
+        DateTime? RankedDate);
 
     private sealed record BeatmapRow(
         long Id,

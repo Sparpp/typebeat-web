@@ -55,7 +55,21 @@
     // Literate, "bad-cat" is typed "bad cat", not "badcat" (mirrors Typeability.WORD_BREAK).
     const WORD_BREAK = '-';
 
-    function isPunctuation(ch) { return PUNCTUATION.indexOf(ch) >= 0; }
+    function isPunctuation(ch) { return PUNCTUATION.indexOf(ch) >= 0 || isStandIn(ch); }
+
+    // The marks a backslash makes plain in the game (mirrors Typeability.ESCAPABLE). A map stores one as
+    // a private character, 0xE000 plus its code, so no marker code ever sees it.
+    const ESCAPABLE = '&=|*()[]\\';
+    const STAND_IN_BASE = 0xE000;
+
+    function isStandIn(ch) {
+        return ch.charCodeAt(0) >= STAND_IN_BASE && ESCAPABLE.indexOf(String.fromCharCode(ch.charCodeAt(0) - STAND_IN_BASE)) >= 0;
+    }
+
+    // The text with every stand-in as the mark it stands for.
+    function toPlain(text) {
+        return text.replace(/[\uE000-\uE07F]/g, ch => isStandIn(ch) ? String.fromCharCode(ch.charCodeAt(0) - STAND_IN_BASE) : ch);
+    }
 
     // A char that occupies a typeable CELL: a normal typeable char, or a freestyle slot. This is
     // what the line flattening and the text statistics count; isTypeable stays the narrower
@@ -194,27 +208,29 @@
         if (!raw) return out;
 
         let wroteAny = false;
+        let droppedStandIn = false; // since the last character written
         let i = 0;
 
         while (i < raw.length) {
             const c = defaultChar(raw[i]);
-            if (c === null) { i++; continue; }
+            if (c === null) { droppedStandIn = droppedStandIn || isStandIn(raw[i]); i++; continue; }
 
             if (c !== ' ') {
                 out.text += c;
                 out.sources.push(i);
                 wroteAny = true;
+                droppedStandIn = false;
                 i++;
                 continue;
             }
 
-            let hasBreak = false;
+            let hasBreak = droppedStandIn;
             let firstSpace = -1;
             let end = i;
 
             while (end < raw.length) {
                 const d = defaultChar(raw[end]);
-                if (d === null) { end++; continue; } // a deleted mark inside the run does not end it
+                if (d === null) { hasBreak = hasBreak || isStandIn(raw[end]); end++; continue; } // a deleted mark inside the run does not end it
                 if (d !== ' ') break;
                 if (raw[end] === WORD_BREAK) hasBreak = true;
                 if (firstSpace < 0) firstSpace = end;
@@ -250,7 +266,7 @@
 
     Object.assign(parts, {
         isTypeable, FREESTYLE_MARKER, FREESTYLE_AUTO_CHAR, isFreestyle, PUNCTUATION, WORD_BREAK,
-        isPunctuation, isCell, fold, stripBackingVocals, typeableCount, SPECIAL_LETTERS,
+        isPunctuation, isStandIn, toPlain, isCell, fold, stripBackingVocals, typeableCount, SPECIAL_LETTERS,
         spellSpecialLetters, normalize, defaultChar, projectDefault, toDefaultStream, clamp
     });
     parts.loaded.push('typeability.js');

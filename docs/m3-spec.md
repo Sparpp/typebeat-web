@@ -37,11 +37,10 @@ per-section files under the session scratchpad
   `previews/{setId}.mp3`, downloads `downloads/`. Since backlog 364 the large downloads are also
   copied to a public R2 bucket (`IPublicObjectStore`, a parallel store, not an IFileStore swap) and
   302 there on the Cloudflare hosts; see deploy/README.md "Large downloads on Cloudflare R2".
-- **Upload cap ~95 MB** (Cloudflare proxied request bodies cap at 100 MB on our plan). Kestrel
-  default is ~28.6 MB — must be raised per-endpoint on the BSS routes only. Since backlog 189, BSS
-  uploads arrive via the direct-origin host (`bss.typebeat.sh`, DNS-only, not proxied
-  through Cloudflare), so this Cloudflare figure motivated the original cap but no longer bounds
-  the live request path; the cap number itself is unchanged.
+- **Upload cap 100 MB**, the same as in the game, and 1 MB more for the request around the package.
+  Kestrel default is ~28.6 MB, so it is raised per endpoint, on the BSS routes only. Since backlog
+  189, BSS uploads arrive via the direct-origin host (`bss.typebeat.sh`, DNS-only, not proxied
+  through Cloudflare), so Cloudflare's 100 MB limit on proxied request bodies does not apply to them.
 - **DMCA minimum:** `/legal/dmca` static page + per-set report form writing to the existing
   `reports` table; takedown = flip `beatmapsets.status` to `removed` (admin SQL for now).
 

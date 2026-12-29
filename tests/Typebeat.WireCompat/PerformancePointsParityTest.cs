@@ -142,23 +142,15 @@ public class PerformancePointsParityTest
     ];
 
     /// <summary>
-    /// THE COMBO FACTOR the price is multiplied by (VERSION 22), spelled once because it is needed
-    /// on both sides of several ratios below: a ceiling the map's LENGTH earns (1% per 200 cells on
-    /// a line through the origin, capped at 10%), times the share of the map the longest run held,
-    /// times a 1.5 kicker when nothing was dropped at all.
+    /// THE COMBO FACTOR the price is multiplied by, spelled once because it is needed on both sides of
+    /// several ratios below: 5% times the share of the map the longest run held, at every length (VERSION 29).
     ///
     /// <para>IT IS A FACTOR AND NOT AN AMOUNT, which is the reverse of v21 and is why a ratio of two
     /// plays that differ only in their run is exactly this number: through v21 the bonus was ADDED,
     /// so it did not cancel in a ratio and every pin here had to subtract it back off.</para>
     /// </summary>
-    private static double ComboFactor(int notes, int maxCombo, int misses)
-    {
-        double ceiling = Math.Min(6.0, Math.Max(0, notes) / 200.0 * 0.6) / 100.0; // pp:const combo_bonus_at_200_cells=0.6 combo_bonus_cap=6.0
-        double ratio = (double)Math.Clamp(maxCombo, 0, notes) / notes;
-        double kicker = misses == 0 && maxCombo >= notes ? 1.5 : 1; // pp:const combo_bonus_perfect=1.5
-
-        return 1 + ceiling * ratio * kicker;
-    }
+    private static double ComboFactor(int notes, int maxCombo)
+        => 1 + 0.05 * Math.Clamp(maxCombo, 0, notes) / notes; // pp:const combo_bonus=0.05
 
     #endregion
 
@@ -200,23 +192,14 @@ public class PerformancePointsParityTest
     }
 
     [Test]
-    public void TheCleanlinessTermAgreesExactlyAcrossTheWholeMissFraction()
+    public void TheMissMultiplierAgreesExactlyAcrossTheWholeMissFraction()
     {
-        // THE ONE PENALTY TERM LEFT, and a fresh seam of its own: v22 moved it off the plain note
-        // count and onto the map's DIFFICULT CHARACTERS, and put the power on the missed FRACTION
-        // rather than on the raw count. A mirror one generation behind agrees with this one nowhere
-        // except at zero misses, and a mirror that kept the count-based shape agrees only where the
-        // two happen to cross.
+        // THE ONE PENALTY TERM LEFT, over the map's DIFFICULT CHARACTERS (v29): a gentle charge for the first
+        // misses times a guard on the missed share. Nothing else in the product reads the miss count, so pp
+        // divided by the same play with none is exactly that multiplier.
         //
-        // Nothing else in the product reads the miss count, so pp divided by the same play with none
-        // is exactly max(0, 1 - (miss/difficult)^count_power)^miss_exponent. THE RATIO IS TAKEN AT NO
-        // COMBO on both sides, which is what keeps that cancellation exact: the combo factor depends
-        // on whether the play was spotless, so a lossy play and a clean one do not carry the same
-        // one.
-        //
-        // A SEAM THE FRACTIONAL POWER OPENS: Math.Pow(x, 1.2) is not the exactly-rounded product
-        // Math.Pow(x, 2) effectively is, so the two mirrors agreeing here is a claim about both
-        // calling the same Math.Pow on the same double, which is what EXACT equality pins.
+        // THE FRACTIONAL POWER IS A SEAM: the two mirrors agreeing here is a claim about both calling the same
+        // Math.Pow on the same double, which is what EXACT equality pins.
         const int notes = 1000;
         const double difficult = 400;
 
@@ -236,15 +219,15 @@ public class PerformancePointsParityTest
 
                 // And what they agree ON, spelled out, because the two agreeing on a wrong shape is
                 // exactly what a cross-repo hand edit produces: the same mistake made twice.
-                double expected = Math.Pow(Math.Max(0, 1 - Math.Pow(misses / difficult, 1.2)), 15.5000); // pp:const count_power=1.2 miss_exponent=15.5000
+                double expected = Math.Pow(8.0 / (misses + 8.0), 0.15) * Math.Pow(Math.Max(0, 1 - misses / difficult), 4.0); // pp:const miss_forgiveness=8.0*2 miss_power=0.15 miss_guard=4.0
 
                 Assert.That(client / clientSpotless, Is.EqualTo(misses == 0 ? 1 : expected).Within(1e-12), $"miss={misses}");
             }
 
             // THE CLAMP, which is load-bearing rather than defensive and is its own seam: misses are
             // cells and a map has FEWER difficult characters than cells, so the fraction really does
-            // exceed 1, and a mirror missing the Math.Max would raise a negative base to a fractional
-            // power and produce a non-real result rather than a zero.
+            // exceed 1, and a mirror missing the Math.Max would raise a negative base to an even power
+            // and pay a play for missing more.
             Assert.That(ClientPp.Compute(4, notes, difficult, 401, 0.9, 0, no_client_mods), Is.Zero);
             Assert.That(ServerPp.Compute(4, notes, difficult, 401, 0.9, 0, no_server_mods), Is.Zero);
             Assert.That(ClientPp.Compute(4, notes, difficult, 399, 0.9, 0, no_client_mods), Is.GreaterThan(0));
@@ -352,9 +335,8 @@ public class PerformancePointsParityTest
         // opposite of v21's. Every other parity pin here is blind to it: a spotless full combo
         // prices identically whether the bonus multiplies or adds, and a play with no run at all has
         // no bonus to misplace. It takes a LOSSY play (so the product is not 1), at less than a full
-        // combo (so the factor is not the whole ceiling), carrying a MOD STACK (so there is a
-        // multiplier for the bonus to be inside or outside of), on a map long enough to earn a real
-        // ceiling.
+        // combo (so the factor is not the whole bonus), carrying a MOD STACK (so there is a
+        // multiplier for the bonus to be inside or outside of).
         //
         // Both mirrors are asserted against each other AND against the arithmetic spelled out,
         // because the two agreeing on a wrong placement is exactly the failure a cross-repo hand
@@ -385,7 +367,7 @@ public class PerformancePointsParityTest
             Assert.That(client, Is.EqualTo(server), "the two mirrors must agree on the placement");
 
             // The factor is a factor: the same play with no run at all, scaled.
-            Assert.That(client, Is.EqualTo(noRun * ComboFactor(notes, maxCombo, misses)).Within(1e-9));
+            Assert.That(client, Is.EqualTo(noRun * ComboFactor(notes, maxCombo)).Within(1e-9));
 
             // And the mod multiplier scales the WHOLE thing, bonus included, which is what makes it
             // a percentage rather than an amount. Under v21 the bonus sat outside the multiplier and
@@ -394,24 +376,21 @@ public class PerformancePointsParityTest
 
             Assert.That(client, Is.EqualTo(bare * modMultiplier).Within(1e-9));
             Assert.That(modMultiplier, Is.GreaterThan(1.05), "the stack really does multiply, so the identity is not trivial");
-            Assert.That(ComboFactor(notes, maxCombo, misses), Is.GreaterThan(1.03), "and the run really does earn something");
+            Assert.That(ComboFactor(notes, maxCombo), Is.GreaterThan(1.03), "and the run really does earn something");
         });
     }
 
     [Test]
-    public void TheSpotlessKickerLandsOnBothSidesOrNeither()
+    public void TheComboPaysItsShareOfTheMapOnBothSidesAndNothingForASpotlessOne()
     {
-        // The kicker needs BOTH halves, every cell in one run AND nothing dropped, so it is a CLIFF
-        // rather than a curve and a mirror that tested only one of the two conditions would agree
-        // everywhere except on exactly this pair of plays.
         const int notes = 2000;
         const double difficult = 2000;
 
         foreach ((int misses, int maxCombo, double expected) in new (int, int, double)[]
                  {
-                     (0, notes, 1.09),          // spotless full combo: the ceiling times the kicker
-                     (0, notes - 1, 1.05997),   // one cell short of the run: no kicker
-                     (1, notes, 1.06),          // the whole map in one run but a cell dropped: no kicker
+                     (0, notes, 1.05),          // spotless full combo
+                     (0, notes - 1, 1.049975),  // one cell short of the run
+                     (1, notes, 1.05),          // the whole map in one run but a cell dropped
                  })
         {
             double clientNoRun = ClientPp.Compute(4, notes, difficult, misses, 0.9, 0, no_client_mods);
@@ -488,7 +467,7 @@ public class PerformancePointsParityTest
 
         // And the generation itself, so a half-landed cross-repo change that bumped BOTH mirrors
         // but left docs/pp.md and the two per-repo pins behind is caught here too.
-        Assert.That(ServerPp.VERSION, Is.EqualTo(28)); // pp:version
+        Assert.That(ServerPp.VERSION, Is.EqualTo(29)); // pp:version
     }
 
     #endregion
@@ -621,7 +600,7 @@ public class PerformancePointsParityTest
                          // what a CROSS-REPO pin wants anyway. A tool that recomputed both
                          // sides from its own constant would agree with itself.
                          (new TypeBeatModEasy(), 0.85, "Easy, the rest of what its doubled windows are worth after the arm"),
-                         (new TypeBeatModHardRock(), 1.08, "Hard Rock, the accuracy its arm does not see"),
+                         (new TypeBeatModHardRock(), 1.00, "Hard Rock, NEUTRAL: its arm of the rating pays for it"),
                          (new TypeBeatModFletcher(), 1.02, "Fletcher (FC), the pinned caret"),
                          (new TypeBeatModNoFail(), 0.90, "No Fail"),
                          // The synthetic Classic mark (backlog 398): a score played on a version
@@ -1681,7 +1660,7 @@ public class PerformancePointsParityTest
         // The pipeline test proves the two agree on a rate or an arm play; this proves what they
         // agree ON. Every non-rating factor of the price is shared across the arms of this test, so
         // a ratio of two of them is exactly the two ratings raised to sr_exponent, times whatever
-        // the two cleanliness terms differ by (their difficult-character counts are not the same
+        // the two miss multipliers differ by (their difficult-character counts are not the same
         // number, which is the point of storing them per cell).
         var (client, server) = TwinMaps();
         var matrix = ServerMatrix(server);

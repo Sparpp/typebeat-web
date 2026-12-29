@@ -57,6 +57,7 @@ public class SetCommentsTest
         Assert.Multiple(() =>
         {
             Assert.That(BeatmapsetComments.Normalize("  hi there \n"), Is.EqualTo("hi there"));
+            Assert.That(BeatmapsetComments.Normalize("one\r\ntwo"), Is.EqualTo("one\ntwo"), "a line break counts once, as it does in the text box");
             Assert.That(BeatmapsetComments.IsPostable(""), Is.False, "empty never stores");
             Assert.That(BeatmapsetComments.IsPostable(new string('x', 2000)), Is.True, "the budget itself is fine");
             Assert.That(BeatmapsetComments.IsPostable(new string('x', 2001)), Is.False, "one past it is not");
@@ -189,6 +190,7 @@ public class SetCommentsTest
         Assert.Multiple(() =>
         {
             Assert.That(refused.RequestMessage!.RequestUri!.Query, Does.Contain("comment=slow"));
+            Assert.That(html, Does.Match("<textarea[^>]* id=\"comment-body\"[^>]* data-refused[ >]"), "kept-text.js puts the comment back");
             Assert.That(stored, Is.EqualTo(10), "the eleventh post stored nothing");
         });
     }
@@ -325,6 +327,31 @@ public class SetCommentsTest
         });
     }
 
+    [Test]
+    public async Task DeletedComment_TakesItsNotificationWithIt()
+    {
+        await using var conn = await OpenAsync();
+        long ownerId = await WebsiteFixture.SeedUserAsync("comment recipient", "comment.recipient@example.com", password);
+        long commentSet = await InsertSetAsync(conn, "Taken Back Tune");
+        await conn.ExecuteAsync("UPDATE beatmapsets SET owner_id = @ownerId WHERE id = @commentSet", new { ownerId, commentSet });
+
+        long kept = await BeatmapsetComments.PostAsync(conn, commentSet, authorId, "this one stays");
+        long deleted = await BeatmapsetComments.PostAsync(conn, commentSet, authorId, "this one goes");
+        int before = await Notifications.UnreadCountAsync(conn, ownerId);
+
+        await BeatmapsetComments.SoftDeleteAsync(conn, commentSet, deleted, authorId, canReview: false);
+
+        int badge = await Notifications.UnreadCountAsync(conn, ownerId);
+        var rows = await Notifications.RecentAsync(conn, ownerId, Notifications.PageSize);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.EqualTo(2));
+            Assert.That(badge, Is.EqualTo(1));
+            Assert.That(rows.Select(r => r.CommentId), Is.EqualTo(new long?[] { kept }));
+        });
+    }
+
     // ---- pagination ----
 
     [Test]
@@ -372,6 +399,63 @@ public class SetCommentsTest
         });
     }
 
+    [Test]
+    public async Task PastTheFirstPage_PostingAndTheNotification_LandOnThePageWithTheComment()
+    {
+        await using var conn = await OpenAsync();
+        long longSet = await InsertSetAsync(conn, "Long Thread Tune");
+
+        // Fifty on the first page; the hidden ones around them take no place on it.
+        await PublicSiteSeed.SeedCommentAsync(conn, longSet, restrictedId, "long remark unseen");
+        for (int i = 1; i <= 50; i++)
+            await PublicSiteSeed.SeedCommentAsync(conn, longSet, authorId, $"long remark {i:000}");
+        await PublicSiteSeed.SeedCommentAsync(conn, longSet, restrictedId, "long remark unseen too");
+
+        // A fresh poster: the shared author's post budget belongs to the other tests.
+        await WebsiteFixture.SeedUserAsync("comment latecomer", "comment.latecomer@example.com", password);
+        using var poster = await SignInAsync("comment latecomer");
+        using var posted = await PostCommentAsync(poster, longSet, "long remark 051");
+        string postedHtml = await posted.Content.ReadAsStringAsync();
+
+        var (commentId, noteId) = await conn.QuerySingleAsync<(long, long)>(
+            """
+            SELECT c.id, n.id FROM beatmapset_comments c
+            JOIN user_notifications n ON n.comment_id = c.id
+            WHERE c.set_id = @longSet AND c.body = 'long remark 051'
+            """,
+            new { longSet });
+
+        using var mapper = await SignInAsync(mapper_name);
+        using var opened = await ReadNotificationAsync(mapper, noteId);
+        string openedHtml = await opened.Content.ReadAsStringAsync();
+
+        Assert.Multiple(() =>
+        {
+            foreach (string html in new[] { postedHtml, openedHtml })
+            {
+                Assert.That(html, Does.Contain($"id=\"comment-{commentId}\""));
+                Assert.That(html, Does.Contain("long remark 002"), "a full page, the new comment its last");
+                Assert.That(html, Does.Not.Contain("long remark 001"));
+            }
+
+            Assert.That(posted.RequestMessage!.RequestUri!.Fragment, Is.EqualTo($"#comment-{commentId}"));
+            Assert.That(opened.RequestMessage!.RequestUri!.Fragment, Is.EqualTo($"#comment-{commentId}"));
+        });
+    }
+
+    [Test]
+    public async Task OnTheFirstPage_PostingLandsOnTheSection()
+    {
+        await using var conn = await OpenAsync();
+        long shortSet = await InsertSetAsync(conn, "Short Thread Tune");
+
+        for (int i = 1; i <= 49; i++)
+            await PublicSiteSeed.SeedCommentAsync(conn, shortSet, authorId, $"short remark {i:000}");
+        long fiftieth = await PublicSiteSeed.SeedCommentAsync(conn, shortSet, authorId, "short remark 050");
+
+        Assert.That(await BeatmapsetComments.UrlAsync(conn, shortSet, fiftieth), Is.EqualTo($"/beatmapsets/{shortSet}#comments"));
+    }
+
     // ---- helpers ----
 
     private static async Task<NpgsqlConnection> OpenAsync()
@@ -407,6 +491,18 @@ public class SetCommentsTest
             {
                 ["__RequestVerificationToken"] = token,
                 ["body"] = body,
+            }));
+    }
+
+    private static async Task<HttpResponseMessage> ReadNotificationAsync(HttpClient client, long notificationId)
+    {
+        string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/");
+
+        return await client.PostAsync("/watching?handler=Read",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+                ["id"] = notificationId.ToString(),
             }));
     }
 

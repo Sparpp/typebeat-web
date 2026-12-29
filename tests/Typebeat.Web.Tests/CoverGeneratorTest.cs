@@ -110,6 +110,78 @@ public class CoverGeneratorTest
         }
     }
 
+    /// <summary>
+    /// A photo as a phone stores it: the upright picture is red above green with a blue bar down its left side, and the note
+    /// beside it says how the stored one has to be turned to get there.
+    /// </summary>
+    [Test]
+    public async Task ProfilePhoto_StandsUprightHoweverThePhoneWasHeld([Values(1, 2, 3, 4, 5, 6, 7, 8)] int orientation)
+    {
+        using var photo = new MemoryStream(heldPhoto(orientation));
+
+        string key = await ProfileMedia.WriteAvatarAsync(photo, userId: 7, version: 1, store);
+
+        await using var stream = await store.OpenObjectReadAsync(key);
+        using var avatar = SKBitmap.Decode(stream);
+        int size = ProfileMedia.AvatarSize;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((avatar.Width, avatar.Height), Is.EqualTo((size, size)));
+            Assert.That(nearest(avatar.GetPixel(size / 2, size / 4)), Is.EqualTo("red"), "above");
+            Assert.That(nearest(avatar.GetPixel(size / 2, size * 3 / 4)), Is.EqualTo("green"), "below");
+            Assert.That(nearest(avatar.GetPixel(size / 16, size / 2)), Is.EqualTo("blue"), "left");
+        });
+    }
+
+    /// <summary>The game draws a map's background as it is stored, and so do its covers.</summary>
+    [Test]
+    public async Task MapCover_StaysAsStored()
+    {
+        using var background = new MemoryStream(heldPhoto(6));
+
+        await new CoverGenerator().GenerateAsync(background, setId: 42, versionNo: 1, store);
+
+        await using var stream = await store.OpenObjectReadAsync(StoreKeys.Cover(42, 1, "list"));
+        using var cover = SKBitmap.Decode(stream);
+
+        Assert.That(new[] { nearest(cover.GetPixel(cover.Width / 4, cover.Height / 2)), nearest(cover.GetPixel(cover.Width * 3 / 4, cover.Height / 2)) },
+            Is.EqualTo(new[] { "red", "green" }));
+    }
+
+    private static string nearest(SKColor pixel)
+        => pixel.Red > 180 ? "red" : pixel.Green > 180 ? "green" : pixel.Blue > 180 ? "blue" : pixel.ToString();
+
+    private static byte[] heldPhoto(int orientation)
+    {
+        const int width = 120, height = 160;
+        bool sideways = orientation >= 5;
+        using var stored = new SKBitmap(new SKImageInfo(sideways ? height : width, sideways ? width : height, SKColorType.Rgba8888, SKAlphaType.Opaque));
+
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int right = width - 1 - x, below = height - 1 - y;
+            var (column, row) = orientation switch
+            {
+                1 => (x, y), 2 => (right, y), 3 => (right, below), 4 => (x, below),
+                5 => (y, x), 6 => (y, right), 7 => (below, right), _ => (below, x)
+            };
+            stored.SetPixel(column, row, x < 20 ? SKColors.Blue : y < height / 2 ? SKColors.Red : SKColors.Lime);
+        }
+
+        using var data = stored.Encode(SKEncodedImageFormat.Jpeg, 95);
+        byte[] jpeg = data.ToArray();
+
+        // The note goes in a segment of its own behind the start-of-image marker.
+        byte[] note =
+        [
+            0xFF, 0xE1, 0x00, 0x22, (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0, (byte)'M', (byte)'M', 0, 42, 0, 0, 0, 8,
+            0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, (byte)orientation, 0, 0, 0, 0, 0, 0
+        ];
+        return [.. jpeg[..2], .. note, .. jpeg[2..]];
+    }
+
     private async Task assertJpegAsync(string key, int width, int height)
     {
         await using var stream = await store.OpenObjectReadAsync(key);

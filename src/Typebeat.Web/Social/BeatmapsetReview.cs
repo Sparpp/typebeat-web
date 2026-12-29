@@ -46,7 +46,7 @@ public sealed class BeatmapsetReview(
 
     public enum Outcome
     {
-        /// <summary>Not a reviewer, a reviewer acting on their own set, or no such set.</summary>
+        /// <summary>Not a reviewer, a reviewer acting on a set they worked on, or no such set.</summary>
         NotFound,
 
         /// <summary>A rank while the startup sweeps are still running: nothing was changed.</summary>
@@ -55,16 +55,20 @@ public sealed class BeatmapsetReview(
         /// <summary>The set was not in a status this lever applies from (double-submit, stale tab).</summary>
         Unchanged,
 
+        /// <summary>The set has a newer version than the one the reviewer was looking at: nothing was changed.</summary>
+        NewerVersion,
+
         /// <summary>The status moved and everything that follows it ran.</summary>
         Applied,
     }
 
     /// <summary>
     /// Applies <paramref name="transition"/> to set <paramref name="id"/> for <paramref name="actor"/>.
-    /// <see cref="Outcome.NotFound"/> for non-reviewers, and for a reviewer acting on their OWN set;
-    /// the same nothing-to-see answer the buttons' absence gives them.
+    /// <see cref="Outcome.NotFound"/> for non-reviewers, and for a reviewer acting on a set they worked on;
+    /// the same nothing-to-see answer the buttons' absence gives them. <paramref name="seenVersion"/> is
+    /// the <c>current_version</c> the reviewer judged, null when it does not matter or is not known.
     /// </summary>
-    public async Task<Outcome> ApplyAsync(AuthedUser? actor, long id, Transition transition, CancellationToken ct)
+    public async Task<Outcome> ApplyAsync(AuthedUser? actor, long id, Transition transition, CancellationToken ct, int? seenVersion = null)
     {
         if (actor?.CanReviewMaps != true)
             return Outcome.NotFound;
@@ -76,14 +80,15 @@ public sealed class BeatmapsetReview(
         await using var conn = await db.OpenAsync(ct);
 
         // Review is someone else's judgement: a map_reviewer may not rank or unrank a set they
-        // own. The exemption is by ROLE and not by name, so an administrator (who can already
+        // worked on. The exemption is by ROLE and not by name, so an administrator (who can already
         // reach every other moderation lever) may still flip their own set.
         // This lookup doubles as the existence check the changed == 0 branch below used to run
         // as a second query: owner_id is NOT NULL, so a null here means there is no such set.
-        var owner = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status)?>(
-            "SELECT owner_id, status FROM beatmapsets WHERE id = @id", new { id });
+        var owner = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Status, bool Involved)?>(
+            $"SELECT owner_id, status, {Collaborators.InvolvedSql("@actorId", "@id")} FROM beatmapsets WHERE id = @id",
+            new { id, actorId = actor.Id });
 
-        if (owner is null || (owner.Value.OwnerId == actor.Id && !actor.IsAdmin))
+        if (owner is null || (owner.Value.Involved && !actor.IsAdmin))
             return Outcome.NotFound;
 
         long ownerId = owner.Value.OwnerId;
@@ -97,7 +102,7 @@ public sealed class BeatmapsetReview(
             return Outcome.SweepsRunning;
 
         // RETURNING the new status serves the audit note and, for Unlove (to == null), tells us
-        // which intended_status the set went back to; null means the status guard matched nothing.
+        // which intended_status the set went back to; null means the status or version guard matched nothing.
         // In a transaction with the change feed's row (backlog 560), so players holding the set
         // look its status up again exactly when it moved.
         string? newStatus;
@@ -107,13 +112,17 @@ public sealed class BeatmapsetReview(
             newStatus = await conn.QuerySingleOrDefaultAsync<string?>(
                 """
                 UPDATE beatmapsets SET status = COALESCE(@to, intended_status), updated_at = now()
-                WHERE id = @id AND status = ANY(@from)
+                WHERE id = @id AND status = ANY(@from) AND current_version = COALESCE(@seenVersion, current_version)
                 RETURNING status
                 """,
-                new { id, from, to }, tx);
+                new { id, from, to, seenVersion }, tx);
 
             if (newStatus is null)
-                return Outcome.Unchanged;
+            {
+                bool applies = await conn.ExecuteScalarAsync<bool>(
+                    "SELECT status = ANY(@from) FROM beatmapsets WHERE id = @id", new { id, from }, tx);
+                return applies ? Outcome.NewerVersion : Outcome.Unchanged;
+            }
 
             await BeatmapChangeFeed.RecordAsync(conn, tx, id, ct);
             await tx.CommitAsync(ct);

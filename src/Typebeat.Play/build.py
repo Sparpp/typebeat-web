@@ -10,6 +10,7 @@ root = src.parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--pack-only', action='store_true', help='Only populate the local NuGet feed for the server tests')
 parser.add_argument('--automation', action='store_true', help='Stage a client the browser smoke test can drive (see stage.py)')
+parser.add_argument('--require-aot', action='store_true', help='Fail without the wasm-tools workload (see stage.py)')
 args = parser.parse_args()
 
 game = root / 'external/typebeat-osu/typebeat.Game/typebeat.Game.csproj'
@@ -25,4 +26,4 @@ subprocess.run(['dotnet', 'pack', resources, '-c', 'Release', '-o', root / 'exte
 
 if not args.pack_only:
     subprocess.run([sys.executable, src / 'prepare.py'], cwd=root, check=True)
-    subprocess.run([sys.executable, src / 'stage.py', *(['--automation'] if args.automation else [])], cwd=root, check=True)
+    subprocess.run([sys.executable, src / 'stage.py', *(['--automation'] if args.automation else []), *(['--require-aot'] if args.require_aot else [])], cwd=root, check=True)

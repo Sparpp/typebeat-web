@@ -152,8 +152,9 @@ public static class ReplayViews
         return new BarChartModel(
             bars,
             valueNoun: "views",
+            singularNoun: "view",
             ariaLabel: "Replay views per month",
-            caption: $"{range} · {total.ToString("N0", CultureInfo.InvariantCulture)} views");
+            caption: $"{range} · {BarChartModel.Count(total, "view", "views")}");
     }
 
     /// <summary>One month of the chart. <paramref name="Month"/> is the first of the month, UTC.</summary>

@@ -1,4 +1,5 @@
 using Dapper;
+using Newtonsoft.Json;
 using Npgsql;
 using Typebeat.Web.Scoring;
 
@@ -30,7 +31,7 @@ public static class SetQueries
                    u.restricted       AS OwnerRestricted,
                    s.owner_id         AS OwnerId,
                    s.cover_key        AS CoverKey,
-                   CASE WHEN s.preview_key IS NOT NULL THEN '/' || s.preview_key END AS PreviewUrl,
+                   CASE WHEN s.preview_key IS NOT NULL THEN '/' || s.preview_key || '?v=' || s.current_version END AS PreviewUrl,
                    s.play_count       AS PlayCount,
                    s.favourite_count  AS FavouriteCount,
                    s.download_count   AS DownloadCount,
@@ -64,7 +65,7 @@ public static class SetQueries
             """
             SELECT b.id                    AS Id,
                    b.version_name          AS Name,
-                   b.total_length_s        AS TotalLengthS,
+                   b.drain_length_s        AS TotalLengthS,
                    b.word_count            AS WordCount,
                    b.char_count            AS CharCount,
                    b.wpm::double precision AS Wpm,
@@ -152,14 +153,30 @@ public static class SetQueries
     /// <summary>
     /// Saves the set's plain-text description. Permission IS the WHERE clause (owner or map
     /// reviewer): an unpermitted or nonexistent target matches no row, and the caller answers
-    /// NotFound. Returns the rows changed.
+    /// NotFound. A reviewer's change to somebody else's text is recorded with the old and the new
+    /// one, together with it or not at all. Returns whether there was a set to save it on.
     /// </summary>
-    public static Task<int> UpdateDescriptionAsync(NpgsqlConnection conn, long id, string description, long uid, bool canReview)
-        => conn.ExecuteAsync(
-            """
-            UPDATE beatmapsets
-            SET description = @description
-            WHERE id = @id AND (owner_id = @uid OR @canReview)
-            """,
-            new { id, description, uid, canReview });
+    public static async Task<bool> UpdateDescriptionAsync(NpgsqlConnection conn, long id, string description, long uid, bool canReview, CancellationToken ct = default)
+    {
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        var set = await conn.QuerySingleOrDefaultAsync<(long OwnerId, string Description)?>(
+            "SELECT owner_id, description FROM beatmapsets WHERE id = @id AND (owner_id = @uid OR @canReview) FOR UPDATE",
+            new { id, uid, canReview }, tx);
+
+        if (set is not { } before)
+            return false;
+
+        await conn.ExecuteAsync("UPDATE beatmapsets SET description = @description WHERE id = @id", new { id, description }, tx);
+
+        if (before.OwnerId != uid && before.Description != description)
+        {
+            await conn.ExecuteAsync(
+                "INSERT INTO moderation_actions (actor_id, set_id, action, note) VALUES (@uid, @id, 'description_edit', @note)",
+                new { uid, id, note = JsonConvert.SerializeObject(new { before = before.Description, after = description }) }, tx);
+        }
+
+        await tx.CommitAsync(ct);
+        return true;
+    }
 }

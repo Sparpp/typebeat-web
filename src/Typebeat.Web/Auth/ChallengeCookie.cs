@@ -44,6 +44,9 @@ public sealed class ChallengeCookie(IDataProtectionProvider provider)
         });
     }
 
+    /// <summary>The same challenge with its time started again, for a resent code to be entered in.</summary>
+    public void Renew(HttpContext ctx, Payload pending) => Issue(ctx, pending.UserId, pending.Purpose, pending.RememberMe);
+
     /// <summary>
     /// Returns the challenge payload, or null if the cookie is absent, expired, or tampered with
     /// (unprotect failure). Fails closed on any error.

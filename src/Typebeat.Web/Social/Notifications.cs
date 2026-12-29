@@ -11,10 +11,12 @@ namespace Typebeat.Web.Social;
 /// counts, which is the property that makes the badge clearable at all.
 ///
 /// <para>
-/// Two kinds today: <see cref="MapperUploadKind"/>, written by
+/// The kinds: <see cref="MapperUploadKind"/>, written by
 /// <see cref="FanOutMapperUploadAsync"/> from inside the ingest transaction that publishes a set,
-/// and <see cref="MapCommentKind"/>, written by <see cref="BeatmapsetComments.FanOutCommentAsync"/>
-/// inside the comment insert's transaction. Everything else here is kind-agnostic on purpose: the
+/// <see cref="MapCommentKind"/>, written by <see cref="BeatmapsetComments.FanOutCommentAsync"/>
+/// inside the comment insert's transaction, and the two about a map's <see cref="Collaborators"/>,
+/// <see cref="CollaboratorInviteKind"/> and <see cref="CollaboratorUploadKind"/>.
+/// Everything else here is kind-agnostic on purpose: the
 /// reads project nullable reference columns and the rendering decides what to say about them,
 /// which is what made the second kind a CHECK edit, a row partial branch, and nothing else,
 /// exactly as promised when there was one.
@@ -29,6 +31,14 @@ public static class Notifications
     /// commenter, set = the set, comment_id = the comment. Written by
     /// <see cref="BeatmapsetComments.FanOutCommentAsync"/> inside the insert's transaction.</summary>
     public const string MapCommentKind = "map_comment";
+
+    /// <summary>The owner of a map invited this user to one of its difficulties (103_map_collaborators.sql).
+    /// actor = the owner, set = the set. Written by <see cref="Collaborators.InviteAsync"/>.</summary>
+    public const string CollaboratorInviteKind = "collaborator_invite";
+
+    /// <summary>Someone uploaded a new version of a map this user owns or was given a difficulty of.
+    /// actor = the uploader, set = the set. Written by <see cref="FanOutCollaboratorUploadAsync"/>.</summary>
+    public const string CollaboratorUploadKind = "collaborator_upload";
 
     /// <summary>
     /// How many unread rows the badge query is willing to look at. The badge cannot render a
@@ -60,25 +70,30 @@ public static class Notifications
     /// <para>
     /// A notification pointing at a set is hidden once that set stops being publicly visible: a
     /// takedown ('removed') or a set that somehow went back to 'hidden' would render a card that
-    /// 404s for the recipient. Same for an actor who has since been restricted, who is delisted
-    /// everywhere else on the site. Rows whose reference columns are NULL (a future kind that
+    /// 404s for the recipient, and so would one whose owner has since been restricted. Same for an actor who has since been restricted, who is delisted
+    /// everywhere else on the site, and for a comment that has since been deleted (softly, so the
+    /// foreign key's cascade never runs). Rows whose reference columns are NULL (a future kind that
     /// points at nothing) pass, which is why each clause is guarded by an IS NULL test rather
     /// than written as a plain join predicate.
     /// </para>
     ///
-    /// <para>Aliases in play: <c>n</c> = user_notifications, <c>s</c> = beatmapsets, <c>a</c> = actor.</para>
+    /// <para>Aliases in play: <c>n</c> = user_notifications, <c>s</c> = beatmapsets, <c>o</c> = its owner, <c>a</c> = actor,
+    /// <c>c</c> = beatmapset_comments.</para>
     /// </summary>
     private const string visible_predicate =
         """
-        (n.set_id IS NULL OR s.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved'))
+        (n.set_id IS NULL OR (s.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved') AND NOT o.restricted))
         AND (n.actor_id IS NULL OR NOT a.restricted)
+        AND (n.comment_id IS NULL OR c.deleted_at IS NULL)
         """;
 
     private const string joins =
         """
         FROM user_notifications n
         LEFT JOIN beatmapsets s ON s.id = n.set_id
+        LEFT JOIN users o ON o.id = s.owner_id
         LEFT JOIN users a ON a.id = n.actor_id
+        LEFT JOIN beatmapset_comments c ON c.id = n.comment_id
         """;
 
     // ---- write ----
@@ -129,6 +144,35 @@ public static class Notifications
                 new { setId, ownerId }, cancellationToken: ct));
 
     /// <summary>
+    /// Tells the owner and everyone who accepted a difficulty that <paramref name="uploaderId"/> uploaded a new version.
+    /// An unread one from the same person about the same map is renewed instead. Runs in the ingest's transaction.
+    /// </summary>
+    /// <remarks>
+    /// Ordered by player and skipping locked accounts, against deadlocks.
+    /// </remarks>
+    public static Task FanOutCollaboratorUploadAsync(
+        NpgsqlConnection conn, long setId, long uploaderId, CancellationToken ct = default)
+        => conn.ExecuteAsync(
+            new CommandDefinition(
+                $"""
+                 INSERT INTO user_notifications (user_id, kind, set_id, actor_id)
+                 SELECT u.id, '{CollaboratorUploadKind}', @setId, @uploaderId
+                 FROM users u
+                 WHERE u.id IN (
+                         SELECT owner_id FROM beatmapsets WHERE id = @setId
+                         UNION
+                         SELECT c.user_id FROM beatmap_collaborators c JOIN beatmaps b ON b.id = c.beatmap_id
+                         WHERE b.set_id = @setId AND c.accepted_at IS NOT NULL AND c.ended_at IS NULL)
+                   AND u.id <> @uploaderId AND NOT u.restricted AND u.deleted_at IS NULL
+                 ORDER BY u.id
+                 FOR KEY SHARE OF u SKIP LOCKED
+                 ON CONFLICT (user_id, set_id, actor_id, kind)
+                     WHERE kind IN ('{CollaboratorInviteKind}', '{CollaboratorUploadKind}') AND read_at IS NULL
+                     DO UPDATE SET created_at = now()
+                 """,
+                new { setId, uploaderId }, cancellationToken: ct));
+
+    /// <summary>
     /// Marks ONE notification read and reports where clicking it should go.
     ///
     /// <para>
@@ -151,7 +195,7 @@ public static class Notifications
                 UPDATE user_notifications
                 SET read_at = coalesce(read_at, now())
                 WHERE id = @id AND user_id = @userId
-                RETURNING kind AS Kind, set_id AS SetId
+                RETURNING kind AS Kind, set_id AS SetId, comment_id AS CommentId
                 """,
                 new { id, userId }, cancellationToken: ct));
 
@@ -243,17 +287,28 @@ public static class Notifications
 /// <summary>Where a clicked notification sends the reader, plus the kind that decided it.</summary>
 /// <param name="Kind">The notification's kind, for callers that branch on it.</param>
 /// <param name="SetId">The beatmapset it points at, when it points at one.</param>
-public sealed record NotificationTarget(string Kind, long? SetId)
+/// <param name="CommentId">The comment it points at ('map_comment'), null for every other kind.</param>
+public sealed record NotificationTarget(string Kind, long? SetId, long? CommentId)
 {
     /// <summary>
     /// The page a click lands on. A kind with no set falls back to the notifications home rather
     /// than dead-ending, so adding a kind can never produce a link to nowhere. A comment
-    /// notification lands on the set page's comments section rather than its header.
+    /// notification lands on the comment (<see cref="BeatmapsetComments.UrlAsync"/>) rather than
+    /// on the set page's header.
     /// </summary>
-    public string Url => SetId is long setId
-        ? Kind == Notifications.MapCommentKind ? $"/beatmapsets/{setId}#comments" : $"/beatmapsets/{setId}"
-        : "/watching";
+    public async Task<string> UrlAsync(NpgsqlConnection conn, CancellationToken ct = default)
+        => SetId is not long setId ? "/watching"
+            : CommentId is long commentId ? await BeatmapsetComments.UrlAsync(conn, setId, commentId, ct)
+            : $"/beatmapsets/{setId}";
 }
+
+/// <summary>The dropdown's contents (Pages/Shared/_NotificationPanel.cshtml).</summary>
+/// <param name="Rows">The newest notifications, <see cref="Notifications.PanelSize"/> of them.</param>
+/// <param name="HasUnread">
+/// Whether the badge counts anything. Not the same as an unread row in <paramref name="Rows"/>: the unread ones can all
+/// be older, and "mark all read" has to be there whenever the bell shows a number.
+/// </param>
+public sealed record NotificationPanelModel(IReadOnlyList<NotificationRowModel> Rows, bool HasUnread);
 
 /// <summary>
 /// One rendered notification (Pages/Shared/_NotificationRow.cshtml). Hydrated positionally by

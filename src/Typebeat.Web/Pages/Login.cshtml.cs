@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
@@ -26,10 +27,10 @@ public sealed class LoginModel(
 
     public const string BAD_CREDENTIALS = "The username or password is incorrect";
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Login { get; set; } = string.Empty;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Password { get; set; } = string.Empty;
 
     /// <summary>When checked, the minted session lasts 30 days instead of the usual 24h.</summary>
@@ -88,11 +89,14 @@ public sealed class LoginModel(
         }
 
         // Password OK, but not signed in yet: issue a fresh 'login' code, email it, and hand off
-        // to /verify carrying the pending user in the challenge cookie. A throttled resend
-        // (IssueStatus.TooSoon/TooMany) still routes to /verify; the user has a live code there.
+        // to /verify carrying the pending user in the challenge cookie. A throttled resend still
+        // routes to /verify: on TooSoon the user has a live code there, on TooMany the page says so.
         try
         {
-            await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "login", HttpContext.RequestAborted);
+            var issued = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "login");
+
+            if (issued.Status == EmailCodeService.IssueStatus.TooMany)
+                TempData[VerifyModel.StatusKey] = VerifyModel.ResendStatus(issued.Status);
         }
         catch (Exception ex)
         {

@@ -83,6 +83,8 @@ public class SetDescriptionEditTest
             Assert.That(updatedAfter, Is.EqualTo(updatedBefore),
                 "a description edit must not gift a listing-sort bump");
         });
+
+        Assert.That(await logAsync(setId), Is.Empty, "a mapper's own words are their own business");
     }
 
     [Test]
@@ -104,6 +106,19 @@ public class SetDescriptionEditTest
             Assert.That(response.RequestMessage!.RequestUri!.Query, Does.Contain("saved=description"));
             Assert.That(stored, Is.EqualTo("Cleaned up by review"));
         });
+
+        // Saved again as it is, nothing changed and nothing is recorded; the first time has the old and the new text.
+        using (await PostDescriptionAsync(client, otherSetId, "Cleaned up by review")) { }
+
+        var log = await logAsync(otherSetId);
+        Assert.That(log, Is.EqualTo(new[] { (reviewer_name, """{"before":"Fixed description","after":"Cleaned up by review"}""") }));
+    }
+
+    private static async Task<(string Actor, string Note)[]> logAsync(long id)
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        return (await conn.QueryAsync<(string, string)>(
+            "SELECT u.username::text, m.note FROM moderation_actions m JOIN users u ON u.id = m.actor_id WHERE m.set_id = @id AND m.action = 'description_edit'", new { id })).ToArray();
     }
 
     [Test]

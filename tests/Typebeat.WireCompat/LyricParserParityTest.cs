@@ -553,7 +553,7 @@ public class LyricParserParityTest
         EffectControlPoint[] effects = [new EffectControlPoint { Time = 9000.25, KiaiMode = true }];
 
         string edited = LyricOsuFormat.GenerateOsu("Artist", "Title", "audio.mp3", "mapper", TimingJson(),
-            beatmapId: 11, beatmapSetId: 7, editorTimingPoints: timing, editorEffectPoints: effects, beatDivisor: 3);
+            beatmapId: 11, beatmapSetId: 7, editorTimingPoints: timing, editorEffectPoints: effects, beatDivisor: 3, bookmarks: [1000, 2500, 90000]);
         string plain = LyricOsuFormat.GenerateOsu("Artist", "Title", "audio.mp3", "mapper", TimingJson(), beatmapId: 11, beatmapSetId: 7);
 
         var clientEdited = ClientDecode(edited);
@@ -593,6 +593,7 @@ public class LyricParserParityTest
         {
             Assert.That(edited, Does.Contain("[Editor]\r\nBeatDivisor: 3").Or.Contain("[Editor]\nBeatDivisor: 3"), "the premise: the new writer emits the section");
             Assert.That(clientEdited.BeatmapInfo.BeatDivisor, Is.EqualTo(3), "the game reads it back");
+            Assert.That(clientEdited.Bookmarks, Is.EqualTo(new[] { 1000, 2500, 90000 }), "and the bookmarks");
             Assert.That(clientEdited.ControlPointInfo.TimingPoints.Count, Is.EqualTo(2), "and both authored timing rows");
 
             Assert.That(serverEdited.LyricSectionLines, Is.EqualTo(serverPlain.LyricSectionLines), "the [Lyrics] section is untouched");

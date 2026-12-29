@@ -11,9 +11,10 @@ namespace Typebeat.Web.Scoring;
 ///
 /// <para>
 /// A player's total is osu's shape, per <c>docs/pp.md</c>: keep only the BEST-pp play per ranked
-/// SONG, the <c>beatmapsets</c> row rather than the single difficulty (without the dedup, replays
-/// of one hard map, or a clear of every difficulty of one song, would fill the whole list), sort
-/// those descending and sum them with a decay, <c>Σ pp_i · DECAY^i</c>, over ALL of them. There is
+/// SONG (<see cref="SongOf"/>), whichever of its mapsets and difficulties that play is on (without
+/// the dedup, replays of one hard map, or a clear of every difficulty of one song, would fill the
+/// whole list: they are the same words at the same rhythm), sort those descending and sum them
+/// with a decay, <c>Σ pp_i · DECAY^i</c>, over ALL of them. There is
 /// no hard top-N truncation, so there is no cliff where the 11th-best play contributes exactly
 /// nothing; <see cref="PerformancePoints.DECAY"/> makes the tail vanish on its own.
 /// </para>
@@ -41,6 +42,13 @@ public static class PpRanking
         PerformancePoints.DECAY.ToString("0.############", CultureInfo.InvariantCulture);
 
     /// <summary>
+    /// The song a mapset is of, as SQL over its <c>beatmapsets</c> row: the number everything that
+    /// counts a song once groups by. A mapset nobody has given a song yet is one of its own (its id,
+    /// negative, so it is never taken for a song's).
+    /// </summary>
+    public static string SongOf(string set) => $"coalesce({set}.song_id, -{set}.id)";
+
+    /// <summary>
     /// EVERY PLAY THAT EARNS pp, one row per play. The single definition of pp eligibility, so a
     /// set an admin un-ranks, a score an admin un-ranks, a fail, a custom-rate (unpriced) play and
     /// a restricted or deleted account all drop out of every pp surface at once:
@@ -49,7 +57,9 @@ public static class PpRanking
     /// <item>the play qualifies for its map's RANKED board (<see cref="BeatmapLeaderboard.PlayQualifies"/>:
     /// it passed and its stored <c>ranked</c> flag is set);</item>
     /// <item>its set is CURRENTLY <c>'ranked'</c>, re-read per request rather than trusted from the
-    /// stored flag, so un-ranking a set takes effect with no recompute;</item>
+    /// stored flag, so un-ranking a set takes effect with no recompute. A set taken down while it was
+    /// ranked still is one here (<c>scoring_status</c>, 104_plays_outlive_takedowns.sql);</item>
+    /// <item>its difficulty is in that set now (<see cref="BeatmapLeaderboard.Live"/>);</item>
     /// <item>it was priced above zero. Per docs/pp.md a custom-rate play is pp-INELIGIBLE (it still
     /// ranks on the score boards), and a not-yet-priced row is stored 0, so both are excluded by
     /// the same predicate;</item>
@@ -62,24 +72,24 @@ public static class PpRanking
     /// </list>
     ///
     /// <para>
-    /// Columns: <c>id</c>, <c>user_id</c>, <c>beatmap_id</c>, <c>set_id</c> (the song the map is a
-    /// difficulty of, which <see cref="BestPerSetSql"/> folds on), <c>pp</c> (double precision), and
-    /// nothing else. <c>set_id</c> is free: the set is already joined for its status. Embed as a
+    /// Columns: <c>id</c>, <c>user_id</c>, <c>beatmap_id</c>, <c>song</c> (<see cref="SongOf"/>,
+    /// which <see cref="BestPerSongSql"/> folds on), <c>pp</c> (double precision), and nothing
+    /// else. <c>song</c> is free: the set is already joined for its status. Embed as a
     /// subquery and join <c>scores</c> back on <c>id</c> for display columns AFTER the caller's
     /// <c>LIMIT</c>, never before: the partial index
-    /// <c>ix_scores_pp (user_id, beatmap_id, pp DESC) WHERE ranked AND passed AND pp &gt; 0</c>
-    /// (020_performance_points.sql) covers exactly this row set.
+    /// <c>ix_scores_pp (user_id, beatmap_id, pp DESC, id) WHERE ranked AND passed AND pp &gt; 0</c>
+    /// (091_pp_index_has_id.sql) covers exactly this row set.
     /// </para>
     /// </summary>
     public static readonly string EligiblePlaysSql =
         $"""
-         SELECT s.id, s.user_id, s.beatmap_id, b.set_id, s.pp
+         SELECT s.id, s.user_id, s.beatmap_id, {SongOf("bs")} AS song, s.pp
          FROM scores s
          JOIN beatmaps b ON b.id = s.beatmap_id
          JOIN beatmapsets bs ON bs.id = b.set_id
          JOIN users u ON u.id = s.user_id
          WHERE {BeatmapLeaderboard.PlayQualifies("s", "true")}
-           AND bs.status = 'ranked'
+           AND bs.scoring_status = 'ranked' AND {BeatmapLeaderboard.Live("b")}
            AND s.pp > 0
            AND NOT u.restricted AND u.deleted_at IS NULL
          """;
@@ -91,8 +101,8 @@ public static class PpRanking
     ///
     /// <para>
     /// AN INTERMEDIATE STAGE, not the unit any pp surface counts in: that is
-    /// <see cref="BestPerSetSql"/>, which folds this again onto the song. This stage exists because
-    /// it is the one the partial index <c>ix_scores_pp (user_id, beatmap_id, pp DESC)</c> can serve,
+    /// <see cref="BestPerSongSql"/>, which folds this again onto the song. This stage exists because
+    /// it is the one the partial index <c>ix_scores_pp (user_id, beatmap_id, pp DESC, id)</c> can serve,
     /// its leading columns being exactly this fold's key.
     /// </para>
     ///
@@ -100,20 +110,20 @@ public static class PpRanking
     /// </summary>
     public static readonly string BestPerMapSql =
         $"""
-         SELECT DISTINCT ON (e.user_id, e.beatmap_id) e.id, e.user_id, e.beatmap_id, e.set_id, e.pp
+         SELECT DISTINCT ON (e.user_id, e.beatmap_id) e.id, e.user_id, e.beatmap_id, e.song, e.pp
          FROM ({EligiblePlaysSql}) e
          ORDER BY e.user_id, e.beatmap_id, e.pp DESC, e.id ASC
          """;
 
     /// <summary>
     /// <see cref="BestPerMapSql"/> folded again to ONE play per (user, SONG): the player's best-pp
-    /// play anywhere in a ranked set, whichever difficulty of it they set that play on. This is the
-    /// unit every pp surface counts in, per docs/pp.md: without it, replays of one hard map, or a
-    /// clear of the Easy, Normal and Insane of one song, would fill a player's whole list.
+    /// play on any ranked map of the song, whichever mapset and difficulty they set it on. This is
+    /// the unit every pp surface counts in, per docs/pp.md: without it, replays of one hard map, or
+    /// a clear of the Easy, Normal and Insane of one song, would fill a player's whole list.
     ///
     /// <para>
-    /// LAYERED over the per-map fold rather than keyed on <c>set_id</c> directly, which would give
-    /// the identical answer: <c>DISTINCT ON (user_id, set_id)</c> straight over
+    /// LAYERED over the per-map fold rather than keyed on <c>song</c> directly, which would give
+    /// the identical answer: <c>DISTINCT ON (user_id, song)</c> straight over
     /// <see cref="EligiblePlaysSql"/> could not use <c>ix_scores_pp</c>, whose leading columns are
     /// <c>(user_id, beatmap_id)</c>. Folding twice keeps the expensive stage indexed and leaves the
     /// second one a sort over an already tiny row set.
@@ -127,15 +137,15 @@ public static class PpRanking
     /// cannot disagree about which play represents a player on a song.
     /// </para>
     /// </summary>
-    public static readonly string BestPerSetSql =
+    public static readonly string BestPerSongSql =
         $"""
-         SELECT DISTINCT ON (best.user_id, best.set_id) best.id, best.user_id, best.beatmap_id, best.set_id, best.pp
+         SELECT DISTINCT ON (best.user_id, best.song) best.id, best.user_id, best.beatmap_id, best.song, best.pp
          FROM ({BestPerMapSql}) best
-         ORDER BY best.user_id, best.set_id, best.pp DESC, best.id ASC
+         ORDER BY best.user_id, best.song, best.pp DESC, best.id ASC
          """;
 
     /// <summary>
-    /// The TOP-PLAYS board's ordering over <see cref="BestPerSetSql"/>: biggest pp first, a tie
+    /// The TOP-PLAYS board's ordering over <see cref="BestPerSongSql"/>: biggest pp first, a tie
     /// broken by the EARLIER submission (lower score id), the same tie-break
     /// <see cref="BeatmapLeaderboard.Order"/> uses. Score ids are unique, so this order is TOTAL:
     /// the board reads the same on every render and a <c>LIMIT</c> always cuts in the same place.
@@ -157,7 +167,7 @@ public static class PpRanking
              SELECT best.user_id,
                     best.pp,
                     row_number() OVER (PARTITION BY best.user_id ORDER BY best.pp DESC, best.id ASC) AS rn
-             FROM ({BestPerSetSql}) best
+             FROM ({BestPerSongSql}) best
          ) weighted
          GROUP BY weighted.user_id
          """;
@@ -168,9 +178,20 @@ public static class PpRanking
     }
 
     /// <summary>
+    /// The board's order over <see cref="PerUserTotalSql"/>: most pp first, and of equal totals the older
+    /// account. It is the order of the /rankings page, so a rank stated anywhere is the row the page shows
+    /// the player on.
+    /// </summary>
+    public static string BoardOrder(string totals) => $"{totals}.total_pp DESC, {totals}.user_id ASC";
+
+    /// <summary>The comparison form of <see cref="BoardOrder"/>: whether the first row stands above the second.</summary>
+    private static string standsAbove(string row, string other)
+        => $"({row}.total_pp > {other}.total_pp OR ({row}.total_pp = {other}.total_pp AND {row}.user_id < {other}.user_id))";
+
+    /// <summary>
     /// <see cref="PerUserTotalSql"/> with each player's GLOBAL pp rank: columns <c>user_id</c>,
-    /// <c>total_pp</c>, <c>pp_play_count</c> and <c>global_rank</c> (bigint, dense, so ties share a
-    /// rank). The one definition of the rank, shared by <see cref="ForUserAsync"/> and the users
+    /// <c>total_pp</c>, <c>pp_play_count</c> and <c>global_rank</c> (bigint; no two players share one:
+    /// equal totals follow <see cref="BoardOrder"/>). The one definition of the rank, shared by <see cref="ForUserAsync"/> and the users
     /// batch (<c>UserEndpoints</c>, GET /api/v2/users?ids[]=) so the profile and a batch of users
     /// cannot disagree.
     ///
@@ -184,13 +205,13 @@ public static class PpRanking
     public static readonly string RankedTotalsSql =
         $"""
          SELECT user_id, total_pp, pp_play_count,
-                dense_rank() OVER (ORDER BY total_pp DESC) AS global_rank
+                row_number() OVER (ORDER BY {BoardOrder("totals")}) AS global_rank
          FROM ({PerUserTotalSql}) totals
          """;
 
     /// <summary>
-    /// One user's total pp + global pp rank. The dense_rank window is evaluated over every
-    /// pp-earning user before the row is filtered, so the rank is global; ties share a rank, and a
+    /// One user's total pp + global pp rank. The window is evaluated over every pp-earning user
+    /// before the row is filtered, so the rank is global. A
     /// player with no pp-earning play is unranked (null), matching
     /// <see cref="GlobalRanking.ForUserAsync"/>.
     /// </summary>
@@ -209,13 +230,53 @@ public static class PpRanking
         return row is { } r ? new UserPp(r.TotalPp, r.GlobalRank, r.PpPlayCount) : UserPp.Unranked;
     }
 
+    /// <summary>
+    /// Everything a player's statistics block says about the pp board: their total, their global rank,
+    /// their rank in their own country (null for 'XX'), and how many players hold a rank at all.
+    /// </summary>
+    public readonly record struct Standing(double TotalPp, long GlobalRank, long? CountryRank, long RankedPlayers);
+
+    /// <summary>
+    /// One user's <see cref="Standing"/>, from ONE pass over the board: the same answers as
+    /// <see cref="ForUserAsync"/>, <see cref="CountryRankForUserAsync"/> and
+    /// <see cref="RankedPlayerCountAsync"/>, which each fold every pp-earning play of every player.
+    /// The ranks count the players above, which is the same row number. Null when the
+    /// player has no pp-earning play.
+    /// </summary>
+    public static async Task<Standing?> StandingForUserAsync(NpgsqlConnection conn, long userId, CancellationToken ct = default)
+    {
+        var row = await conn.QuerySingleOrDefaultAsync<(double TotalPp, long GlobalRank, long? CountryRank, long RankedPlayers)?>(
+            new CommandDefinition(
+                $"""
+                 WITH board AS MATERIALIZED (
+                     SELECT totals.user_id, totals.total_pp, u.country_code
+                     FROM ({PerUserTotalSql}) totals
+                     JOIN users u ON u.id = totals.user_id
+                 )
+                 SELECT me.total_pp AS TotalPp,
+                        1 + (SELECT count(*) FROM board above
+                             WHERE {standsAbove("above", "me")}) AS GlobalRank,
+                        CASE WHEN me.country_code <> 'XX' THEN
+                            1 + (SELECT count(*) FROM board above
+                                 WHERE {standsAbove("above", "me")} AND above.country_code = me.country_code)
+                        END AS CountryRank,
+                        (SELECT count(*) FROM board) AS RankedPlayers
+                 FROM board me
+                 WHERE me.user_id = @userId
+                 """,
+                new { userId },
+                cancellationToken: ct));
+
+        return row is { } r ? new Standing(r.TotalPp, r.GlobalRank, r.CountryRank, r.RankedPlayers) : null;
+    }
+
     /// <summary>How many players hold a pp rank at all: the denominator of a rank's percentile.</summary>
     public static async Task<long> RankedPlayerCountAsync(NpgsqlConnection conn, CancellationToken ct = default)
         => await conn.ExecuteScalarAsync<long>(new CommandDefinition($"SELECT count(*) FROM ({PerUserTotalSql}) totals", cancellationToken: ct));
 
     /// <summary>
     /// One user's pp rank among players of their own country: the same board and the same
-    /// dense_rank as <see cref="ForUserAsync"/>, partitioned by <c>users.country_code</c>. Null when
+    /// order as <see cref="ForUserAsync"/>, partitioned by <c>users.country_code</c>. Null when
     /// the player has no pp-earning play, or when their country is the unknown 'XX', which is not a
     /// country and so has no ranking to place anyone on.
     /// </summary>
@@ -226,7 +287,7 @@ public static class PpRanking
                  SELECT country_rank
                  FROM (
                      SELECT totals.user_id, u.country_code,
-                            dense_rank() OVER (PARTITION BY u.country_code ORDER BY totals.total_pp DESC) AS country_rank
+                            row_number() OVER (PARTITION BY u.country_code ORDER BY {BoardOrder("totals")}) AS country_rank
                      FROM ({PerUserTotalSql}) totals
                      JOIN users u ON u.id = totals.user_id
                  ) ranked

@@ -13,8 +13,8 @@ namespace Typebeat.Web.Tests.Bss;
 /// blocks, forty minutes). Allocation now hands back the set's own NEVER-LIVE placeholder rows and
 /// inserts only the shortfall, so a retry is idempotent.
 ///
-/// The load-bearing half is what must NOT be reused: a once-live diff has just had its filename
-/// nulled by the keep UPDATE in the same transaction, so filename alone cannot tell the two apart.
+/// The load-bearing half is what must NOT be reused: a once-live diff that a later package left out
+/// has its filename nulled, so filename alone cannot tell the two apart.
 /// word_count (written only by PackageIngest, never nulled) is the "was ingested" marker, and that
 /// is what keeps an id carrying real stats and scores from being handed to a brand-new difficulty.
 ///
@@ -79,9 +79,9 @@ public class BssSlotReuseTest
     }
 
     /// <summary>
-    /// A ONCE-LIVE diff must never be recycled, even though the keep UPDATE nulls its filename
-    /// immediately before allocation runs. Reusing one would graft a new difficulty onto an id
-    /// that already carries stats (and potentially scores).
+    /// A ONCE-LIVE diff must never be recycled, even once a package without it has nulled its
+    /// filename. Reusing one would graft a new difficulty onto an id that already carries stats
+    /// (and potentially scores).
     /// </summary>
     [Test]
     public async Task OnceLiveRows_AreNeverHandedOutAgain()
@@ -89,16 +89,13 @@ public class BssSlotReuseTest
         var (_, bearer) = await BssFixture.CreateUserAsync("slot reuse once live", verified: true);
         var (setId, liveIds) = await CreateSetShellAsync(bearer, diffCount: 2);
 
-        byte[] zipBytes;
-        using (var zip = SyntheticPackage.Zip(BuildPackageEntries("slot reuse once live", setId, liveIds)))
-            zipBytes = zip.ToArray();
+        await uploadAsync(liveIds);
 
-        using (var upload = await BssSubmissionFlowTest.SendAsync(
-                   HttpMethod.Put, $"/bss/beatmapsets/{setId}", bearer, BssSubmissionFlowTest.PackageBody(zipBytes)))
-            Assert.That(upload.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), "v1 upload must succeed");
+        // Replace BOTH diffs: the package without them nulls both filenames, so only the word_count
+        // half of the predicate can save these ids from the next create.
+        long[] replacements = await RecreateAsync(bearer, setId, keep: [], create: 2);
+        await uploadAsync(replacements);
 
-        // Drop BOTH diffs and ask for two new ones: the keep UPDATE nulls both filenames, so only
-        // the word_count half of the predicate can save these ids.
         long[] ids = await RecreateAsync(bearer, setId, keep: [], create: 2);
 
         await using var conn = await BssFixture.OpenDbAsync();
@@ -114,11 +111,11 @@ public class BssSlotReuseTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(dropped.Select(d => d.Filename), Is.All.Null, "the keep UPDATE dropped both once-live diffs");
+            Assert.That(dropped.Select(d => d.Filename), Is.All.Null, "the second package dropped both once-live diffs");
             Assert.That(dropped.Select(d => d.WordCount), Is.All.Not.Null, "ingest stats survive the drop; that is the marker reuse keys on");
-            Assert.That(ids.Intersect(liveIds), Is.Empty, "a once-live id must never be reallocated to a new difficulty");
+            Assert.That(ids.Intersect(liveIds.Concat(replacements)), Is.Empty, "a once-live id must never be reallocated to a new difficulty");
             Assert.That(ids, Has.Length.EqualTo(2));
-            Assert.That(rowsAfterRecreate, Is.EqualTo(4), "two fresh rows on top of the two retired ones");
+            Assert.That(rowsAfterRecreate, Is.EqualTo(6), "two fresh rows on top of the two retired and the two live ones");
         });
 
         // ...and the fresh pair IS reusable on the next retry, so the fix still applies here.
@@ -128,8 +125,60 @@ public class BssSlotReuseTest
         Assert.Multiple(() =>
         {
             Assert.That(again, Is.EqualTo(ids));
-            Assert.That(rowsAfterRetry, Is.EqualTo(4));
+            Assert.That(rowsAfterRetry, Is.EqualTo(6));
         });
+
+        async Task uploadAsync(long[] diffIds)
+        {
+            byte[] zipBytes;
+            using (var zip = SyntheticPackage.Zip(BuildPackageEntries("slot reuse once live", setId, diffIds)))
+                zipBytes = zip.ToArray();
+
+            using var upload = await BssSubmissionFlowTest.SendAsync(
+                HttpMethod.Put, $"/bss/beatmapsets/{setId}", bearer, BssSubmissionFlowTest.PackageBody(zipBytes));
+            Assert.That(upload.StatusCode, Is.EqualTo(HttpStatusCode.NoContent), "the upload must succeed");
+        }
+    }
+
+    /// <summary>
+    /// The create call names the diffs the NEXT version has. Until that version is accepted the set
+    /// stays as it was published, whether the upload is refused or never arrives.
+    /// </summary>
+    [Test]
+    public async Task DroppedDiffs_StayLive_UntilAPackageWithoutThemIsAccepted()
+    {
+        const string username = "slot reuse refused";
+        var (_, bearer) = await BssFixture.CreateUserAsync(username, verified: true);
+        var (setId, ids) = await CreateSetShellAsync(bearer, diffCount: 2);
+
+        Assert.That(await uploadAsync(username, ids), Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That(await liveAsync(), Is.EqualTo(ids), "sanity: both diffs are live");
+
+        await RecreateAsync(bearer, setId, keep: [ids[0]], create: 0);
+        Assert.That(await liveAsync(), Is.EqualTo(ids), "no upload has arrived");
+
+        Assert.That(await uploadAsync("somebody else", [ids[0]]), Is.EqualTo(HttpStatusCode.UnprocessableEntity));
+        Assert.That(await liveAsync(), Is.EqualTo(ids), "the upload was refused");
+
+        Assert.That(await uploadAsync(username, [ids[0]]), Is.EqualTo(HttpStatusCode.NoContent));
+        Assert.That(await liveAsync(), Is.EqualTo(new[] { ids[0] }), "the accepted version has one diff");
+
+        async Task<HttpStatusCode> uploadAsync(string creator, long[] diffIds)
+        {
+            byte[] zipBytes;
+            using (var zip = SyntheticPackage.Zip(BuildPackageEntries(creator, setId, diffIds)))
+                zipBytes = zip.ToArray();
+
+            using var upload = await BssSubmissionFlowTest.SendAsync(
+                HttpMethod.Put, $"/bss/beatmapsets/{setId}", bearer, BssSubmissionFlowTest.PackageBody(zipBytes));
+            return upload.StatusCode;
+        }
+
+        async Task<long[]> liveAsync()
+        {
+            await using var conn = await BssFixture.OpenDbAsync();
+            return (await conn.QueryAsync<long>("SELECT id FROM beatmaps WHERE set_id = @setId AND filename IS NOT NULL ORDER BY id", new { setId })).ToArray();
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

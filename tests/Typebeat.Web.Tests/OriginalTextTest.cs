@@ -192,6 +192,51 @@ public class OriginalTextTest
         Assert.DoesNotThrow(() => PackageValidator.Validate(BeatmapPackageParser.Parse(fine), 1, [1001], "uploader"));
     }
 
+    /// <summary>The map with a hold in a word of each line, as the game writes them.</summary>
+    internal static readonly string held_lyrics = original_lyrics
+        .Replace("""{"text":"mir","original":"мир","start_ms":1900,"end_ms":2800,"score":1}""",
+            """{"text":"mir","original":"мир","start_ms":1900,"end_ms":2800,"score":1,"holds":[{"char":1,"start_ms":2100,"end_ms":2600}]}""")
+        .Replace("""{"text":"hello","start_ms":3000,"end_ms":3900,"score":1}""",
+            """{"text":"hello","start_ms":3000,"end_ms":3900,"score":1,"holds":[{"char":1,"start_ms":3200,"end_ms":3700.5,"ticks":[3400]}]}""");
+
+    /// <summary><see cref="held_lyrics"/> with both holds marked in the original.</summary>
+    internal static readonly string marked_lyrics = held_lyrics
+        .Replace("\"end_ms\":2600", "\"end_ms\":2600,\"original_char\":1")
+        .Replace("\"end_ms\":3700.5", "\"end_ms\":3700.5,\"original_char\":1");
+
+    /// <summary>Marking holds in the originals is no gameplay change, like the originals themselves; moving the hold is.</summary>
+    [Test]
+    public void HoldsMarkedInTheOriginalsDoNotMoveTheGameplayFingerprint()
+    {
+        string held = GameplayFingerprint.Compute(parse(held_lyrics), files);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(held, Is.Not.EqualTo(GameplayFingerprint.Compute(parse(original_lyrics), files)), "the holds are gameplay");
+            Assert.That(marked_lyrics.Split('\n').Select(GameplayFingerprint.CanonicalLyricLine), Is.EqualTo(held_lyrics.Split('\n').Select(GameplayFingerprint.CanonicalLyricLine)));
+            Assert.That(GameplayFingerprint.Compute(parse(marked_lyrics), files), Is.EqualTo(held));
+            Assert.That(GameplayFingerprint.Compute(parse(marked_lyrics.Replace("\"end_ms\":2600", "\"end_ms\":2500")), files), Is.Not.EqualTo(held));
+        });
+    }
+
+    /// <summary>Only what Polyglot plays changes with the marks: each held letter is one more judgement there, and one more for each tick.</summary>
+    [Test]
+    public void HoldsMarkedInTheOriginalsAreRatedUnderPolyglotAlone()
+    {
+        var held = parse(held_lyrics);
+        var marked = parse(marked_lyrics);
+        var before = held.Ratings.Polyglot!;
+        var after = PolyglotSummary.Parse(Newtonsoft.Json.Linq.JObject.Parse(marked.RatingsJson)["polyglot"])!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(marked.Ratings.TryGet(LyricDifficulty.JudgementArm.None, false, 1.0), Is.EqualTo(held.Ratings.TryGet(LyricDifficulty.JudgementArm.None, false, 1.0)));
+            Assert.That((before.Holds, after.Holds), Is.EqualTo((false, true)));
+            Assert.That(after.Plain.Cells, Is.EqualTo(before.Plain.Cells + 3));
+            Assert.That(after.Plain.Combo, Is.EqualTo(before.Plain.Combo + 3));
+        });
+    }
+
     [Test]
     public void TheSectionParseMatchesTheFullParse()
         => Assert.That(section(original_lyrics).Select(l => l.Original), Is.EqualTo(parse(original_lyrics).Lines.Select(l => l.Original)));

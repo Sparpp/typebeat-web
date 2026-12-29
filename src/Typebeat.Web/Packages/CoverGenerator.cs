@@ -56,6 +56,14 @@ public sealed class CoverGenerator
     /// </summary>
     /// <exception cref="UnreadableImageException">The source is not a decodable image, or is above the budget.</exception>
     public static async Task<SKImage> LoadWithinBudgetAsync(Stream source, long maxPixels, CancellationToken ct = default)
+        => (await LoadPhotoAsync(source, maxPixels, ct)).Image;
+
+    /// <summary>
+    /// <see cref="LoadWithinBudgetAsync"/>, with how the photo was held. A phone stores an upright photo lying on its side
+    /// and notes the turn beside it, so whoever draws it has to apply that.
+    /// </summary>
+    /// <exception cref="UnreadableImageException">The source is not a decodable image, or is above the budget.</exception>
+    public static async Task<(SKImage Image, SKEncodedOrigin Held)> LoadPhotoAsync(Stream source, long maxPixels, CancellationToken ct = default)
     {
         // Skia's codec reads synchronously, and an upload stream may only allow async reads, so
         // the encoded bytes are buffered once (they are already capped by the upload size limits).
@@ -77,7 +85,7 @@ public sealed class CoverGenerator
         var info = codec.Info;
 
         if ((long)info.Width * info.Height > maxPixels)
-            throw new UnreadableImageException($"The image is {info.Width}x{info.Height}, above the {maxPixels} pixel budget.");
+            throw new UnreadableImageException($"The image is {info.Width}x{info.Height}, above the {maxPixels} pixel budget.", tooManyPixels: true);
 
         // Null when the pixel data is corrupt past the header.
         using var bitmap = SKBitmap.Decode(codec)
@@ -85,8 +93,9 @@ public sealed class CoverGenerator
 
         // Immutable, so the image shares the decoded pixels rather than copying them.
         bitmap.SetImmutable();
-        return SKImage.FromBitmap(bitmap)
-               ?? throw new UnreadableImageException("The image data is corrupt.");
+        var image = SKImage.FromBitmap(bitmap)
+                    ?? throw new UnreadableImageException("The image data is corrupt.");
+        return (image, codec.EncodedOrigin);
     }
 
     /// <summary>
@@ -94,22 +103,27 @@ public sealed class CoverGenerator
     /// crops the overflow around the center (cover-fit), and writes it to <paramref name="key"/> as
     /// a quality-<see cref="JpegQuality"/> JPEG.
     /// </summary>
-    public static async Task WriteCoverFitJpegAsync(SKImage source, string key, int width, int height, IFileStore store, CancellationToken ct)
+    public static async Task WriteCoverFitJpegAsync(SKImage source, string key, int width, int height, IFileStore store, CancellationToken ct,
+                                                    SKEncodedOrigin held = SKEncodedOrigin.TopLeft)
     {
-        using var jpeg = CoverFitJpeg(source, width, height);
+        using var jpeg = CoverFitJpeg(source, width, height, held);
         await using var stream = jpeg.AsStream();
 
         await store.WriteObjectAsync(key, stream, ct);
     }
 
     /// <summary>The cover-fit render behind <see cref="WriteCoverFitJpegAsync"/>, as JPEG bytes.</summary>
-    public static SKData CoverFitJpeg(SKImage source, int width, int height)
+    public static SKData CoverFitJpeg(SKImage source, int width, int height, SKEncodedOrigin held = SKEncodedOrigin.TopLeft)
     {
+        // A source lying on its side fills the target's frame lying on its side too, and is turned as it is drawn.
+        bool sideways = held >= SKEncodedOrigin.LeftTop;
+        var frame = sideways ? SKRect.Create(height, width) : SKRect.Create(width, height);
+
         // Scale to fill: the larger of the two ratios, so the scaled source covers the target on
         // both axes; the source rectangle that lands on the target is then centered in the source.
-        double scale = Math.Max(width / (double)source.Width, height / (double)source.Height);
-        float cropWidth = (float)(width / scale);
-        float cropHeight = (float)(height / scale);
+        double scale = Math.Max(frame.Width / (double)source.Width, frame.Height / (double)source.Height);
+        float cropWidth = (float)(frame.Width / scale);
+        float cropHeight = (float)(frame.Height / scale);
         float left = (source.Width - cropWidth) / 2f;
         float top = (source.Height - cropHeight) / 2f;
 
@@ -122,12 +136,26 @@ public sealed class CoverGenerator
         using var surface = SKSurface.Create(new SKImageInfo(width, height, SKImageInfo.PlatformColorType, SKAlphaType.Premul))
                             ?? throw new InvalidOperationException($"Could not allocate a {width}x{height} surface.");
 
-        surface.Canvas.DrawImage(source, SKRect.Create(left, top, cropWidth, cropHeight), SKRect.Create(width, height), sampling);
+        surface.Canvas.SetMatrix(upright(held, frame.Width, frame.Height));
+        surface.Canvas.DrawImage(source, SKRect.Create(left, top, cropWidth, cropHeight), frame, sampling);
         surface.Canvas.Flush();
 
         using var rendered = surface.PeekPixels();
         return EncodeJpeg(rendered);
     }
+
+    /// <summary>Where the points of a stored picture of this size belong once it is upright.</summary>
+    private static SKMatrix upright(SKEncodedOrigin held, float width, float height) => held switch
+    {
+        SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, width, 0, 1, 0, 0, 0, 1),
+        SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, width, 0, -1, height, 0, 0, 1),
+        SKEncodedOrigin.BottomLeft => new SKMatrix(1, 0, 0, 0, -1, height, 0, 0, 1),
+        SKEncodedOrigin.LeftTop => new SKMatrix(0, 1, 0, 1, 0, 0, 0, 0, 1),
+        SKEncodedOrigin.RightTop => new SKMatrix(0, -1, height, 1, 0, 0, 0, 0, 1),
+        SKEncodedOrigin.RightBottom => new SKMatrix(0, -1, height, -1, 0, width, 0, 0, 1),
+        SKEncodedOrigin.LeftBottom => new SKMatrix(0, 1, 0, -1, 0, width, 0, 0, 1),
+        _ => SKMatrix.Identity
+    };
 
     /// <summary>
     /// Encodes <paramref name="pixels"/> as a quality-<see cref="JpegQuality"/>, 4:2:0 JPEG. JPEG

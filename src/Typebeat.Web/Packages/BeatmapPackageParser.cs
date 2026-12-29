@@ -296,7 +296,7 @@ public static class BeatmapPackageParser
         int formatVersion = ParseFormatVersion(lines[first].TrimStart());
 
         string audioFilename = string.Empty;
-        double previewTime = -1;
+        double previewTime = -1, audioGain = 1;
         string title = string.Empty, titleUnicode = string.Empty;
         string artist = string.Empty, artistUnicode = string.Empty;
         string creator = string.Empty, versionName = string.Empty;
@@ -304,6 +304,7 @@ public static class BeatmapPackageParser
         string lyricFont = string.Empty, lyricFontFile = string.Empty;
         long? beatmapId = null, beatmapSetId = null;
         string? background = null, video = null;
+        int videoOffset = 0;
         double? bpm = null;
         var timing = new SortedDictionary<double, double>();
 
@@ -339,6 +340,10 @@ public static class BeatmapPackageParser
                     {
                         case "AudioFilename": audioFilename = value; break;
                         case "PreviewTime": previewTime = parseDouble(value) ?? -1; break;
+                        // The map's own volume, read by the rule of the game's LegacyBeatmapDecoder.
+                        case "AudioGain" when section == "Metadata" && parseDouble(value) is double gain && !double.IsNaN(gain):
+                            audioGain = Math.Clamp(gain, 0, 4);
+                            break;
                         case "Title": title = value; break;
                         case "TitleUnicode": titleUnicode = value; break;
                         case "Artist": artist = value; break;
@@ -384,8 +389,11 @@ public static class BeatmapPackageParser
 
                     if (type is "0" or "Background")
                         background ??= eventFilename;
-                    else if (type is "1" or "Video")
-                        video ??= eventFilename;
+                    else if (type is "1" or "Video" && video == null)
+                    {
+                        video = eventFilename;
+                        _ = int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out videoOffset);
+                    }
 
                     break;
                 }
@@ -447,11 +455,13 @@ public static class BeatmapPackageParser
 
         return new ParsedDifficulty
         {
+            IsPlain = CollaboratorUpload.IsPlain(lines),
             Languages = languageList,
             Filename = filename,
             ChecksumMd5 = checksumMd5,
             AudioFilename = audioFilename,
             PreviewTime = previewTime,
+            AudioGain = audioGain,
             Title = title,
             TitleUnicode = titleUnicode,
             Artist = artist,
@@ -467,6 +477,7 @@ public static class BeatmapPackageParser
             BeatmapSetId = beatmapSetId,
             BackgroundFilename = background,
             VideoFilename = video,
+            VideoOffset = videoOffset,
             Bpm = bpm,
             BeatLengthAt = beatLengthAt,
             LyricSectionLines = lyricLines,

@@ -86,5 +86,17 @@ public class LanguageListTest
         });
     }
 
+    /// <summary>What lang: and the upload read. The game's table (FilterQueryParser.language_aliases) holds the same codes.</summary>
+    [Test]
+    public void EveryLanguage_IsFoundByItsCode()
+        => Assert.Multiple(() =>
+        {
+            foreach (string name in BeatmapLanguages.All)
+            {
+                if (BeatmapLanguages.LangTag(name) is string code)
+                    Assert.That(BeatmapLanguages.Normalize(code), Is.EqualTo(name), code);
+            }
+        });
+
     private static ParsedDifficulty parse(string osu) => BeatmapPackageParser.ParseDifficulty("map.osu", SyntheticPackage.Utf8(osu));
 }

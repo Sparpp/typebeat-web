@@ -152,6 +152,7 @@ public class DisplacedClaimFoldLiveParityTest
         // Backlog 347, the first bit of the SECOND CONFIG flags word: the browser takes it unconditionally.
         RushCapCostsAccuracy = true,
         InputEra2 = true,
+        InputEra3 = true,
         AuthoredSyllablesOnly = true,
         AlignSubdivisionTargets = true,
         // EARLY FINISH (bit 4 of the second CONFIG flags word, the 0x01 CONFIG_EXTENDED carrier):
@@ -179,6 +180,7 @@ public class DisplacedClaimFoldLiveParityTest
             wrongInputOnWordGaps: true, strictSpaces: true, charTimedStretch: true, flexibleLines: true, boundedRush: true,
             firstCharTiming: true, backDatedSealBreak: true, losslessSkipReclaim: true, foldsDisplacedClaim: foldsDisplacedClaim, manualNewlines: true, newlineOnTypedLetter: true, firstLineLeadIn: true));
         replay.Frames.Add(TypeBeatReplayFrame.CreateExtendedConfigFrame(0, rushCapCostsAccuracy: true, inputEra2: true, authoredSyllablesOnly: true, alignSubdivisionTargets: true, keyTimeJudgement: true, bestRetypeJudgement: true, stacksDisplacedClaims: foldsDisplacedClaim, holdLeadIn: foldsDisplacedClaim));
+        replay.Frames.Add(TypeBeatReplayFrame.CreateThirdConfigFrame(0, inputEra3: true));
 
         foreach (var step in Run(scenario).GetProperty("script").EnumerateArray())
         {

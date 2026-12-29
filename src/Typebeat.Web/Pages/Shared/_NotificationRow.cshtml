@@ -12,6 +12,14 @@
 *@
 @{
     bool preferOriginal = Context.SessionUser()?.PreferOriginalMetadata ?? false;
+    string? verb = Model.Kind switch
+    {
+        Notifications.MapperUploadKind => "uploaded",
+        Notifications.MapCommentKind => "commented on",
+        Notifications.CollaboratorInviteKind => "invited you to work on a difficulty of",
+        Notifications.CollaboratorUploadKind => "uploaded a new version of",
+        _ => null,
+    };
 }
 <form method="post" asp-page="/Watching" asp-page-handler="Read">
     <input type="hidden" name="id" value="@Model.Id" />
@@ -26,16 +34,10 @@
         }
         <span class="notif-row__body">
             <span class="notif-row__text">
-                @if (Model.Kind == Notifications.MapperUploadKind)
+                @if (verb is not null)
                 {
-                    <span class="notif-row__actor">@(Model.ActorName ?? "A mapper")</span>
-                    <span>uploaded</span>
-                    <span class="notif-row__subject">@Model.DisplayArtist(preferOriginal) - @Model.DisplayTitle(preferOriginal)</span>
-                }
-                else if (Model.Kind == Notifications.MapCommentKind)
-                {
-                    <span class="notif-row__actor">@(Model.ActorName ?? "Someone")</span>
-                    <span>commented on</span>
+                    <span class="notif-row__actor">@(Model.ActorName ?? (Model.Kind == Notifications.MapperUploadKind ? "A mapper" : "Someone"))</span>
+                    <span>@verb</span>
                     <span class="notif-row__subject">@Model.DisplayArtist(preferOriginal) - @Model.DisplayTitle(preferOriginal)</span>
                 }
                 else

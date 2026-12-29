@@ -217,6 +217,22 @@ public class PlayerPauseTest
         });
     }
 
+    /// <summary>The button skips wherever Space does: from the finished line, and once a newline has put the caret on the next one.</summary>
+    [TestCase("finishedLine", 0)]
+    [TestCase("space", 1)]
+    [TestCase("enter", 1)]
+    public void TheSkipButton_IsOfferedThroughTheInstrumental(string how, int line)
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(num("skipButton", how, "line"), Is.EqualTo(line));
+            Assert.That(flag("skipButton", how, "before"), Is.False, "not ahead of the gap");
+            Assert.That(flag("skipButton", how, "offered"), Is.True);
+            Assert.That(num("skipButton", how, "skipped"), Is.EqualTo(1));
+            Assert.That(real("skipButton", how, "clock"), Is.EqualTo(real("skipAndUnload", "skipTarget") - 60).Within(1));
+        });
+    }
+
     // ---- the end of play (backlog 314) ----------------------------------------------------------
 
     /// <summary>
@@ -345,6 +361,24 @@ public class PlayerPauseTest
         });
     }
 
+    /// <summary>The close button in the moment between the end and the card: the play is submitted, as it is by waiting or by Escape.</summary>
+    [Test]
+    public void ClosingAfterTheEnd_StillHandsTheResultsOn_AndClosingAPlayDoesNot()
+    {
+        Assert.Multiple(() =>
+        {
+            foreach (string how in new[] { "failed", "passed", "onCard" })
+            {
+                Assert.That(num("closedAtTheEnd", how, "finishes"), Is.EqualTo(1), how);
+                Assert.That(num("closedAtTheEnd", how, "finishesLater"), Is.EqualTo(1), how);
+                Assert.That(flag("closedAtTheEnd", how, "identical"), Is.True, how);
+                assertNothingLive(at("closedAtTheEnd", how, "listeners"));
+            }
+
+            Assert.That(num("closedAtTheEnd", "playing"), Is.Zero);
+        });
+    }
+
     [Test]
     public void TheResultsCard_FocusesItsPrimaryButton()
     {
@@ -375,6 +409,7 @@ public class PlayerPauseTest
                 Assert.That(num("cardRetry", "listeners", k), Is.EqualTo(1), k);
             Assert.That(num("cardRetry", "finishes"), Is.EqualTo(1));
             Assert.That(num("cardRetry", "finishesAfterSecondPlay"), Is.EqualTo(2));
+            Assert.That(num("cardRetry", "secondCardScroll"), Is.EqualTo(0), "the next card opens at its top");
             Assert.That(flag("cardRetry", "clickRunning"), Is.True);
             Assert.That(num("cardRetry", "clickPlayStarts"), Is.EqualTo(3));
         });
@@ -398,4 +433,32 @@ public class PlayerPauseTest
             assertNothingLive(at("cardBack", "afterDestroy"));
         });
     }
+
+    /// <summary>An iPhone set to silent mutes a page that plays through Web Audio alone, unless it says it plays music.</summary>
+    [Test]
+    public void TheSong_IsPlayedAsMusic_AndTheSettingIsGivenBack()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(at("audioSession", "atStart").GetString(), Is.EqualTo("playback"));
+            Assert.That(at("audioSession", "afterDestroy").GetString(), Is.EqualTo("auto"));
+        });
+    }
+
+    /// <summary>Both count a held letter from its left edge (LyricLineDisplay.PositionOfCell), not from the start of its track.</summary>
+    [Test]
+    public void TheCueBarAndTheSelection_StartAtAHeldFirstLetter()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(flag("heldFirstLetter", "cueShown"), Is.True);
+            Assert.That(at("heldFirstLetter", "cueLeft").GetString(), Is.EqualTo("0.00px"));
+            Assert.That(at("heldFirstLetter", "selection")[0].GetString(), Is.EqualTo("translateX(0.00px)"));
+            Assert.That(at("heldFirstLetter", "selection")[1].GetString(), Is.EqualTo("125.00px"));
+        });
+    }
+
+    [Test]
+    public void ClosedWhileTheSongIsDecoded_LeavesNothingListening()
+        => Assert.Multiple(() => assertNothingLive(at("closedWhileDecoding")));
 }

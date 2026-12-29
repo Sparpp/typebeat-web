@@ -633,6 +633,21 @@ public partial class MultiplayerRoomsTest
         Assert.That(fanout.Calls(third_conn).Where(c => c.Method == "UserVotedToSkipIntro").Select(c => c.Args), Is.EqualTo(new[] { new object[] { host, false } }));
     }
 
+    [Test]
+    public async Task TheSkipVote_PassesWhenTheHoldoutQuitsTheSong()
+    {
+        await playingRoundAsync();
+        await rooms.VoteToSkipIntroAsync(host, host_conn);
+        fanout.Clear();
+
+        await rooms.AbortGameplayAsync(guest, guest_conn);
+        Assert.That(fanout.Methods(host_conn), Does.Contain("VoteToSkipIntroPassed"), "one of the one left playing");
+
+        fanout.Clear();
+        await rooms.AbortGameplayAsync(host, host_conn);
+        Assert.That(fanout.Methods(host_conn), Does.Not.Contain("VoteToSkipIntroPassed"), "nobody is left playing");
+    }
+
     // ---- spectating ----
 
     [Test]

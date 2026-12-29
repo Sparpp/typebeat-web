@@ -22,6 +22,10 @@
     // Only the default's size is known, so only it declares one (backlog 417).
     string? ownShareImage = ViewData["OgImage"] as string;
     string shareImage = ownShareImage ?? Seo.DEFAULT_OG_IMAGE;
+    // A link that opens one thing on a page (a song on /play, one difficulty of a map) is shared as that.
+    string shareTitle = ViewData["ShareTitle"] as string ?? fullTitle;
+    string shareDescription = ViewData["ShareDescription"] as string ?? metaDescription;
+    string shareUrl = ViewData["ShareUrl"] as string ?? canonicalUrl;
     Seo.JsonLd? jsonLd = ViewData["JsonLd"] as Seo.JsonLd;
 }
 <!DOCTYPE html>
@@ -29,6 +33,19 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    @if (browserClient)
+    {
+        @* The game is typed with key presses, which the on-screen keyboard of a phone or a tablet does not send. The
+           classic player reads what it writes instead, so they get that one, with the same map. Ahead of everything the
+           page loads: main.js asks the same again after all of it, and keeps the game from starting meanwhile. *@
+        <script>
+            if (matchMedia('(pointer: coarse)').matches) {
+                const classic = new URL(location.href);
+                classic.searchParams.set('classic', '1');
+                location.replace(classic);
+            }
+        </script>
+    }
     <title>@fullTitle</title>
     <meta name="description" content="@metaDescription" />
     @if (noIndex)
@@ -41,9 +58,9 @@
     }
     <meta property="og:site_name" content="type!beat" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="@fullTitle" />
-    <meta property="og:description" content="@metaDescription" />
-    <meta property="og:url" content="@canonicalUrl" />
+    <meta property="og:title" content="@shareTitle" />
+    <meta property="og:description" content="@shareDescription" />
+    <meta property="og:url" content="@shareUrl" />
     <meta property="og:image" content="@shareImage" />
     @if (ownShareImage is null)
     {
@@ -51,8 +68,8 @@
         <meta property="og:image:height" content="@Seo.DEFAULT_OG_IMAGE_HEIGHT" />
     }
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="@fullTitle" />
-    <meta name="twitter:description" content="@metaDescription" />
+    <meta name="twitter:title" content="@shareTitle" />
+    <meta name="twitter:description" content="@shareDescription" />
     <meta name="twitter:image" content="@shareImage" />
     @if (jsonLd is not null)
     {
@@ -83,6 +100,7 @@
     <script src="~/js/follow.js" asp-append-version="true" defer></script>
     <script src="~/js/notifications.js" asp-append-version="true" defer></script>
     <script src="~/js/user-menu.js" asp-append-version="true" defer></script>
+    <script src="~/js/submit-once.js" asp-append-version="true" defer></script>
 </head>
 <body class="@(browserClient ? "game-page" : null)">
 <header class="site-nav">

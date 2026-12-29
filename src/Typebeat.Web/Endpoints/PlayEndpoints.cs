@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.Net.Http.Headers;
 using Newtonsoft.Json;
 using Npgsql;
 using Typebeat.Web.Auth;
@@ -127,7 +128,7 @@ public static class PlayEndpoints
         // Backlog 366: the picker's diffs and the .osu text are the same bytes for every anonymous
         // visitor of a published set, so they are output-cached (tag set:{setId}, evicted on every
         // upload and score). The audio and font streams are NOT: range requests make a poor cache
-        // entry, so they only tell browsers and the edge they may keep them (see mediaCacheHeader).
+        // entry, so only browsers keep them (see mediaCacheHeader).
         app.MapGet("/play/map/{setId:long}/diffs", GetDiffsAsync).CacheOutput(CachePolicies.PlayMap);
         app.MapGet("/play/map/{setId:long}/osu", GetOsuAsync).CacheOutput(CachePolicies.PlayMap);
         app.MapGet("/play/map/{setId:long}/audio", GetAudioAsync);
@@ -202,15 +203,16 @@ public static class PlayEndpoints
         if (served is null)
             return Results.NotFound();
 
-        var stream = await OpenManifestBlobAsync(conn, store, setId, served.Filename, ctx.RequestAborted);
-        if (stream is null)
+        var file = await OpenManifestBlobAsync(conn, store, setId, served.Filename, ctx.RequestAborted);
+        if (file is null)
             return Results.NotFound();
 
         // The checksum of exactly the difficulty served, which the player hands back with its
         // token (backlog 312): a map re-uploaded after this response is then refused, rather than
         // boarding a run of the old lyrics on the new version's leaderboard.
         ctx.Response.Headers[ChecksumHeader] = served.ChecksumMd5;
-        return Results.Stream(stream, "text/plain; charset=utf-8");
+        mediaCacheHeader(ctx);
+        return Results.Stream(file.Content, "text/plain; charset=utf-8", entityTag: file.Tag);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -239,12 +241,12 @@ public static class PlayEndpoints
         if (string.IsNullOrEmpty(audioName))
             return Results.NotFound();
 
-        var stream = await OpenManifestBlobAsync(conn, store, setId, audioName, ctx.RequestAborted);
-        if (stream is null)
+        var file = await OpenManifestBlobAsync(conn, store, setId, audioName, ctx.RequestAborted);
+        if (file is null)
             return Results.NotFound();
 
         mediaCacheHeader(ctx);
-        return Results.Stream(stream, AudioContentType(audioName), enableRangeProcessing: true);
+        return Results.Stream(file.Content, AudioContentType(audioName), entityTag: file.Tag, enableRangeProcessing: true);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -276,12 +278,12 @@ public static class PlayEndpoints
         if (string.IsNullOrEmpty(fontName))
             return Results.NotFound();
 
-        var stream = await OpenManifestBlobAsync(conn, store, setId, fontName, ctx.RequestAborted);
-        if (stream is null)
+        var file = await OpenManifestBlobAsync(conn, store, setId, fontName, ctx.RequestAborted);
+        if (file is null)
             return Results.NotFound();
 
         mediaCacheHeader(ctx);
-        return Results.Stream(stream, FontContentType(fontName), enableRangeProcessing: true);
+        return Results.Stream(file.Content, FontContentType(fontName), entityTag: file.Tag, enableRangeProcessing: true);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -489,8 +491,8 @@ public static class PlayEndpoints
 
         // Re-read set status NOW: a set un-ranked mid-play must resolve against its current state.
         string? setStatus = await conn.ExecuteScalarAsync<string?>(
-            """
-            SELECT bs.status
+            $"""
+            SELECT {BeatmapLeaderboard.BoardStatus("b", "bs")}
             FROM beatmaps b JOIN beatmapsets bs ON bs.id = b.set_id
             WHERE b.id = @beatmapId
             """,
@@ -587,6 +589,17 @@ public static class PlayEndpoints
             // rate; the browser has no rate mods, so no division applies at this call site.
             beatmap.PlayedDurationS ?? double.PositiveInfinity);
 
+        // Denormalized play counters (one per submitted play, passed or failed, ranked or not).
+        // Before the score, and the set before the difficulty: the lock order the game client's route
+        // keeps with a package upload (ScoreEndpoints).
+        await conn.ExecuteAsync(
+            """
+            UPDATE beatmapsets SET play_count = play_count + 1
+            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId);
+            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId
+            """,
+            new { beatmapId }, tx);
+
         long scoreId = await conn.ExecuteScalarAsync<long>(
             """
             INSERT INTO scores
@@ -622,15 +635,6 @@ public static class PlayEndpoints
                 startedAt = token.CreatedAt,
                 endedAt
             }, tx);
-
-        // Denormalized play counters (one per submitted play, passed or failed, ranked or not).
-        await conn.ExecuteAsync(
-            """
-            UPDATE beatmaps SET play_count = play_count + 1 WHERE id = @beatmapId;
-            UPDATE beatmapsets SET play_count = play_count + 1
-            WHERE id = (SELECT set_id FROM beatmaps WHERE id = @beatmapId)
-            """,
-            new { beatmapId }, tx);
 
         // Aggregate stats accrue only for submissions that held up to the tamper checks; the same
         // invariants that withhold ranking withhold accumulation.
@@ -741,14 +745,14 @@ public static class PlayEndpoints
     }
 
     /// <summary>
-    /// Audio and font bytes of a PUBLISHED set may be kept by browsers and the Cloudflare edge for
-    /// five minutes (an upload changes the .osu that names them, so a stale blob is never asked for
-    /// for long); an unpublished set's already carries private, no-store from the media gate.
+    /// The files of a PUBLISHED set may be kept, but every use asks first whether they are still the set's (a 304
+    /// when they are): the address names the set and the difficulty, not the version, and an old song under an updated
+    /// map's lyrics is out of time. An unpublished set's already carries private, no-store from the media gate.
     /// </summary>
     private static void mediaCacheHeader(HttpContext ctx)
     {
         if (string.IsNullOrEmpty(ctx.Response.Headers.CacheControl))
-            ctx.Response.Headers.CacheControl = "public, max-age=300";
+            ctx.Response.Headers.CacheControl = "public, no-cache";
     }
 
     /// <summary>The <c>?diff={beatmapId}</c> a media request named, or 0 for "the set's primary".</summary>
@@ -819,7 +823,7 @@ public static class PlayEndpoints
             new { setId, filename });
 
     /// <summary>Resolves a filename to its blob and opens it, or null when the manifest row or blob is missing.</summary>
-    private static async Task<Stream?> OpenManifestBlobAsync(NpgsqlConnection conn, IFileStore store, long setId, string filename, CancellationToken ct)
+    private static async Task<MediaFile?> OpenManifestBlobAsync(NpgsqlConnection conn, IFileStore store, long setId, string filename, CancellationToken ct)
     {
         byte[]? sha = await ResolveManifestShaAsync(conn, setId, filename);
         if (sha is null)
@@ -827,7 +831,7 @@ public static class PlayEndpoints
 
         try
         {
-            return await store.OpenBlobReadAsync(sha, ct);
+            return new MediaFile(await store.OpenBlobReadAsync(sha, ct), new EntityTagHeaderValue($"\"{Convert.ToHexStringLower(sha)}\""));
         }
         catch (FileNotFoundException)
         {
@@ -954,6 +958,8 @@ public static class PlayEndpoints
     private sealed record BuildRow(long Id, bool Blocked);
 
     private sealed record ServedOsuRow(string Filename, string ChecksumMd5);
+
+    private sealed record MediaFile(Stream Content, EntityTagHeaderValue Tag);
 
     /// <summary>One live difficulty, as the picker's difficulty step renders it.</summary>
     private sealed record DiffRow(long Id, string VersionName, double Stars, double? Wpm, double? AvgWpm);

@@ -52,6 +52,11 @@ namespace Typebeat.Web.Packages;
 /// wait. The <c>IS NULL</c> arm makes the retry happen on the next boot instead, exactly as the
 /// <c>sr_dt</c> / <c>sr_ht</c> arms do for the rate ratings they were added for.
 /// </para>
+///
+/// <para>
+/// <c>played_duration_s</c> (044_played_duration.sql) has an arm as well: a play on a row without it is
+/// priced with no short-map cut. Ingest writes it for every upload.
+/// </para>
 /// </summary>
 public static class PaceBackfill
 {
@@ -66,7 +71,7 @@ public static class PaceBackfill
                 JOIN beatmapsets s ON s.id = b.set_id
                 JOIN set_versions sv ON sv.set_id = s.id AND sv.version_no = s.current_version
                 JOIN version_files vf ON vf.version_id = sv.id AND vf.filename = b.filename
-                WHERE b.pace_version < @version OR b.sr_dt IS NULL OR b.sr_ht IS NULL OR b.ratings IS NULL
+                WHERE b.pace_version < @version OR b.sr_dt IS NULL OR b.sr_ht IS NULL OR b.ratings IS NULL OR b.played_duration_s IS NULL
                 """,
                 new { version = LyricPace.VERSION }))
             .ToList();

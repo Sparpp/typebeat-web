@@ -38,14 +38,21 @@ public sealed class ReturnAddress(IDataProtectionProvider provider)
     /// <summary>Where the sign-in that just finished goes: the kept path, once, else "/".</summary>
     public string Take(HttpContext ctx)
     {
-        var kept = ProtectedCookie.Read<Payload>(ctx, CookieName, protector, p => p.IssuedUnix, lifetime);
-
-        if (kept is null)
+        if (kept(ctx) is not string path)
             return "/";
 
         ProtectedCookie.Clear(ctx, CookieName);
-        return kept.Path;
+        return path;
     }
+
+    /// <summary>
+    /// /login for a sign-in that this site starts over itself: backed out of on Google's page, or a step
+    /// that ran out. It still ends on the kept path, which a plain /login would forget.
+    /// </summary>
+    public string SignInAgain(HttpContext ctx) => "/login" + QueryFor(kept(ctx));
+
+    private string? kept(HttpContext ctx)
+        => ProtectedCookie.Read<Payload>(ctx, CookieName, protector, p => p.IssuedUnix, lifetime)?.Path;
 
     /// <summary>The path this request asks to return to, or null when it names none on this site.</summary>
     public static string? Of(HttpContext ctx)

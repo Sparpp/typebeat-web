@@ -7,6 +7,7 @@ using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
+using Typebeat.Web.Scoring;
 using Typebeat.Web.Storage;
 
 namespace Typebeat.Web.Tests.Website;
@@ -402,6 +403,31 @@ public class HousekeepingTest
     }
 
     /// <summary>
+    /// The play a player's pp comes from can score lower than three others on the map (a cleaner play without the mods the
+    /// others had). Its replay stays, and so does that of a play whose price is not known yet.
+    /// </summary>
+    [Test]
+    public async Task ReplayRetention_KeepsTheReplayOfTheBestPpPlay()
+    {
+        await using var conn = await dataSource.OpenConnectionAsync();
+
+        long ownerId = await insertUserAsync(conn, "hk best pp");
+        var (_, beatmapId) = await insertMapAsync(conn, "Best Pp Ballad");
+
+        for (int i = 0; i < 3; i++)
+            await storedReplayAsync(conn, ownerId, beatmapId, 900_000 - i * 1000, uploadedDaysAgo: 60, pp: 0.02);
+
+        long bestPp = await storedReplayAsync(conn, ownerId, beatmapId, 500_000, uploadedDaysAgo: 60, pp: 0.04);
+        long lessPp = await storedReplayAsync(conn, ownerId, beatmapId, 600_000, uploadedDaysAgo: 60, pp: 0.03);
+        long unpriced = await storedReplayAsync(conn, ownerId, beatmapId, 400_000, uploadedDaysAgo: 60, priced: false);
+        long failed = await storedReplayAsync(conn, ownerId, beatmapId, 300_000, uploadedDaysAgo: 60, passed: false, pp: 0.05);
+
+        var report = await Housekeeping.RunOnceAsync(conn, store, new HousekeepingOptions { ReplaySweep = ReplaySweepMode.On }, DateTimeOffset.UtcNow);
+
+        Assert.That(report.ReplayScoreIds.Where(id => id == bestPp || id == lessPp || id == unpriced || id == failed), Is.EquivalentTo(new[] { lessPp, failed }));
+    }
+
+    /// <summary>
     /// A replay stored before 049 has no recorded hash; the upload route protects it by hashing the
     /// stored object, which a prune deletes. So the prune records the hash first, in its own
     /// transaction, and the pruned replay can then be restored only by the same bytes.
@@ -535,7 +561,8 @@ public class HousekeepingTest
 
     /// <summary>A score with a real stored replay object, uploaded the given number of days ago.</summary>
     private static async Task<long> storedReplayAsync(
-        NpgsqlConnection conn, long userId, long beatmapId, long totalScore, int uploadedDaysAgo, bool ranked = true, bool passed = true)
+        NpgsqlConnection conn, long userId, long beatmapId, long totalScore, int uploadedDaysAgo, bool ranked = true, bool passed = true,
+        double pp = 0, bool priced = true)
     {
         long scoreId = await insertScoreAsync(conn, userId, beatmapId, totalScore, ranked, passed);
         string key = StoreKeys.Replay(scoreId);
@@ -547,10 +574,11 @@ public class HousekeepingTest
         await conn.ExecuteAsync(
             """
             UPDATE scores
-            SET replay_key = @key, replay_bytes = @length, replay_uploaded_at = now() - make_interval(days => @uploadedDaysAgo)
+            SET replay_key = @key, replay_bytes = @length, replay_uploaded_at = now() - make_interval(days => @uploadedDaysAgo),
+                pp = @pp, pp_version = @ppVersion
             WHERE id = @scoreId
             """,
-            new { key, length = bytes.Length, uploadedDaysAgo, scoreId });
+            new { key, length = bytes.Length, uploadedDaysAgo, scoreId, pp, ppVersion = priced ? PerformancePoints.VERSION : 0 });
 
         return scoreId;
     }

@@ -56,6 +56,23 @@ public class UserLookupWireTest
         Assert.That(response.Users, Is.Empty);
     }
 
+    [Test]
+    public async Task ASearch_IsReadByTheDashboardsUserSearch()
+    {
+        var found = await GameRequests.PerformAsync(new SearchUsersRequest(ServerFixture.PlayerUsername[..^1].ToUpperInvariant()), bearer: null);
+        var player = found.Users.Single(u => u.Id == ServerFixture.PlayerUserId);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(player.Username, Is.EqualTo(ServerFixture.PlayerUsername));
+            Assert.That(player.CountryCode, Is.EqualTo(CountryCode.US));
+            Assert.That(player.AvatarUrl, Does.StartWith("http"));
+        });
+
+        var nobody = await GameRequests.PerformAsync(new SearchUsersRequest("no player has this name"), bearer: null);
+        Assert.That(nobody.Users, Is.Empty);
+    }
+
     /// <summary>The request's own (protected) target, so this test calls whatever the client calls.</summary>
     private static string targetOf(APIRequest request)
         => (string)typeof(APIRequest).GetProperty("Target", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(request)!;

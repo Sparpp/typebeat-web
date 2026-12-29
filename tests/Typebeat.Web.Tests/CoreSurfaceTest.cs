@@ -20,7 +20,7 @@ public class CoreSurfaceTest
 {
     private static readonly string[] exports =
     [
-        "isTypeable:function", "isFreestyle:function", "isCell:function", "isPunctuation:function",
+        "isTypeable:function", "isFreestyle:function", "isCell:function", "isPunctuation:function", "isStandIn:function", "toPlain:function",
         "normalize:function", "spellSpecialLetters:function", "stripBackingVocals:function", "defaultChar:function",
         "projectDefault:function", "toDefaultStream:function", "parseLyricOsu:function", "parseFormatVersion:function",
         "buildBeatmap:function", "syllableCharTarget:function", "parseAudioGain:function", "applyTrackGain:function",

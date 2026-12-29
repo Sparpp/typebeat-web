@@ -3,6 +3,7 @@ using System.Text;
 using System.Xml;
 using Dapper;
 using Typebeat.Web.Data;
+using Typebeat.Web.Social;
 
 namespace Typebeat.Web.Endpoints;
 
@@ -77,7 +78,7 @@ public static class SeoEndpoints
              ORDER BY s.id
             """, cancellationToken: ct));
 
-        // Backlog 418: every unrestricted profile Seo.ProfileIndexable keeps, on the same two
+        // Backlog 418: every unrestricted profile, not a deleted account's, Seo.ProfileIndexable keeps, on the same two
         // counts the profile page reads (ranked plays, published sets), so a mapper with sets and
         // no scores is listed. lastmod is the later of their latest ranked play and their latest
         // published set update.
@@ -93,7 +94,7 @@ public static class SeoEndpoints
                            FROM beatmapsets
                           WHERE status IN ('pending', 'wip', 'unranked', 'ranked', 'loved')
                           GROUP BY owner_id) s ON s.owner_id = u.id
-             WHERE NOT u.restricted
+             WHERE {Friends.Visible("u")}
                AND (COALESCE(sc.plays, 0) >= {Seo.PROFILE_MIN_RANKED_PLAYS}
                     OR COALESCE(s.sets, 0) >= {Seo.PROFILE_MIN_PUBLISHED_SETS})
              ORDER BY u.id

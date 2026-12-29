@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
@@ -23,13 +24,16 @@ public sealed class VerifyModel(
     ILogger<VerifyModel> logger)
     : TypebeatPageModel
 {
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Code { get; set; } = string.Empty;
 
     /// <summary>"verify" | "login"; drives the page copy.</summary>
     public string Purpose { get; private set; } = "verify";
 
     public string MaskedEmail { get; private set; } = string.Empty;
+
+    /// <summary>Whether there is a code to enter. None is sent once the hour's codes are used up.</summary>
+    public bool CodeSent { get; private set; }
 
     public string? Error { get; private set; }
     public string? Status { get; private set; }
@@ -41,17 +45,18 @@ public sealed class VerifyModel(
         var pending = readPending();
         if (pending is null)
             // Already signed in with no challenge → home; otherwise nothing to verify → login.
-            return CurrentUser is not null ? Redirect("/") : Redirect("/login");
+            return CurrentUser is not null ? Redirect("/") : Redirect(returning.SignInAgain(HttpContext));
 
         var user = await loadPendingAsync(pending.UserId);
         if (user is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Purpose = pending.Purpose;
         MaskedEmail = EmailCodeFlow.Mask(user.Email);
+        CodeSent = await codes.HasLiveCodeAsync(pending.UserId, pending.Purpose, HttpContext.RequestAborted);
 
         // The outcome of a resend, carried across its redirect (see OnPostResendAsync).
-        Status = TempData[status_key] as string;
+        Status = TempData[StatusKey] as string;
         Error = TempData[error_key] as string;
         return Page();
     }
@@ -60,11 +65,11 @@ public sealed class VerifyModel(
     {
         var pending = readPending();
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         var user = await loadPendingAsync(pending.UserId);
         if (user is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         Purpose = pending.Purpose;
         MaskedEmail = EmailCodeFlow.Mask(user.Email);
@@ -74,6 +79,7 @@ public sealed class VerifyModel(
         if (result.Status != EmailCodeService.VerifyStatus.Success)
         {
             Error = CodeRefusal(result);
+            CodeSent = result.Status == EmailCodeService.VerifyStatus.Burned || result.AttemptsRemaining > 0;
             return Page();
         }
 
@@ -84,9 +90,16 @@ public sealed class VerifyModel(
         // needs the reviewer/admin role.
         await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
         {
-            await conn.ExecuteAsync(
-                "UPDATE users SET verified_at = now() WHERE id = @id AND verified_at IS NULL",
+            int still = await conn.ExecuteAsync(
+                "UPDATE users SET verified_at = COALESCE(verified_at, now()) WHERE id = @id AND deleted_at IS NULL",
                 new { id = pending.UserId });
+
+            // Erased since the code was read, by a new sign-up that took its name (AccountCreation).
+            if (still == 0)
+            {
+                challenge.Clear(HttpContext);
+                return Redirect(returning.SignInAgain(HttpContext));
+            }
         }
 
         // "Remember me" (carried from the login form through the challenge cookie) mints a 30-day
@@ -103,16 +116,18 @@ public sealed class VerifyModel(
     {
         var pending = readPending();
         if (pending is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
 
         var user = await loadPendingAsync(pending.UserId);
         if (user is null)
-            return Redirect("/login");
+            return Redirect(returning.SignInAgain(HttpContext));
+
+        challenge.Renew(HttpContext, pending);
 
         try
         {
-            var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose, HttpContext.RequestAborted);
-            TempData[status_key] = ResendStatus(result.Status);
+            var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, pending.UserId, pending.Purpose);
+            TempData[StatusKey] = ResendStatus(result.Status);
         }
         catch (Exception ex)
         {
@@ -134,7 +149,8 @@ public sealed class VerifyModel(
     private ChallengeCookie.Payload? readPending()
         => challenge.Read(HttpContext) is { Purpose: "verify" or "login" } pending ? pending : null;
 
-    private const string status_key = "verify.status";
+    /// <summary>The TempData entry shown as <see cref="Status"/>, which /login sets too.</summary>
+    public const string StatusKey = "verify.status";
     private const string error_key = "verify.error";
 
     // The page's messages, shared with the game's code entry (Endpoints/SessionVerificationEndpoints.cs)
@@ -159,15 +175,15 @@ public sealed class VerifyModel(
     private static string remainingHint(int attemptsRemaining)
         => attemptsRemaining > 0
             ? $"That code is incorrect or has expired. You have {attemptsRemaining} attempt{(attemptsRemaining == 1 ? "" : "s")} left"
-            : "That code is incorrect or has expired. Your next incorrect attempt will require a new code";
+            : "That code is incorrect or has expired";
 
-    // Fails closed: restricted users are treated as non-existent here (no session is ever minted
+    // Fails closed: restricted and erased users are treated as non-existent here (no session is ever minted
     // for them), matching the bearer/cookie auth paths.
     private async Task<PendingUser?> loadPendingAsync(long userId)
     {
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
         var user = await conn.QuerySingleOrDefaultAsync<PendingUser>(
-            "SELECT email, restricted FROM users WHERE id = @userId",
+            "SELECT email, restricted FROM users WHERE id = @userId AND deleted_at IS NULL",
             new { userId });
 
         if (user is null || user.Restricted)

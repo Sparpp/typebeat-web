@@ -66,7 +66,24 @@ public class RegistrationSideEffectTest
         Assert.That(exists, Is.True, "account is created even when the verify email fails to send");
     }
 
-    private static async Task<HttpResponseMessage> postUsersAsync(string username, string email, string password)
+    /// <summary>Names that are taken or malformed first, and the sign-up still has its place.</summary>
+    [Test]
+    public async Task PostUsers_RefusedTries_DoNotUseUpTheSignUp()
+    {
+        string ip = WebsiteFixture.NextClientIp();
+        string name = "tries" + Guid.NewGuid().ToString("N")[..8];
+
+        for (int i = 0; i < 4; i++)
+        {
+            using var refused = await postUsersAsync("x", $"{name}@example.com", "gamepass12345", ip);
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity), $"try {i}");
+        }
+
+        using var response = await postUsersAsync(name, $"{name}@example.com", "gamepass12345", ip);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
+
+    private static async Task<HttpResponseMessage> postUsersAsync(string username, string email, string password, string? ip = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/users")
         {
@@ -79,7 +96,7 @@ public class RegistrationSideEffectTest
         };
         // The client's fixed UA is the gate; a unique IP dodges the 3/hour registration limiter.
         request.Headers.Add("User-Agent", "type!beat");
-        request.Headers.Add("CF-Connecting-IP", WebsiteFixture.NextClientIp());
+        request.Headers.Add("CF-Connecting-IP", ip ?? WebsiteFixture.NextClientIp());
 
         return await WebsiteFixture.Client.SendAsync(request);
     }

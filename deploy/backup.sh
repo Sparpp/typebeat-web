@@ -41,6 +41,8 @@
 set -euo pipefail
 
 MODE=${1:-db}
+# A command that ends the run (set -e) without a word of its own still leaves a line in the log.
+trap 'echo "backup FAILED ($MODE): line $LINENO exited with $?" >&2' ERR
 # Both paths are overridable ONLY so `DRY_RUN=1 backup.sh offsite <file>` can be exercised off the
 # box; cron never sets them.
 DIR=${BACKUP_DIR:-/mnt/typebeat-backups}
@@ -244,10 +246,12 @@ case "$MODE" in
     # directories (backlog 413): align-jobs (its own volume since S1-018, mounted into the app at
     # /data/align-jobs, so tar still walks into it) is transient scratch the worker appends to
     # mid-tar, and align-cache, model weights that re-download by themselves, may still sit on
-    # appdata from before its own volume. The Data Protection keyring is not under /data (its own
+    # appdata from before its own volume. And the outside song list (data/song-catalogue), over a
+    # gigabyte that the app fetches again by itself. The Data Protection keyring is not under /data (its own
     # dpkeys volume) and deliberately not backed up offsite: losing it only invalidates short-lived
     # cookies and form tokens.
     LEFT_OUT=(--exclude=data/align-jobs --exclude=data/align-cache --exclude=data/packages
+              --exclude=data/song-catalogue
               '--exclude=data/downloads/typebeat-*' '--exclude=data/downloads/releases/typebeat-*')
     #
     # ORDER MATTERS, AND GETTING IT WRONG TOOK THE SITE DOWN (2026-08-09). This used to write the
@@ -259,7 +263,11 @@ case "$MODE" in
     #
     # Keep the newest 1 before writing, so this run's tar makes 2. Count-based, not mtime-based:
     # a few skipped weeks must never age out the only copies we have.
-    ls -1t "$DIR"/appdata_*.tar.gz 2>/dev/null | tail -n +2 | xargs -r rm -f
+    # On a volume with no archive yet ls exits 2, which pipefail would turn into the end of the run.
+    { ls -1t "$DIR"/appdata_*.tar.gz 2>/dev/null || true; } | tail -n +2 | xargs -r rm -f
+
+    # What a run killed hard left behind, as in the db branch: it would count against the free space below.
+    find "$DIR" -maxdepth 1 -name 'appdata_*.tar.gz.partial' -mmin +720 -delete
 
     # Refuse to start if the free space cannot hold this archive (plus 10%). Failing loudly on a
     # Sunday morning is enormously better than filling the disk out from under Postgres, which is
@@ -267,8 +275,9 @@ case "$MODE" in
     # (a tar.gz of mostly compressed audio and images is never meaningfully larger than its input),
     # measured now: sizing from the LAST archive refused every run from 2026-09 on, because package
     # pruning shrank /data well below the 47 GB archive of 2026-08-30. The last archive's size is
-    # the fallback when the measurement fails.
-    DATA_KB=$(docker exec -w / typebeat-web-app-1 du -sk "${LEFT_OUT[@]}" data 2>/dev/null | cut -f1)
+    # the fallback when the measurement fails. du exits 1 when a file vanishes while it walks the live
+    # site's files, but still prints its total, so its exit code is ignored.
+    DATA_KB=$(docker exec -w / typebeat-web-app-1 du -sk "${LEFT_OUT[@]}" data 2>/dev/null | cut -f1 || true)
     if [ -n "$DATA_KB" ] && [ "$DATA_KB" -gt 0 ] 2>/dev/null; then
       NEED_KB=$(( DATA_KB * 11 / 10 ))
     else

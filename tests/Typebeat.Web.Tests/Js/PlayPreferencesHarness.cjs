@@ -21,6 +21,18 @@ const assert = require('node:assert/strict');
     assert.equal(restored[game], 'ShowFirstRunSetup = False\nAudioOffset = -12.0\n');
     assert.equal(restored[framework], 'VolumeMusic = 0.42\nLocale = ja-JP\n');
 
+    // The game sets the hitsound volume to that of the effects once, and notes that it did.
+    document.cookie = '';
+    preferences().save(game, Buffer.from('HitsoundVolume = 0.2\nHitsoundVolumeSeeded = True'));
+    const volumes = () => {
+        const found = {};
+        preferences().restore((key, data) => { found[key] = new TextDecoder().decode(data); }, new Set());
+        return found[game].trim().split('\n').sort();
+    };
+    assert.deepEqual(volumes(), ['HitsoundVolume = 0.2', 'HitsoundVolumeSeeded = True']);
+    document.cookie = 'tb_play_prefs=' + encodeURIComponent(JSON.stringify({ HitsoundVolume: '0.3' }));
+    assert.deepEqual(volumes(), ['HitsoundVolume = 0.3', 'HitsoundVolumeSeeded = True']);
+
     // Existing full files take precedence. Never inject new INI lines from a modified cookie.
     document.cookie = 'tb_play_prefs=' + encodeURIComponent(JSON.stringify({
         Locale: 'en\nToken = bad', Token: 'value', ShowFirstRunSetup: 'True',

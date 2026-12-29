@@ -74,6 +74,18 @@
     <TypebeatRulesetProject Condition="'$(TypebeatRulesetProject)' == ''">..\..\external\typebeat-osu\typebeat.Game.Rulesets.TypeBeat\typebeat.Game.Rulesets.TypeBeat.csproj</TypebeatRulesetProject>
   </PropertyGroup>
 
+  <!-- The game restores ppy.osu.Framework from its own build/framework/packages folder (a patched release at a
+       version ppy never publishes; see build/framework/README.md in the game repo). NuGet resolves this
+       project's whole package graph from THIS project's sources, so without the folder it silently takes the
+       next stock release from nuget.org, and the game's code runs against a framework without the patches.
+       Only where the folder exists: a game pin from before it has none, and a missing local source fails every
+       restore (NU1301).
+       Derived from the game project above, so a command-line override moves it too. -->
+  <PropertyGroup>
+    <TypebeatFrameworkPackages>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$([System.IO.Path]::GetDirectoryName($(TypebeatGameProject)))', '..', 'build', 'framework', 'packages'))</TypebeatFrameworkPackages>
+    <RestoreAdditionalProjectSources Condition="Exists('$(TypebeatFrameworkPackages)')">$(RestoreAdditionalProjectSources);$(TypebeatFrameworkPackages)</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="$(TypebeatGameProject)" />
     <ProjectReference Include="$(TypebeatRulesetProject)" />
@@ -114,6 +126,7 @@
     <None Include="$(TypebeatRulesetDir)\Gameplay\JapaneseCharacterReadings.cs" Link="PolyglotMirror\game\JapaneseCharacterReadings.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Gameplay\JapaneseInputPlan.cs" Link="PolyglotMirror\game\JapaneseInputPlan.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Gameplay\TypingLine.cs" Link="PolyglotMirror\game\TypingLine.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(TypebeatRulesetDir)\Beatmaps\OriginalHolds.cs" Link="PolyglotMirror\game\OriginalHolds.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Beatmaps\OriginalLyricAlignment.cs" Link="PolyglotMirror\game\OriginalLyricAlignment.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Beatmaps\OriginalLyricSubdivisions.cs" Link="PolyglotMirror\game\OriginalLyricSubdivisions.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(TypebeatRulesetDir)\Beatmaps\JapaneseReading.cs" Link="PolyglotMirror\game\JapaneseReading.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -135,6 +148,7 @@
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\JapaneseCharacterReadings.cs" Link="PolyglotMirror\server\JapaneseCharacterReadings.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\JapaneseInputPlan.cs" Link="PolyglotMirror\server\JapaneseInputPlan.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\TypingLine.cs" Link="PolyglotMirror\server\TypingLine.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\OriginalHolds.cs" Link="PolyglotMirror\server\OriginalHolds.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\OriginalLyricAlignment.cs" Link="PolyglotMirror\server\OriginalLyricAlignment.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\OriginalLyricSubdivisions.cs" Link="PolyglotMirror\server\OriginalLyricSubdivisions.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Typebeat.Web\Packages\Lyrics\Polyglot\JapaneseReading.cs" Link="PolyglotMirror\server\JapaneseReading.txt" CopyToOutputDirectory="PreserveNewest" />

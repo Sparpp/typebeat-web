@@ -53,20 +53,41 @@ public sealed class BeatmapSearchQuery
         var date = new List<DateFilter>();
         var boolean = new List<BoolFilter>();
         var freeTokens = new List<string>();
+        var tokens = Tokenize(ExactLinks(StraightQuotes(Truncate(raw ?? string.Empty)))).ToList();
 
-        foreach (string token in Tokenize(Truncate(raw ?? string.Empty)))
+        for (int i = 0; i < tokens.Count; i++)
         {
-            // A token is an operator only when it opens with a recognised KEY followed directly by
-            // one of the operator spellings; a bare "ratio:2", "ratio>2" or "http://x" (unknown
-            // key) falls through to free text untouched, and so does a token opening with a quote.
-            if (TrySplitOperator(token, out var field, out var op, out string value)
-                && TryAddOperator(field, op, value, text, numeric, date, boolean))
+            if (TryRead(tokens[i]))
                 continue;
 
-            freeTokens.Add(token);
+            // A value may stand after a space ("artist: ado"), as the game reads it too, unless the text after the space is a filter itself.
+            if (i + 1 < tokens.Count && filter_without_value.IsMatch(tokens[i]) && !filter_start.IsMatch(tokens[i + 1]) && TryRead(tokens[i] + tokens[i + 1]))
+            {
+                i++;
+                continue;
+            }
+
+            freeTokens.Add(tokens[i]);
         }
 
         return new BeatmapSearchQuery(string.Join(' ', freeTokens).Trim(), text, numeric, date, boolean);
+
+        // A token is an operator only when it opens with a recognised KEY followed directly by
+        // one of the operator spellings; a bare "ratio:2", "ratio>2" or "http://x" (unknown
+        // key) falls through to free text untouched, and so does a token opening with a quote.
+        bool TryRead(string token)
+        {
+            if (!TrySplitOperator(token, out var field, out var op, out string value, out bool exact, out bool quoted)
+                || !TryAddOperator(field, op, value, text, numeric, date, boolean))
+                return false;
+
+            if (exact)
+                text[^1] = text[^1] with { Exact = true };
+            else if (quoted && Fields.Kind(field) == FieldKind.Text)
+                text[^1] = text[^1] with { WholeWords = true };
+
+            return true;
+        }
     }
 
     /// <summary>
@@ -76,12 +97,16 @@ public sealed class BeatmapSearchQuery
     /// <c>&gt;:</c>. The key is the leading run of ASCII letters and must be on the
     /// <see cref="Fields"/> whitelist. The bare colon keeps its osu-web meaning (a comparator may
     /// PREFIX the value: <c>star:&gt;4</c>), so every saved search and shared URL reads as before.
+    /// <c>"..."!</c> is the game's spelling for the whole of a title, artist, creator or source and
+    /// nothing around it (<c>FilterCriteria.OptionalTextFilter</c>), and <c>"..."</c> its spelling for whole words.
     /// </summary>
-    private static bool TrySplitOperator(string token, out FilterField field, out SearchOperator op, out string value)
+    private static bool TrySplitOperator(string token, out FilterField field, out SearchOperator op, out string value, out bool exact, out bool quoted)
     {
         field = default;
         op = default;
         value = string.Empty;
+        exact = false;
+        quoted = false;
 
         int keyEnd = 0;
         while (keyEnd < token.Length && char.IsAsciiLetter(token[keyEnd]))
@@ -125,7 +150,11 @@ public sealed class BeatmapSearchQuery
         }
 
         field = found;
-        value = Unquote(token[(keyEnd + width)..]);
+        value = token[(keyEnd + width)..];
+        exact = found is FilterField.Title or FilterField.Artist or FilterField.Creator or FilterField.Source
+                && value.Length > 3 && value[0] == '"' && value.EndsWith("\"!", StringComparison.Ordinal);
+        quoted = value.Length > 2 && value[0] == '"' && value[^1] == '"';
+        value = StraightApostrophes(Unquote(exact ? value[..^1] : value));
         return value.Length > 0;
     }
 
@@ -323,7 +352,25 @@ public sealed class BeatmapSearchQuery
             yield return sb.ToString();
     }
 
+    private static readonly Regex filter_without_value = new(@"^\w+(!?[:=]|[<>][:=]?)$", RegexOptions.CultureInvariant);
+    private static readonly Regex filter_start = new(@"^\w+(!?[:=]|[<>])", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The game's links to a title, an artist or a source write the whole name between doubled quotes, <c>artist=""IVE""</c>. Read as the
+    /// exact spelling, <c>artist="IVE"!</c>. Quotes of the name's own go: <see cref="BeatmapSearchSql"/> leaves them out of the column too.
+    /// </summary>
+    private static string ExactLinks(string input)
+        => exact_link.Replace(input, m => $"\"{Unquote(m.Groups["name"].Value)}\"!");
+
+    private static readonly Regex exact_link = new("(?<=(^|\\s)[A-Za-z]+[:=])\"\"(?<name>[^\\s\"].*?)\"\"(?=\\s|$)", RegexOptions.CultureInvariant);
+
     private static string Unquote(string value) => value.Replace("\"", string.Empty);
+
+    /// <summary>The curly double quotes a phone's keyboard types in place of the straight one.</summary>
+    private static string StraightQuotes(string value) => value.Replace('\u201C', '"').Replace('\u201D', '"').Replace('\u201E', '"');
+
+    /// <summary>The same for the apostrophe. <see cref="BeatmapSearchSql"/> reads the text it is compared with alike.</summary>
+    private static string StraightApostrophes(string value) => value.Replace('\u2018', '\'').Replace('\u2019', '\'');
 }
 
 public enum FilterField
@@ -404,8 +451,10 @@ public enum Comparator { Eq, Lt, Lte, Gt, Gte, Range, Neq }
 /// exception is <see cref="FilterField.Language"/>, whose <see cref="Value"/> is already folded to
 /// a canonical language name at parse time and is compared for EQUALITY by the SQL builder.
 /// <see cref="Exclude"/> is the game's <c>title!=foo</c>: the set must NOT match the substring.
+/// <see cref="Exact"/> is the game's <c>title="foo"!</c>: the value is all of it, in any case.
+/// <see cref="WholeWords"/> is <c>tag:"rap"</c>, which leaves out "trap" as in the game.
 /// </summary>
-public sealed record TextFilter(FilterField Field, string Value, bool Exclude = false);
+public sealed record TextFilter(FilterField Field, string Value, bool Exclude = false, bool Exact = false, bool WholeWords = false);
 
 /// <summary>
 /// An equality filter on a boolean column (<c>explicit:</c>). Anything that is not a recognised

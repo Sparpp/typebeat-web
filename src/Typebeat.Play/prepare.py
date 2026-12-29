@@ -8,7 +8,9 @@ Every patch is tried before the build stops, so one run lists all the patches an
 
 upstream.json pins the osu-framework release (its commit and archive digest) and the payload digest of
 the typebeat.Game.Resources version, both of which must be the ones the pinned game references;
-src/Typebeat.Play/update.py moves them with the game.
+src/Typebeat.Play/update.py moves them with the game. A game that ships a patched osu-framework
+(build/framework in the game repo) references it at a version of its own: the release it was built from is
+then the one in build/framework/framework-package.json, and its patches are applied here too.
 
     python3 src/Typebeat.Play/prepare.py            prepare the overlay and build the packs
     python3 src/Typebeat.Play/prepare.py --check    only apply the patches and report the ones that fail
@@ -17,6 +19,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -53,8 +56,23 @@ game_project = upstream / 'typebeat.Game/typebeat.Game.csproj'
 resources_version = package_version(game_project, 'typebeat.Game.Resources')
 framework = json.loads((src / 'upstream.json').read_text())['osu-framework']
 rev = framework['commit']
-if package_version(game_project, 'ppy.osu.Framework') != framework['version']:
-    raise SystemExit(f"The game references osu-framework {package_version(game_project, 'ppy.osu.Framework')} but "
+framework_reference = package_version(game_project, 'ppy.osu.Framework')
+framework_release = framework_reference
+framework_patches = []
+# The game's patched osu-framework: the release it was built from, and the patches the browser needs as well.
+framework_record = upstream / 'build/framework/framework-package.json'
+if framework_record.exists():
+    record = json.loads(framework_record.read_text())
+    if record['version'] != framework_reference:
+        raise SystemExit(f"The game references osu-framework {framework_reference} but its build/framework/framework-package.json "
+                         f"records {record['version']}")
+    framework_release = record['upstreamTag']
+    if framework_release == framework['version'] and record['upstreamCommit'] != rev:
+        raise SystemExit(f"The game's osu-framework is built from {framework_release} at {record['upstreamCommit']}, "
+                         f"but src/Typebeat.Play/upstream.json pins that release at {rev}")
+    framework_patches = sorted((upstream / 'build/framework/patches').glob('*.patch'))
+if framework_release != framework['version']:
+    raise SystemExit(f"The game's osu-framework is release {framework_release} but "
                      f"src/Typebeat.Play/upstream.json pins {framework['version']}: run python3 src/Typebeat.Play/update.py --sync")
 
 archive = build / f'framework-{rev}.tar.gz'
@@ -75,6 +93,15 @@ with tarfile.open(archive) as tar:
         if f.isfile() and len(parts) > 1 and parts[1] in ['osu.Framework', 'LICENCE', 'CodeAnalysis', 'Directory.Build.props', 'osu-framework.licenseheader', 'assets']:
             f.name = '/'.join(['osu-framework', *parts[1:]])
             tar.extract(f, build, filter='data')
+# The game's framework patches, in file name order as the game applies them, before the browser's own. The
+# archive's .cs files are CRLF and the patches LF. The ceiling stops git from finding this repository above:
+# inside it, git apply skips every path outside the current folder and still succeeds, so a skip fails too.
+for framework_patch in framework_patches:
+    applied = subprocess.run(['git', 'apply', '--verbose', '--ignore-whitespace', framework_patch], cwd=fw_root, capture_output=True, text=True,
+                             env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(build.resolve()), 'LC_ALL': 'C'})
+    if applied.returncode != 0 or 'Skipped patch' in applied.stdout + applied.stderr:
+        raise SystemExit(f"The game's framework patch {framework_patch.name} does not apply to osu-framework {framework_release}:\n"
+                         + applied.stderr)
 
 # The browser build reports the pinned client's release version (YYYY.MDD.0 from its commit date), so
 # the server sees the same API version as that desktop release and a version hash of its own.
@@ -244,6 +271,60 @@ for file in sorted((fw / 'Graphics/OpenGL').rglob('*.cs')):
     if 'using osuTK.Graphics.ES30;' in text:
         file.write_text(text.replace('using osuTK.Graphics.ES30;', 'using osuTK.Graphics.ES30;\nusing GL = osu.Framework.Platform.Browser.WebGL;', 1))
 
+# Mono WASM AOT's gsharedvt canonicalizer mismatches empty structs with explicit [StructLayout(Size=...)]
+# against LLVM's ABI, causing RuntimeError: function signature mismatch when EqualityComparer<T> crosses
+# AOT/interpreter boundaries. Give the padding structs explicit fields of the exact same size.
+shaders_types = fw / 'Graphics/Shaders/Types'
+patch(shaders_types / 'UniformPadding4.cs', '''    [StructLayout(LayoutKind.Sequential, Size = 4)]
+    public record struct UniformPadding4;''', '''    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 4)]
+    public record struct UniformPadding4
+    {
+        private readonly int pad;
+        public bool Equals(UniformPadding4 other) => true;
+        public override int GetHashCode() => 0;
+    }''')
+patch(shaders_types / 'UniformPadding8.cs', '''    [StructLayout(LayoutKind.Sequential, Size = 8)]
+    public record struct UniformPadding8;''', '''    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 8)]
+    public record struct UniformPadding8
+    {
+        private readonly long pad;
+        public bool Equals(UniformPadding8 other) => true;
+        public override int GetHashCode() => 0;
+    }''')
+patch(shaders_types / 'UniformPadding12.cs', '''    [StructLayout(LayoutKind.Sequential, Size = 12)]
+    public record struct UniformPadding12;''', '''    [StructLayout(LayoutKind.Sequential, Pack = 1, Size = 12)]
+    public record struct UniformPadding12
+    {
+        private readonly int pad0;
+        private readonly int pad1;
+        private readonly int pad2;
+        public bool Equals(UniformPadding12 other) => true;
+        public override int GetHashCode() => 0;
+    }''')
+
+# Avoid reallocating GPU uniform buffers on every update (use BufferSubData after initial allocation),
+# compare unmanaged uniform structs by raw bytes (faster and avoids generic EqualityComparer gsharedvt calls),
+# and skip unnecessary unbinding on WebGL2 where WebGL.cs tracks buffer state.
+ubo = fw / 'Graphics/OpenGL/Buffers/GLUniformBuffer.cs'
+patch(ubo, '        private int uboId;', '        private int uboId;\n        private bool initialised;')
+patch(ubo, '''                if (value.Equals(data))
+                    return;''', f'''                if ({browser}
+                    ? MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref value, 1)).SequenceEqual(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref data, 1)))
+                    : value.Equals(data))
+                    return;''')
+patch(ubo, '''            GL.BindBuffer(BufferTarget.UniformBuffer, uboId);
+            GL.BufferData(BufferTarget.UniformBuffer, size, ref data, BufferUsageHint.DynamicDraw);
+            GL.BindBuffer(BufferTarget.UniformBuffer, 0);''', f'''            GL.BindBuffer(BufferTarget.UniformBuffer, uboId);
+            if ({browser} && initialised)
+                GL.BufferSubData(BufferTarget.UniformBuffer, IntPtr.Zero, size, ref data);
+            else
+            {{
+                GL.BufferData(BufferTarget.UniformBuffer, size, ref data, BufferUsageHint.DynamicDraw);
+                initialised = true;
+            }}
+            if (!{browser})
+                GL.BindBuffer(BufferTarget.UniformBuffer, 0);''')
+
 # Audio: Web Audio components in place of BASS. Everything shares one thread, so audio work runs inline.
 audio = fw / 'Audio'
 patch(audio / 'AudioComponent.cs', 'protected bool CanPerformInline =>\n            ThreadSafety.IsAudioThread', f'protected bool CanPerformInline =>\n            {browser} || ThreadSafety.IsAudioThread')
@@ -288,7 +369,7 @@ patch(request, '                    reportForwardProgress();\n\n                
 client = game / 'typebeat.Game'
 
 csproj = client / 'typebeat.Game.csproj'
-patch(csproj, f'<PackageReference Include="ppy.osu.Framework" Version="{framework["version"]}"/>', '<ProjectReference Include="../../osu-framework/osu.Framework/osu.Framework.csproj"/>')
+patch(csproj, f'<PackageReference Include="ppy.osu.Framework" Version="{framework_reference}"/>', '<ProjectReference Include="../../osu-framework/osu.Framework/osu.Framework.csproj"/>')
 # Realm is native; the client's models are kept by a managed in-memory database with the same API.
 patch(csproj, f'<PackageReference Include="Realm" Version="{package_version(csproj, "Realm")}"/>', '<ProjectReference Include="../../../../src/Typebeat.Realm/Realm.csproj"/>')
 # The resources are read from the assembly the packs below are cut from.
@@ -308,16 +389,48 @@ for model in sorted(client.rglob('*.cs')):
 # The resource assembly's payload is served from memory packs (see BrowserResources).
 patch(client / 'OsuGameBase.cs', 'Resources.AddStore(new DllResourceStore(OsuResources.ResourceAssembly));',
       f'Resources.AddStore({browser} ? osu.Framework.Platform.Browser.BrowserResources.Game : new DllResourceStore(OsuResources.ResourceAssembly));')
+# LocalCachedBeatmapMetadataSource is already disabled (Available => false); skip its native SQLite P/Invoke on browser
+# so SQLitePCLRaw can be safely trimmed without invoking missing varargs native imports.
+patch(client / 'Beatmaps/LocalCachedBeatmapMetadataSource.cs', '''                // required to initialise native SQLite libraries on some platforms.
+                Batteries_V2.Init();
+                raw.sqlite3_config(2 /*SQLITE_CONFIG_MULTITHREAD*/);''', f'''                if (!{browser})
+                {{
+                    // required to initialise native SQLite libraries on some platforms.
+                    Batteries_V2.Init();
+                    raw.sqlite3_config(2 /*SQLITE_CONFIG_MULTITHREAD*/);
+                }}''')
 
 # A map's own volume, which the game bakes into the song's samples through BASS, is applied by the page as the song plays.
-patch(client / 'Audio/ScaledAudioStore.cs', 'return ScaledAudio.Open(source, gain);',
-      f'return {browser} ? new osu.Framework.Platform.Browser.GainedAudio(source, gain) : ScaledAudio.Open(source, gain);')
+# A game that opens the gained song on a pool thread (DeferredStream) gets the page's version ahead of it, and ahead of its
+# check for an empty file: a song here is empty until it has arrived (LateSong), and must keep its volume all the same.
+# GainedAudio reads what there is of the song when it is made, and the song is closed after it, as the game before that change
+# did inside its using block. It also says that the volume was applied, as the game does where it opens the song.
+scaled_store = client / 'Audio/ScaledAudioStore.cs'
+if 'new DeferredStream(' in text_of(scaled_store):
+    empty_check = "            // An empty file is the caller's cue to fall back, as a missing one is"
+    patch(scaled_store, empty_check, f'''            if ({browser})
+            {{
+                using (source)
+                {{
+                    var gained = new osu.Framework.Platform.Browser.GainedAudio(source, gain);
+                    osu.Framework.Logging.Logger.Log($@"Audio gain {{gain:0.##}}x applied to {{path}}.");
+                    return gained;
+                }}
+            }}
+
+{empty_check}''')
+else:
+    patch(scaled_store, 'return ScaledAudio.Open(source, gain);',
+          f'return {browser} ? new osu.Framework.Platform.Browser.GainedAudio(source, gain) : ScaledAudio.Open(source, gain);')
 
 api = client / 'Online/API/APIAccess.cs'
 patch(api, 'new WebException(', f'{net}.WebException(', count=2)
 patch(api, '(we.Response as HttpWebResponse)?.StatusCode', f'({net}.Response(we) as HttpWebResponse)?.StatusCode')
 patch(api, '(we.Status == WebExceptionStatus.UnknownError', f'({net}.Status(we) == WebExceptionStatus.UnknownError')
 patch(client / 'Online/Notifications/WebSocket/WebSocketNotificationsClient.cs', 'throw new WebException(', f'throw {net}.WebException(')
+# The installed game moves to a second address after a request that never arrived, for the rest of its run. A page
+# may only ask the site it came from, so there every later request would fail, scores included, until a reload.
+patch(api, 'new ApiHostSelector(endpoints.APIUrl))', f'new ApiHostSelector(endpoints.APIUrl, {browser} ? null : new ApiHostSelector(endpoints.APIUrl).FallbackApiRoot))')
 # Browsers set no proxy and no WebSocket headers. The hubs' SignalR client already sends the token as the
 # access_token query on a browser; the notification socket does the same (the server accepts either).
 patch(client / 'Online/HubClientConnector.cs', 'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS)', f'if (RuntimeInfo.OS != RuntimeInfo.Platform.iOS && !{browser})')
@@ -355,6 +468,8 @@ patch(submitting, '''        protected override void LoadAsyncComplete()
         private async Task<bool> handleTokenRetrieval()''')
 patch(submitting, 'var failure = runTokenRequest(req);', 'var failure = await runTokenRequest(req);')
 patch(submitting, 'failure = runTokenRequest(retry);', 'failure = await runTokenRequest(retry);')
+if 'Thread.Sleep(wait);' in text_of(submitting):  # the game waits a moment before it asks again for a lost token
+    patch(submitting, 'Thread.Sleep(wait);', 'await Task.Delay(wait).ConfigureAwait(false);')
 patch(submitting, 'private Exception runTokenRequest(APIRequest<APIScoreToken> req)', 'private async Task<Exception> runTokenRequest(APIRequest<APIScoreToken> req)')
 patch(submitting, 'if (!tcs.Task.Wait(30000))', 'if (await Task.WhenAny(tcs.Task, Task.Delay(30000)).ConfigureAwait(false) != tcs.Task)')
 patch(submitting, '            return tcs.Task.GetResultSafely();\n        }', '            return await tcs.Task.ConfigureAwait(false);\n        }')
@@ -685,6 +800,7 @@ patch(loader, '            CurrentPlayer = createPlayer();', '''            if (
 patch(loader, '            muteWarningShownOnce = sessionStatics.GetBindable<bool>(', f'''            {library}.Install(Beatmap.Value.BeatmapInfo);
 
             muteWarningShownOnce = sessionStatics.GetBindable<bool>(''')
+patch(play / 'PlayerSettings/BeatmapOffsetControl.cs', 'b.AudioEquals(beatmap.Value.BeatmapInfo)', f'{library}.SharesSong(b, beatmap.Value.BeatmapInfo)')
 display = play / 'BeatmapMetadataDisplay.cs'
 patch(display, '''                                new Sprite
                                 {
@@ -783,13 +899,29 @@ patch(working_maps, '                foreach (var difficulty in BeatmapSetInfo.B
 
                 foreach (var difficulty in BeatmapSetInfo.Beatmaps)''')
 # How long a song is, is only known once it is here. The chart says it well enough to start from the right place.
-patch(client / 'Beatmaps/WorkingBeatmap.cs', '''            if (Track.RestartPoint < 0 || Track.RestartPoint > Track.Length)
+# A game that applies the restart point once the track has loaded (ApplyPreviewRestartPoint) takes the chart's length the
+# same way, passed in by both of its callers, since a song here can still report no length then.
+working_beatmap = client / 'Beatmaps/WorkingBeatmap.cs'
+if 'ApplyPreviewRestartPoint(' in text_of(working_beatmap):
+    patch(working_beatmap, 'internal static void ApplyPreviewRestartPoint(Track target, int previewTime, double offset)',
+          'internal static void ApplyPreviewRestartPoint(Track target, int previewTime, double offset, double fallbackLength = 0)')
+    patch(working_beatmap, 'ApplyPreviewRestartPoint(target, previewTime, offset);',
+          'ApplyPreviewRestartPoint(target, previewTime, offset, BeatmapInfo.Length);', count=2)
+    patch(working_beatmap, '''            if (restartPoint < 0 || restartPoint > target.Length)
+                restartPoint = 0.4f * target.Length;''', '''            double length = target.Length > 0 ? target.Length : fallbackLength;
+
+            if (restartPoint < 0 || restartPoint > length)
+                restartPoint = 0.4f * length;''')
+    patch(working_beatmap, 'target.RestartPoint = Math.Clamp(restartPoint + offset, 0, target.Length);',
+          'target.RestartPoint = Math.Clamp(restartPoint + offset, 0, length);')
+else:
+    patch(working_beatmap, '''            if (Track.RestartPoint < 0 || Track.RestartPoint > Track.Length)
                 Track.RestartPoint = 0.4f * Track.Length;''', '''            double length = Track.Length > 0 ? Track.Length : BeatmapInfo.Length;
 
             if (Track.RestartPoint < 0 || Track.RestartPoint > length)
                 Track.RestartPoint = 0.4f * length;''')
-patch(client / 'Beatmaps/WorkingBeatmap.cs', 'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, Track.Length);',
-      'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, length);')
+    patch(working_beatmap, 'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, Track.Length);',
+          'Math.Clamp(Track.RestartPoint + offsetFromPreviewPoint.Value, 0, length);')
 # The rating of a map which has not been read is the site's.
 patch(client / 'Beatmaps/BeatmapDifficultyCache.cs', '            if (localBeatmapInfo == null || localRulesetInfo == null)',
       f'            if (localBeatmapInfo == null || localRulesetInfo == null || {library}.NeedsFiles(localBeatmapInfo))')
@@ -841,7 +973,33 @@ patch(client / 'Screens/OnlinePlay/OnlinePlayBeatmapAvailabilityTracker.cs', '  
                             break;
                         }}
 
+                        // Uploaded since the page was opened. The site is asked now, and now and then if it says no.
+                        if (map == null && !{library}.CanOpen(beatmap.BeatmapSet))
+                        {{
+                            if (availability.Value.State != DownloadState.NotDownloaded)
+                                availability.Value = BeatmapAvailability.Importing();
+
+                            {library}.Open(beatmap.BeatmapSet, ready =>
+                            {{
+                                if (PlaylistItem.Value?.Beatmap.OnlineID != beatmap.OnlineID)
+                                    return;
+
+                                if (!ready)
+                                    availability.Value = BeatmapAvailability.NotDownloaded();
+
+                                Scheduler.AddDelayed(() =>
+                                {{
+                                    if (PlaylistItem.Value?.Beatmap.OnlineID == beatmap.OnlineID)
+                                        updateAvailability();
+                                }}, ready ? 0 : 30000);
+                            }});
+                            break;
+                        }}
+
                         bool available = map != null;''')
+# Its entry in the room's list looks for the map once, which can be before that. There is nothing for its button to do.
+patch(client / 'Screens/OnlinePlay/DrawableRoomPlaylistItem.cs', 'if (beatmapManager.QueryBeatmap(b => b.MD5Hash == ',
+      f'if (!{browser_anywhere} && beatmapManager.QueryBeatmap(b => b.MD5Hash == ')
 patch(client / 'Screens/OnlinePlay/OnlinePlayFreestyleSelect.cs', 'r.All<BeatmapInfo>().FirstOrDefault(b => b.OnlineID == beatmapId);',
       f'{library}.Find(r.All<BeatmapInfo>().Where(b => b.OnlineID == beatmapId).AsEnumerable().MinBy(b => {library}.IsReplaced(b.BeatmapSet)), beatmapId);')
 spectating = client / 'Screens/Spectate/SpectatorScreen.cs'
@@ -851,6 +1009,24 @@ patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == 
       'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && (b.LastOnlineUpdate == null || b.MD5Hash == b.OnlineMD5Hash))')
 patch(spectating, '''beatmaps.QueryBeatmap($@"{nameof(BeatmapInfo.OnlineID)} == $0 AND {nameof(BeatmapInfo.MD5Hash)} == $1", beatmapId, onlineChecksum);''',
       'beatmaps.QueryBeatmap(b => b.OnlineID == beatmapId && b.MD5Hash == onlineChecksum);')
+# A map that was uploaded or updated since the page was opened is asked for, and the play starts once it is here.
+patch(spectating, '''                if (resolvedBeatmap == null)
+                {
+''', f'''                if (resolvedBeatmap == null && !string.IsNullOrEmpty(onlineChecksum))
+                {{
+                    int setId = lookup.Response!.Beatmaps.First(b => b.OnlineID == beatmapId).OnlineBeatmapSetID;
+
+                    {library}.Renew(setId, _ => Scheduler.AddDelayed(() =>
+                    {{
+                        if (isCurrentState(userId, spectatorState))
+                            startGameplay(userId);
+                    }}, {library}.Find(beatmapId)?.MD5Hash == onlineChecksum ? 0 : 5000));
+                    return;
+                }}
+
+                if (resolvedBeatmap == null)
+                {{
+''')
 patch(spectating, '                pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);',
       f'''                if ({library}.NeedsFiles(resolvedBeatmap))
                 {{
@@ -865,7 +1041,8 @@ patch(spectating, '                pendingStarts[userId] = new PendingStart(spec
                 pendingStarts[userId] = new PendingStart(spectatorState, resolvedRuleset, resolvedBeatmap);''')
 
 # Nothing is downloaded: every map counts as installed, so nothing offers it. "Update" on a copy that was put here from a
-# file takes the site's version, which is there once the copy is gone.
+# file takes the site's version, which is there once the copy is gone. One of the site's own is asked for again: its row
+# holds what the player did with it.
 patch(client / 'Online/BeatmapDownloadTracker.cs', '            Downloader.DownloadBegan += downloadBegan;', '''            if (TrackedItem.OnlineID > 0)
             {
                 UpdateState(DownloadState.LocallyAvailable);
@@ -883,8 +1060,13 @@ patch(downloads, 'public virtual void Download(IBeatmapSetInfo model, bool isAut
 patch(downloads, 'public void DownloadAsUpdate(BeatmapSetInfo originalModel) => Download(new DownloadBeatmapSetRequest(originalModel, PreferNoVideo.Value), originalModel);',
       f'''public void DownloadAsUpdate(BeatmapSetInfo originalModel)
         {{
-            if ({library}.Has(originalModel.OnlineID))
+            if ({library}.IsLibrary(originalModel.ID))
+                {library}.Renew(originalModel.OnlineID);
+            else if ({library}.Has(originalModel.OnlineID))
+            {{
                 beatmapManager?.Delete(originalModel);
+                {library}.FollowCollections();
+            }}
         }}''')
 patch(client / 'Overlays/FirstRunSetupOverlay.cs', '            AddStep<ScreenRecommendedMaps>(() => recommendedBeatmapSets.Value?.Count != 0);\n', '')
 # Importing a set from a file leaves the row of the site's alone, which the set's own copy now stands in front of.
@@ -895,6 +1077,13 @@ patch(importer, '                    existingSetWithSameOnlineID.DeletePending =
                     existingSetWithSameOnlineID.DeletePending = true;''')
 patch(importer, 'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id));',
       f'existingBeatmaps.AddRange(realm.All<BeatmapInfo>().Where(b => b.OnlineID == id && !{library}.IsLibrary(b.ID)));')
+# Until a deleted set was cleaned up in one go, each visit took one difficulty off it and kept the difficulty's row, which
+# then stands in the way of the same map from a file.
+patch(client / 'Database/RealmAccess.cs', '                    var pendingDeleteSets = realm.All<BeatmapSetInfo>().Where(s => s.DeletePending);\n', '''                    foreach (var lost in realm.All<BeatmapInfo>().Where(b => b.BeatmapSet == null || !b.BeatmapSet.Beatmaps.Contains(b)))
+                        realm.Remove(lost);
+
+                    var pendingDeleteSets = realm.All<BeatmapSetInfo>().Where(s => s.DeletePending);
+''')
 # The site says when a set changed.
 patch(client / 'Beatmaps/BeatmapOnlineChangeIngest.cs', '                    var matchingSet = r.All<BeatmapSetInfo>().FirstOrDefault(s => s.OnlineID == id);',
       f'''                    {library}.MarkStale(id);
@@ -916,8 +1105,10 @@ patch(client / 'OsuGameBase.cs', '''new NamespacedResourceStore<byte[]>(Resource
                 BrowserOnlineSource = createOnlineResourceStore()
             };''')
 cache = client / 'Graphics/OnlineAssetCachingStore.cs'
-patch(cache, 'new LargeTextureStore(host.Renderer, new TextureLoaderStore(onlineStore));',
-      'new LargeTextureStore(host.Renderer) { BrowserOnlineSource = onlineStore };')
+# The game has a store of its own for online pictures since it asks again for one that failed to load.
+picture_store = 'OnlineTextureStore' if (client / 'Graphics/OnlineTextureStore.cs').exists() else 'LargeTextureStore'
+patch(cache, f'new {picture_store}(host.Renderer, new TextureLoaderStore(onlineStore));',
+      f'new {picture_store}(host.Renderer) {{ BrowserOnlineSource = onlineStore }};')
 patch(cache, '            onlineStore.Dispose();\n', '')  # the texture store now owns its source
 patch(cache, '        public Texture? Get(string url)', '''        public void LoadImage(osu.Framework.Graphics.Sprites.Sprite sprite, string url)
             => largeTextureStore.LoadImage(sprite, url);
@@ -1085,6 +1276,11 @@ patch(client / 'Graphics/ScreenshotManager.cs', '                case GlobalActi
                 case GlobalAction.TakeScreenshot:
 ''')
 
+# Erasing a word and selecting back to a typo are on Command on a Mac by default. A visit from before that has them on Ctrl
+# in its library (see MacKeyBindings.cs).
+patch(rules / 'TypeBeatRuleset.cs', 'RecoveryGestureModifierFor(RuntimeInfo.OS)',
+      'RecoveryGestureModifierFor(osu.Framework.Platform.Browser.BrowserGameHost.IsMac ? RuntimeInfo.Platform.macOS : RuntimeInfo.OS)')
+
 # With no video played (see "Beatmap videos" above), a video in the set is no backdrop for the stage.
 patch(rules / 'UI/StageBackdrop.cs', 'StoryboardVideo video => storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,',
       f'StoryboardVideo video => !{browser_anywhere} && storyboard.GetStoragePathFromStoryboardPath(video.Path) != null,')
@@ -1111,7 +1307,7 @@ if args.check:
 
 # The packs depend only on the pinned resources, the pinned framework's shaders and the two tools.
 assets = build / 'assets'
-outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'extra.pack', assets / 'shaders.pack']
+outputs = [assets / 'typebeat.Game.Resources.dll', assets / 'core.pack', assets / 'fonts.pack', assets / 'samples.pack', assets / 'extra.pack', assets / 'shaders.pack']
 outputs += [assets / name for name in ('Kawazu.dll', 'char.bin.pack', 'matrix.bin.pack', 'sys.dic.pack', 'unk.dic.pack', 'ipadic.txt', 'logo.png', 'menu-background-4.jpg')]
 inputs = [f for name in ('PlayAssets', 'PlayShaders') for f in (root / 'tools' / name).iterdir() if f.suffix in ('.cs', '.csproj')]
 # The resources the packs are cut from are checked against the payload digest pinned for their version.

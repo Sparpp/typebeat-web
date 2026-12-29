@@ -64,7 +64,7 @@ A deploy is a push to `main` (through `./ship-website.ps1` from the parent repo,
 `/health`. By hand on the box the equivalent is `./deploy/up.sh up -d --build`.
 
 What a deploy costs the users (backlog 368): only the MIGRATIONS run before the new container
-listens. The backfill sweeps (Pace, Fingerprint, Language, the refunds, Pp) run afterwards in the
+listens. The backfill sweeps (Pace, Fingerprint, Language, Song, the refunds, Pp) run afterwards in the
 `StartupSweeps` hosted service, so pages, scores and logins work as soon as the app is up. Two
 things wait for the sweeps and answer **503 with Retry-After** until they are through: BSS package
 ingest (the full upload, the patch, the upload-session complete; the game retries a 503, and a
@@ -122,6 +122,10 @@ docker tag typebeat-web-app:previous typebeat-web-app
 ./deploy/up.sh up -d --no-build --no-deps --force-recreate app
 ```
 
+A healthy deploy writes its commit to `deploy/.deployed` on the box, and the deploy job refuses a
+commit older than that one, so running an old CI run again does not take the site back. To deploy
+an older commit that way on purpose, delete the file first. Reverting in git needs nothing.
+
 Limits, read them before relying on it:
 
 - **Migrations are forward-only.** The old binary ignores the applied migrations it does not know
@@ -161,6 +165,14 @@ caches keep serving until you finish all four steps:
    docker exec -it typebeat-web-postgres-1 psql -U typebeat -d typebeat \
      -c "UPDATE beatmapsets SET status = 'removed' WHERE id = <SET_ID>;"
    ```
+   Plays made while the map was ranked keep their pp, score and first places, and stay on their players'
+   profiles and in the rankings by title, with no link, cover or replay (`taken_down_from`,
+   `104_plays_outlive_takedowns.sql`). For a map whose plays should not count, or whose title may not be
+   shown either, add this:
+   ```
+   docker exec -it typebeat-web-postgres-1 psql -U typebeat -d typebeat \
+     -c "UPDATE beatmapsets SET taken_down_from = NULL WHERE id = <SET_ID>;"
+   ```
 2. Delete the set's served artifacts from the appdata volume (covers, preview, assembled
    packages; the content-addressed `files/` blobs stay, they are not directly addressable):
    ```
@@ -171,9 +183,10 @@ caches keep serving until you finish all four steps:
    from the blobs if they do; nobody else can reach it. If a notice requires the files themselves
    gone, see "Deleting one file for good" under "Uploaded files on a private R2 bucket".
 3. Purge the Cloudflare cache for the set's media URLs (dashboard → Caching → Purge by URL:
-   `https://typebeat.sh/covers/<SET_ID>/*` and `/previews/<SET_ID>.mp3`; the prefix
-   `typebeat.sh/play/library/<SET_ID>`, where the browser game gets the set's song and pictures),
-   or purge everything for a single-set site. All of them are served with `max-age=86400`, so even
+   `https://typebeat.sh/covers/<SET_ID>/*`; the prefixes `typebeat.sh/previews/<SET_ID>.mp3`, whose
+   addresses end in the version (`?v=3`), and `typebeat.sh/play/library/<SET_ID>`, where the browser
+   game gets the set's song and pictures),
+   or purge everything for a single-set site. All of them are served with at most `max-age=86400`, so even
    without a purge every cache ages out within a day; the purge closes that window.
 4. If the takedown was a DMCA notice, note the set id + notice reference in the report row
    (`reports` table) so repeat-infringer tracking works.
@@ -220,7 +233,7 @@ report a transport failure client-side, is this runbook's case.
    channel that is not our origin (DM, drive link). Land it on the box, then verify it before
    touching the API:
    ```
-   ls -l /root/ingest/package.osz                # must be under 95 MiB (PackageValidator cap)
+   ls -l /root/ingest/package.osz                # at most 100 MiB (PackageValidator cap)
    sha256sum /root/ingest/package.osz            # cross-check against the user's own hash
    unzip -t /root/ingest/package.osz             # archive must be intact
    unzip -p /root/ingest/package.osz '*.osu' | grep -iE 'BeatmapID|BeatmapSetID'
@@ -310,7 +323,7 @@ Caveats:
 - **Rate limit: 12 uploads per hour per user** on the two upload routes, in-memory per app
   process. The user's failed attempts never reached the app so they did not count, but ask them
   to stop retrying while you work, and note the window resets when the app container restarts.
-- **Body cap: 100 MB** on the upload routes, with the package itself capped at 95 MiB. Going
+- **Body cap: 101 MiB** on the upload routes, with the package itself capped at 100 MiB. Going
   through `app:8080` bypasses Cloudflare's 100 MB proxied-body limit but neither of these.
 - The normal gates still apply: an unverified account 422s, a non-owner 403s, and a set already
   taken down (`status = 'removed'`) 422s. The token grants no extra authority.
@@ -382,8 +395,9 @@ uploads folder free.
 - `backup.sh db`: compressed `pg_dump`, meant nightly, 14-day retention.
 - `backup.sh appdata`: tar of the `/data` uploads volume, meant WEEKLY, newest 2 tars kept
   (count-based, so skipped weeks never age out the only copies). The assembled map downloads
-  (`data/packages`) and the game's installers and update packages are left out: the app rebuilds
-  the first from the blobs, and a client ship uploads the second.
+  (`data/packages`), the game's installers and update packages and the song list are left out: the
+  app rebuilds the first from the blobs, a client ship uploads the second, and the app fetches the
+  third again.
   **Once eviction is on** (`TYPEBEAT_BLOB_CACHE_GB`, "Uploaded files on a private R2 bucket" below)
   the tar holds only the uploaded files this disk still has, so it gets smaller, and it is no longer
   a whole backup by itself: for the rest, the private bucket and its lock ARE the copy. Restoring
@@ -423,6 +437,7 @@ automatically now, and the parts that still need you.
 | `/data/packages` (assembled map downloads, a copy of what `/data/files` holds) | 18 GB by 2026-12 | a cache capped at `TYPEBEAT_PACKAGE_CACHE_GB`, below |
 | `/data/files` (the uploaded files themselves) | 15 GB by 2026-12 | nothing, until `TYPEBEAT_BLOB_CACHE_GB` is set, below |
 | `/data/downloads/releases/*.nupkg` (Velopack update feed) | 44 GB | the ship path prunes the box after every upload; with R2 configured the app's releases mirror deletes the pruned files from the bucket (backlog 380) |
+| `/data/song-catalogue` (the outside song list) | not there yet | one file of 1.2 GB, plus a second one for the minutes it takes to replace it ("Song list", below) |
 | docker build cache | 7 GB | `docker builder prune -af`, last step of every CI deploy |
 | dangling `<none>` app images, one per deploy | not measured | `docker image prune -f`, added after the SECOND fill, below |
 | container json logs (caddy's alone) | 352 MB | `logging:` caps in `compose.prod.yml`, 10m x 3 per service |
@@ -748,7 +763,7 @@ by hand, and keep `VACUUM FULL` for a maintenance window.
 dryrun, and an unrecognised value still means dryrun, never on). A stored replay is
 KEPT when any of these holds: it is among the player's top `TYPEBEAT_REPLAY_KEEP_TOP_N` (3) plays on
 that beatmap on its board (ranked and unranked separately, passed plays first, then the board
-order); it is pinned; it was uploaded within `TYPEBEAT_REPLAY_KEEP_DAYS` (30); someone else watched
+order); it is the player's best pp play on that beatmap; it is pinned; it was uploaded within `TYPEBEAT_REPLAY_KEEP_DAYS` (30); someone else watched
 it within `TYPEBEAT_REPLAY_KEEP_VIEWED_DAYS` (90). Everything else is pruned: the object is deleted,
 `replay_key` nulled and `scores.replay_pruned_at` stamped (migration 042); the score row itself is
 untouched and a later re-upload clears the stamp. `TYPEBEAT_REPLAY_SOFT_CAP_GB` (10) only warns; a
@@ -768,7 +783,8 @@ the whole backlog at once, so the deploy that turns it on is announced and prece
 appdata tar (or ships with `TYPEBEAT_REPLAY_SWEEP=dryrun` in `deploy/.env` until both are done).
 Note that `tools/score-recalc` reports pruned rows as their own case, `pruned`, which a bare
 `--unreplayable keep|unrank` does NOT decide: a supersede run that hits one needs
-`--unreplayable pruned=keep` (recommended) or `pruned=unrank`.
+`--unreplayable pruned=keep` (recommended) or `pruned=unrank`. The same goes for `replay-not-served`
+and `beatmap-withdrawn`.
 
 ### Diagnosing a fill (owner, on the box)
 
@@ -1074,6 +1090,29 @@ while the mirror is on: the next request for it fetches it back. Remove the lock
 `files/<sha256>` from the bucket and from `/data/files`, and put the lock rule back. Check first that
 no other map uses the same file (`SELECT version_id, filename FROM version_files WHERE sha256 =
 decode('<sha256>', 'hex')`).
+
+## Song list
+
+The song choice in the editor's submission wizard, and the one reviewers have on a map's page, also
+offer songs the game has no map of yet. They come from an outside list of 31 million songs, made from
+MusicBrainz's core data (CC0: free for any use, no credit needed). It refreshes itself:
+
+- `.github/workflows/song-catalogue.yml` builds it every Sunday, and whenever a push changes how it is
+  made, and puts it on this repository's release `song-list` (about 660 MB).
+- The app looks there when it starts and once a day, and fetches it if it changed
+  (`Songs/SongCatalogueService.cs`). It keeps it in `/data/song-catalogue`: 1.2 GB, and twice that
+  while a new one replaces it. Nothing is fetched while the disk guard says the disk is low.
+- The file is read where it lies, so it takes no memory that Postgres could need.
+
+```
+docker logs typebeat-web-app-1 | grep 'Song list'
+```
+
+Without a list everything works, but only songs the game has maps of are offered. That is how it is
+for the first hour or so after the deploy that first carries it, while the first list is being built.
+`TYPEBEAT_SONG_LIST_URL=` (set, but empty) in `deploy/.env` stops the fetching; delete
+`/data/song-catalogue` as well to stop using the list that is there. GitHub stops the weekly run of a
+repository nobody has pushed to for 60 days; the list then only gets older.
 
 ## Enabling "Continue with Google"
 

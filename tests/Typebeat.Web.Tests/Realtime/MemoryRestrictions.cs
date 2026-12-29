@@ -18,9 +18,15 @@ internal sealed class MemoryRestrictions : IUserRestrictions
 
     public Task<bool> NeedsDiscordAsync(int userId) => Task.FromResult(WithoutDiscord.Contains(userId));
 
-    public Task<bool> IsRestrictedAsync(int userId)
+    /// <summary>When set, the next restriction reads run it first (a test makes one wait, as a slow database does).</summary>
+    public Func<Task>? OnRead;
+
+    public async Task<bool> IsRestrictedAsync(int userId)
     {
+        if (OnRead is { } hook)
+            await hook();
+
         lock (restricted)
-            return Task.FromResult(restricted.Contains(userId));
+            return restricted.Contains(userId);
     }
 }

@@ -130,6 +130,7 @@ public class DisplacedClaimStackLiveParityTest
         FirstLineLeadIn = true,
         RushCapCostsAccuracy = true,
         InputEra2 = true,
+        InputEra3 = true,
         AuthoredSyllablesOnly = true,
         AlignSubdivisionTargets = true,
         EarlyFinish = true,
@@ -152,6 +153,7 @@ public class DisplacedClaimStackLiveParityTest
             firstCharTiming: true, backDatedSealBreak: true, losslessSkipReclaim: true, foldsDisplacedClaim: true, manualNewlines: true, newlineOnTypedLetter: true, firstLineLeadIn: true));
         replay.Frames.Add(TypeBeatReplayFrame.CreateExtendedConfigFrame(0, rushCapCostsAccuracy: true, inputEra2: true, authoredSyllablesOnly: true, alignSubdivisionTargets: true,
             earlyFinish: true, keyTimeJudgement: true, bestRetypeJudgement: true, stacksDisplacedClaims: stacksDisplacedClaims, holdLeadIn: true));
+        replay.Frames.Add(TypeBeatReplayFrame.CreateThirdConfigFrame(0, inputEra3: true));
 
         foreach (var step in Run(scenario).GetProperty("script").EnumerateArray())
         {

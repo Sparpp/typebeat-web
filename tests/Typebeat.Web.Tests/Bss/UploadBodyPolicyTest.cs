@@ -15,8 +15,12 @@ namespace Typebeat.Web.Tests.Bss;
 public class UploadBodyPolicyTest
 {
     [Test]
-    public void UploadBodyCapIsOneHundredMegabytes()
-        => Assert.That(BssEndpoints.MaxUploadBodyBytes, Is.EqualTo(100L * 1024 * 1024));
+    public void APackageOfOneHundredMegabytesFits_WithTheFormAroundIt()
+        => Assert.Multiple(() =>
+        {
+            Assert.That(PackageValidator.MaxPackageBytes, Is.EqualTo(100L * 1024 * 1024));
+            Assert.That(BssEndpoints.MaxUploadBodyBytes, Is.EqualTo(PackageValidator.MaxPackageBytes + 1024 * 1024));
+        });
 
     /// <summary>
     /// The floor exists to admit trickle-rate uploads that Kestrel's default (240 bytes/s after

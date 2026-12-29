@@ -40,6 +40,9 @@ public class PinnedScoresTest
     private static long hideableSetId;
     private static long hideableBeatmapId;
 
+    /// <summary>A map that is ranked, which is what puts a play into Best scores.</summary>
+    private static long rankedBeatmapId;
+
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
     {
@@ -56,6 +59,9 @@ public class PinnedScoresTest
 
         hideableSetId = await InsertSetAsync(conn, ownerId, "Pinned Vanishing Act", "The Thumbtacks", "pending");
         hideableBeatmapId = await InsertBeatmapAsync(conn, hideableSetId);
+
+        rankedBeatmapId = await InsertBeatmapAsync(conn, await InsertSetAsync(conn, ownerId, "Pinned Ranking", "The Thumbtacks", "ranked"));
+        await SeedScoreAsync(ownerId, 444, beatmap: rankedBeatmapId); // so that a play below it is no first place
     }
 
     [Test]
@@ -100,7 +106,8 @@ public class PinnedScoresTest
         var (owner, _) = WebsiteFixture.CreateBrowser();
         using var __ = owner;
         long userId = await SeedAndLoginAsync(owner);
-        await SeedScoreAsync(userId, 4_400_333);
+        // A total at the foot of the score ranking, which other tests read.
+        await SeedScoreAsync(userId, 333, beatmap: rankedBeatmapId);
 
         string ownHtml = await GetProfileAsync(owner, userId);
 

@@ -214,8 +214,8 @@ public class WireCompatTests
 
             await conn.ExecuteAsync(
                 """
-                INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-                VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5)
+                INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+                VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, 'map.osu')
                 """,
                 new { setId, checksum });
 
@@ -268,8 +268,8 @@ public class WireCompatTests
         string stemChecksum = "5b0e" + Guid.NewGuid().ToString("N")[..28];
         await conn.ExecuteAsync(
             """
-            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5)
+            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, 'map.osu')
             """,
             new { setId = stemSetId, checksum = stemChecksum });
 
@@ -284,8 +284,8 @@ public class WireCompatTests
             new { ownerId = ServerFixture.OwnerUserId });
         await conn.ExecuteAsync(
             """
-            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5)
+            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'type!beat', 0, @checksum, 60, 30, 1.5, 'map.osu')
             """,
             new { setId = plainSetId, checksum = plainChecksum });
 
@@ -698,8 +698,8 @@ public class WireCompatTests
         long beatmapId = await Dapper.SqlMapper.ExecuteScalarAsync<long>(db,
             """
             INSERT INTO beatmaps
-                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            VALUES (@setId, 'type!beat', 0, '33333333333333333333333333333333', 60, 30, 1.5)
+                (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, 'type!beat', 0, '33333333333333333333333333333333', 60, 30, 1.5, 'map.osu')
             RETURNING id
             """,
             new { setId });

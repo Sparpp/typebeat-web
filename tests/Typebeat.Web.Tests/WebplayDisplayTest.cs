@@ -475,56 +475,32 @@ public class WebplayDisplayTest
     }
 
     /// <summary>
-    /// The HUD's WPM over the last five seconds (mirrors TypingEngine.LiveRollingWpm). The same
-    /// presses and the same readings as the game's own RollingWpmReadsTheLastFiveSeconds
+    /// The HUD's WPM over the last thirty presses (mirrors TypingEngine.LiveRollingWpm). The same
+    /// presses and the same readings as the game's own RollingWpmReadsTheLastThirtyKeypressesAndUpdatesOnPress,
+    /// RollingWpmDoesNotSpikeOnTheFirstPresses and RollingWpmResetsAfterLongInstrumentalBreak
     /// (TypingEngineTest), which is what holds the two counters together.
     /// </summary>
     [Test]
-    public void RollingWpmReadsTheLastFiveSeconds()
+    public void RollingWpmReadsTheLastThirtyKeypressesAndUpdatesOnPress()
     {
         var root = Harness();
         var rolling = root.GetProperty("rolling");
+        const double end = 29 / 5.0 / (4900 / 60000.0);
 
         Assert.Multiple(() =>
         {
             Assert.That(Num(rolling, "empty"), Is.Zero);
-            Assert.That(Num(rolling, "1000"), Is.EqualTo(4.8).Within(1e-9), "the first press divides by 2500 ms");
-            Assert.That(Num(rolling, "3500"), Is.EqualTo(28.8).Within(1e-9));
-            Assert.That(Num(rolling, "6000"), Is.EqualTo(24).Within(1e-9), "a whole window of 2 presses a second");
-            Assert.That(Num(rolling, "8900"), Is.EqualTo(72).Within(1e-9));
-            Assert.That(Num(rolling, "12000"), Is.EqualTo(45.6).Within(1e-9), "it falls once the player stops");
-            Assert.That(Num(rolling, "13800"), Is.EqualTo(2.4).Within(1e-9));
-            Assert.That(Num(rolling, "13900"), Is.Zero);
+            Assert.That(Num(rolling, "1000"), Is.Zero, "one press has no interval yet");
+            Assert.That(Num(rolling, "1500"), Is.EqualTo(24).Within(1e-9));
+            Assert.That(Num(rolling, "1800"), Is.EqualTo(24).Within(1e-9), "it holds between presses");
+            Assert.That(Num(rolling, "6500"), Is.EqualTo(24).Within(1e-9));
+            Assert.That(Num(rolling, "8900"), Is.EqualTo(end).Within(1e-9), "29 gaps over 4900 ms");
+            Assert.That(Num(rolling, "14000"), Is.EqualTo(end).Within(1e-9), "it holds once the player stops");
 
-            Assert.That(Num(root, "rollingFirstTwoPresses"), Is.EqualTo(9.6).Within(1e-9), "two presses 1 ms apart do not spike");
-        });
-    }
+            Assert.That(Num(root, "rollingFirstTwoPresses"), Is.EqualTo(24).Within(1e-9), "two presses 1 ms apart divide by 500 ms");
 
-    /// <summary>
-    /// The number the HUD shows of that WPM (mirrors SteadyWpmReadout). The same readings and numbers as
-    /// the game's SteadyWpmReadoutTest, which is what holds the two together.
-    /// </summary>
-    [Test]
-    public void SteadyWpmHoldsStillAndFollowsChanges()
-    {
-        var steady = Harness().GetProperty("steady");
-        var shown = steady.GetProperty("shown");
-        double[] changes = steady.GetProperty("flickerChanges").EnumerateArray().Select(c => c.GetDouble()).ToArray();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(Num(steady, "flickerSettled"), Is.EqualTo(121));
-            Assert.That(changes[^1], Is.LessThanOrEqualTo(3000), "the number holds once it has caught up");
-            Assert.That(changes.Zip(changes.Skip(1), (a, b) => b - a), Is.All.GreaterThanOrEqualTo(250));
-
-            Assert.That(Num(shown, "240"), Is.Zero, "held until the first refresh");
-            Assert.That(Num(shown, "250"), Is.EqualTo(43.8769).Within(1e-4));
-            Assert.That(Num(shown, "500"), Is.EqualTo(68.5020).Within(1e-4));
-            Assert.That(Num(shown, "1000"), Is.EqualTo(90.0787).Within(1e-4));
-            Assert.That(Math.Round(Num(shown, "5000")), Is.EqualTo(100));
-            Assert.That(Math.Round(Num(shown, "8000")), Is.Zero);
-
-            Assert.That(Num(steady, "earlier"), Is.EqualTo(37), "a replayed song starts from the new number");
+            double[] afterBreak = root.GetProperty("rollingBreak").EnumerateArray().Select(r => r.GetDouble()).ToArray();
+            Assert.That(afterBreak, Is.EqualTo(new[] { 0, 12, 12, 0, 24.0 }).Within(1e-9), "a 17 s break starts the window again");
         });
     }
 
@@ -694,7 +670,7 @@ public class WebplayDisplayTest
             Assert.That(root.GetProperty("songTimeFormat").EnumerateArray().Select(e => e.GetString()),
                 Is.EqualTo(new[] { "0:00", "0:00", "0:01", "0:59", "1:00", "1:01", "60:00", "-0:00", "-0:01", "-0:01", "-1:01" }));
             Assert.That(root.GetProperty("accuracyFormat").EnumerateArray().Select(e => e.GetString()),
-                Is.EqualTo(new[] { "100.00%", "99.99%", "89.99%", "33.33%", "50.00%", "0.00%" }));
+                Is.EqualTo(new[] { "100.00%", "99.99%", "89.99%", "33.33%", "50.00%", "0.00%", "69.00%" }));
         });
     }
 
@@ -831,9 +807,8 @@ public class WebplayDisplayTest
     /// is not, because it shows its own character and takes no boundary away.
     ///
     /// <para>The predicate is what the cell EXPECTS, not what was pressed, and the cell below is
-    /// the one that separates the two: a space typed inside a word. /play runs space-skip ON since
-    /// backlog 198, but this fixture declares the skip-OFF arm (the harness's engineFor), the
-    /// desktop's opt-out, so that press is typed through as an ordinary wrong character on a lyric
+    /// the one that separates the two: a space typed inside a word. The fixture declares the
+    /// skip-OFF arm (the harness's engineFor), which is /play's own, so that press is typed through as an ordinary wrong character on a lyric
     /// cell, which still shows its own 'b' in red. Keying on the typed char instead would dim it and
     /// start dimming half the wrong cells on the line.</para>
     ///
@@ -2007,6 +1982,20 @@ public class WebplayDisplayTest
         });
     }
 
+    /// <summary>A hold's ticks raise the combo, so they count in its maximum too: seven cells, two hold tails and one tick.</summary>
+    [Test]
+    public void AFullComboWithHoldTicksIsPerfectToo()
+    {
+        var combo = Card(Harness(), "holds").GetProperty("cells").GetProperty("stats").EnumerateArray()
+            .Single(c => c.GetProperty("key").GetString() == "combo");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(combo.GetProperty("value").GetString(), Is.EqualTo("10 / 10"));
+            Assert.That(combo.GetProperty("perfect").GetBoolean(), Is.True);
+        });
+    }
+
     /// <summary>
     /// A FAILED run's card shows the JUDGED-only accuracy, which is what the desktop attaches to a
     /// failed score and the server stores. The fixture types "ab cd" clean, then leaves a 15-word line
@@ -2035,6 +2024,19 @@ public class WebplayDisplayTest
             // A passed run judges every cell, so there the two accuracies agree and the card is unchanged.
             var typo = Card(Harness(), "typo").GetProperty("results");
             Assert.That(Num(typo, "accuracyJudged"), Is.EqualTo(Num(typo, "accuracy")).Within(1e-12));
+        });
+    }
+
+    /// <summary>The card's percentages are floored as the HUD's and the desktop's are, so none reads as a cutoff that was missed.</summary>
+    [Test]
+    public void TheResultCardFloorsItsPercentages()
+    {
+        var nearly = Card(Harness(), "nearly");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(CellValue(nearly, "stats", "accuracy"), Is.EqualTo("97.99%"));
+            Assert.That(CellValue(nearly, "stats", "typed"), Is.EqualTo("99.99%"));
         });
     }
 
@@ -2218,10 +2220,11 @@ public class WebplayDisplayTest
             Assert.That(typos.Select(t => t.GetProperty("state").GetString()), Is.All.EqualTo("wrong"), "raised with the cell already wrong");
             Assert.That(Num(hooked, "wrongChar"), Is.EqualTo(typos.Length), "one hook per counted typo");
 
-            // Accepted presses only on the WPM tap: 'a', 'c', 'd' (the space over a parked typo steps
-            // over it without a judgement).
+            // Accepted presses only on the WPM tap: 'a', 'c', 'd', and the space over a parked typo, which
+            // steps over it without a judgement and so has a hook of its own.
             var judged = hooked.GetProperty("judged").EnumerateArray().Select(j => j.GetProperty("index").GetInt32()).ToArray();
             Assert.That(judged, Is.EqualTo(new[] { 0, 3, 4 }));
+            Assert.That(Num(hooked, "gapsCrossed"), Is.EqualTo(1));
 
             Assert.That(hooked.GetProperty("judged").GetRawText(), Is.EqualTo(bare.GetProperty("judged").GetRawText()), "onCharJudged is untouched by the hook");
             Assert.That(Num(hooked, "wrongChar"), Is.EqualTo(Num(bare, "wrongChar")));

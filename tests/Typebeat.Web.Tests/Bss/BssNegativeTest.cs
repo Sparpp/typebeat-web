@@ -134,8 +134,8 @@ public class BssNegativeTest
     [Test]
     public async Task OversizedPackage_Gets422()
     {
-        // Incompressible content pushes the package stream over PackageValidator's 95 MiB cap
-        // (the ~100 MB Kestrel per-endpoint cap is transport-level and absent under TestServer).
+        // Incompressible content pushes the package stream over PackageValidator's 100 MiB cap
+        // (the Kestrel per-endpoint cap is transport-level and absent under TestServer).
         byte[] noise = new byte[PackageValidator.MaxPackageBytes + 1024 * 1024];
         Random.Shared.NextBytes(noise);
 

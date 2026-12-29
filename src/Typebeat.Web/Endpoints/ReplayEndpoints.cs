@@ -222,13 +222,16 @@ public static class ReplayEndpoints
         // is decided here, where the requester is known, and nowhere else. A RESTRICTED player's
         // replay is "not found" like their profile and their board rows
         // (BeatmapLeaderboard.PlayerListed), read per request so unrestricting serves it again.
-        // No owner exemption: a restricted account cannot authenticate to ask for it.
+        // No owner exemption: a restricted account cannot authenticate to ask for it. Nor is a replay
+        // of a map that has been taken down served: it holds the lyrics, as they were typed.
         var row = await conn.QuerySingleOrDefaultAsync<(string? Key, long OwnerId)?>(
-            """
+            $"""
             SELECT sc.replay_key AS Key, sc.user_id AS OwnerId
             FROM scores sc
             JOIN users u ON u.id = sc.user_id
-            WHERE sc.id = @scoreId AND NOT u.restricted
+            JOIN beatmaps b ON b.id = sc.beatmap_id
+            JOIN beatmapsets s ON s.id = b.set_id
+            WHERE sc.id = @scoreId AND NOT u.restricted AND s.status IN {BeatmapsetEndpoints.PublishedSql}
             """,
             new { scoreId });
 

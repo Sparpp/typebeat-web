@@ -18,7 +18,7 @@ namespace Typebeat.Web.Packages.Lyrics;
 /// <para>THE JUDGEMENT STREAM. Every typeable cell of the flattening is one nested scoring object
 /// (<c>TypeBeatHitObject.CreateNestedHitObjects</c>). On a Latin or Cyrillic map each object is one
 /// judgement, so an honest submission's <c>maximum_statistics</c> counts exactly
-/// <see cref="Stream.Cells"/>. A JAPANESE character is scored per romaji INPUT
+/// <see cref="Stream.Cells"/>, where a held cell adds its ticks and its release. A JAPANESE character is scored per romaji INPUT
 /// (<c>TypeBeatScoreProcessor.GetScoringResults</c>): its maximum starts at the character's
 /// minimum accepted input (<see cref="TypingCell.MinimumRomajiInputs"/>, the dictionary reading's
 /// shortest spelling) and the processor grows it by whatever longer spelling the player actually
@@ -53,12 +53,24 @@ public sealed class PolyglotSummary
     /// <summary>Whether the romanisation language is Japanese (input-scored characters).</summary>
     public bool Japanese { get; init; }
 
+    /// <summary>
+    /// Whether the mapper marked any hold in the originals (<see cref="OriginalHolds"/>), which a game before
+    /// <see cref="Scoring.ScoreSubmission.ORIGINAL_HOLDS_API_VERSION"/> plays as a plain press.
+    /// </summary>
+    public bool Holds { get; init; }
+
     public Stream Plain { get; init; }
 
     public Stream Literate { get; init; }
 
     /// <summary>The stream a play with or without Literate is judged on.</summary>
     public Stream For(bool literate) => literate ? Literate : Plain;
+
+    /// <summary>
+    /// The highest combo of a play on that stream, where its own maximum statistics do not say it: on a Japanese map
+    /// (<see cref="Scoring.ScoringContract.Recompute"/>). Null elsewhere.
+    /// </summary>
+    public int? ComboMaximum(bool literate) => Japanese ? For(literate).Combo : null;
 
     /// <summary>
     /// The mod stack a Polyglot rating is computed under, as the acronyms the mirror reads
@@ -94,6 +106,7 @@ public sealed class PolyglotSummary
             Available = LyricOriginals.HasOriginals(lines),
             Supported = PolyglotRatingSupport.Supports(lines, ModsFor(false), language),
             Japanese = japanese,
+            Holds = lines.Any(l => l.Units.Any(u => u.Objects.Holds.Any(h => h.OriginalChar != null))),
             Plain = stream(lines, language, literate: false),
             Literate = stream(lines, language, literate: true),
         };
@@ -134,6 +147,14 @@ public sealed class PolyglotSummary
                     combo++;
                     maximumInputs++;
                 }
+
+                // A held cell is judged again on its ticks and when it is let go.
+                if (cell.HoldTickTimes is { } ticks)
+                {
+                    cells += 1 + ticks.Count;
+                    combo += 1 + ticks.Count;
+                    maximumInputs += 1 + ticks.Count;
+                }
             }
         }
 
@@ -156,6 +177,7 @@ public sealed class PolyglotSummary
         ["available"] = Available,
         ["supported"] = Supported,
         ["japanese"] = Japanese,
+        ["holds"] = Holds,
         ["plain"] = streamJson(Plain),
         ["literate"] = streamJson(Literate),
     };
@@ -183,6 +205,7 @@ public sealed class PolyglotSummary
                 Available = o["available"]?.Value<bool>() ?? false,
                 Supported = o["supported"]?.Value<bool>() ?? false,
                 Japanese = o["japanese"]?.Value<bool>() ?? false,
+                Holds = o["holds"]?.Value<bool>() ?? false,
                 Plain = parseStream(plain),
                 Literate = parseStream(literate),
             };

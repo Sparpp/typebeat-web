@@ -66,7 +66,8 @@ public static class OAuthEndpoints
 
         // The client's login field is a single free-text box (APIAccess.ProvidedUsername); osu
         // accepts either the username or the email there, so we look up on both (citext columns).
-        string login = form["username"].ToString();
+        // The box's text comes as typed, and a phone's keyboard adds a space after a word.
+        string login = form["username"].ToString().Trim();
         string password = form["password"].ToString();
 
         // Same 400 invalid_grant for every failure mode below (unknown login, wrong password,
@@ -79,11 +80,12 @@ public static class OAuthEndpoints
         UserRow? user;
         await using (var conn = await db.OpenAsync(ctx.RequestAborted))
         {
+            // The casts keep the comparison case-insensitive (see LoginModel).
             user = await conn.QuerySingleOrDefaultAsync<UserRow>(
                 $"""
                 SELECT u.id, u.password_hash AS passwordHash, u.restricted, {DiscordRequirement.SATISFIED_SQL} AS discordSatisfied
                 FROM users u
-                WHERE u.username = @login OR u.email = @login
+                WHERE u.username = @login::citext OR u.email = @login::citext
                 """,
                 new { login });
         }

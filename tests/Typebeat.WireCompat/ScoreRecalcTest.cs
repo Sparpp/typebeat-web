@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Typebeat.Tools.ScoreRecalc;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Beatmaps.ControlPoints;
@@ -1391,6 +1392,42 @@ public class ScoreRecalcTest
     }
 
     /// <summary>
+    /// The leaderboard section is what an unrank policy is weighed on, so it has to show the policy at
+    /// work: the rows it unranks leave their boards, and a first place it removes has changed. With the
+    /// policy at keep, or none given yet, the same rows stay where they are.
+    /// </summary>
+    [TestCase(UnreplayablePolicy.Unrank, 1)]
+    [TestCase(UnreplayablePolicy.Keep, 0)]
+    [TestCase(null, 0)]
+    public void TheLeaderboardImpactCountsTheRowsThePolicyUnranks(UnreplayablePolicy? policy, int expected)
+    {
+        var map = Beatmap();
+        var replay = CleanReplay(map);
+        var second = StoredFor(map, replay) with { ScoreId = 1, UserId = 1 };
+        var first = second with { ScoreId = 2, UserId = 2, TotalScore = second.TotalScore * 2, HasReplay = false };
+
+        var results = new[]
+        {
+            Recalculation.Run(second, Decoded(map, replay), mode: RecalcMode.Supersede),
+            Recalculation.Run(first, null, mode: RecalcMode.Supersede),
+        };
+
+        var policies = new Dictionary<UnreplayableCase, UnreplayablePolicy>();
+
+        if (policy is UnreplayablePolicy chosen)
+            policies[UnreplayableCase.NoReplay] = chosen;
+
+        var written = new StringWriter();
+        Report.Print(results, WritePlan.Build(results, RecalcMode.Supersede, policies, filtered: false), wholeTable: true, written);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(written.ToString(), Does.Contain($"rows leaving the board     {expected}"));
+            Assert.That(written.ToString(), Does.Contain($"boards whose #1 changes    {expected}"));
+        });
+    }
+
+    /// <summary>
     /// The least-privilege handover, proved end to end: a directory of real <c>.osr</c> files, real
     /// packages and a <c>scores.json</c> drives a full SUPERSEDE report with no database anywhere.
     /// That matters because it is how a sweep gets reviewed by someone who should not be handed a
@@ -1447,14 +1484,19 @@ public class ScoreRecalcTest
                 },
             };
 
-            using (var stream = File.Create(Path.Combine(dir, "replays", "77.osr")))
+            foreach (int id in new[] { 77, 78, 79 })
+            {
+                using var stream = File.Create(Path.Combine(dir, "replays", $"{id}.osr"));
                 new LegacyScoreEncoder(score, map).Encode(stream);
+            }
 
             // The columns an .osr cannot carry. Without these the report has no pp BEFORE, cannot
             // tell a failed run from a passed one, and cannot group a leaderboard.
             File.WriteAllText(Path.Combine(dir, "scores.json"), JsonConvert.SerializeObject(new Dictionary<string, object>
             {
-                ["77"] = new { pp = 12.5, ranked = true, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0 },
+                ["77"] = new { pp = 12.5, ranked = true, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0, ratings = new JRaw(fixture_ratings) },
+                ["78"] = new { pp = 12.5, ranked = true, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0 },
+                ["79"] = new { pp = 12.5, ranked = false, passed = true, beatmap_id = 3, user_id = 9, stars = 4.0 },
             }));
 
             string outFile = Path.Combine(dir, "supersede.json");
@@ -1468,8 +1510,30 @@ public class ScoreRecalcTest
                 "--out", outFile,
             };
 
-            Assert.That(await Cli.RunAsync(offline), Is.Zero, "an export alone must be enough to produce the report");
+            var console = Console.Out;
+            var written = new StringWriter();
+            Console.SetOut(written);
+
+            try
+            {
+                Assert.That(await Cli.RunAsync(offline), Is.Zero, "an export alone must be enough to produce the report");
+            }
+            finally
+            {
+                Console.SetOut(console);
+            }
+
             Assert.That(File.Exists(outFile), Is.True);
+
+            // A row's own line of the before/after table, which ends in its pp.
+            string line(int id) => written.ToString().Split('\n').Single(l => l.StartsWith($"{id} ", StringComparison.Ordinal)).TrimEnd();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(line(77), Does.Match(@"12\.50 -> \d+\.\d\d$"), "the export's ratings price the row");
+                Assert.That(line(78), Does.EndWith("12.50 -> no price"), "without them it has no price, and it is ranked all the same");
+                Assert.That(line(79), Does.EndWith("12.50 -> unranked"));
+            });
 
             string detail = File.ReadAllText(outFile);
 
@@ -2819,6 +2883,52 @@ public class ScoreRecalcTest
                 Is.EqualTo(WithoutTypo(Recalculation.EraSearchFor(unprovable).Where(e => e.Typo == TypoRule.ImmediateMiss))).AsCollection,
                 "the two arms sweep the other three axes in the SAME order, so interleaving them cannot move a label");
         });
+    }
+
+    /// <summary>
+    /// The search leaves out the candidates that cannot answer differently from one it has tried, which
+    /// is most of them, and must still land on the candidate the whole list lands on. Checked by
+    /// judging the runs the axes disagree about under every candidate: each one left out comes back with
+    /// the account of an earlier one that was kept.
+    /// </summary>
+    [TestCase(false, 32, 16)]
+    [TestCase(true, 64, 32)]
+    public void TheSearchOnlySkipsErasThatJudgeTheRunAsAnEarlierOneDid(bool rated, int all, int pinned)
+    {
+        Mod[] mods = rated ? [new TypeBeatModDoubleTime()] : [];
+
+        var (letters, spaced, plain) = (Beatmap(), SpacedBeatmap(), PlainBeatmap());
+
+        foreach (var (map, replay) in new[]
+                 {
+                     (letters, UnfixedTypoReplay(letters)), (letters, FixedTypoReplay(letters)), (plain, OffTimeReplay()),
+                     (spaced, MarginalSpaceReplay()), (spaced, MarginalSpaceWithACorrectedTypoReplay()),
+                 })
+        {
+            foreach (var typo in new[] { TypoRule.ImmediateMiss, TypoRule.Deferred })
+            {
+                var stored = StoredFor(map, replay, typoRule: typo);
+                var everything = Recalculation.EraSearchFor(stored);
+                var kept = Recalculation.DistinctErasFor(stored, mods);
+
+                Assert.That(kept, Has.Count.EqualTo(stored.ProvablyJudgedUnderTheDeferredTypoRule ? pinned : all));
+                Assert.That(kept[0], Is.EqualTo(everything[0]));
+                Assert.That(kept, Is.EqualTo(everything.Where(kept.Contains)).AsCollection, "in the order of the whole list");
+
+                var tried = new HashSet<string>();
+
+                foreach (var era in everything)
+                {
+                    var account = ScoreUnder(map, replay, era, mods);
+                    string judged = JsonConvert.SerializeObject(new { account.Statistics, account.MaximumStatistics, account.MaxCombo });
+
+                    if (kept.Contains(era))
+                        tried.Add(judged);
+                    else
+                        Assert.That(tried, Does.Contain(judged), $"{era} was left out and nothing before it judges the run the same");
+                }
+            }
+        }
     }
 
     /// <summary>

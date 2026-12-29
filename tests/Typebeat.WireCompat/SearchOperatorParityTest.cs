@@ -267,7 +267,7 @@ public class SearchOperatorParityTest
             foreach (string operand in new[] { "90", "1:30", "2m", "1.5m", "1m30s", "90s", "4m", "3:59", "0:05" })
             {
                 string query = "length" + op + operand;
-                var site = await SiteMatchesAsync(query, "b", "total_length_s", lengths);
+                var site = await SiteMatchesAsync(query, "b", "drain_length_s", lengths);
                 var game = lengths.Where(v => GameMatches(query, new ClientBeatmap { Length = v * 1000 })).ToHashSet();
 
                 Collect(mismatches, query, site, game);

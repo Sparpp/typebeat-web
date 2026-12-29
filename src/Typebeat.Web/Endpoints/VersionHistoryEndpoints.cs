@@ -1,5 +1,6 @@
 using System.Globalization;
 using Dapper;
+using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
@@ -33,11 +34,14 @@ public static class VersionHistoryEndpoints
         app.MapGet("/api/v2/beatmapsets/{setId:long}/versions/{versionNo:int}/files/{sha256}", FileAsync).RequireBearer();
     }
 
-    /// <summary>Collaborators are added here once they exist.</summary>
-    private static bool maySee(MapReviewSet? set, AuthedUser user)
-        => set != null
-           && BeatmapsetEndpoints.IsVisibleTo(set.Status, set.OwnerId, user.Id)
-           && (user.Id == set.OwnerId || user.CanReviewMaps);
+    private static async Task<bool> maySeeAsync(NpgsqlConnection conn, long setId, AuthedUser user, CancellationToken ct)
+    {
+        var set = await MapReviews.FindSetAsync(conn, setId, null, forShare: false, ct);
+
+        return set != null
+               && BeatmapsetEndpoints.IsVisibleTo(set.Status, set.OwnerId, user.Id)
+               && (user.Id == set.OwnerId || user.CanReviewMaps || await Collaborators.HasAcceptedAsync(conn, setId, user.Id, null, ct));
+    }
 
     private static async Task<IResult> ListAsync(long setId, HttpContext ctx, Db db)
     {
@@ -46,7 +50,7 @@ public static class VersionHistoryEndpoints
 
         await using var conn = await db.OpenAsync(ct);
 
-        if (!maySee(await MapReviews.FindSetAsync(conn, setId, null, forShare: false, ct), user))
+        if (!await maySeeAsync(conn, setId, user, ct))
             return notFound();
 
         if (!allow(ListLimiter, user))
@@ -103,7 +107,7 @@ public static class VersionHistoryEndpoints
 
         await using (var conn = await db.OpenAsync(ct))
         {
-            if (!maySee(await MapReviews.FindSetAsync(conn, setId, null, forShare: false, ct), user) || hash == null)
+            if (!await maySeeAsync(conn, setId, user, ct) || hash == null)
                 return notFound();
 
             bool listed = await conn.ExecuteScalarAsync<bool>(new CommandDefinition(

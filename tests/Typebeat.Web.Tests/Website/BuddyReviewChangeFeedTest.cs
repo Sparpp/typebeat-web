@@ -5,6 +5,7 @@ using Dapper;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Newtonsoft.Json.Linq;
 using Npgsql;
+using Typebeat.Tools.Admin;
 using Typebeat.Web.Data;
 using Typebeat.Web.Endpoints;
 
@@ -149,6 +150,48 @@ public class BuddyReviewChangeFeedTest
             Assert.That((long)setReviews["setId"]!, Is.EqualTo(set.SetId));
             Assert.That(setReviews["reviews"]!.Select(r => (long)r["id"]!), Is.EqualTo(new[] { current }));
         });
+    }
+
+    /// <summary>Nobody touches the review itself, and the bot only looks at reviews the feed names.</summary>
+    [Test]
+    public async Task ReviewsOfARestrictedAuthor_AreReportedDeleted()
+    {
+        var owner = await playerAsync("rc owner");
+        var reviewer = await playerAsync("rc reviewer");
+        var bystander = await playerAsync("rc bystander");
+        var set = await setAsync(owner.Id);
+
+        long frozen = (long)(await okAsync(submitAsync(reviewer, set, flagJson(set))))["id"]!;
+        await newVersionAsync(set.SetId, owner.Id, 2);
+        long current = (long)(await okAsync(submitAsync(reviewer, set, flagJson(set), versionNo: 2)))["id"]!;
+        long other = (long)(await okAsync(submitAsync(bystander, set, flagJson(set), versionNo: 2)))["id"]!;
+        long start = await latestAsync();
+
+        await using var conn = await dataSource.OpenConnectionAsync();
+        // As sent before the log existed: a first change now would have the bot post it if the author is let back in.
+        long old = await conn.ExecuteScalarAsync<long>(
+            "INSERT INTO map_reviews (set_id, reviewer_id, version_no) VALUES (@setId, @id, 3) RETURNING id", new { set.SetId, reviewer.Id });
+        string name = (await conn.ExecuteScalarAsync<string>("SELECT username FROM users WHERE id = @Id", new { reviewer.Id }))!;
+
+        await restrictAsync(true);
+        var feed = await changesAsync(start);
+        await restrictAsync(false);
+        var later = await changesAsync((long)feed["latestId"]!);
+
+        Assert.Multiple(() =>
+        {
+            foreach (long id in new[] { frozen, current })
+            {
+                Assert.That(ownChanges(feed, id), Has.Count.EqualTo(1));
+                Assert.That((bool)stateOf(feed, id)["deleted"]!, Is.True);
+            }
+
+            Assert.That(ownChanges(feed, other).Concat(ownChanges(feed, old)), Is.Empty);
+            Assert.That(ownChanges(later, current), Is.Empty);
+        });
+
+        async Task restrictAsync(bool restricted)
+            => Assert.That(await Restrictions.SetAsync(conn, ["restrict-user", name], restricted, TextWriter.Null, TextWriter.Null), Is.Zero);
     }
 
     [Test]

@@ -67,6 +67,10 @@ namespace Typebeat.Web.Packages.Lyrics
             return initials[initial] + medial_keys[medial] + final_keys[final];
         }
 
+        /// <summary>Which of <see cref="HangulKeys"/> is the last of the vowel, the one a hold on the block is on.</summary>
+        internal static int LastVowelKey(char syllable)
+            => IsHangulSyllable(syllable) ? medial_keys[(syllable - hangul_base) % (vowel_count * final_count) / final_count].Length : 0;
+
         /// <summary>
         /// Recomposes a run of hangul KEYS typed for ONE syllable block into what the block looks like
         /// so far: "ㅇ" alone, "아" once the vowel lands, "안" with the final. A run that does not
@@ -173,7 +177,7 @@ namespace Typebeat.Web.Packages.Lyrics
         /// <summary>
         /// The PRESSES a piece of committed OS text makes, in order: the text in NFC, each hangul block
         /// cut into its keys (a stray CONJOINING jamo mapped to the compatibility key that types it),
-        /// with control characters and anything outside the BMP dropped. A space is kept: the caller
+        /// with control characters, stand-ins and anything outside the BMP dropped. A space is kept: the caller
         /// decides whether a space from text input means anything (under Polyglot the spacebar is a
         /// gesture that arrives through the key bindings instead).
         /// </summary>
@@ -185,7 +189,7 @@ namespace Typebeat.Web.Packages.Lyrics
             {
                 char c = nfc[i];
 
-                if (char.IsSurrogate(c) || char.IsControl(c))
+                if (char.IsSurrogate(c) || char.IsControl(c) || Typeability.IsStandIn(c))
                     continue;
 
                 if (IsHangulSyllable(c))

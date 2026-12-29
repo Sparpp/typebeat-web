@@ -25,7 +25,8 @@ namespace Typebeat.Web.Endpoints;
 ///  - <c>DELETE /api/v2/beatmapsets/{setId}/reviews/{reviewId}</c> (DeleteMapReviewRequest): the author or a moderator;
 ///  - <c>GET /api/v2/me/map-review-activity?since=</c> (GetMapReviewActivityRequest): new reviews and flags on the
 ///    caller's own sets, which the game turns into notifications for the owner (backlog 556), and with
-///    <c>&amp;answers=1</c> the owners' answers to the caller's own reviews, notifications for the reviewer (572);
+///    <c>&amp;answers=1</c> the owners' answers to the caller's own reviews, notifications for the reviewer (572), with
+///    <c>&amp;uploads=1</c> others' uploads and with <c>&amp;invites=1</c> open invites;
 ///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy</c> (GetMapReviewCopyRequest): what the game builds its hidden
 ///    review copy from, the latest version's file list with every .osu inline (backlog 557);
 ///  - <c>GET /api/v2/beatmapsets/{setId}/reviews/copy/files/{sha256}</c> (DownloadMapReviewFileRequest): one file of
@@ -103,7 +104,7 @@ public static class MapReviewEndpoints
             SetId = set!.Id,
             OwnerId = set.OwnerId,
             Reviewable = reviewable(set, round),
-            CanModerate = MapReviews.IsModerator(user, set.OwnerId),
+            CanModerate = MapReviews.IsModerator(user, user.CanReviewMaps && await Collaborators.IsInvolvedAsync(conn, setId, user.Id, null, ct)),
             VersionNo = round,
             Beatmaps = await MapReviews.LiveBeatmapsAsync(conn, setId, ct),
             Reviews = await MapReviews.LoadAsync(conn, ids, round, user.Id == set.OwnerId, urlBase(ctx), null, ct),
@@ -233,7 +234,7 @@ public static class MapReviewEndpoints
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewSubmitBody>(ctx);
+        var body = await ReadAsync<MapReviewSubmitBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
 
@@ -255,7 +256,7 @@ public static class MapReviewEndpoints
         if (!visible(set, user))
             return notFound();
 
-        if (set!.OwnerId == user.Id)
+        if (set!.OwnerId == user.Id || await Collaborators.HasAcceptedAsync(conn, setId, user.Id, tx, ct))
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.OwnMapMessage);
 
         if (body?.VersionNo == null)
@@ -297,30 +298,37 @@ public static class MapReviewEndpoints
 
         var review = await MapReviews.LiveReviewAsync(conn, setId, user.Id, round, tx, ct);
 
+        // A game whose answer got lost sends the same flags again: the ones already in the review are not added twice,
+        // and the answer is the review that holds them.
+        var added = review == null ? flags.Select(f => f!).ToList() : await MapReviews.NotYetSentAsync(conn, review.Id, flags, tx, ct);
+
         if (review == null)
         {
             if (await MapReviews.ReviewsStartedAsync(conn, setId, user.Id, round, tx, ct) >= MapReviews.MaxReviewsPerRound)
                 return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.ReviewLimitMessage);
         }
-        else if (review.LiveFlags + flags.Count > MapReviews.MaxLiveFlagsPerReview
-                 || review.FlagRows + flags.Count > MapReviews.MaxFlagRowsPerReview)
+        else if (review.LiveFlags + added.Count > MapReviews.MaxLiveFlagsPerReview
+                 || review.FlagRows + added.Count > MapReviews.MaxFlagRowsPerReview)
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.FlagLimitMessage);
 
         // The daily budget spans every set, so the set's lock does not serialize it: take the caller's own, after the
         // set's (the one order every submission uses).
         await MapReviews.LockReviewerAsync(conn, user.Id, tx, ct);
 
-        if (await MapReviews.FlagsTodayAsync(conn, user.Id, tx, ct) + flags.Count > MapReviews.MaxFlagsPerDay)
+        if (await MapReviews.FlagsTodayAsync(conn, user.Id, tx, ct) + added.Count > MapReviews.MaxFlagsPerDay)
             return WireJson.Error(StatusCodes.Status429TooManyRequests, MapReviews.DailyLimitMessage);
 
         if (!allow(MapReviews.SubmitLimiter, user))
             return tooFast();
 
+        if (review != null && added.Count == 0)
+            return await reviewAsync(ctx, conn, set, review.Id, round, user);
+
         // Stamped now that every lock is held, so the rows carry a time just before their commit (StampAsync).
         DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
 
         long reviewId = review?.Id ?? await MapReviews.CreateReviewAsync(conn, setId, user.Id, round, stamp, tx, ct);
-        await MapReviews.AddFlagsAsync(conn, reviewId, (review?.LastBatch ?? 0) + 1, flags.Select(f => f!).ToList(), stamp, tx, ct);
+        await MapReviews.AddFlagsAsync(conn, reviewId, (review?.LastBatch ?? 0) + 1, added, stamp, tx, ct);
         await MapReviewChanges.RecordAsync(conn, tx, reviewId, MapReviewChanges.ActionSubmit, ct);
 
         await tx.CommitAsync(ct);
@@ -360,6 +368,10 @@ public static class MapReviewEndpoints
         if (!await MapReviews.WithdrawAsync(conn, flag, user.Id, tx, ct))
             return notFound();
 
+        // Taking back the last flag that could still be fixed leaves nothing to upload, as the owner's last answer can.
+        DateTime stamp = await MapReviews.StampAsync(conn, tx, ct);
+        await MapReviews.AnnounceWontFixAsync(conn, flag.ReviewId, stamp, tx, ct);
+
         await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionWithdraw, ct);
         await tx.CommitAsync(ct);
 
@@ -370,14 +382,15 @@ public static class MapReviewEndpoints
     /// The reviewer changes their own sent flag in place (backlog 584): its kind, severity and detail, never its place.
     /// The withdrawal's rules decide who and when (the flag's reviewer, on the current round, while the owner has not
     /// answered it), and the changed flag must pass the same <see cref="MapReviews.Refusal"/> a submitted one does.
-    /// Like a submission it needs a reviewable set. Answers with the flag's review, as a withdrawal does.
+    /// Like a submission it needs a reviewable set and is refused to a collaborator of the map. Answers with the flag's
+    /// review, as a withdrawal does.
     /// </summary>
     private static async Task<IResult> EditAsync(long setId, long flagId, HttpContext ctx, Db db)
     {
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewEditBody>(ctx);
+        var body = await ReadAsync<MapReviewEditBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -392,6 +405,9 @@ public static class MapReviewEndpoints
 
         if (flag == null || flag.ReviewerId != user.Id)
             return notFound();
+
+        if (await Collaborators.HasAcceptedAsync(conn, setId, user.Id, tx, ct))
+            return WireJson.Error(StatusCodes.Status422UnprocessableEntity, MapReviews.OwnMapMessage);
 
         int round = await MapReviews.RoundAsync(conn, setId, tx, ct);
 
@@ -434,7 +450,7 @@ public static class MapReviewEndpoints
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewResolveBody>(ctx);
+        var body = await ReadAsync<MapReviewResolveBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
 
@@ -483,7 +499,7 @@ public static class MapReviewEndpoints
         if (!await MapReviews.ResolveAsync(conn, flag, setId, user.Id, body.Status!, body.Note, stamp, tx, ct))
             return notFound();
 
-        // The reviewer is told with the owner's next upload, unless the review leaves nothing to upload.
+        // The reviewer is told with the next upload that carries it, unless the review leaves nothing to upload.
         await MapReviews.AnnounceWontFixAsync(conn, flag.ReviewId, stamp, tx, ct);
 
         await MapReviewChanges.RecordAsync(conn, tx, flag.ReviewId, MapReviewChanges.ActionResolve, ct);
@@ -497,7 +513,7 @@ public static class MapReviewEndpoints
         var user = ctx.AuthedUser();
         var ct = ctx.RequestAborted;
 
-        var body = await readAsync<MapReviewHideBody>(ctx);
+        var body = await ReadAsync<MapReviewHideBody>(ctx);
 
         await using var conn = await db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -546,7 +562,7 @@ public static class MapReviewEndpoints
             return notFound();
 
         var review = await MapReviews.FindReviewAsync(conn, setId, reviewId, tx, ct);
-        bool moderator = MapReviews.IsModerator(user, set!.OwnerId);
+        bool moderator = MapReviews.IsModerator(user, user.CanReviewMaps && await Collaborators.IsInvolvedAsync(conn, setId, user.Id, tx, ct));
 
         if (review == null || (!moderator && review.ReviewerId != user.Id))
             return notFound();
@@ -570,11 +586,11 @@ public static class MapReviewEndpoints
     }
 
     /// <summary>
-    /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>), and
-    /// with <c>answers=1</c> the owners' answers to the caller's own reviews too (backlog 572). Every signed-in caller
-    /// gets an answer, one who owns and reviewed nothing an empty one, and a missing or unreadable <c>since</c> is
-    /// "start from now", never a refusal: the game asks in the background and keeps whatever cursor it is given. Any
-    /// <c>answers</c> value but <c>1</c> is no opt-in, so a game from before answer items exist never gets one.
+    /// The review activity on the caller's own sets after <c>since</c> (<see cref="MapReviews.ActivityAsync"/>). Opt-ins
+    /// add more: <c>answers=1</c> the owners' answers to the caller's own reviews (backlog 572), <c>uploads=1</c> what others
+    /// uploaded to the maps the caller works on, <c>invites=1</c> the caller's own open invites. Every signed-in caller
+    /// gets an answer, if an empty one, and a missing or unreadable <c>since</c> is "start from now", never a refusal: the
+    /// game asks in the background and keeps whatever cursor it is given.
     /// </summary>
     private static async Task<IResult> ActivityAsync(HttpContext ctx, Db db)
     {
@@ -586,9 +602,11 @@ public static class MapReviewEndpoints
 
         DateTime? since = MapReviews.ParseActivityCursor(ctx.Request.Query["since"].ToString());
         bool answers = ctx.Request.Query[MapReviews.ActivityAnswersParameter].ToString() == "1";
+        bool uploads = ctx.Request.Query[MapReviews.ActivityUploadsParameter].ToString() == "1";
+        bool invites = ctx.Request.Query[MapReviews.ActivityInvitesParameter].ToString() == "1";
 
         await using var conn = await db.OpenAsync(ct);
-        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, answers, ct));
+        return WireJson.Ok(await MapReviews.ActivityAsync(conn, user.Id, since, answers, uploads, invites, ct));
     }
 
     /// <summary>
@@ -654,7 +672,7 @@ public static class MapReviewEndpoints
     /// The JSON body, read with Newtonsoft as every wire route reads one; null when it is missing, unreadable, or over
     /// the route's body limit.
     /// </summary>
-    private static async Task<T?> readAsync<T>(HttpContext ctx) where T : class
+    internal static async Task<T?> ReadAsync<T>(HttpContext ctx) where T : class
     {
         try
         {

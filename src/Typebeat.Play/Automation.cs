@@ -7,8 +7,10 @@ using osu.Framework.Screens;
 using osu.Framework.Testing;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Database;
+using typebeat.Game.Input.Bindings;
 using typebeat.Game.Online.API;
 using typebeat.Game.Overlays.Notifications;
+using typebeat.Game.Rulesets.TypeBeat;
 using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.Play;
 
@@ -45,6 +47,10 @@ public static partial class Program
     [JSExport]
     public static int AutomationPlays() => game?.AutomationPlays() ?? 0;
 
+    /// <summary>The keys that a play's gestures (erase a word, select back to a typo) are on.</summary>
+    [JSExport]
+    public static string AutomationGestures() => game?.AutomationGestures() ?? "";
+
     /// <summary>How many videos are drawn (or loading) anywhere in the game.</summary>
     [JSExport]
     public static int AutomationVideos() => game?.ChildrenOfType<Video>().Count() ?? 0;
@@ -69,6 +75,10 @@ public partial class BrowserGame
     });
 
     internal int AutomationPlays() => Dependencies.Get<RealmAccess>().Run(r => r.Find<BeatmapInfo>(Beatmap.Value.BeatmapInfo.ID)?.Scores.AsEnumerable().Detach().Count ?? 0);
+
+    internal string AutomationGestures() => Dependencies.Get<RealmAccess>().Run(r => string.Join(' ', r.All<RealmKeyBinding>().ToList()
+        .Where(k => k.RulesetName == "typebeat" && k.ActionInt is (int)TypeBeatAction.EraseWord or (int)TypeBeatAction.SelectBackToTypo)
+        .OrderBy(k => k.ActionInt).Select(k => string.Join('+', k.KeyCombination.Keys))));
 
     // The player's clock is not public; read by name, the test falls back to typing without it.
     private static readonly PropertyInfo? gameplay_clock = typeof(Player).GetProperty("GameplayClockContainer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);

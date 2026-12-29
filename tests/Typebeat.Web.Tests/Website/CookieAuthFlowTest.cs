@@ -288,4 +288,17 @@ public class CookieAuthFlowTest
         return await conn.ExecuteScalarAsync<DateTime?>(
             "SELECT verified_at FROM users WHERE email = @email::citext", new { email });
     }
+
+    /// <summary>
+    /// The form cookie is sent when a link on another site is followed, as the session's is. A Strict one is left out,
+    /// so that page replaced it and every form in a tab opened earlier was answered with a 400.
+    /// </summary>
+    [Test]
+    public async Task FormCookie_IsKeptWhenALinkOnAnotherSiteIsFollowed()
+    {
+        using var response = await WebsiteFixture.Client.GetAsync("/login");
+
+        string cookie = response.Headers.GetValues("Set-Cookie").Single(c => c.Contains("Antiforgery"));
+        Assert.That(cookie, Does.Contain("samesite=lax").IgnoreCase);
+    }
 }

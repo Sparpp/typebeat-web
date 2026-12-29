@@ -1,0 +1,37 @@
+@page "/users/{id:long}/favourites"
+@model Typebeat.Web.Pages.Users.FavouritesModel
+@{
+    string url = $"/users/{Model.Owner.Id}/favourites";
+}
+
+<section class="profile-section">
+    <h1>Favourites</h1>
+    <p class="faint"><a href="/users/@Model.Owner.Id">@Model.Owner.Username</a></p>
+
+    @if (Model.Sets.Count == 0)
+    {
+        <p class="profile-empty muted">@(Model.HasPrevious ? "No more favourites" : "No favourites yet")</p>
+    }
+    else
+    {
+        <div class="card-grid">
+            @foreach (var set in Model.Sets)
+            {
+                <partial name="_BeatmapsetCard" model="set" />
+            }
+        </div>
+    }
+    @if (Model.HasPrevious || Model.HasNext)
+    {
+        <div class="show-more">
+            @if (Model.HasPrevious)
+            {
+                <a class="btn btn-ghost" href="@(Model.PageNumber == 2 ? url : $"{url}?page={Model.PageNumber - 1}")">newer</a>
+            }
+            @if (Model.HasNext)
+            {
+                <a class="btn btn-ghost" href="@url?page=@(Model.PageNumber + 1)">older</a>
+            }
+        </div>
+    }
+</section>

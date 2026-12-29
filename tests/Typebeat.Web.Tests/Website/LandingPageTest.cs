@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Net;
+using Dapper;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 using Typebeat.Web.Pages;
 using Typebeat.Web.Storage;
 
@@ -39,7 +42,7 @@ public class LandingPageTest
 
             // The covered set is inside the newest 8: cover img + preview button markup.
             Assert.That(html, Does.Contain($"/covers/{PublicSiteSeed.CoveredSetId}/1/list.jpg"));
-            Assert.That(html, Does.Contain($"data-preview=\"/previews/{PublicSiteSeed.CoveredSetId}.mp3\""));
+            Assert.That(html, Does.Contain($"data-preview=\"/previews/{PublicSiteSeed.CoveredSetId}.mp3?v=1\""));
 
             // Hidden sets must not leak onto the landing strip.
             Assert.That(html, Does.Not.Contain("Hidden Gem Nobody"));
@@ -153,6 +156,44 @@ public class LandingPageTest
             Assert.That(cachedStats, Is.EqualTo(freshStats));
             Assert.That(heroStatLinks(cachedStats), Has.Count.EqualTo(3));
         });
+    }
+
+    /// <summary>A signed-in view is not cached, but it does not count all scores every time: that takes longer with every play stored.</summary>
+    [Test]
+    public async Task Landing_SignedIn_KeepsTheCountOfScores_ForAMinute()
+    {
+        string name = "home" + Guid.NewGuid().ToString("N")[..8];
+        long userId = await WebsiteFixture.SeedUserAsync(name, $"{name}@example.com", "hunter2hunter2", verified: true);
+        var (client, _) = WebsiteFixture.CreateBrowser();
+        using var __ = client;
+        using (await WebsiteFixture.LoginAndVerifyAsync(client, name, "hunter2hunter2")) { }
+
+        async Task<int> scoresAsync()
+            => int.Parse(heroStatLinks(await client.GetStringAsync("/"))[1].Figure, NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
+
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+        await WebsiteFixture.EvictAllAsync();
+
+        int before = await scoresAsync();
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, completion, max_combo, rank, passed, ranked, mods, statistics, maximum_statistics)
+            SELECT @userId, min(id), 1, 0.5, 0.5, 1, 'F', false, false, '[]'::jsonb, '{}'::jsonb, '{}'::jsonb FROM beatmaps
+            """,
+            new { userId });
+
+        try
+        {
+            Assert.That(await scoresAsync(), Is.EqualTo(before));
+
+            await WebsiteFixture.EvictAllAsync();
+            Assert.That(await scoresAsync(), Is.EqualTo(before + 1));
+        }
+        finally
+        {
+            await conn.ExecuteAsync("DELETE FROM scores WHERE user_id = @userId", new { userId });
+        }
     }
 
     private sealed record HeroStatLink(string Href, string AriaLabel, string Figure, string Caption);

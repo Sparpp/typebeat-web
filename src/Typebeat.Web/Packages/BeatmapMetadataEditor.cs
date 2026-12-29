@@ -60,7 +60,7 @@ public static class BeatmapMetadataEditor
         foreach (var name in names)
             await conn.ExecuteAsync("UPDATE beatmaps SET version_name=@name WHERE id=@id AND set_id=@setId",
                 new { setId, id = name.Key, name = name.Value }, tx);
-        await conn.ExecuteAsync($"UPDATE beatmapsets s SET search = {PackageIngest.SearchVectorSql} FROM users u WHERE s.id=@setId AND u.id=s.owner_id", new { setId }, tx);
+        await conn.ExecuteAsync($"UPDATE beatmapsets s SET search = {PackageIngest.SearchVectorSql} WHERE s.id=@setId", new { setId }, tx);
         await conn.ExecuteAsync(
             "INSERT INTO moderation_actions(actor_id,set_id,action,note) VALUES(@actorId,@setId,'metadata_edit',@note)",
             new { actorId, setId, note = JsonConvert.SerializeObject(new { before, after = fields, oldDifficultyNames = oldNames, difficultyNames = names }) }, tx);

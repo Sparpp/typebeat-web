@@ -303,7 +303,7 @@ namespace Typebeat.Web.Packages.Lyrics
         /// <summary><paramref name="unit"/> with <paramref name="original"/> as its original, everything else kept.</summary>
         internal static TimedUnit WithOriginal(TimedUnit unit, string? original) => new TimedUnit
         {
-            Objects = unit.Objects,
+            Objects = unit.Objects.ForOriginal(unit.Original ?? unit.Text, original ?? unit.Text),
             Text = unit.Text,
             StartTime = unit.StartTime,
             EndTime = unit.EndTime,
@@ -380,8 +380,8 @@ namespace Typebeat.Web.Packages.Lyrics
                 for (int end = word + 1 == line.Units.Count ? last : start + 1; end <= last; end++)
                 {
                     // Closing marks travel with the preceding word, opening marks with the next.
-                    if (end < original.Length && ("、。，．！？!?,.」』）)]".Contains(original[end])
-                                                  || "「『（([".Contains(original[end - 1])))
+                    if (end < original.Length && ("、。，．！？!?,.」』）)]".Contains(Typeability.ToPlain(original[end]))
+                                                  || "「『（([".Contains(Typeability.ToPlain(original[end - 1]))))
                         continue;
                     string surface = original[start..end];
                     if (!OriginalLyricAlignment.Matches(surface, line.Units[word].Text, "japanese") || !match(word + 1, end))

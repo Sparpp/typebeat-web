@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Typebeat.Web.Auth;
@@ -31,13 +32,15 @@ public sealed class ForgotPasswordModel(
     // the decoy that keeps the Set-Cookie header uniform for unknown emails.
     private const long decoy_user_id = 0;
 
-    [BindProperty]
+    [BindProperty, DisplayFormat(ConvertEmptyStringToNull = false)]
     public string Email { get; set; } = string.Empty;
 
     public string? Error { get; private set; }
 
-    public IActionResult OnGet()
-        => CurrentUser is not null ? Redirect("/") : Page();
+    // Shown to a signed-in visitor too: Settings sends one here to change their password.
+    public void OnGet()
+    {
+    }
 
     public async Task<IActionResult> OnPostAsync()
     {
@@ -65,7 +68,7 @@ public sealed class ForgotPasswordModel(
         {
             try
             {
-                await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "reset", HttpContext.RequestAborted);
+                await EmailCodeFlow.IssueAndSendAsync(codes, email, user.Email, user.Id, "reset");
             }
             catch (Exception ex)
             {

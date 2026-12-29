@@ -398,6 +398,104 @@ public partial class MultiplayerRoomsTest
     }
 
     [Test]
+    public async Task AConnectionLostDuringTheChecksOfACreate_MakesNoRoom_AndKeepsThePlayerOutOfNone()
+    {
+        var (reading, read) = holdNextRestrictionRead();
+
+        var creating = rooms.CreateRoomAsync(host, host_conn, request());
+        await reading;
+        await rooms.DisconnectedAsync(host, host_conn);
+        read.SetResult();
+
+        Assert.ThrowsAsync<InvalidStateException>(() => creating);
+        Assert.That(rooms.LiveRoomIds(), Is.Empty, "no room with an absent host stays in the lounge");
+        Assert.DoesNotThrowAsync(() => rooms.CreateRoomAsync(host, "h2", request()), "the player is back on a new connection");
+    }
+
+    [Test]
+    public async Task AConnectionLostDuringTheChecksOfAJoin_JoinsNobody_AndKeepsThePlayerOutOfNone()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request());
+        var (reading, read) = holdNextRestrictionRead();
+
+        var joining = rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null);
+        await reading;
+        await rooms.DisconnectedAsync(guest, guest_conn);
+        read.SetResult();
+
+        Assert.ThrowsAsync<InvalidStateException>(() => joining);
+        Assert.That(rooms.UsersOf(created.RoomID), Is.EqualTo(new[] { host }));
+        Assert.DoesNotThrowAsync(() => rooms.CreateRoomAsync(guest, "g2", request()), "the player is back on a new connection");
+    }
+
+    [Test]
+    public async Task ARefusedCreateOrJoin_LeavesThePlayerFreeToTryAgain()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request());
+
+        Assert.ThrowsAsync<InvalidStateException>(() => rooms.CreateRoomAsync(guest, guest_conn, request(item(other_map, map_checksum))));
+        Assert.ThrowsAsync<InvalidStateException>(() => rooms.JoinRoomAsync(guest, guest_conn, created.RoomID + 1000, null));
+        Assert.DoesNotThrowAsync(() => rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null));
+    }
+
+    [Test]
+    public async Task AConnectionLostWhileAJoinWaitsItsTurn_LeavesNoGhost()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request());
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The host's change holds the room's gate until its row write returns.
+        store.OnUpdateRoom = () =>
+        {
+            store.OnUpdateRoom = null;
+            return write.Task;
+        };
+
+        var settings = created.Settings.Clone();
+        settings.Name = "renamed";
+
+        var changing = rooms.ChangeSettingsAsync(host, host_conn, settings);
+        var joining = rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null);
+        Assert.That(joining.IsCompleted, Is.False, "waiting on the gate");
+
+        await rooms.DisconnectedAsync(guest, guest_conn);
+        write.SetResult();
+        await changing;
+
+        Assert.ThrowsAsync<InvalidStateException>(() => joining);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rooms.UsersOf(created.RoomID), Is.EqualTo(new[] { host }));
+            Assert.That(fanout.Methods(host_conn), Does.Not.Contain("UserJoined"));
+        });
+
+        Assert.DoesNotThrowAsync(() => rooms.JoinRoomAsync(guest, "g2", created.RoomID, null), "the player is back on a new connection");
+    }
+
+    [Test]
+    public async Task AConnectionLostWhileItsJoinIsBeingWritten_LeavesTheRoomAfterIt()
+    {
+        var created = await rooms.CreateRoomAsync(host, host_conn, request());
+        var write = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        store.OnUpdateRoom = () =>
+        {
+            store.OnUpdateRoom = null;
+            return write.Task;
+        };
+
+        var joining = rooms.JoinRoomAsync(guest, guest_conn, created.RoomID, null);
+        var leaving = rooms.DisconnectedAsync(guest, guest_conn);
+        write.SetResult();
+        await joining;
+        await leaving;
+
+        Assert.That(rooms.UsersOf(created.RoomID), Is.EqualTo(new[] { host }));
+        Assert.DoesNotThrowAsync(() => rooms.JoinRoomAsync(guest, "g2", created.RoomID, null));
+    }
+
+    [Test]
     public async Task Kick_IsTheHostsAlone_AndFreesTheKickedUser()
     {
         var created = await joinedRoomAsync();
@@ -826,6 +924,22 @@ public partial class MultiplayerRoomsTest
         await Task.Yield();
         throw new InvalidOperationException("the database is away");
     };
+
+    /// <summary>The next restriction read waits: the first task ends when it has begun, and the source lets it go on.</summary>
+    private (Task Reading, TaskCompletionSource Read) holdNextRestrictionRead()
+    {
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        restrictions.OnRead = () =>
+        {
+            restrictions.OnRead = null;
+            reading.SetResult();
+            return read.Task;
+        };
+
+        return (reading.Task, read);
+    }
 
     private async Task<MultiplayerRoom> joinedRoomAsync()
     {

@@ -68,6 +68,8 @@ public static class BeatmapLanguages
         "arabic",
         // The game's persisted id 36: Taiwanese Hokkien (Taigi).
         "taiwanese",
+        // The game's persisted id 37.
+        "vietnamese",
     ];
 
     private static readonly HashSet<string> canonical = new(All, StringComparer.Ordinal);
@@ -97,9 +99,15 @@ public static class BeatmapLanguages
         ["la"] = "latin", ["lat"] = "latin", ["latina"] = "latin",
         ["ar"] = "arabic", ["ara"] = "arabic", ["arabi"] = "arabic",
         ["عربي"] = "arabic", ["العربية"] = "arabic",
+        ["af"] = "afrikaans", ["bar"] = "bavarian", ["da"] = "danish", ["nl"] = "dutch", ["nds"] = "lowgerman",
+        ["no"] = "norwegian", ["gsw"] = "swissgerman", ["be"] = "belarusian", ["bg"] = "bulgarian", ["hr"] = "croatian",
+        ["cs"] = "czech", ["sr"] = "serbian", ["sk"] = "slovak", ["uk"] = "ukrainian", ["fi"] = "finnish",
+        ["hu"] = "hungarian", ["ca"] = "catalan", ["nap"] = "neapolitan", ["pt"] = "portuguese", ["ro"] = "romanian",
         ["taigi"] = "taiwanese", ["hokkien"] = "taiwanese", ["minnan"] = "taiwanese",
         ["nan"] = "taiwanese", ["台語"] = "taiwanese", ["臺語"] = "taiwanese",
         ["台语"] = "taiwanese",
+        ["vi"] = "vietnamese", ["vie"] = "vietnamese", ["vn"] = "vietnamese",
+        ["viet"] = "vietnamese", ["việt"] = "vietnamese",
     };
 
     /// <summary>True when <paramref name="value"/> is exactly a stored canonical name.</summary>
@@ -265,6 +273,7 @@ public static class BeatmapLanguages
         "arabic" => "ar",
         // Min Nan, the ISO 639-3 code Taiwanese Hokkien is tagged with.
         "taiwanese" => "nan",
+        "vietnamese" => "vi",
         _ => null,
     };
 

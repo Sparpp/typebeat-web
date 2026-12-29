@@ -307,6 +307,18 @@ public class ReplayViewsTest
     }
 
     [Test]
+    public void TheChart_CountsOneViewAsAView()
+    {
+        var chart = ReplayViews.Chart([new ReplayViews.MonthViews(new DateOnly(2026, 5, 1), 1)]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(chart.Caption, Does.EndWith(" 1 view"));
+            Assert.That(chart.Tooltip(chart.Bars[0]), Is.EqualTo("May 2026: 1 view"));
+        });
+    }
+
+    [Test]
     [Order(10)]
     public async Task TheChart_BucketsTheViewsByMonth()
     {

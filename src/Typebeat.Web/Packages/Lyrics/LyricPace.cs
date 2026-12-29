@@ -524,6 +524,18 @@ public static class LyricPace
     /// cell of <c>beatmaps.ratings</c> gains the map's unique memorizable characters (<c>uc</c>), so no
     /// migration comes with it. <c>PerformancePoints.VERSION</c> bumps to 28 in the same change.</para>
     ///
+    /// <para>v35 = the reading of a Japanese word is divided over its characters between syllables only (今日 was
+    /// き and ょう, which "kyou" could not type). As at v32 only the Polyglot cells, counts and combo of the
+    /// Japanese maps with such a word move, and the pp of the Polyglot plays there. The pp formula is unchanged.</para>
+    ///
+    /// <para>v36 = PR 73 (the game's difficulty calculator moves to version 21). A line break costs one
+    /// character unless the pause after it is longer than 1.8 seconds, and how easy a word is to type is read
+    /// across it, so splitting a lyric over more lines no longer changes its rating. Repeated text, the length
+    /// bonus, easy text and hard parts late in a map are weighed again, a hold's end merges with the next key
+    /// gradually, and Hard Rock adds stars by the timing windows it adds. The difficult characters (<c>dc</c>)
+    /// count every character by how hard its part of the map is. Every rating can move, and no migration comes
+    /// with it. <c>PerformancePoints.VERSION</c> bumps to 29 in the same change.</para>
+    ///
     /// <para>The paragraph below is now SPENT HISTORY, kept because it explains what v9 dragged
     /// along with it. It was NOT bumped for the punctuation change (backlog 59) at the time. The
     /// arithmetic now
@@ -536,7 +548,7 @@ public static class LyricPace
     /// what kept the backfill away from them: existing rows were not touched, and only a re-upload
     /// re-derived. v9 is that moment, so no deferral remains.</para>
     /// </summary>
-    public const int VERSION = 34;
+    public const int VERSION = 36;
 
     /// <summary>
     /// Typeable cells per word, the typing-test convention. Same 5 as the game's

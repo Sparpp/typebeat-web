@@ -7,8 +7,8 @@ namespace Typebeat.Web.Social;
 /// <summary>
 /// The map review change log (backlog 585, 074_map_review_changes.sql): one row for every change to a review, so the
 /// Discord bot can keep a living post of each review in the map's forum thread. <see cref="RecordAsync"/> is called by
-/// every review write in Endpoints/MapReviewEndpoints.cs; the reads here serve the bot's routes in
-/// Endpoints/BuddyReviewEndpoints.cs.
+/// every review write in Endpoints/MapReviewEndpoints.cs, and the database records a restriction of a review's author
+/// itself (094_restricted_reviews.sql); the reads here serve the bot's routes in Endpoints/BuddyReviewEndpoints.cs.
 ///
 /// <para>
 /// A change row carries no content. The feed answers with each named review's state as it is NOW, so a bot that reads
@@ -35,7 +35,7 @@ public static class MapReviewChanges
     /// <summary>The owner showed a hidden review in their tray again.</summary>
     public const string ActionShow = "show";
 
-    /// <summary>Its author or a moderator deleted the review.</summary>
+    /// <summary>Its author or a moderator deleted the review, or its author was restricted.</summary>
     public const string ActionDelete = "delete";
 
     /// <summary>
@@ -77,16 +77,14 @@ public static class MapReviewChanges
     /// </summary>
     public static async Task<long[]> CurrentReviewIdsAsync(NpgsqlConnection conn, long setId, CancellationToken ct)
         => (await conn.QueryAsync<long>(new CommandDefinition(
-            """
-            SELECT r.id
-            FROM map_reviews r
-            JOIN users u ON u.id = r.reviewer_id
-            WHERE r.set_id = @setId AND r.deleted_at IS NULL AND NOT u.restricted
-              AND r.version_no = (SELECT COALESCE(max(v.version_no), 0)
-                                    FROM set_versions v
-                                   WHERE v.set_id = @setId AND v.uploader_id IS NOT NULL)
-            ORDER BY r.id
-            """,
+            $"""
+             SELECT r.id
+             FROM map_reviews r
+             JOIN users u ON u.id = r.reviewer_id
+             WHERE r.set_id = @setId AND r.deleted_at IS NULL AND NOT u.restricted
+               AND r.version_no = {MapReviews.RoundSql("@setId")}
+             ORDER BY r.id
+             """,
             new { setId }, cancellationToken: ct))).ToArray();
 
     /// <summary>
@@ -99,19 +97,17 @@ public static class MapReviewChanges
             return [];
 
         var reviews = (await conn.QueryAsync<ReviewState>(new CommandDefinition(
-            """
-            SELECT r.id AS Id, r.set_id AS SetId, r.reviewer_id AS ReviewerId, u.username::text AS Reviewer,
-                   r.version_no AS VersionNo,
-                   (SELECT COALESCE(max(v.version_no), 0)
-                      FROM set_versions v
-                     WHERE v.set_id = r.set_id AND v.uploader_id IS NOT NULL) AS Round,
-                   (r.deleted_at IS NOT NULL OR u.restricted) AS Deleted,
-                   r.hidden_at IS NOT NULL AS Hidden,
-                   (SELECT min(c.id) FROM map_review_changes c WHERE c.review_id = r.id) AS FirstChangeId
-            FROM map_reviews r
-            JOIN users u ON u.id = r.reviewer_id
-            WHERE r.id = ANY(@reviewIds)
-            """,
+            $"""
+             SELECT r.id AS Id, r.set_id AS SetId, r.reviewer_id AS ReviewerId, u.username::text AS Reviewer,
+                    r.version_no AS VersionNo,
+                    {MapReviews.RoundSql("r.set_id")} AS Round,
+                    (r.deleted_at IS NOT NULL OR u.restricted) AS Deleted,
+                    r.hidden_at IS NOT NULL AS Hidden,
+                    (SELECT min(c.id) FROM map_review_changes c WHERE c.review_id = r.id) AS FirstChangeId
+             FROM map_reviews r
+             JOIN users u ON u.id = r.reviewer_id
+             WHERE r.id = ANY(@reviewIds)
+             """,
             new { reviewIds }, cancellationToken: ct))).ToDictionary(r => r.Id);
 
         var flags = (await conn.QueryAsync<FlagState>(new CommandDefinition(
@@ -190,8 +186,8 @@ public static class MapReviewChanges
         public int Round { get; set; }
 
         /// <summary>
-        /// Whether the review belongs to the set's current round. False once a newer version is uploaded: the review is
-        /// then read-only (no flag can be added, edited, withdrawn or answered), so its post is frozen.
+        /// Whether the review belongs to the set's current round. False once the owner uploads a newer version: the review
+        /// is then read-only (no flag can be added, edited, withdrawn or answered), so its post is frozen.
         /// </summary>
         [JsonProperty("current")]
         public bool Current => Round > 0 && VersionNo == Round;
@@ -266,7 +262,7 @@ public static class MapReviewChanges
         public int? BoundaryIndex { get; set; }
 
         [JsonProperty("wordText")]
-        public string? WordText { get; set; }
+        public string? WordText { get; set => field = value == null ? null : Packages.Lyrics.Typeability.Escape(value); } // shown as is
 
         /// <summary>The time of the flagged spot: a word's start, end or cut, or a line's start.</summary>
         [JsonProperty("anchorMs")]
@@ -285,7 +281,7 @@ public static class MapReviewChanges
         public int? TargetCount { get; set; }
 
         [JsonProperty("targetSplit")]
-        public string? TargetSplit { get; set; }
+        public string? TargetSplit { get; set => field = value == null ? null : Packages.Lyrics.Typeability.Escape(value); }
 
         /// <summary>The reviewer's note, or their comment on a timing flag.</summary>
         [JsonProperty("text")]

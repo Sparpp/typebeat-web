@@ -4,6 +4,7 @@ using Typebeat.Web;
 using Typebeat.Web.Scoring;
 using PerformancePoints = Typebeat.Web.Scoring.PerformancePoints;
 using typebeat.Game.Beatmaps;
+using typebeat.Game.Rulesets.Mods;
 using typebeat.Game.Rulesets.Scoring;
 using typebeat.Game.Rulesets.TypeBeat.Gameplay;
 using typebeat.Game.Rulesets.TypeBeat.Scoring;
@@ -63,7 +64,21 @@ public sealed record StoredScore(
     // scores.replay_pruned_at IS NOT NULL (042_replay_retention.sql): the server's housekeeping
     // deleted this row's replay under its retention rule, so HasReplay is false for a reason that
     // is NOT "never uploaded". APPENDED for the same positional-mapping reason as Ratings.
-    bool ReplayPruned = false)
+    bool ReplayPruned = false,
+    // scores.discord_held and scores.pp_version, read only so an apply can tell whether the row is
+    // still the one the sweep read. Appended, like the two above.
+    bool DiscordHeld = false,
+    int PpVersion = 0,
+    // Whether the site hands this map out to anybody: its set is published and the difficulty is still
+    // in it (beatmaps.filename is only set on those). True for an offline score, which has no beatmap
+    // row to say otherwise.
+    bool MapServed = true,
+    // What else a price is made of (Scoring/PerformancePoints.ForScore): beatmaps.played_duration_s, the
+    // status of the set, as a play on a loved one is worth no pp, and its language. Null when not known,
+    // which prices as PpBackfill does on a map that is not measured yet and as on a ranked set.
+    double? PlayedDurationS = null,
+    string? SetStatus = null,
+    string? SetLanguage = null)
 {
     /// <summary>
     /// Whether this row was judged on a LADDER THIS CODE NO LONGER HAS, i.e. whether reproducing it
@@ -301,6 +316,19 @@ public enum SkipReason
     UndecodableReplay,
 
     /// <summary>
+    /// The row names a stored replay and the site answers that there is none for us: its player is
+    /// restricted, or the file is gone from the store. Nothing is known about the bytes.
+    /// </summary>
+    ReplayNotServed,
+
+    /// <summary>
+    /// The replay could not be downloaded, after several attempts: the site was unreachable, over its
+    /// limit or answering with an error. Like <see cref="BeatmapUnavailable"/> a fact about this run and
+    /// not about the row, so a supersede APPLY refuses to proceed while any are outstanding.
+    /// </summary>
+    ReplayNotFetched,
+
+    /// <summary>
     /// The .osu the run was judged against is not in any package the tool could fetch, but the
     /// row's beatmap still hashes to it. So the map has NOT changed and this is a fetch failure:
     /// a cold cache, an unreachable site, a package route that 404s. It is fixable by re-running
@@ -318,6 +346,14 @@ public enum SkipReason
     /// and retrying cannot change it.
     /// </summary>
     BeatmapReuploaded,
+
+    /// <summary>
+    /// The row's beatmap still hashes to what the replay names, but the site does not hand it out: the
+    /// set was deleted, removed or hidden, or the difficulty was dropped from it
+    /// (<see cref="StoredScore.MapServed"/>). So the package answering 404, or not holding the map, is
+    /// the site working as meant and not a fetch failure, and running again cannot change it.
+    /// </summary>
+    BeatmapWithdrawn,
 
     /// <summary>
     /// The .osr holds no typing frames at all, so the run it describes was never recorded. Scores
@@ -440,9 +476,12 @@ public sealed record RecalcResult(
     public bool Unreplayable => Skip is SkipReason.NoReplay
                                      or SkipReason.ReplayPruned
                                      or SkipReason.UndecodableReplay
+                                     or SkipReason.ReplayNotServed
+                                     or SkipReason.ReplayNotFetched
                                      or SkipReason.EmptyReplay
                                      or SkipReason.BeatmapUnavailable
                                      or SkipReason.BeatmapReuploaded
+                                     or SkipReason.BeatmapWithdrawn
                                      or SkipReason.FailedRun;
 
     public bool Moves =>
@@ -1004,6 +1043,34 @@ public static class Recalculation
     private static readonly IReadOnlyList<SearchedEra> deferred_typo_search =
         EraSearch.Where(era => era.Typo == live_typo_rule).ToArray();
 
+    /// <summary>
+    /// <see cref="EraSearchFor"/> without the candidates that cannot answer differently from an earlier
+    /// one, so the same candidate is found in the same order with fewer replays:
+    ///
+    /// <list type="bullet">
+    /// <item>the second worth arm, always: the worth only weighs the finished account, and never moves
+    /// the <c>statistics</c> and <c>max_combo</c> a candidate is compared on;</item>
+    /// <item>the second rate arm, when the play has no rate mod for it to scale by
+    /// (<c>TypingEngineMods.Apply</c> skips <see cref="ModRateAdjust"/> and nothing else).</item>
+    /// </list>
+    /// </summary>
+    internal static IReadOnlyList<SearchedEra> DistinctErasFor(StoredScore stored, IReadOnlyList<Mod> mods)
+        => (stored.ProvablyJudgedUnderTheDeferredTypoRule, mods.Any(m => m is ModRateAdjust)) switch
+        {
+            (true, true) => deferred_typo_with_rate,
+            (true, false) => deferred_typo_without_rate,
+            (false, true) => all_with_rate,
+            (false, false) => all_without_rate,
+        };
+
+    private static readonly SearchedEra[] all_with_rate = distinct(EraSearch, rateMatters: true);
+    private static readonly SearchedEra[] all_without_rate = distinct(EraSearch, rateMatters: false);
+    private static readonly SearchedEra[] deferred_typo_with_rate = distinct(deferred_typo_search, rateMatters: true);
+    private static readonly SearchedEra[] deferred_typo_without_rate = distinct(deferred_typo_search, rateMatters: false);
+
+    private static SearchedEra[] distinct(IReadOnlyList<SearchedEra> eras, bool rateMatters)
+        => eras.DistinctBy(era => era with { Worth = stored_era_worth_rule, Rate = rateMatters ? era.Rate : stored_era_rate_rule }).ToArray();
+
     /// <param name="backfillMistypes">
     /// Whether to introduce a mistype count into rows that predate the stat. Off by default, and
     /// deliberately: those rows were played by a client that never counted wrong keypresses, so
@@ -1025,6 +1092,9 @@ public static class Recalculation
 
         if (decoded is null)
             return Skipped(stored, SkipReason.UndecodableReplay, null, mode);
+
+        if (decoded.Undelivered != SkipReason.None)
+            return Skipped(stored, decoded.Undelivered, null, mode);
 
         if (decoded.Score is not Score score || decoded.Playable is not IBeatmap playable)
             return Skipped(stored, MissingBeatmapReason(stored, decoded.MissingBeatmapHash), decoded.MissingBeatmapHash, mode);
@@ -1132,7 +1202,7 @@ public static class Recalculation
 
         if (!reproduced)
         {
-            foreach (var candidate in EraSearchFor(stored))
+            foreach (var candidate in DistinctErasFor(stored, mods))
             {
                 if (candidate == startingPoint)
                     continue;
@@ -1229,17 +1299,12 @@ public static class Recalculation
         //    every halfway combination is one no client has ever run: a score judged with today's
         //    tiers and yesterday's combo rule could not be reproduced by replaying it anywhere,
         //    which is the property the whole tool is built on.
-        var newRule = TypeBeatReplayScorer.Score(
-            playable,
-            mods,
-            score.Replay,
-            live_typo_rule,
-            mode == RecalcMode.Supersede ? live_combo_rule : era.Combo,
-            mode == RecalcMode.Supersede ? live_space_rule : era.Space,
-            mode == RecalcMode.Supersede ? live_rate_rule : era.Rate,
-            offTimeRule: mode == RecalcMode.Supersede ? live_off_time_rule : era.OffTime,
-            creditRule: mode == RecalcMode.Supersede ? live_credit_rule : era.Credit,
-            worthRule: mode == RecalcMode.Supersede ? live_worth_rule : era.Worth);
+        var newEra = mode == RecalcMode.Supersede
+            ? new SearchedEra(live_space_rule, live_rate_rule, live_combo_rule, live_typo_rule, live_off_time_rule, live_credit_rule, live_worth_rule)
+            : era with { Typo = live_typo_rule };
+
+        // The arm above already is this one for a row judged under today's typo rule.
+        var newRule = newEra == era ? oldRule : ScoreUnder(newEra);
 
         var statistics = WireCounts.From(newRule.Statistics);
         var maximumStatistics = WireCounts.From(newRule.MaximumStatistics);
@@ -1272,7 +1337,16 @@ public static class Recalculation
 
         // 3. Everything the server derives from the statistics, through the server's own contract,
         //    following ScoreEndpoints.SubmitScore step for step.
-        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, newRule.MaxCombo);
+        var storedMods = ScoreMods.Parse(stored.ModsJson);
+        var ratings = BeatmapRatings.Parse(stored.Ratings);
+
+        // A Japanese Polyglot play's combo grows by each character's minimum inputs, which its maximum
+        // statistics do not say: the map does (PolyglotSummary.ComboMaximum).
+        int? comboMaximum = PerformancePoints.IsPolyglot(storedMods)
+            ? ratings?.Polyglot?.ComboMaximum(PerformancePoints.IsLiterate(storedMods))
+            : null;
+
+        var recomputed = ScoringContract.Recompute(statistics, maximumStatistics, newRule.MaxCombo, comboMaximum);
 
         // THE CEILING IS PRICED FROM THE ROW'S STORED MODS, and it bounds a total the re-derivation
         // computed from the REPLAY's mod list, so the two sources have to be kept in mind together
@@ -1290,7 +1364,12 @@ public static class Recalculation
         //
         // An acronym the table does not know at all falls to UNKNOWN_MOD_MULTIPLIER = 2.0, which is
         // an UPPER bound, so an unrecognised mod also errs loose rather than tight.
-        double modMultiplier = ModMultiplier.MaxForStack(ScoreMods.Parse(stored.ModsJson).Select(m => ((string?)m.Acronym, m.Rate)));
+        //
+        // THE CLASSIC MARK is not in the replay: the server put it on the row afterwards and took 5
+        // percent off the total then (SetRankClassicMark). So the run is bounded without it, and the
+        // total it comes to is reduced the same way.
+        bool marked = SetRankClassicMark.IsMarked(storedMods);
+        double modMultiplier = ModMultiplier.MaxForStack(storedMods.Where(m => !SetRankClassicMark.IsMarked([m])).Select(m => ((string?)m.Acronym, m.Rate)));
         long modCeiling = ModMultiplier.TotalScoreCeiling(newRule.TotalScoreWithoutMods, modMultiplier);
 
         bool withinBounds = ScoringContract.TotalScoreWithinBounds(newRule.TotalScoreWithoutMods, recomputed)
@@ -1301,7 +1380,8 @@ public static class Recalculation
         double accuracy = fullyJudged ? recomputed.Accuracy : recomputed.JudgedAccuracy;
 
         // Reproduce: base score times the multiplier this row was actually priced with (see above),
-        // which is exactly newRule.TotalScore whenever the multiplier has not been retuned since.
+        // which is exactly newRule.TotalScore whenever the multiplier has not been retuned since. The
+        // Classic mark's 5 percent is already in it.
         //
         // Supersede: newRule.TotalScore as the score processor produced it, i.e. TODAY's multiplier.
         // A superseded row has to be a score today's client could put on the wire, and carrying a
@@ -1309,13 +1389,15 @@ public static class Recalculation
         // cannot use the recovered ratio: that ratio is only a multiplier when the two totals came
         // off the same ladder, which under a supersede sweep is exactly what is not true.
         long multiplied = mode == RecalcMode.Supersede
-            ? newRule.TotalScore
+            ? reduced(newRule.TotalScore)
             : (long)Math.Round(newRule.TotalScoreWithoutMods * storedMultiplier, MidpointRounding.AwayFromZero);
 
-        long totalScore = withinBounds ? multiplied : recomputed.TotalScoreCeiling;
+        long totalScore = withinBounds ? multiplied : reduced(recomputed.TotalScoreCeiling);
+
+        long reduced(long total) => marked ? SetRankClassicMark.RepricedTotal(total) : total;
 
         double appliedMultiplier = mode == RecalcMode.Supersede
-            ? (newRule.TotalScoreWithoutMods > 0 ? (double)newRule.TotalScore / newRule.TotalScoreWithoutMods : 1)
+            ? (newRule.TotalScoreWithoutMods > 0 ? (double)multiplied / newRule.TotalScoreWithoutMods : 1)
             : storedMultiplier;
 
         int maxCombo = Math.Clamp(newRule.MaxCombo, 0, recomputed.TheoreticalMaxCombo);
@@ -1325,28 +1407,37 @@ public static class Recalculation
         // submission) are not re-derivable from a replay, so a row that was unranked for one of them
         // must not be handed its rank back by this tool; a row whose statistics stop being valid,
         // or whose total stops being justifiable, must lose it.
-        bool ranked = stored.Ranked && recomputed.StatisticsValid && withinBounds && fullyJudged;
+        bool holds = recomputed.StatisticsValid && withinBounds && fullyJudged;
+        bool ranked = stored.Ranked && holds;
+
+        // Only a ranked set's plays are worth pp. A ranked play keeps its price while its set is off the
+        // rankings, as PpBackfill has it, and a held one has a price before it counts.
+        bool earnsPp(bool isRanked, bool isHeld) => (isRanked && stored.SetStatus != "loved") || (isHeld && stored.SetStatus == "ranked");
 
         // What the OLD statistics are worth under today's formula: the baseline the rule change is
         // measured against, independent of any drift the stored pp already carried.
-        var oldRecomputed = ScoringContract.Recompute(oldStatistics, WireCounts.From(oldRule.MaximumStatistics), oldRule.MaxCombo);
+        var oldRecomputed = ScoringContract.Recompute(oldStatistics, WireCounts.From(oldRule.MaximumStatistics), oldRule.MaxCombo, comboMaximum);
         double oldAccuracy = oldRecomputed.AccuracyProgress >= 1 ? oldRecomputed.Accuracy : oldRecomputed.JudgedAccuracy;
 
         var (oldPp, _) = PerformancePoints.ForScore(
-            stored.Ranked,
-            ScoreMods.Parse(stored.ModsJson),
+            earnsPp(stored.Ranked, stored.DiscordHeld),
+            storedMods,
             PerformancePoints.CountNotes(preMistypeEra && !backfillMistypes ? WithoutMistypes(oldStatistics) : oldStatistics),
             oldAccuracy,
             oldRule.MaxCombo,
-            BeatmapRatings.Parse(stored.Ratings));
+            ratings,
+            stored.PlayedDurationS ?? double.PositiveInfinity,
+            stored.SetLanguage);
 
         var (pp, ppSettled) = PerformancePoints.ForScore(
-            ranked,
-            ScoreMods.Parse(stored.ModsJson),
+            earnsPp(ranked, stored.DiscordHeld && holds),
+            storedMods,
             PerformancePoints.CountNotes(statistics),
             accuracy,
             maxCombo,
-            BeatmapRatings.Parse(stored.Ratings));
+            ratings,
+            stored.PlayedDurationS ?? double.PositiveInfinity,
+            stored.SetLanguage);
 
         return new RecalcResult(
             stored,
@@ -1469,14 +1560,17 @@ public static class Recalculation
     /// tool could ever fix it. If the row's map still hashes to what the replay names, the package
     /// simply was not fetched (cold cache, unreachable site) and the sweep is INCOMPLETE rather than
     /// blocked. If it hashes to something else, the set was re-uploaded and the exact .osu the run
-    /// was judged on is gone for good.
+    /// was judged on is gone for good. If it hashes the same and the site hands it out to nobody, there
+    /// is nothing to fetch either.
     /// </summary>
     private static SkipReason MissingBeatmapReason(StoredScore stored, string? wantedHash)
         => !string.IsNullOrEmpty(stored.CurrentChecksumMd5)
            && !string.IsNullOrEmpty(wantedHash)
            && !string.Equals(stored.CurrentChecksumMd5, wantedHash, StringComparison.OrdinalIgnoreCase)
             ? SkipReason.BeatmapReuploaded
-            : SkipReason.BeatmapUnavailable;
+            : stored.MapServed
+                ? SkipReason.BeatmapUnavailable
+                : SkipReason.BeatmapWithdrawn;
 
     private static Dictionary<string, int> WithoutMistypes(IReadOnlyDictionary<string, int> counts)
     {

@@ -112,8 +112,8 @@ public static class CommentEndpoints
 
     private static Task<SetRow?> findSetAsync(Npgsql.NpgsqlConnection conn, long setId, CancellationToken ct)
         => conn.QuerySingleOrDefaultAsync<SetRow?>(new CommandDefinition(
-            """
-            SELECT s.id AS Id, s.owner_id AS OwnerId, s.artist AS Artist, s.title AS Title, s.status AS Status
+            $"""
+            SELECT s.id AS Id, s.owner_id AS OwnerId, {MetadataDisplay.RomanizedSql("s", "artist")} AS Artist, {MetadataDisplay.RomanizedSql("s", "title")} AS Title, s.status AS Status
             FROM beatmapsets s
             WHERE s.id = @setId
             """,

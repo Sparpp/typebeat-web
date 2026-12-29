@@ -47,6 +47,9 @@ namespace Realms
     {
         public readonly List<RealmObjectBase> Added = new List<RealmObjectBase>();
         public readonly List<(RealmObjectBase Item, int Index)> Removed = new List<(RealmObjectBase, int)>();
+
+        /// <summary>The links and lists that removing an object changed, with what they were.</summary>
+        public readonly List<(object Item, ModelProperty Property, object? Value)> Unlinked = new List<(object, ModelProperty, object?)>();
     }
 
     /// <summary>
@@ -154,9 +157,14 @@ namespace Realms
             {
                 if (tx.Added.Contains(item)) continue;
 
-                item.Removed = false;
-                TableFor(item.GetType()).Insert(item, index);
+                markRemoved(item, false);
+
+                if (!ModelInfo.For(item.GetType()).Embedded)
+                    TableFor(item.GetType()).Insert(item, index);
             }
+
+            foreach (var (item, property, value) in Enumerable.Reverse(tx.Unlinked))
+                property.Set(item, value);
         }
 
         private void requireWrite()
@@ -165,12 +173,17 @@ namespace Realms
                 throw new InvalidOperationException("Cannot modify managed objects outside of a write transaction.");
         }
 
+        private bool isStored(RealmObjectBase item) => item.Owner == this && !item.Removed && item.Row == null;
+
         public RealmObjectBase Add(RealmObjectBase item, bool update)
         {
             requireWrite();
 
-            if (item.Owner == this && !item.Removed)
+            if (isStored(item))
                 return item;
+
+            if (item.Row is RealmObjectBase row && isStored(row))
+                return row;
 
             var info = ModelInfo.For(item.GetType());
             if (info.Embedded)
@@ -185,11 +198,13 @@ namespace Realms
 
                 copyInto(existing, item, update);
                 item.Owner = this;
+                item.Row = existing;
                 return existing;
             }
 
             item.Owner = this;
             item.Removed = false;
+            item.Row = null;
             ownLists(item, info);
             table.Insert(item);
             Current!.Added.Add(item);
@@ -209,10 +224,15 @@ namespace Realms
                 if (p.Kind is not (PropertyKind.ValueList or PropertyKind.ObjectList or PropertyKind.EmbeddedList) || p.GetList(item) is not IList list)
                     continue;
 
-                var own = (IList)Activator.CreateInstance(list.GetType())!;
-                foreach (var element in list) own.Add(element);
-                p.Set(item, own);
+                p.Set(item, copyOf(list));
             }
+        }
+
+        private static IList copyOf(IList list)
+        {
+            var copy = (IList)Activator.CreateInstance(list.GetType())!;
+            foreach (var element in list) copy.Add(element);
+            return copy;
         }
 
         private void copyInto(RealmObjectBase target, RealmObjectBase source, bool update)
@@ -251,7 +271,7 @@ namespace Realms
                 switch (p.Kind)
                 {
                     case PropertyKind.Object:
-                        if (p.Get(item) is RealmObjectBase child && !(child.Owner == this && !child.Removed))
+                        if (p.Get(item) is RealmObjectBase child && !isStored(child))
                         {
                             var managed = Add(child, update);
                             if (!ReferenceEquals(managed, child)) p.Set(item, managed);
@@ -274,7 +294,7 @@ namespace Realms
                         {
                             for (int i = 0; i < list.Count; i++)
                             {
-                                if (list[i] is RealmObjectBase element && !(element.Owner == this && !element.Removed))
+                                if (list[i] is RealmObjectBase element && !isStored(element))
                                 {
                                     var managed = Add(element, update);
                                     if (!ReferenceEquals(managed, element)) list[i] = managed;
@@ -325,28 +345,29 @@ namespace Realms
 
             if (ModelInfo.For(item.GetType()).Embedded)
             {
+                Current!.Removed.Add((item, -1));
                 detachEmbedded(item);
-                markRemoved(item);
+                markRemoved(item, true);
                 return;
             }
 
             int index = TableFor(item.GetType()).Delete(item);
             Current!.Removed.Add((item, index));
-            markRemoved(item);
+            markRemoved(item, true);
             unlink(item);
         }
 
-        private static void markRemoved(RealmObjectBase item)
+        private static void markRemoved(RealmObjectBase item, bool removed)
         {
-            item.Removed = true;
+            item.Removed = removed;
 
             foreach (var p in ModelInfo.For(item.GetType()).Properties)
             {
                 if (p.Kind == PropertyKind.Embedded && p.Get(item) is RealmObjectBase embedded)
-                    markRemoved(embedded);
+                    markRemoved(embedded, removed);
                 else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
                     foreach (var e in list.OfType<RealmObjectBase>())
-                        markRemoved(e);
+                        markRemoved(e, removed);
             }
         }
 
@@ -367,7 +388,24 @@ namespace Realms
             }
         }
 
-        private static void unlinkFrom(object item, RealmObjectBase removed, Type removedType)
+        /// <summary>
+        /// Takes an object out of a list, which is another one from then on: whoever is going through it goes through all of
+        /// it, as Realm lets them while it is written to.
+        /// </summary>
+        private void takeOut(object item, ModelProperty property, IList list, RealmObjectBase removed)
+        {
+            var rest = copyOf(list);
+            while (rest.Contains(removed)) rest.Remove(removed);
+            setLink(item, property, rest);
+        }
+
+        private void setLink(object item, ModelProperty property, object? value)
+        {
+            Current!.Unlinked.Add((item, property, property.Get(item)));
+            property.Set(item, value);
+        }
+
+        private void unlinkFrom(object item, RealmObjectBase removed, Type removedType)
         {
             foreach (var p in ModelInfo.For(item.GetType()).Properties)
             {
@@ -375,12 +413,12 @@ namespace Realms
                 {
                     case PropertyKind.Object:
                         if (p.ValueType.IsAssignableFrom(removedType) && ReferenceEquals(p.Get(item), removed))
-                            p.Set(item, null);
+                            setLink(item, p, null);
                         break;
 
                     case PropertyKind.ObjectList:
-                        if (p.ElementType!.IsAssignableFrom(removedType) && p.GetList(item) is IList list)
-                            while (list.Contains(removed)) list.Remove(removed);
+                        if (p.ElementType!.IsAssignableFrom(removedType) && p.GetList(item) is IList list && list.Contains(removed))
+                            takeOut(item, p, list, removed);
                         break;
 
                     case PropertyKind.Embedded:
@@ -406,7 +444,7 @@ namespace Realms
             }
         }
 
-        private static bool detachEmbeddedFrom(object item, RealmObjectBase embedded)
+        private bool detachEmbeddedFrom(object item, RealmObjectBase embedded)
         {
             foreach (var p in ModelInfo.For(item.GetType()).Properties)
             {
@@ -415,7 +453,7 @@ namespace Realms
                     var value = p.Get(item);
                     if (ReferenceEquals(value, embedded))
                     {
-                        p.Set(item, null);
+                        setLink(item, p, null);
                         return true;
                     }
 
@@ -425,7 +463,7 @@ namespace Realms
                 {
                     if (list.Contains(embedded))
                     {
-                        list.Remove(embedded);
+                        takeOut(item, p, list, embedded);
                         return true;
                     }
 
@@ -465,55 +503,117 @@ namespace Realms
         }
 
         /// <summary>
+        /// Who refers to what, by type and property, while <see cref="WhileUnchanged{T}"/> runs.
+        /// </summary>
+        private Dictionary<(Type, string), object>? referrers;
+
+        /// <summary>
+        /// Runs something that only reads and may ask many objects for what refers to them, for which every stored object is
+        /// then gone through once instead of once per question.
+        /// </summary>
+        public T WhileUnchanged<T>(Func<T> read)
+        {
+            if (referrers != null) return read();
+
+            referrers = new Dictionary<(Type, string), object>();
+
+            try
+            {
+                return read();
+            }
+            finally
+            {
+                referrers = null;
+            }
+        }
+
+        /// <summary>
         /// Objects of type <typeparamref name="T"/>, stored or embedded anywhere, whose property <paramref name="property"/> refers to <paramref name="target"/>.
         /// </summary>
         public IEnumerable<T> FindReferrers<T>(RealmObjectBase target, string property)
         {
-            var results = new List<T>();
-            var embedded = typeof(IEmbeddedObject).IsAssignableFrom(typeof(T));
-
-            foreach (var table in tables.Values.ToArray())
+            if (referrers != null)
             {
-                foreach (var item in table.Items.ToArray())
-                {
-                    if (embedded)
-                        collectEmbedded(item, target, property, results);
-                    else if (item is T match && refersTo(item, property, target))
-                        results.Add(match);
-                }
+                if (!referrers.TryGetValue((typeof(T), property), out object? all))
+                    referrers[(typeof(T), property)] = all = allReferrers<T>(property);
+
+                return ((Dictionary<object, List<T>>)all).GetValueOrDefault(target) ?? [];
+            }
+
+            var results = new List<T>();
+
+            foreach (var (item, linked) in linksOf<T>(property))
+            {
+                if (ReferenceEquals(linked, target) && !(results.Count > 0 && ReferenceEquals(results[^1], item)))
+                    results.Add(item);
             }
 
             return results;
         }
 
-        private static void collectEmbedded<T>(object item, RealmObjectBase target, string property, List<T> results)
+        private Dictionary<object, List<T>> allReferrers<T>(string property)
         {
-            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            var all = new Dictionary<object, List<T>>(ReferenceEqualityComparer.Instance);
+
+            foreach (var (item, linked) in linksOf<T>(property))
             {
-                if (p.Kind == PropertyKind.Embedded && p.Get(item) is object value)
+                if (!all.TryGetValue(linked, out var results))
+                    all[linked] = results = new List<T>();
+
+                if (!(results.Count > 0 && ReferenceEquals(results[^1], item)))
+                    results.Add(item);
+            }
+
+            return all;
+        }
+
+        /// <summary>Every link that objects of type <typeparamref name="T"/>, stored or embedded anywhere, have in a property.</summary>
+        private IEnumerable<(T Item, object Linked)> linksOf<T>(string property)
+        {
+            bool embedded = typeof(IEmbeddedObject).IsAssignableFrom(typeof(T));
+
+            foreach (var table in tables.Values.ToArray())
+            {
+                if (!embedded && !typeof(T).IsAssignableFrom(table.Info.Type)) continue;
+
+                foreach (var stored in table.Items.ToArray())
                 {
-                    if (value is T match && refersTo(value, property, target)) results.Add(match);
-                    collectEmbedded(value, target, property, results);
-                }
-                else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
-                {
-                    foreach (var e in list)
+                    foreach (object item in embedded ? embeddedIn(stored) : [stored])
                     {
-                        if (e is T match && refersTo(e, property, target)) results.Add(match);
-                        if (e != null) collectEmbedded(e, target, property, results);
+                        if (item is not T match || ModelInfo.For(item.GetType()).Find(property) is not ModelProperty p) continue;
+
+                        if (p.Kind == PropertyKind.ObjectList)
+                        {
+                            foreach (object? linked in p.GetList(item) ?? Array.Empty<object>())
+                                if (linked != null) yield return (match, linked);
+                        }
+                        else if (p.Get(item) is object linked)
+                            yield return (match, linked);
                     }
                 }
             }
         }
 
-        private static bool refersTo(object item, string property, RealmObjectBase target)
+        private static IEnumerable<object> embeddedIn(object item)
         {
-            var p = ModelInfo.For(item.GetType()).Find(property);
-            if (p == null) return false;
+            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            {
+                if (p.Kind == PropertyKind.Embedded && p.Get(item) is object value)
+                {
+                    yield return value;
+                    foreach (object e in embeddedIn(value)) yield return e;
+                }
+                else if (p.Kind == PropertyKind.EmbeddedList && p.GetList(item) is IList list)
+                {
+                    foreach (object? element in list)
+                    {
+                        if (element == null) continue;
 
-            return p.Kind == PropertyKind.ObjectList
-                ? p.GetList(item)?.Contains(target) == true
-                : ReferenceEquals(p.Get(item), target);
+                        yield return element;
+                        foreach (object e in embeddedIn(element)) yield return e;
+                    }
+                }
+            }
         }
     }
 }

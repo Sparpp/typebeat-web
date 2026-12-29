@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Endpoints;
 
 namespace Typebeat.Web.Scoring;
 
@@ -44,10 +45,12 @@ public static class ProfileScores
     /// <summary>
     /// A set whose scores are allowed to show at all: published, in the sense the rest of the site
     /// uses. Hidden and removed sets must not leak their titles through somebody's score list, and
-    /// 'pending' sets are browsable, so plays on them legitimately appear.
+    /// 'pending' sets are browsable, so plays on them legitimately appear. A set taken down while its
+    /// plays ranked is the exception: they still count, so they are listed, without a link, a cover or
+    /// a replay (<see cref="BeatmapsetEndpoints.NoPageSql"/>).
     /// </summary>
     public static string OnVisibleSet(string set)
-        => $"{set}.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved')";
+        => $"{set}.scoring_status IN {BeatmapsetEndpoints.PublishedSql}";
 
     /// <summary>
     /// PINNED: the user's own curation (022_score_pins.sql), gated by exactly the filters the other
@@ -70,9 +73,9 @@ public static class ProfileScores
 
     /// <summary>
     /// BEST: the pp board's view of this user (task 77), NOT the score board's. One row per SONG,
-    /// the best-pp play anywhere in the set, which is the unit
-    /// <see cref="PpRanking.BestPerSetSql"/> sums, so the section reads as the same thing /rankings
-    /// totals. The fold is on the SET rather than the difficulty (backlog 162) for exactly that
+    /// the best-pp play on any of its mapsets, which is the unit
+    /// <see cref="PpRanking.BestPerSongSql"/> sums, so the section reads as the same thing /rankings
+    /// totals. The fold is on the SONG rather than the difficulty (backlog 162) for exactly that
     /// reason: a profile that listed a play the player's own total no longer counts would break the
     /// equivalence this comment exists to promise.
     ///
@@ -82,23 +85,25 @@ public static class ProfileScores
     /// WIDER than <see cref="PpRanking.EligiblePlaysSql"/>: a play worth 0pp (custom rate, or not
     /// yet priced) is still your best play on that song and still belongs in the list, it just
     /// sorts to the tail. Restricting to <c>pp &gt; 0</c> here would hide plays the player can
-    /// plainly see on the map's own leaderboard. The 162 change widens the UNIT, and must not
+    /// plainly see on the map's own leaderboard. The unit is wider than a map, and must not
     /// narrow that population.
     /// </para>
     ///
     /// <para>
-    /// LOVED SETS ARE THE ONE EXCLUSION, as on osu!. A loved play sits on its map's ranked board
-    /// (so it passes the eligibility above) but loved is "leaderboard, no pp": it is not a play the
-    /// pp board counts, not even as a 0pp tail entry, so it has no place in a section that reads as
-    /// the pp board's view of the player. It stays visible on the map's board and in Recent.
+    /// ONLY A SET THAT IS RANKED NOW, or was when it was taken down, as in the total: once a set is unranked, or goes back for a new
+    /// review, its plays leave the list as they leave the total, and they return with its rank. A LOVED
+    /// set is out as well, as on osu!. A loved play sits on its map's ranked board (so it passes the
+    /// eligibility above) but loved is "leaderboard, no pp": it is not a play the pp board counts, not
+    /// even as a 0pp tail entry. All of them stay visible in Recent.
     /// </para>
     ///
     /// <para>
-    /// The join to <c>beatmaps</c> is here only to reach <c>set_id</c> (and, through it, the set's
-    /// status for the loved exclusion), and is aliased <c>bm</c>/<c>bms</c> rather than
+    /// The join to <c>beatmaps</c> is here only to reach the set (its song and its status) and to leave
+    /// out a difficulty that is not in its set now (<see cref="BeatmapLeaderboard.Live"/>), and is
+    /// aliased <c>bm</c>/<c>bms</c> rather than
     /// <c>b</c>/<c>s</c> because every caller joins its own <c>beatmaps b</c> outside this
-    /// subquery for display columns. The tie-break is unchanged (<c>pp DESC</c> then
-    /// <see cref="BeatmapLeaderboard.Order"/>), so a song whose difficulties are all 0pp still
+    /// subquery for display columns. The tie-break is <see cref="BeatmapLeaderboard.Order"/>, so a
+    /// song whose plays are all 0pp still
     /// resolves deterministically to its best-SCORING row rather than an arbitrary one.
     /// </para>
     ///
@@ -111,13 +116,13 @@ public static class ProfileScores
     /// </summary>
     public static string BestOfUser(string columns) =>
         $"""
-         SELECT DISTINCT ON (bm.set_id) {columns}
+         SELECT DISTINCT ON ({PpRanking.SongOf("bms")}) {columns}
          FROM scores sc
          JOIN beatmaps bm ON bm.id = sc.beatmap_id
          JOIN beatmapsets bms ON bms.id = bm.set_id
          WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
-           AND bms.status <> 'loved'
-         ORDER BY bm.set_id, sc.pp DESC, {BeatmapLeaderboard.Order("sc")}
+           AND bms.scoring_status = 'ranked' AND {BeatmapLeaderboard.Live("bm")}
+         ORDER BY {PpRanking.SongOf("bms")}, sc.pp DESC, {BeatmapLeaderboard.Order("sc")}
          """;
 
     /// <summary>

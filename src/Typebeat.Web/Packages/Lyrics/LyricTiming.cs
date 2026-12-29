@@ -124,7 +124,17 @@ public sealed class TimedUnit
 /// (index into <see cref="TimedUnit.Text"/>) is held from <see cref="StartTime"/> to
 /// <see cref="EndTime"/>, absolute ms, with authored <see cref="Ticks"/>.
 /// </summary>
-public sealed record WordHold(int Char, double StartTime, double EndTime, IReadOnlyList<double> Ticks);
+public sealed record WordHold(int Char, double StartTime, double EndTime, IReadOnlyList<double> Ticks)
+{
+    /// <summary>
+    /// The character of the word's original the mapper marked this hold on, or null when they have not. Only Polyglot reads it
+    /// (<see cref="OriginalHolds"/>).
+    /// </summary>
+    public int? OriginalChar { get; init; }
+
+    /// <summary>When the key that is held is due, where the character takes several and the hold therefore starts earlier. Derived, never stored.</summary>
+    public double? KeyTime { get; init; }
+}
 
 /// <summary>
 /// The mapper-authored objects a word carries beyond its timing (game's <c>WordObjects</c>): holds.
@@ -143,6 +153,12 @@ public sealed class WordObjects
         => Holds.Count == 0 || string.Equals(oldText, newText, StringComparison.Ordinal)
             ? this
             : None;
+
+    /// <summary>These objects for another original (game's <c>WordObjects.ForOriginal</c>): the marks index its characters, so a new one drops them.</summary>
+    public WordObjects ForOriginal(string? oldOriginal, string? newOriginal)
+        => string.Equals(oldOriginal, newOriginal, StringComparison.Ordinal) || Holds.All(h => h.OriginalChar == null)
+            ? this
+            : new WordObjects { Holds = Holds.Select(h => h with { OriginalChar = null }).ToArray() };
 }
 
 /// <summary>Where a unit's timing came from (game's <c>TimingSource</c>).</summary>
@@ -589,7 +605,10 @@ public static class LyricTiming
                                 }
                             }
 
-                            holds.Add(new WordHold(holdChar, holdStart, holdEnd, ticks.ToArray()));
+                            holds.Add(new WordHold(holdChar, holdStart, holdEnd, ticks.ToArray())
+                            {
+                                OriginalChar = holdEl.TryGetProperty("original_char", out JsonElement hoc) && tryGetInt(hoc, out int original) ? original : null,
+                            });
                         }
                     }
                 }

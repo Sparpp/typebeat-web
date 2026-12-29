@@ -52,7 +52,10 @@ namespace Typebeat.Web.Scoring;
 /// (<see cref="MarkReason.NoMatchingVersion"/>) and a version whose fingerprint differs
 /// (<see cref="MarkReason.ChangedGameplay"/>) all mark it. This is the opposite of the carry-up
 /// sweep's precision-over-recall default, deliberately: there the costly direction is marking a
-/// play on missing data, and the owner chose the boards-are-strictly-current-version arm.
+/// play on missing data, and the owner chose the boards-are-strictly-current-version arm. The one
+/// exception is a map file that could not be read in this pass
+/// (<see cref="PlayedVersionRule.Verdict.Unread"/>): the mark is for good, so the row is left as it
+/// is and the next pass looks at it again.
 /// </para>
 ///
 /// <para>
@@ -109,7 +112,7 @@ public static class SetRankClassicMark
         /// <summary>The score has no <c>score_tokens</c> row: nothing names the version it was played on.</summary>
         MissingToken,
 
-        /// <summary>A token hash no stored version's .osu produces (a manifest edited outside the ingest, a missing blob).</summary>
+        /// <summary>A token hash no stored version's .osu produces (a manifest edited outside the ingest).</summary>
         NoMatchingVersion,
 
         /// <summary>The played version exists and its gameplay fingerprint differs from the current one.</summary>
@@ -131,15 +134,16 @@ public static class SetRankClassicMark
 
     /// <summary>
     /// The counts a dry run produces, WITHOUT touching a row: how many scores each reason would
-    /// mark, and how many would be left alone.
+    /// mark, how many would be left alone, and how many could not be judged because a map file could
+    /// not be read.
     /// </summary>
-    public sealed record Report(int MissingToken, int NoMatchingVersion, int ChangedGameplay, int Kept)
+    public sealed record Report(int MissingToken, int NoMatchingVersion, int ChangedGameplay, int Kept, int Unread = 0)
     {
         /// <summary>How many rows the sweep would mark in total.</summary>
         public int Marked => MissingToken + NoMatchingVersion + ChangedGameplay;
 
         /// <summary>How many rows were examined.</summary>
-        public int Examined => Marked + Kept;
+        public int Examined => Marked + Kept + Unread;
     }
 
     /// <summary>What a run did: how many rows were marked, and the reason breakdown.</summary>
@@ -204,10 +208,11 @@ public static class SetRankClassicMark
                 FROM scores s
                 JOIN beatmaps b ON b.id = s.beatmap_id
                 JOIN beatmapsets bs ON bs.id = b.set_id
-                LEFT JOIN (SELECT DISTINCT ON (score_id) score_id, beatmap_hash
-                           FROM score_tokens
-                           WHERE score_id IS NOT NULL
-                           ORDER BY score_id, id) t ON t.score_id = s.id
+                LEFT JOIN LATERAL (SELECT beatmap_hash
+                                   FROM score_tokens
+                                   WHERE score_id = s.id
+                                   ORDER BY id
+                                   LIMIT 1) t ON true
                 WHERE NOT EXISTS (
                           SELECT 1 FROM jsonb_array_elements(COALESCE(s.mods, '[]'::jsonb)) e
                           WHERE upper(e->>'acronym') = @classic)
@@ -216,7 +221,7 @@ public static class SetRankClassicMark
                 new { classic = ClassicAcronym, setId }))
             .ToList();
 
-        int missing = 0, noMatch = 0, changed = 0, kept = 0, marked = 0;
+        int missing = 0, noMatch = 0, changed = 0, kept = 0, unread = 0, marked = 0;
         var rule = new PlayedVersionRule(fileStore, logger);
 
         // Per set, so the cache eviction at the end names exactly the boards that changed, and only
@@ -231,6 +236,12 @@ public static class SetRankClassicMark
             if (PlayedVersionRule.IsCarried(verdict))
             {
                 kept++;
+                continue;
+            }
+
+            if (verdict == PlayedVersionRule.Verdict.Unread)
+            {
+                unread++;
                 continue;
             }
 
@@ -253,7 +264,7 @@ public static class SetRankClassicMark
             if (dryRun)
                 continue;
 
-            long repriced = RepricedTotal(row);
+            long repriced = RepricedTotal(row.TotalScore);
             string markedMods = AppendClassic(row.ModsJson);
 
             await using var tx = await conn.BeginTransactionAsync(ct);
@@ -304,15 +315,18 @@ public static class SetRankClassicMark
             foreach (long affected in markedSets)
                 await eviction.AfterSetStatusAsync(affected);
 
-        if (marked > 0 || kept > 0)
+        if (marked > 0 || kept > 0 || unread > 0)
         {
             logger.LogInformation(
-                "Classic marks{Scope}: {Marked} of {Examined} scores marked (missing token {Missing}, no matching version {NoMatch}, changed gameplay {Changed}); {Kept} left alone.",
-                setId is { } scoped ? $" (set {scoped})" : "", marked, candidates.Count, missing, noMatch, changed, kept);
+                "Classic marks{Scope}: {Marked} of {Examined} scores marked (missing token {Missing}, no matching version {NoMatch}, changed gameplay {Changed}); {Kept} left alone, {Unread} not judged because a map file could not be read.",
+                setId is { } scoped ? $" (set {scoped})" : "", marked, candidates.Count, missing, noMatch, changed, kept, unread);
         }
 
-        return new Outcome(marked, new Report(missing, noMatch, changed, kept));
+        return new Outcome(marked, new Report(missing, noMatch, changed, kept, unread));
     }
+
+    /// <summary>Whether a stored stack carries the mark.</summary>
+    public static bool IsMarked(IEnumerable<ScoreMod> mods) => mods.Any(m => string.Equals(m.Acronym, ClassicAcronym, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The repriced stored total, 0.95x, rounded the way the client rounds a modded total
@@ -320,8 +334,8 @@ public static class SetRankClassicMark
     /// than to even). No ceiling re-check is needed: the mark only lowers a total (see the ceiling
     /// paragraph on the class).
     /// </summary>
-    private static long RepricedTotal(Candidate row)
-        => (long)Math.Round(row.TotalScore * Penalty, MidpointRounding.AwayFromZero);
+    public static long RepricedTotal(long total)
+        => (long)Math.Round(total * Penalty, MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// The stored mods blob with "CL" appended: a JSON array of <c>{"acronym":"CL"}</c>, matching

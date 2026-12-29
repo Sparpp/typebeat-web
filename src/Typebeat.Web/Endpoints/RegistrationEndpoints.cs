@@ -40,6 +40,8 @@ public static class RegistrationEndpoints
     /// <summary>Where the browser client, which cannot set User-Agent, sends the game's.</summary>
     private const string browser_user_agent_header = "X-Typebeat-User-Agent";
 
+    private static readonly SignUpAllowance sign_ups = SignUpAllowance.PerHour();
+
     public static void Map(IEndpointRouteBuilder app)
     {
         app.MapPost("/users", async (HttpContext ctx, Db db, PasswordService passwords, EmailCodeService codes, IEmailSender emailSender, DiscordRequirement discord,
@@ -51,13 +53,16 @@ public static class RegistrationEndpoints
                 && ctx.Request.Headers[browser_user_agent_header].ToString() != client_user_agent)
                 return WireJson.Error(StatusCodes.Status403Forbidden, "forbidden");
 
-            // Per-IP rate limit: every POST counts, so this also throttles enumeration probes.
+            // A refused try does not use up a sign-up; it has a number of its own (SignUpAllowance).
             string ip = ctx.GetRateLimitIp();
-            if (!RegistrationRateLimiter.TryRegister(ip))
+            if (!sign_ups.Take(ip))
                 return WireJson.Error(StatusCodes.Status429TooManyRequests, "too many registration attempts, please try again later");
 
             if (!ctx.Request.HasFormContentType)
+            {
+                sign_ups.Refused(ip);
                 return WireJson.Error(StatusCodes.Status415UnsupportedMediaType, "expected a form-encoded body");
+            }
 
             var form = await ctx.Request.ReadFormAsync();
             string username = form["user[username]"].ToString().Trim();
@@ -67,7 +72,10 @@ public static class RegistrationEndpoints
             var result = await AccountCreation.CreateAsync(db, passwords, username, email, password, CountryResolver.Resolve(ctx));
 
             if (!result.Succeeded)
+            {
+                sign_ups.Refused(ip);
                 return WireJson.Ok(BuildFormError(result.UsernameErrors, result.EmailErrors, result.PasswordErrors), StatusCodes.Status422UnprocessableEntity);
+            }
 
             // Side effect only: issue + email a 'verify' code so an in-game registrant has one to
             // enter on the WEBSITE (the game client can't do interactive codes). This must never
@@ -76,7 +84,7 @@ public static class RegistrationEndpoints
             // time by signing in on the website.
             try
             {
-                await EmailCodeFlow.IssueAndSendAsync(codes, emailSender, email, result.UserId!.Value, "verify", ctx.RequestAborted);
+                await EmailCodeFlow.IssueAndSendAsync(codes, emailSender, email, result.UserId!.Value, "verify");
             }
             catch (Exception ex)
             {
@@ -160,37 +168,5 @@ public static class RegistrationEndpoints
 
         [JsonProperty("username")]
         public string Username { get; init; } = string.Empty;
-    }
-
-    /// <summary>
-    /// In-memory sliding-window limiter: 3 registrations per IP per hour. Process-local (fine for
-    /// the single-node M1 deploy) and unbounded in the number of distinct IPs it tracks; a real
-    /// deploy behind a shared limiter would replace this. Documented as a speed bump.
-    /// </summary>
-    private static class RegistrationRateLimiter
-    {
-        private const int max_per_window = 3;
-        private static readonly TimeSpan window = TimeSpan.FromHours(1);
-        private static readonly Dictionary<string, List<DateTime>> hits = new();
-        private static readonly object gate = new();
-
-        public static bool TryRegister(string ip)
-        {
-            var now = DateTime.UtcNow;
-
-            lock (gate)
-            {
-                if (!hits.TryGetValue(ip, out var list))
-                    hits[ip] = list = new List<DateTime>();
-
-                list.RemoveAll(t => now - t > window);
-
-                if (list.Count >= max_per_window)
-                    return false;
-
-                list.Add(now);
-                return true;
-            }
-        }
     }
 }

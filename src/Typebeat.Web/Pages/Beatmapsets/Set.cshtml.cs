@@ -3,13 +3,16 @@ using Dapper;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Newtonsoft.Json.Linq;
+using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Caching;
 using Typebeat.Web.Data;
 using Typebeat.Web.Ops;
 using Typebeat.Web.Packages;
+using Typebeat.Web.Packages.Lyrics;
 using Typebeat.Web.Scoring;
 using Typebeat.Web.Social;
+using Typebeat.Web.Songs;
 
 namespace Typebeat.Web.Pages.Beatmapsets;
 
@@ -22,10 +25,12 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// POST handlers: Favourite (toggle + denormalized counter bump), Report (reports table),
 /// Description (owner/reviewer edit of the set's plain-text description), Comment and
 /// DeleteComment (the comments section below the lyrics, backlog 295),
+/// Invite, Accept and EndCollaborator (the players its difficulties are given to),
 /// and the reviewer-only Rank/Unrank pair (pending ⇄ ranked; a Rank also carries the set's honest
 /// pending-era plays onto its board and prices its loved-era ones in the same request, backlog 352)
 /// and Love/Unlove pair (pending|wip|unranked → loved → intended_status). A 'wip' set cannot be
 /// ranked until its mapper re-submits it as Pending, but it can be loved, as on osu-web (backlog 476).
+/// Song, reviewer-only too, changes the song the map is of (<see cref="SongReview"/>).
 /// Hidden sets are visible to their owner only. Removed sets 404 for the public but stay
 /// viewable by their owner and by admins (the owner's profile deliberately lists them, and a
 /// DMCA'd mapper deserves to see the Removed pill instead of a dead link; the download
@@ -38,7 +43,7 @@ namespace Typebeat.Web.Pages.Beatmapsets;
 /// policy itself counts only the Report POST.</para>
 /// </summary>
 [EnableRateLimiting(RateLimits.Report)]
-public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion deletion) : TypebeatPageModel
+public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion deletion, SongReview songs, IConfiguration config) : TypebeatPageModel
 {
     public long MetadataRevision { get; private set; }
     public int PackageRevision { get; private set; }
@@ -109,6 +114,24 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public bool CanEditDescription
         => CurrentUser is not null && (CurrentUser.Id == Set.OwnerId || CurrentUser.CanReviewMaps);
 
+    /// <summary>What this viewer may see of the set's collaborators: its owner all of them, anyone else their own rows.</summary>
+    public IReadOnlyList<Collaborators.Row> CollaboratorRows { get; private set; } = [];
+
+    /// <summary>Whether this reviewer worked on the map, so may not judge it (<see cref="Collaborators.InvolvedSql"/>).</summary>
+    public bool Involved { get; private set; }
+
+    /// <summary>Why the invite just posted was refused.</summary>
+    public string? InviteError { get; private set; }
+
+    // What the refused invite asked for, filled back in so a retry goes to the same difficulty.
+    public long InviteBeatmapId { get; private set; }
+    public string? InviteUsername { get; private set; }
+
+    /// <summary>Who the selected difficulty is "mapped by" besides the set's mapper.</summary>
+    public IReadOnlyList<Collaborators.Row> DiffMappers { get; private set; } = [];
+
+    public bool CanInvite => Diffs.Count > 0 && Collaborators.MayInvite(config, Set.OwnerId, Set.Status, CurrentUser?.Id);
+
     /// <summary>Whether the delete form takes the report form's place: the mapper, on a map they may still delete.</summary>
     public bool CanDelete => CurrentUser?.Id == Set.OwnerId && BeatmapsetDeletion.IsDeletable(Set.Status);
 
@@ -125,12 +148,21 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     /// paging (the listing's BuildUrl shape). The caller appends #comments where it wants the
     /// scroll.
     /// </summary>
-    public string BuildUrl(long? commentsAfter = null)
+    public string BuildUrl(long? commentsAfter = null) => buildUrl(requestedDiff, commentsAfter);
+
+    /// <summary>The page on another of its difficulties, on the board the visitor is on.</summary>
+    public string DiffUrl(long diffId) => buildUrl(diffId, null);
+
+    /// <summary>The browser player on this set, and on the difficulty when the visitor chose one (as the cards link it).</summary>
+    public string PlayUrl
+        => $"/play?set={Set.Id}" + (requestedDiff != 0 ? "&diff=" + requestedDiff.ToString(CultureInfo.InvariantCulture) : "");
+
+    private string buildUrl(long diffId, long? commentsAfter)
     {
         var parts = new List<string>();
 
-        if (requestedDiff != 0)
-            parts.Add("diff=" + requestedDiff.ToString(CultureInfo.InvariantCulture));
+        if (diffId != 0)
+            parts.Add("diff=" + diffId.ToString(CultureInfo.InvariantCulture));
 
         if (Board != "ranked")
             parts.Add("board=" + Board);
@@ -142,7 +174,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     }
 
     public async Task<IActionResult> OnGetAsync(long id, bool reported = false, long diff = 0, string board = "ranked",
-        long comments_after = 0, string? saved = null, string? description = null, string? comment = null)
+        long comments_after = 0, string? saved = null, string? description = null, string? comment = null, string? song = null)
     {
         Reported = reported;
         DescriptionSaved = saved == "description";
@@ -182,6 +214,15 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         Diff = Diffs.FirstOrDefault(d => d.Id == diff) ?? Diffs.FirstOrDefault();
         requestedDiff = diff != 0 && Diff?.Id == diff ? diff : 0;
 
+        var collaborators = await Collaborators.ListAsync(conn, id, HttpContext.RequestAborted);
+        DiffMappers = collaborators.Where(r => r.Credited && r.BeatmapId == Diff?.Id).ToList();
+
+        if (CurrentUser is not null)
+        {
+            CollaboratorRows = collaborators.Where(r => isOwner || r.UserId == CurrentUser.Id).ToList();
+            Involved = CurrentUser.CanReviewMaps && await Collaborators.IsInvolvedAsync(conn, id, CurrentUser.Id, null, HttpContext.RequestAborted);
+        }
+
         // Per-difficulty leaderboard: best passed score per user on the SELECTED beatmap (each
         // difficulty has its own board), with the same eligibility and ordering the game-facing
         // endpoint in ScoreEndpoints reads, both built from BeatmapLeaderboard so they cannot
@@ -195,6 +236,9 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (Set.Status is "ranked" or "loved" && Diff is not null)
             Scores = await SetQueries.BoardAsync(conn, Diff.Id, wantRanked);
 
+        if (SongReview.MayChange(CurrentUser, Involved) && Endpoints.BeatmapsetEndpoints.IsPublished(Set.Status))
+            Song = await songs.LoadAsync(conn, id, song, HttpContext.RequestAborted);
+
         // The comments section (below the lyrics): live rows by non-delisted authors, oldest
         // first, keyset-paged. PageSize + 1 sentinel tells us whether a show-more link renders.
         CommentCount = await BeatmapsetComments.CountAsync(conn, id, HttpContext.RequestAborted);
@@ -207,27 +251,26 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
             comments.RemoveAt(BeatmapsetComments.PageSize);
         Comments = comments;
 
-        // Backlog 418: the stats are the selected difficulty's, the one the stats box shows.
-        string shortArtist = Seo.ShortArtist(Set.Artist);
-        ViewData["Title"] = $"{shortArtist} - {Set.Title}";
-        ViewData["MetaDescription"] = Seo.SetDescription(
-            Set.Title, Set.Artist, Set.Creator, Diff?.Stars, Diff?.TotalLengthS, Diff?.TargetWpm);
-        // On the canonical origin, like the canonical itself, rather than whatever host served
-        // the request (backlog 417).
-        if (Set.CoverKey is not null)
-            ViewData["OgImage"] = $"{Seo.CANONICAL_ORIGIN}/{Set.CoverKey}/cover.jpg";
+        string title = Set.DisplayTitle(preferOriginal: false), artist = Set.DisplayArtist(preferOriginal: false);
+        var preview = PreviewOf(Set, Diff, named: requestedDiff != 0);
+        ViewData["Title"] = preview.Title;
+        ViewData["MetaDescription"] = preview.Description;
+        ViewData["OgImage"] = preview.Image;
+        if (requestedDiff != 0)
+            ViewData["ShareUrl"] = $"{Seo.CANONICAL_ORIGIN}/beatmapsets/{id}?diff={requestedDiff.ToString(CultureInfo.InvariantCulture)}";
         // The length is the selected difficulty's, the one the stats box shows.
         ViewData["JsonLd"] = Seo.MusicRecordingJsonLd(
-            Seo.CanonicalUrl($"/beatmapsets/{id}"), Set.Title, Set.Artist, ViewData["OgImage"] as string,
+            Seo.CanonicalUrl($"/beatmapsets/{id}"), title, artist, ViewData["OgImage"] as string,
             Diff?.TotalLengthS, Set.LangTag, Set.Creator, Set.OwnerId);
 
         return Page();
     }
 
-    public async Task<IActionResult> OnPostFavouriteAsync(long id, string? returnUrl)
+    /// <param name="on">The state the clicked heart offered. A post without one flips the favourite.</param>
+    public async Task<IActionResult> OnPostFavouriteAsync(long id, string? returnUrl, bool? on)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor(Url.IsLocalUrl(returnUrl) ? returnUrl : $"/beatmapsets/{id}");
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
@@ -236,7 +279,10 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (status is null or "removed" or "deleted")
             return NotFound();
 
-        bool favourited = await Favourites.ToggleAsync(conn, CurrentUser.Id, id, HttpContext.RequestAborted);
+        if (on is bool wanted)
+            await Favourites.SetAsync(conn, CurrentUser.Id, id, wanted, HttpContext.RequestAborted);
+
+        bool favourited = on ?? await Favourites.ToggleAsync(conn, CurrentUser.Id, id, HttpContext.RequestAborted);
 
         // A fetch()-driven toggle (the card grids) gets JSON back so the page never reloads or
         // jumps to the top; a plain form submit still redirects for no-JS fallback.
@@ -249,10 +295,16 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         return Redirect(Url.IsLocalUrl(returnUrl) ? returnUrl : $"/beatmapsets/{id}");
     }
 
+    /// <summary>
+    /// Something sent after the session has ended: signing in comes back to the page it was sent from, where
+    /// kept-text.js puts a text back in its box.
+    /// </summary>
+    private RedirectResult signInFor(string page) => Redirect("/login" + ReturnAddress.QueryFor(page));
+
     public async Task<IActionResult> OnPostReportAsync(long id, string? reason)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor($"/beatmapsets/{id}");
 
         reason = reason?.Trim() ?? string.Empty;
 
@@ -289,21 +341,79 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public async Task<IActionResult> OnPostDescriptionAsync(long id, string? description)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor($"/beatmapsets/{id}");
 
-        description = (description ?? string.Empty).Trim();
+        description = (description ?? string.Empty).ReplaceLineEndings("\n").Trim();
 
         if (description.Length > Settings.IndexModel.MaxDescriptionLength)
             return Redirect($"/beatmapsets/{id}?description=long");
 
         await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
 
-        int changed = await SetQueries.UpdateDescriptionAsync(conn, id, description, CurrentUser.Id, CurrentUser.CanReviewMaps);
-
-        if (changed == 0)
+        if (!await SetQueries.UpdateDescriptionAsync(conn, id, description, CurrentUser.Id, CurrentUser.CanReviewMaps, HttpContext.RequestAborted))
             return NotFound();
 
         return Redirect($"/beatmapsets/{id}?saved=description");
+    }
+
+    // ---- collaborators (the owner, and the players concerned) ----
+
+    /// <summary>Invites a player to a difficulty. A refusal is shown on the page, with nothing stored.</summary>
+    public async Task<IActionResult> OnPostInviteAsync(long id, long beatmapId, string? username)
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using (var conn = await db.OpenAsync(HttpContext.RequestAborted))
+        {
+            if (await MapReviews.FindSetAsync(conn, id, null, forShare: false, HttpContext.RequestAborted) is not { } set
+                || !Collaborators.MayInvite(config, set.OwnerId, set.Status, CurrentUser.Id))
+                return NotFound();
+
+            InviteError = await Collaborators.InviteAsync(conn, id, beatmapId, CurrentUser.Id, username ?? string.Empty, HttpContext.RequestAborted);
+        }
+
+        if (InviteError is null)
+            return Redirect($"/beatmapsets/{id}#collaborators");
+
+        InviteBeatmapId = beatmapId;
+        InviteUsername = username;
+        return await OnGetAsync(id);
+    }
+
+    public async Task<IActionResult> OnPostAcceptAsync(long id, long beatmapId)
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
+
+        bool changed = await Collaborators.AcceptAsync(conn, id, beatmapId, CurrentUser.Id, HttpContext.RequestAborted);
+        return await toCollaboratorsAsync(conn, id, CurrentUser.Id, changed);
+    }
+
+    /// <summary>Decline and Leave (the player), Cancel and Remove (the owner): <see cref="Collaborators.EndAsync"/> decides who may.</summary>
+    public async Task<IActionResult> OnPostEndCollaboratorAsync(long id, long beatmapId, long userId)
+    {
+        if (CurrentUser is null)
+            return Redirect("/login");
+
+        await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
+
+        bool changed = await Collaborators.EndAsync(conn, id, beatmapId, userId, CurrentUser.Id, HttpContext.RequestAborted);
+        return await toCollaboratorsAsync(conn, id, userId, changed);
+    }
+
+    /// <summary>Leads to the box also when nothing changed, as after a second click. The page decides who may see it.</summary>
+    private async Task<IActionResult> toCollaboratorsAsync(NpgsqlConnection conn, long id, long userId, bool changed)
+    {
+        if (changed)
+        {
+            long ownerId = await conn.ExecuteScalarAsync<long>("SELECT owner_id FROM beatmapsets WHERE id=@id", new { id });
+            await HttpContext.RequestServices.GetRequiredService<CacheEviction>().AfterSetChangedAsync(id, ownerId, userId);
+        }
+
+        return Redirect($"/beatmapsets/{id}#collaborators");
     }
 
     // ---- comments ----
@@ -318,7 +428,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public async Task<IActionResult> OnPostCommentAsync(long id, string? body)
     {
         if (CurrentUser is null)
-            return Redirect("/login");
+            return signInFor($"/beatmapsets/{id}#comments");
 
         // The page offers Settings instead of the comment box; this is for one opened before that.
         if (HttpContext.RequestServices.GetRequiredService<DiscordRequirement>().Blocks(CurrentUser))
@@ -342,9 +452,9 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (!BeatmapsetComments.PostLimiter.Allow(CurrentUser.Id.ToString(CultureInfo.InvariantCulture)))
             return Redirect($"/beatmapsets/{id}?comment=slow#comments");
 
-        await BeatmapsetComments.PostAsync(conn, id, CurrentUser.Id, normalized, HttpContext.RequestAborted);
+        long commentId = await BeatmapsetComments.PostAsync(conn, id, CurrentUser.Id, normalized, HttpContext.RequestAborted);
 
-        return Redirect($"/beatmapsets/{id}#comments");
+        return Redirect(await BeatmapsetComments.UrlAsync(conn, id, commentId, HttpContext.RequestAborted));
     }
 
     /// <summary>
@@ -397,26 +507,40 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
     // ---- reviewer controls (map_reviewer or admin only) ----
 
-    public Task<IActionResult> OnPostRankAsync(long id) => reviewAsync(id, BeatmapsetReview.Rank);
+    public Task<IActionResult> OnPostRankAsync(long id, int? packageRevision) => reviewAsync(id, BeatmapsetReview.Rank, packageRevision);
 
     public Task<IActionResult> OnPostUnrankAsync(long id) => reviewAsync(id, BeatmapsetReview.Unrank);
 
-    public Task<IActionResult> OnPostLoveAsync(long id) => reviewAsync(id, BeatmapsetReview.Love);
+    public Task<IActionResult> OnPostLoveAsync(long id, int? packageRevision) => reviewAsync(id, BeatmapsetReview.Love, packageRevision);
 
     public Task<IActionResult> OnPostUnloveAsync(long id) => reviewAsync(id, BeatmapsetReview.Unlove);
+
+    /// <summary>For whoever may change it (<see cref="SongReview"/>): the song the map is of. Null for everyone else.</summary>
+    public SongChoice? Song { get; private set; }
+
+    public async Task<IActionResult> OnPostSongAsync(long id, string? pick)
+        => await songs.PickAsync(CurrentUser, id, pick ?? "", HttpContext.RequestAborted)
+            ? Redirect($"/beatmapsets/{id}?saved=song#song")
+            : NotFound();
 
     /// <summary>
     /// The four levers, each a <see cref="BeatmapsetReview.Transition"/>; <see cref="BeatmapsetReview"/>
     /// owns who may pull them, the status change, its audit row and what a rank carries. 404 for
     /// non-reviewers, and for a reviewer acting on their OWN set (the site's custom cookie auth has
-    /// no ASP.NET authentication scheme for Forbid()).
+    /// no ASP.NET authentication scheme for Forbid()). Rank and Love post the version their page showed,
+    /// <paramref name="seenVersion"/>.
     /// </summary>
-    private async Task<IActionResult> reviewAsync(long id, BeatmapsetReview.Transition transition)
+    private async Task<IActionResult> reviewAsync(long id, BeatmapsetReview.Transition transition, int? seenVersion = null)
     {
-        var outcome = await review.ApplyAsync(CurrentUser, id, transition, HttpContext.RequestAborted);
+        var outcome = await review.ApplyAsync(CurrentUser, id, transition, HttpContext.RequestAborted, seenVersion);
 
         if (outcome == BeatmapsetReview.Outcome.NotFound)
             return NotFound();
+
+        // Refused as the metadata form refuses it: a plain redirect would show the same button again, and
+        // the second press would rank the version nobody looked at.
+        if (outcome == BeatmapsetReview.Outcome.NewerVersion)
+            return new ContentResult { StatusCode = StatusCodes.Status409Conflict, Content = "please reload the page" };
 
         // A rank refused while the startup sweeps run: nothing changed, the reviewer presses again.
         if (outcome == BeatmapsetReview.Outcome.SweepsRunning)
@@ -437,15 +561,26 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
     // ---- display helpers ----
 
+    /// <summary>
+    /// What a link to a map is shown as, here and on /play: the song, the stats of the difficulty the page shows
+    /// (backlog 418) and the picture, and the difficulty's name when the link <paramref name="named"/> it.
+    /// </summary>
+    public static (string Title, string Description, string? Image) PreviewOf(SetDetails set, DiffStats? diff, bool named)
+    {
+        string title = set.DisplayTitle(preferOriginal: false), artist = set.DisplayArtist(preferOriginal: false);
+
+        return ($"{Seo.ShortArtist(artist)} - {title}" + (named && diff is not null ? $" [{diff.Name}]" : string.Empty),
+            Seo.SetDescription(title, artist, set.Creator, diff?.Stars, diff?.TotalLengthS, diff?.TargetWpm),
+            // On the canonical origin, like the canonical itself, rather than whatever host served
+            // the request (backlog 417).
+            set.CoverKey is null ? null : $"{Seo.CANONICAL_ORIGIN}/{set.CoverKey}/cover.jpg");
+    }
+
     public static string FormatLength(double seconds)
     {
         var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
         return $"{(int)t.TotalMinutes}:{t.Seconds:00}";
     }
-
-    /// <summary>0..1 → "97.53%"; used for accuracy AND completion (both are stored as fractions).</summary>
-    public static string FormatPercent(double fraction)
-        => (fraction * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%";
 
     /// <summary>The client's ScoreRank strings; X is the perfect rank, shown as SS like the game.
     /// Delegates to <see cref="GradeDisplay"/>, the one mapping every grade surface reads.</summary>
@@ -533,9 +668,15 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         public int? CharCount { get; init; }
         public double? Wpm { get; init; }
         public double Stars { get; init; }
-        public string Lyrics { get; init; } = string.Empty;
+        public string Lyrics { get; init => field = Typeability.ToPlain(value); } = string.Empty; // the column holds stand-ins
         public double? PeakWpm { get; init; }
         public double? PeakCpm { get; init; }
+
+        /// <summary>
+        /// The peak as it is shown: never below the average, as in the game (its ApplyPeakFloor). The peak is
+        /// measured over a longer stretch than a very short map has, so the stored one can be lower.
+        /// </summary>
+        public double? ShownPeakWpm => PeakWpm is double peak && Wpm is double average ? Math.Max(peak, average) : PeakWpm;
 
         /// <summary>
         /// The pace to sustain: the average WPM across the fastest fifth of the map's lyric lines of
@@ -561,7 +702,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         /// difficulty with originals is one the desktop client's Polyglot mod can play (ranked since
         /// PR 43, local only on a Chinese or Korean map).
         /// </summary>
-        public string LyricsOriginal { get; init; } = string.Empty;
+        public string LyricsOriginal { get; init => field = Typeability.ToPlain(value); } = string.Empty;
 
         /// <summary>Whether this difficulty carries originals, so Polyglot is available on it.</summary>
         public bool HasOriginals => LyricsOriginal.Length > 0;

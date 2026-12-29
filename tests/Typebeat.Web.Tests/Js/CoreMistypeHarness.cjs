@@ -62,7 +62,7 @@ function play(options) {
 
     const beatmap = TB.buildBeatmap(TB.parseLyricOsu(OSU), false);
     const engine = new TB.TypingEngine(beatmap);
-    // Authored on the skip-OFF arm; declared since backlog 198 flipped the engine default to skip-on.
+    // Authored on the skip-OFF arm; declared rather than taken from the engine's default.
     engine.spaceSkipsWord = false;
     // These runs pin the REJECTION model (the desktop client's Gatekeeper mod, and the browser's
     // only model before backlog 107), which is what the golden combo/score table in

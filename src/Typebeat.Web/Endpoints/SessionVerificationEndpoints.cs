@@ -59,10 +59,10 @@ public static class SessionVerificationEndpoints
     {
         try
         {
-            if (await codes.HasLiveCodeAsync(user.Id, Purpose, ctx.RequestAborted))
+            if (await codes.HasLiveCodeAsync(user.Id, Purpose))
                 return;
 
-            await EmailCodeFlow.IssueAndSendAsync(codes, email, await emailOfAsync(db, user.Id, ctx.RequestAborted), user.Id, Purpose, ctx.RequestAborted);
+            await EmailCodeFlow.IssueAndSendAsync(codes, email, await emailOfAsync(db, user.Id, ctx.RequestAborted), user.Id, Purpose);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -88,7 +88,7 @@ public static class SessionVerificationEndpoints
             return WireJson.Error(StatusCodes.Status422UnprocessableEntity, VerifyModel.CodeRefusal(result));
 
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
-        await conn.ExecuteAsync("UPDATE users SET verified_at = now() WHERE id = @id AND verified_at IS NULL", new { id = user.Id });
+        await conn.ExecuteAsync("UPDATE users SET verified_at = now() WHERE id = @id AND verified_at IS NULL AND deleted_at IS NULL", new { id = user.Id });
 
         return Results.NoContent();
     }
@@ -102,7 +102,7 @@ public static class SessionVerificationEndpoints
 
         try
         {
-            var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, await emailOfAsync(db, user.Id, ctx.RequestAborted), user.Id, Purpose, ctx.RequestAborted);
+            var result = await EmailCodeFlow.IssueAndSendAsync(codes, email, await emailOfAsync(db, user.Id, ctx.RequestAborted), user.Id, Purpose);
 
             return result.Status == EmailCodeService.IssueStatus.Sent
                 ? WireJson.Ok(new { message = VerifyModel.ResendStatus(result.Status) })

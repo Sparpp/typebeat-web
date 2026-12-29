@@ -91,6 +91,11 @@ public static class SettingsQueries
     /// </summary>
     private const string anonymize_sql =
         """
+        -- Locked before anything changes, as in Collaborators: their search text holds this name.
+        SELECT 1 FROM beatmapsets
+         WHERE id IN (SELECT b.set_id FROM beatmap_collaborators c JOIN beatmaps b ON b.id = c.beatmap_id WHERE c.user_id = @id)
+         ORDER BY id FOR NO KEY UPDATE;
+
         UPDATE beatmapsets SET favourite_count = GREATEST(favourite_count - 1, 0)
          WHERE id IN (SELECT set_id FROM favourites WHERE user_id = @id);
 
@@ -104,7 +109,11 @@ public static class SettingsQueries
         -- watched (scores.replay_views, user_month_replay_views) and are deliberately left alone:
         -- somebody else's profile must not lose numbers because a viewer erased their account.
         DELETE FROM replay_views          WHERE viewer_id = @id;
-        DELETE FROM score_tokens          WHERE user_id = @id;
+        -- Only the unused ones. A used token is the record of which version of the map its score was
+        -- played on, which SetRankClassicMark and SetRankRefund ask for as long as the score stays: without
+        -- it every score of this account is marked Classic on the next start. It says no more about the
+        -- person than the score row does.
+        DELETE FROM score_tokens          WHERE user_id = @id AND score_id IS NULL;
         DELETE FROM email_tokens          WHERE user_id = @id;
         DELETE FROM oauth_tokens          WHERE user_id = @id;
         -- Which Google account this person signed in with is personal data (035_google_sign_in.sql),
@@ -120,6 +129,11 @@ public static class SettingsQueries
         DELETE FROM sign_ins              WHERE user_id = @id;
         -- The names it went by before (090_account_history.sql). The rename below adds none.
         DELETE FROM username_history      WHERE user_id = @id;
+
+        -- Difficulties of other people's maps (103_map_collaborators.sql). An accepted row is only
+        -- ended, as everywhere else.
+        DELETE FROM beatmap_collaborators WHERE user_id = @id AND accepted_at IS NULL;
+        UPDATE beatmap_collaborators SET ended_at = now() WHERE user_id = @id AND ended_at IS NULL;
 
         UPDATE reports SET reporter_id = NULL WHERE reporter_id = @id;
 
@@ -142,5 +156,9 @@ public static class SettingsQueries
             verified_at   = NULL,
             deleted_at    = now()
         WHERE id = @id;
+
+        UPDATE beatmapsets s SET search = beatmapset_search_vector(s.id)
+         WHERE s.id IN (SELECT b.set_id FROM beatmap_collaborators c JOIN beatmaps b ON b.id = c.beatmap_id
+                        WHERE c.user_id = @id AND c.accepted_at IS NOT NULL);
         """;
 }

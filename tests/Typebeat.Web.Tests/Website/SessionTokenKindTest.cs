@@ -16,19 +16,8 @@ public class SessionTokenKindTest
         await WebsiteFixture.SeedUserAsync("kind player", "kind.player@example.com", "hunter2hunter2", verified: true);
 
         string accessToken;
-        using (var grant = new HttpRequestMessage(HttpMethod.Post, "/oauth/token"))
+        using (var granted = await passwordGrantAsync("kind player", "hunter2hunter2"))
         {
-            grant.Headers.Add("X-Forwarded-For", WebsiteFixture.NextClientIp());
-            grant.Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "password",
-                ["client_id"] = "1",
-                ["client_secret"] = "typebeat-official-client",
-                ["username"] = "kind player",
-                ["password"] = "hunter2hunter2",
-            });
-
-            using var granted = await WebsiteFixture.Client.SendAsync(grant);
             Assert.That(granted.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             accessToken = JObject.Parse(await granted.Content.ReadAsStringAsync())["access_token"]!.Value<string>()!;
         }
@@ -54,5 +43,48 @@ public class SessionTokenKindTest
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
             Assert.That(response.Headers.Location?.OriginalString, Is.EqualTo("/login"));
         });
+    }
+
+    /// <summary>The game sends its login box as typed; the website's sign-in takes the same text.</summary>
+    [Test]
+    public async Task ThePasswordGrant_TakesTheNameOrEmail_InAnyCase_AndWithASpaceAfterIt()
+    {
+        await WebsiteFixture.SeedUserAsync("Case Player", "Case.Player@Example.com", "hunter2hunter2", verified: true);
+
+        string[] typed = ["Case Player", "case player", "CASE PLAYER", "Case Player ", "case.player@example.com", "CASE.PLAYER@example.com "];
+        var signedIn = new List<string>();
+
+        foreach (string login in typed)
+        {
+            using var granted = await passwordGrantAsync(login, "hunter2hunter2");
+            if (granted.StatusCode == HttpStatusCode.OK)
+                signedIn.Add(login);
+        }
+
+        using var otherPassword = await passwordGrantAsync("case player", "Hunter2hunter2");
+        using var spacedPassword = await passwordGrantAsync("case player", "hunter2hunter2 ");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(signedIn, Is.EqualTo(typed));
+            Assert.That(otherPassword.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+            Assert.That(spacedPassword.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest), "the password is taken exactly as typed");
+        });
+    }
+
+    private static async Task<HttpResponseMessage> passwordGrantAsync(string login, string password)
+    {
+        using var grant = new HttpRequestMessage(HttpMethod.Post, "/oauth/token");
+        grant.Headers.Add("X-Forwarded-For", WebsiteFixture.NextClientIp());
+        grant.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "password",
+            ["client_id"] = "1",
+            ["client_secret"] = "typebeat-official-client",
+            ["username"] = login,
+            ["password"] = password,
+        });
+
+        return await WebsiteFixture.Client.SendAsync(grant);
     }
 }

@@ -28,6 +28,9 @@ public sealed class ParsedDifficulty
     /// <summary>Menu/website preview start in ms; -1 = unset (osu default).</summary>
     public double PreviewTime { get; init; } = -1;
 
+    /// <summary>The map's own volume (<c>[Metadata] AudioGain:</c>), a multiplier from 0 to 4; 1 = the song as it is.</summary>
+    public double AudioGain { get; init; } = 1;
+
     /// <summary>
     /// The mapper-chosen lyric font family (<c>[General] LyricFont:</c>, backlog 291), a free
     /// single-line string; empty when the file states none, which is every map authored before
@@ -71,12 +74,18 @@ public sealed class ParsedDifficulty
     /// </summary>
     public IReadOnlyList<string> Languages { get; init; } = [];
 
+    /// <summary>Whether the game can only read the file as it was read here (<see cref="CollaboratorUpload.IsPlain"/>).</summary>
+    public bool IsPlain { get; init; }
+
     public long? BeatmapId { get; init; }
     public long? BeatmapSetId { get; init; }
 
     // [Events]
     public string? BackgroundFilename { get; init; }
     public string? VideoFilename { get; init; }
+
+    /// <summary>When the video starts against the song, ms.</summary>
+    public int VideoOffset { get; init; }
 
     /// <summary>From the first uninherited [TimingPoints] entry (60000 / beatLength); null when absent.</summary>
     public double? Bpm { get; init; }
@@ -111,6 +120,12 @@ public sealed class ParsedDifficulty
 
     /// <summary>Whether any hold is under 100 ms, which older game builds ignore (088_holds_under_100ms.sql).</summary>
     public bool HoldsUnder100Ms => Lines.Any(l => l.Units.Any(u => u.Objects.Holds.Any(h => h.EndTime - h.StartTime < 100)));
+
+    /// <summary>Whether any typed or original text holds an escaped mark, which older game builds drop (102_escaped_marks.sql).</summary>
+    // The Polyglot parse, because it also keeps the lines only an original makes playable.
+    public bool HasEscapedMarks => PolyglotLines.Any(l => escaped(l.RawText) || escaped(l.Original) || l.Units.Any(u => escaped(u.Original)));
+
+    private static bool escaped(string? text) => text?.Any(Typeability.IsStandIn) == true;
 
     private LyricPace.PaceStatistics? pace;
 
@@ -262,14 +277,18 @@ public sealed class ParsedDifficulty
     /// </summary>
     public float[]? WpmCurvePoints => WpmCurve.IsEmpty ? null : WpmCurve.Curve.Select(v => (float)v).ToArray();
 
-    /// <summary>Last lyric line's hard end, seconds (0 for an empty map).</summary>
+    /// <summary>
+    /// Last lyric line's hard end, seconds (0 for an empty map). Counted from the start of the song, so not the length
+    /// of the map anyone is shown (<see cref="DrainLengthS"/>).
+    /// </summary>
     public double TotalLengthS => Lines.Count > 0 ? Lines[^1].EndTime / 1000 : 0;
 
     /// <summary>
     /// First lyric line start -> last line end, seconds: the whole lyric SPAN, instrumentals
-    /// included. Stored as <c>beatmaps.drain_length_s</c>, which despite its name is no longer the
-    /// drain anyone is shown (that is <see cref="HitLengthS"/>, since backlog 423). It stays because
-    /// it is the play-time anti-cheat gate's input (<see cref="Scoring.PlayTimeGate"/>, which takes
+    /// included. This is the length of a map wherever one is shown or searched (<c>length:</c>), as in the
+    /// game's song select. Stored as <c>beatmaps.drain_length_s</c>, which despite its name is no longer the
+    /// drain anyone is shown (that is <see cref="HitLengthS"/>, since backlog 423). It is also
+    /// the play-time anti-cheat gate's input (<see cref="Scoring.PlayTimeGate"/>, which takes
     /// this minus <see cref="SkippableS"/>) and the cap on a score's stored play time; keeping it
     /// unchanged is what keeps every map's required seconds identical.
     /// </summary>

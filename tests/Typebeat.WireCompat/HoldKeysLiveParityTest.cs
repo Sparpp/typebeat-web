@@ -10,6 +10,8 @@ using typebeat.Game.Rulesets.TypeBeat.Gameplay;
 using typebeat.Game.Rulesets.TypeBeat.Objects;
 using typebeat.Game.Rulesets.TypeBeat.Replays;
 using typebeat.Game.Rulesets.TypeBeat.Scoring;
+using typebeat.Game.Rulesets.TypeBeat.UI;
+using osuTK.Input;
 
 namespace Typebeat.WireCompat;
 
@@ -21,7 +23,8 @@ namespace Typebeat.WireCompat;
 /// game's real <see cref="TypingEngine"/> the same ticks and the same events through
 /// <c>TypeBeatPlayfield.KeyHandler</c>'s hold rules, transcribed line for line below (the handler is
 /// a Drawable over a live input manager, so it cannot be driven headlessly): <c>OnKeyDown</c>'s
-/// release of an open hold by any other non-modifier, non-repeat key, <c>rememberHeldKey</c> after a
+/// release of an open hold by any other non-modifier, non-repeat key that types or that the play uses
+/// (the game's own <see cref="TypeBeatKeyGate.EndsAHold"/>), <c>rememberHeldKey</c> after a
 /// press that opened a hold, <c>OnKeyUp</c>'s release by the held key, and <c>releaseHold</c>'s
 /// engine advance before <see cref="TypingEngine.ProcessRelease"/>. A focus loss is the input
 /// manager releasing every key, which reaches <c>OnKeyUp</c> for the held one.
@@ -82,6 +85,20 @@ public class HoldKeysLiveParityTest
     private static bool isModifier(string? code)
         => code is "ShiftLeft" or "ShiftRight" or "ControlLeft" or "ControlRight" or "AltLeft" or "AltRight" or "MetaLeft" or "MetaRight";
 
+    /// <summary>A browser key as the desktop's handler gets it, on a US layout, with the gesture its default bindings put on it.</summary>
+    private static TypeBeatKeyPress pressOf(string code, bool ctrl) => new TypeBeatKeyPress(code switch
+    {
+        "Space" => Key.Space,
+        "Enter" => Key.Enter,
+        "Backspace" => Key.BackSpace,
+        "Comma" => Key.Comma,
+        "CapsLock" => Key.CapsLock,
+        "ArrowUp" => Key.Up,
+        "AudioVolumeUp" => Key.VolumeUp,
+        "MediaPlayPause" => Key.PlayPause,
+        _ => Key.A + (code[^1] - 'A'),
+    }, Repeat: false, Shift: false, Control: ctrl, Alt: false, Super: false, Gesture: ctrl && code == "Backspace" ? TypeBeatAction.EraseWord : null);
+
     /// <summary>The desktop key handler's hold rules over the game's engine, for one scenario's events.</summary>
     private static List<Call> desktop(IBeatmap map, JsonElement events)
     {
@@ -90,7 +107,7 @@ public class HoldKeysLiveParityTest
             Metadata = new LyricBeatmapMetadata { Artist = "a", Title = "t", FolderPath = @"X:\nowhere", AudioFileName = "a.mp3" },
             Lines = map.HitObjects.OfType<TypeBeatHitObject>().OrderBy(h => h.LineIndex).Select(h => h.Line).ToList(),
             Granularity = map.HitObjects.OfType<TypeBeatHitObject>().First().Granularity,
-        }, spaceSkipsWord: true);
+        }, spaceSkipsWord: false);
 
         var calls = new List<Call>();
         string? heldKey = null;
@@ -116,6 +133,7 @@ public class HoldKeysLiveParityTest
             string? key = e.GetProperty("key").ValueKind == JsonValueKind.Null ? null : e.GetProperty("key").GetString();
             string? code = e.GetProperty("code").ValueKind == JsonValueKind.Null ? null : e.GetProperty("code").GetString();
             bool repeat = e.GetProperty("repeat").GetBoolean();
+            bool ctrl = e.GetProperty("ctrl").GetBoolean();
 
             switch (type)
             {
@@ -132,8 +150,9 @@ public class HoldKeysLiveParityTest
                     return;
             }
 
-            // OnKeyDown: another key going down ends a hold first, as its own frame.
-            if (engine.ActiveHold != null && !repeat && code != heldKey && !isModifier(code))
+            // OnKeyDown: another key going down that types or is used ends a hold first, as its own frame.
+            if (engine.ActiveHold != null && !repeat && code != heldKey && !isModifier(code)
+                && TypeBeatKeyGate.EndsAHold(TypeBeatKeyGate.Route(TypeBeatKeyPlay.Of(engine, imeComposing: false), pressOf(code!, ctrl)), typesOnLayout: code!.StartsWith("Key")))
                 releaseHold(time);
 
             // A modifier types nothing, and a held character key's repeat produces nothing.
@@ -144,7 +163,14 @@ public class HoldKeysLiveParityTest
 
             if (key == "Backspace")
             {
-                calls.Add(new Call("backspace", null, null, engine.ProcessBackspace(), time));
+                // The handler's erase: back to the word's start, or the plain key's one with no word behind the caret.
+                int target = ctrl ? engine.WordBackspaceTarget : engine.CaretIndex;
+                bool erasesTheWord = engine.CaretIndex > target;
+
+                do
+                    calls.Add(new Call("backspace", null, null, engine.ProcessBackspace(), time));
+                while (erasesTheWord && engine.CaretIndex > target);
+
                 return;
             }
 
@@ -154,9 +180,13 @@ public class HoldKeysLiveParityTest
                 return;
             }
 
+            // A chord, and a key with no character of the lyrics on it.
+            if (ctrl || key!.Length != 1 || (key != " " && !char.IsAsciiLetter(key[0])))
+                return;
+
             // typeCharacters + rememberHeldKey: a press that opened a NEW hold remembers its key.
             var holdBefore = engine.ActiveHold;
-            bool typed = engine.ProcessKey(key![0], time);
+            bool typed = engine.ProcessKey(key[0], time);
             calls.Add(new Call("key", key, time, typed, time));
 
             if (typed && engine.ActiveHold is TypingEngine.ActiveHoldInfo hold && hold != holdBefore)
@@ -186,11 +216,12 @@ public class HoldKeysLiveParityTest
     {
         var replay = new Replay();
 
-        replay.Frames.Add(TypeBeatReplayFrame.CreateConfigFrame(0, allowWrongInput: true, spaceSkipsWord: true, syllableTiming: true, wrongInputOnWordGaps: true, strictSpaces: true,
+        replay.Frames.Add(TypeBeatReplayFrame.CreateConfigFrame(0, allowWrongInput: true, spaceSkipsWord: false, syllableTiming: true, wrongInputOnWordGaps: true, strictSpaces: true,
             charTimedStretch: true, flexibleLines: true, boundedRush: true, firstCharTiming: true, backDatedSealBreak: true, losslessSkipReclaim: true, foldsDisplacedClaim: true,
             manualNewlines: true, newlineOnTypedLetter: true, firstLineLeadIn: true));
         replay.Frames.Add(TypeBeatReplayFrame.CreateExtendedConfigFrame(0, rushCapCostsAccuracy: true, inputEra2: true, authoredSyllablesOnly: true, alignSubdivisionTargets: true,
             earlyFinish: true, keyTimeJudgement: true, bestRetypeJudgement: true, stacksDisplacedClaims: true, holdLeadIn: true));
+        replay.Frames.Add(TypeBeatReplayFrame.CreateThirdConfigFrame(0, inputEra3: true));
 
         // Only the calls the desktop would record: a press or release the engine took, and every backspace.
         foreach (var call in calls)
@@ -213,7 +244,7 @@ public class HoldKeysLiveParityTest
     {
         var scenarios = harness.Value;
 
-        Assert.That(scenarios.EnumerateObject().Count(), Is.GreaterThanOrEqualTo(9), "the harness should carry every scenario");
+        Assert.That(scenarios.EnumerateObject().Count(), Is.GreaterThanOrEqualTo(14), "the harness should carry every scenario");
 
         Assert.Multiple(() =>
         {

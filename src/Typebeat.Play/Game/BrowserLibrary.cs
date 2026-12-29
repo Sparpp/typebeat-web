@@ -23,6 +23,7 @@ using osu.Framework.Platform.Browser;
 using osu.Framework.Threading;
 using Realms;
 using typebeat.Game.Beatmaps;
+using typebeat.Game.Collections;
 using typebeat.Game.Database;
 using typebeat.Game.Extensions;
 using typebeat.Game.Models;
@@ -66,6 +67,8 @@ namespace typebeat.Game.Screens.Select
 
         /// <summary>Charts which were read to fill in a record, for the working map that is about to ask for them.</summary>
         private static readonly Dictionary<Guid, IBeatmap> charts = new Dictionary<Guid, IBeatmap>();
+
+        private static IDisposable? collections;
 
         private static readonly Dictionary<int, List<Action<bool>>> fetching = new Dictionary<int, List<Action<bool>>>();
 
@@ -140,6 +143,8 @@ namespace typebeat.Game.Screens.Select
                 return;
 
             followRatings();
+            FollowCollections();
+            collections ??= realm.RegisterForNotifications(r => r.All<BeatmapCollection>(), (_, _) => scheduler.AddOnce(FollowCollections));
             Changed?.Invoke();
         }
 
@@ -150,6 +155,8 @@ namespace typebeat.Game.Screens.Select
             foreach (var map in song.Set.Beatmaps)
                 songs_by_map[map.OnlineID] = song;
         }
+
+        private static string placeholderOf(int mapId) => $"library:{mapId}";
 
         private static BeatmapSetInfo recordOf(SiteSet from)
         {
@@ -185,7 +192,7 @@ namespace typebeat.Game.Screens.Select
                     OnlineMD5Hash = difficulty.Md5,
                     LastOnlineUpdate = from.Updated,
                     // The chart's own hash, once its file is known.
-                    Hash = $"library:{difficulty.Id}",
+                    Hash = placeholderOf(difficulty.Id),
                 };
 
                 map.Metadata.Title = from.Title;
@@ -550,7 +557,10 @@ namespace typebeat.Game.Screens.Select
             song.IsStale = false;
 
             if (changed)
+            {
+                FollowCollections();
                 Changed?.Invoke();
+            }
 
             return true;
         }
@@ -789,6 +799,19 @@ namespace typebeat.Game.Screens.Select
             return arrived;
         }
 
+        /// <summary>
+        /// Whether a difficulty with a row has the same song as a map, so that both share an offset. The rows of the site's
+        /// maps have no files to tell it by, so for those it is what the site's record says.
+        /// </summary>
+        public static bool SharesSong(BeatmapInfo row, BeatmapInfo map)
+        {
+            if (!IsLibrary(row.ID))
+                return row.AudioEquals(map);
+
+            return row.ID == map.ID
+                   || (SongOf(map) is string song && Find(row.OnlineID) is BeatmapInfo record && namedIn(record).Any(name => pathOf(record, name) == song));
+        }
+
         // The song and the picture a chart names, both of which stand near its top.
         private static IEnumerable<string> namedIn(BeatmapInfo map)
         {
@@ -871,6 +894,15 @@ namespace typebeat.Game.Screens.Select
                 song.IsStale = true;
         }
 
+        /// <summary>Asks for the newest version of a set, which need not be in the list yet.</summary>
+        /// <param name="setId">The set's online ID.</param>
+        /// <param name="done">Hears, on the update thread, whether the site answered.</param>
+        public static void Renew(int setId, Action<bool>? done = null)
+        {
+            MarkStale(setId);
+            fetch(setId, done ?? (_ => { }));
+        }
+
         /// <summary>Takes over what a look at a set's page learned about it.</summary>
         public static void Refresh(APIBeatmapSet online)
         {
@@ -929,19 +961,7 @@ namespace typebeat.Game.Screens.Select
 
             realm.Write(r =>
             {
-                var row = r.Find<BeatmapSetInfo>(set.ID);
-
-                if (row == null)
-                {
-                    r.Add(row = new BeatmapSetInfo
-                    {
-                        ID = set.ID,
-                        OnlineID = set.OnlineID,
-                        DateAdded = set.DateAdded,
-                        DateSubmitted = set.DateSubmitted,
-                        DateRanked = set.DateRanked,
-                    });
-                }
+                var row = rowOf(r, set);
 
                 row.DeletePending = false;
                 row.Status = set.Status;
@@ -949,39 +969,166 @@ namespace typebeat.Game.Screens.Select
 
                 foreach (var from in set.Beatmaps)
                 {
-                    var own = row.Beatmaps.FirstOrDefault(m => m.ID == from.ID);
-
-                    if (own == null)
-                    {
-                        own = r.Add(new BeatmapInfo(r.Find<RulesetInfo>(ruleset.ShortName), from.Difficulty.Clone(), from.Metadata.DeepClone())
-                        {
-                            ID = from.ID,
-                            OnlineID = from.OnlineID,
-                        });
-                        own.BeatmapSet = row;
-                        row.Beatmaps.Add(own);
-                    }
-
-                    own.DifficultyName = from.DifficultyName;
-                    own.Status = from.Status;
-                    own.Length = from.Length;
-                    own.BPM = from.BPM;
-                    own.StarRating = from.StarRating;
-                    own.TargetWpm = from.TargetWpm;
-                    own.AverageWpm = from.AverageWpm;
-                    own.FreestylePercentage = from.FreestylePercentage;
-                    own.HasIntroBeatdrop = from.HasIntroBeatdrop;
-                    own.EndTimeObjectCount = Math.Max(0, from.EndTimeObjectCount);
-                    own.TotalObjectCount = Math.Max(0, from.TotalObjectCount);
-                    own.BeatDivisor = from.BeatDivisor;
-                    own.Hash = from.Hash;
-                    own.MD5Hash = from.MD5Hash;
-                    own.OnlineMD5Hash = from.OnlineMD5Hash;
-                    own.LastOnlineUpdate = from.LastOnlineUpdate;
+                    var own = row.Beatmaps.First(m => m.ID == from.ID);
+                    fill(own, from);
                     own.UpdateLocalScores(r);
                 }
             });
         }
+
+        /// <summary>The row of a set of the site's, added when it has none, and with one for each of its difficulties.</summary>
+        private static BeatmapSetInfo rowOf(Realm r, BeatmapSetInfo set)
+        {
+            var row = r.Find<BeatmapSetInfo>(set.ID);
+
+            if (row == null)
+            {
+                r.Add(row = new BeatmapSetInfo
+                {
+                    ID = set.ID,
+                    OnlineID = set.OnlineID,
+                    DateAdded = set.DateAdded,
+                    DateSubmitted = set.DateSubmitted,
+                    DateRanked = set.DateRanked,
+                    Status = set.Status,
+                    Hash = set.Hash,
+                });
+            }
+
+            foreach (var from in set.Beatmaps)
+            {
+                if (row.Beatmaps.Any(m => m.ID == from.ID))
+                    continue;
+
+                var own = r.Add(new BeatmapInfo(r.Find<RulesetInfo>(ruleset.ShortName), from.Difficulty.Clone(), from.Metadata.DeepClone())
+                {
+                    ID = from.ID,
+                    OnlineID = from.OnlineID,
+                });
+                own.BeatmapSet = row;
+                row.Beatmaps.Add(own);
+                fill(own, from);
+
+                // Install fills it in again once more is known.
+                own.Hash = placeholderOf(from.OnlineID);
+            }
+
+            return row;
+        }
+
+        private static void fill(BeatmapInfo own, BeatmapInfo from)
+        {
+            own.DifficultyName = from.DifficultyName;
+            own.Status = from.Status;
+            own.Length = from.Length;
+            own.BPM = from.BPM;
+            own.StarRating = from.StarRating;
+            own.TargetWpm = from.TargetWpm;
+            own.AverageWpm = from.AverageWpm;
+            own.FreestylePercentage = from.FreestylePercentage;
+            own.HasIntroBeatdrop = from.HasIntroBeatdrop;
+            own.EndTimeObjectCount = Math.Max(0, from.EndTimeObjectCount);
+            own.TotalObjectCount = Math.Max(0, from.TotalObjectCount);
+            own.BeatDivisor = from.BeatDivisor;
+            own.Hash = from.Hash;
+            own.MD5Hash = from.MD5Hash;
+            own.OnlineMD5Hash = from.OnlineMD5Hash;
+            own.LastOnlineUpdate = from.LastOnlineUpdate;
+        }
+
+        /// <summary>
+        /// Collections know maps by the hash of their chart, which an update changes. A map's row remembers the hash it had,
+        /// so maps in a collection get one, and what a collection holds of an older version moves on to the site's.
+        /// </summary>
+        internal static void FollowCollections()
+        {
+            var collected = realm.Run(r => r.All<BeatmapCollection>().AsEnumerable().SelectMany(c => c.BeatmapMD5Hashes).ToHashSet());
+
+            if (collected.Count == 0)
+                return;
+
+            var behind = realm.Run(r => r.All<BeatmapSetInfo>().AsEnumerable()
+                                         .Where(row => songs.ContainsKey(row.OnlineID) && (row.DeletePending || IsReplaced(row)) && isBehind(row))
+                                         .Select(row => row.ID).ToList());
+
+            if (behind.Count > 0)
+            {
+                realm.Write(r =>
+                {
+                    foreach (var id in behind)
+                        moveCollected(r, r.Find<BeatmapSetInfo>(id)!);
+                });
+            }
+
+            var remembered = realm.Run(r => r.All<BeatmapInfo>().AsEnumerable().Select(m => m.MD5Hash).ToHashSet());
+            var others = songs.Values.Where(s => s.Set.Beatmaps.Any(m => collected.Contains(m.MD5Hash) && !remembered.Contains(m.MD5Hash))).ToList();
+
+            if (others.Count > 0)
+            {
+                realm.Write(r =>
+                {
+                    foreach (var song in others)
+                        rowOf(r, song.Set);
+                });
+            }
+
+            // A copy from a file keeps the hashes of what it is, so that only counts while a collection still has them.
+            bool isBehind(BeatmapSetInfo row)
+            {
+                var now = songs[row.OnlineID].Set.Beatmaps;
+
+                if (!IsLibrary(row.ID))
+                    return row.Beatmaps.Any(m => m.MD5Hash != hashOf(now, m) && collected.Contains(m.MD5Hash));
+
+                return row.Beatmaps.Any(m => m.MD5Hash != hashOf(now, m)) || now.Any(m => isNew(row, m));
+            }
+        }
+
+        // As the installed game does when it updates a set (BeatmapImporter): a collection which had all of the set also gets
+        // the difficulties that are new.
+        private static void moveCollected(Realm r, BeatmapSetInfo row)
+        {
+            var set = songs[row.OnlineID].Set;
+
+            foreach (var collection in r.All<BeatmapCollection>())
+            {
+                var hashes = collection.BeatmapMD5Hashes;
+                bool hadAll = row.Beatmaps.Count > 0 && row.Beatmaps.All(m => hashes.Contains(m.MD5Hash));
+
+                foreach (var old in row.Beatmaps)
+                {
+                    string now = hashOf(set.Beatmaps, old);
+
+                    if (now != old.MD5Hash && hashes.Remove(old.MD5Hash))
+                        add(now);
+                }
+
+                if (hadAll)
+                {
+                    foreach (var map in set.Beatmaps.Where(m => isNew(row, m)))
+                        add(map.MD5Hash);
+                }
+
+                void add(string hash)
+                {
+                    if (!hashes.Contains(hash))
+                        hashes.Add(hash);
+                }
+            }
+
+            if (!IsLibrary(row.ID))
+                return;
+
+            rowOf(r, set);
+
+            foreach (var own in row.Beatmaps)
+                own.MD5Hash = own.OnlineMD5Hash = hashOf(set.Beatmaps, own);
+        }
+
+        private static bool isNew(BeatmapSetInfo row, BeatmapInfo map) => row.Beatmaps.All(m => m.OnlineID != map.OnlineID);
+
+        /// <summary>The hash the site has for a difficulty now, or the one it had if the site has no such difficulty any more.</summary>
+        private static string hashOf(IEnumerable<BeatmapInfo> now, BeatmapInfo old) => now.FirstOrDefault(m => m.OnlineID == old.OnlineID)?.MD5Hash ?? old.MD5Hash;
 
         #endregion
 

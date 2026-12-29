@@ -287,8 +287,9 @@ public class JudgedCellCountParityTest
             line["original"] = original;
 
         var lines = new JsonArray(line, new JsonObject { ["text"] = "hello world", ["start_ms"] = 5000, ["end_ms"] = 6000 });
+        // The game writes the second slash escaped now. A map from before has it plain.
         string osu = LyricOsuFormat.GenerateOsu("Artist", "Title", "audio.mp3", "mapper",
-            new JsonObject { ["version"] = 2, ["song_end_ms"] = 20000, ["lines"] = lines }.ToJsonString());
+            new JsonObject { ["version"] = 2, ["song_end_ms"] = 20000, ["lines"] = lines }.ToJsonString()).Replace("\\/", "/");
 
         var server = ServerParse(osu);
 
@@ -299,9 +300,11 @@ public class JudgedCellCountParityTest
             Assert.That(ServerJudgedCells.ForMap(server.LyricSectionLines, server.Lines), Is.EqualTo(new ServerJudgedCells.Counts(null, null, null, null)));
         });
 
-        // The control: the same map without the comment marker is counted, and agrees with the game.
-        string plain = osu.Replace("//", "/");
-        var plainServer = ServerParse(plain);
-        Assert.That(ServerJudgedCells.ForMap(plainServer.LyricSectionLines, plainServer.Lines).Cells, Is.EqualTo(GameMaximum(plain, [])));
+        // The control: the same map without the comment marker, and with it escaped, is counted, and agrees with the game.
+        foreach (string read in new[] { osu.Replace("//", "/"), osu.Replace("//", "/\\/") })
+        {
+            var readServer = ServerParse(read);
+            Assert.That(ServerJudgedCells.ForMap(readServer.LyricSectionLines, readServer.Lines).Cells, Is.EqualTo(GameMaximum(read, [])));
+        }
     }
 }

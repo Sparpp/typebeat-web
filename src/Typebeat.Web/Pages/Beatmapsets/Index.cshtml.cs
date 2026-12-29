@@ -219,7 +219,8 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
 
         // One extra row tells us whether a next page exists.
         var rows = (await conn.QueryAsync<BeatmapsetCardModel>(
-            $"{(playMode ? BeatmapsetCardSql.SelectForPlay : BeatmapsetCardSql.Select)}\n{where}\n{orderBy}\nLIMIT {PageSize + 1}",
+            BeatmapsetCardSql.Page(playMode ? BeatmapsetCardSql.SelectForPlay : BeatmapsetCardSql.Select,
+                where.ToString(), orderBy, PageSize + 1),
             param)).ToList();
 
         bool hasMore = rows.Count > PageSize;
@@ -274,7 +275,7 @@ public sealed class ListingModel(Db db) : TypebeatPageModel
                     name = d.Name,
                     lengthSeconds = d.LengthSeconds,
                     bpm = d.Bpm,
-                    stars = BeatmapsetCardModel.FormatStars(d.Stars),
+                    stars = CutNumber.Stars(d.Stars),
                     wpm = d.Wpm is double w ? BeatmapsetCardModel.FormatWpm(w) : null,
                     colour = DifficultyColour.ForStars(d.Stars),
                 }),

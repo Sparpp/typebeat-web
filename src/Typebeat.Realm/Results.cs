@@ -249,7 +249,8 @@ namespace Realms
         {
             scheduled = false;
 
-            bool any = false;
+            bool any = PropertyWatch.Deliver();
+            var hashes = new ValueHashes();
 
             foreach (var subscription in all.ToArray())
             {
@@ -257,7 +258,7 @@ namespace Realms
 
                 try
                 {
-                    any |= subscription.Check();
+                    any |= subscription.Check(hashes);
                 }
                 catch (Exception e)
                 {
@@ -269,9 +270,58 @@ namespace Realms
             return any;
         }
 
-        protected abstract bool Check();
+        protected abstract bool Check(ValueHashes hashes);
 
         public void Dispose() => Disposed = true;
+    }
+
+    /// <summary>
+    /// The objects somebody listens to the properties of, with the values that were last seen of them.
+    /// </summary>
+    internal static class PropertyWatch
+    {
+        private static readonly Dictionary<RealmObjectBase, object?[]> watched = new Dictionary<RealmObjectBase, object?[]>(ReferenceEqualityComparer.Instance);
+
+        public static void Start(RealmObjectBase item) => watched[item] = valuesOf(item);
+
+        public static void Stop(RealmObjectBase item) => watched.Remove(item);
+
+        private static IEnumerable<ModelProperty> propertiesOf(RealmObjectBase item)
+            => ModelInfo.For(item.GetType()).Properties.Where(p => p.Kind is PropertyKind.Value or PropertyKind.Object or PropertyKind.Embedded);
+
+        private static object?[] valuesOf(RealmObjectBase item) => propertiesOf(item).Select(p => p.Get(item)).ToArray();
+
+        /// <summary>Tells of every property that changed. Returns whether there were any.</summary>
+        public static bool Deliver()
+        {
+            bool any = false;
+
+            foreach (var (item, before) in watched.ToArray())
+            {
+                if (item.Removed || !watched.ContainsKey(item)) continue;
+
+                var now = valuesOf(item);
+                watched[item] = now;
+
+                var changed = propertiesOf(item).Where((p, i) => p.Kind == PropertyKind.Value ? !Equals(before[i], now[i]) : !ReferenceEquals(before[i], now[i]));
+
+                foreach (var property in changed.ToArray())
+                {
+                    any = true;
+
+                    try
+                    {
+                        item.ReportPropertyChanged(property.Name);
+                    }
+                    catch (Exception e)
+                    {
+                        Console.Error.WriteLine($"Realm stand-in: a change notification failed: {e}");
+                    }
+                }
+            }
+
+            return any;
+        }
     }
 
     internal sealed class Subscription<T> : Subscription
@@ -287,10 +337,10 @@ namespace Realms
             this.callback = callback;
         }
 
-        protected override bool Check()
+        protected override bool Check(ValueHashes valueHashes)
         {
             var current = results.IsFrozen ? results.Snapshot : results.ToArray();
-            var hashes = current.Select(item => ValueHash.Of(item)).ToArray();
+            var hashes = current.Select(item => valueHashes.Of(item)).ToArray();
             results.SetSnapshot(current);
 
             if (!Initialised)
@@ -322,13 +372,22 @@ namespace Realms
             for (int i = 0; i < before.Length; i++)
                 if (before[i] is object b) beforeIndex.TryAdd(b, i);
 
+            // Where each object that is still there went, or -1.
+            var kept = new int[before.Length];
+            for (int i = 0; i < before.Length; i++)
+                kept[i] = before[i] is object item && afterIndex.TryGetValue(item, out int j) ? j : -1;
+
+            var inserted = moved(kept);
+
             var deleted = new List<int>();
             var modified = new List<int>();
             var newModified = new List<int>();
 
             for (int i = 0; i < before.Length; i++)
             {
-                if (before[i] is not object item || !afterIndex.TryGetValue(item, out int j))
+                int j = kept[i];
+
+                if (j < 0 || inserted.Contains(j))
                 {
                     deleted.Add(i);
                     continue;
@@ -341,62 +400,124 @@ namespace Realms
                 }
             }
 
-            var inserted = new List<int>();
             for (int j = 0; j < after.Length; j++)
                 if (after[j] is not object item || !beforeIndex.ContainsKey(item))
                     inserted.Add(j);
 
-            return new ChangeSet(inserted.ToArray(), modified.ToArray(), newModified.ToArray(), deleted.ToArray(),
+            return new ChangeSet(inserted.Order().ToArray(), modified.ToArray(), newModified.ToArray(), deleted.ToArray(),
                 cleared: before.Length > 0 && after.Length == 0);
+        }
+
+        /// <summary>
+        /// The new indices of the objects that changed places, which Realm reports as deleted and inserted: those outside the
+        /// longest run of objects that are still in the same order.
+        /// </summary>
+        /// <param name="kept">The new index of each object, in the old order; negative for one that is gone.</param>
+        private static HashSet<int> moved(int[] kept)
+        {
+            var result = new HashSet<int>();
+            int last = -1;
+            bool sameOrder = true;
+
+            foreach (int j in kept)
+            {
+                if (j < 0) continue;
+
+                sameOrder &= j > last;
+                last = j;
+            }
+
+            if (sameOrder) return result;
+
+            // ends[n]: where the run of n + 1 objects ends that ends the earliest in the new order.
+            var ends = new List<int>();
+            var previous = new int[kept.Length];
+
+            for (int i = 0; i < kept.Length; i++)
+            {
+                if (kept[i] < 0) continue;
+
+                int n = ends.FindIndex(e => kept[e] >= kept[i]);
+                if (n < 0) n = ends.Count;
+
+                previous[i] = n > 0 ? ends[n - 1] : -1;
+
+                if (n == ends.Count) ends.Add(i);
+                else ends[n] = i;
+
+                result.Add(kept[i]);
+            }
+
+            for (int i = ends[^1]; i >= 0; i = previous[i])
+                result.Remove(kept[i]);
+
+            return result;
         }
     }
 
     /// <summary>
-    /// A shallow hash of an object's stored values, used to report modifications.
+    /// Hashes of objects' stored values, used to report modifications. As in Realm, an object also counts as modified when
+    /// one it links to is (see <see cref="ModelProperty.Followed"/>). One instance serves one delivery, in which each object
+    /// is read once: this goes through the whole library after every write, on the thread that draws.
     /// </summary>
-    internal static class ValueHash
+    internal sealed class ValueHashes
     {
-        public static int Of(object? item, int depth = 0)
+        private static long deliveries;
+
+        private readonly long delivery = ++deliveries;
+
+        public int Of(object? item)
         {
             if (item is not RealmObjectBase model) return item?.GetHashCode() ?? 0;
 
-            var hash = new HashCode();
-            hash.Add(model.Removed);
+            if (model.Hashed.Delivery == delivery) return model.Hashed.Value;
 
-            foreach (var p in ModelInfo.For(item.GetType()).Properties)
+            // Objects that link to each other in a circle come back here and find this.
+            model.Hashed = (delivery, 0);
+
+            int hash = model.Removed ? 1 : 0;
+
+            foreach (var p in ModelInfo.For(model.GetType()).Properties)
             {
                 switch (p.Kind)
                 {
                     case PropertyKind.Value:
-                        var value = p.Get(item);
-                        hash.Add(value is byte[] bytes ? bytes.Length : value);
+                        add(p.HashOf(model));
                         break;
 
                     case PropertyKind.Object:
-                        hash.Add(RuntimeHelpers.GetHashCode(p.Get(item) ?? 0));
-                        break;
-
                     case PropertyKind.Embedded:
-                        if (depth < 2) hash.Add(Of(p.Get(item), depth + 1));
+                        add(ofLink(p, p.Get(model)));
                         break;
 
                     case PropertyKind.ValueList:
                     case PropertyKind.ObjectList:
                     case PropertyKind.EmbeddedList:
-                        var list = p.GetList(item);
-                        hash.Add(list?.Count ?? -1);
+                        var list = p.GetList(model);
+                        add(list?.Count ?? -1);
 
-                        if (list != null && depth < 1)
-                        {
-                            foreach (var element in list)
-                                hash.Add(p.Kind == PropertyKind.ObjectList ? RuntimeHelpers.GetHashCode(element ?? 0) : Of(element, depth + 1));
-                        }
+                        if (list == null || list.Count == 0) break;
+
+                        foreach (var element in list)
+                            add(p.Kind == PropertyKind.ValueList ? element?.GetHashCode() ?? 0 : ofLink(p, element));
 
                         break;
                 }
             }
 
-            return hash.ToHashCode();
+            model.Hashed = (delivery, hash);
+            return hash;
+
+            // One value that differs always makes another hash.
+            void add(int value) => hash = unchecked((hash ^ value) * 16777619);
+        }
+
+        private int ofLink(ModelProperty property, object? linked)
+        {
+            if (linked == null) return 0;
+
+            int identity = RuntimeHelpers.GetHashCode(linked);
+            return property.Followed ? HashCode.Combine(identity, Of(linked)) : identity;
         }
     }
 
@@ -416,8 +537,13 @@ namespace Realms
 
         public static IQueryable<T> Filter<T>(this IQueryable<T> query, string predicate, params QueryArgument[] arguments)
         {
+            var db = (query as RealmResults<T>)?.Db;
             var filtered = query.Where(QueryParser.Parse<T>(predicate, arguments));
-            return filtered as RealmResults<T> ?? new RealmResults<T>((query as RealmResults<T>)?.Db, filtered);
+
+            if (db == null) return new RealmResults<T>(null, filtered);
+
+            // Settled as a whole before the first result, as in Realm. A "Usages.@count = 0" then goes through the database once.
+            return new RealmResults<T>(db, new EnumerableQuery<T>(new DeferredEnumerable<T>(() => db.WhileUnchanged(() => filtered.ToArray()))));
         }
 
         public static IQueryable<T> Filter<T>(this IList<T> list, string predicate, params QueryArgument[] arguments)

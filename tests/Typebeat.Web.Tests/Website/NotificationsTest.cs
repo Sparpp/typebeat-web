@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Social;
 
 namespace Typebeat.Web.Tests.Website;
 
@@ -302,6 +303,38 @@ public class NotificationsTest
             Assert.That(json.RootElement.GetProperty("unread").GetInt32(), Is.Zero);
             Assert.That(unread, Is.Zero);
             Assert.That(html, Does.Not.Contain("data-notif-badge"), "the badge is gone on the next render");
+        });
+    }
+
+    [Test]
+    public async Task ReadAll_IsOffered_WhileOnlyOlderNotificationsThanTheListedOnesAreUnread()
+    {
+        var (client, userId) = await signedInUserAsync("bell backlog");
+        using var __ = client;
+
+        await using (var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+
+            // One unread, then as many newer read ones as the page lists.
+            await conn.ExecuteAsync(
+                $"""
+                 INSERT INTO user_notifications (user_id, kind, set_id, actor_id, created_at, read_at)
+                 SELECT @userId, 'map_comment', @setId, @mapperId, now() - make_interval(mins => n), CASE WHEN n <= {Notifications.PageSize} THEN now() END
+                 FROM generate_series(1, {Notifications.PageSize} + 1) n
+                 """,
+                new { userId, setId, mapperId });
+        }
+
+        string page = await client.GetStringAsync("/watching");
+        string panel = await client.GetStringAsync("/watching?handler=Panel");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(page, Does.Contain("data-notif-badge>1<"));
+            Assert.That(page, Does.Not.Contain("is-unread"), "the unread one is past the end of the list");
+            Assert.That(page, Does.Contain("js-notif-readall"));
+            Assert.That(panel, Does.Contain("js-notif-readall"));
         });
     }
 

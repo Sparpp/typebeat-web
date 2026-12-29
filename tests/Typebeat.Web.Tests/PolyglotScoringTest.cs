@@ -19,6 +19,9 @@ public class PolyglotScoringTest
     private const string japanese_lyrics =
         """{"version":2,"song_end_ms":12000,"lines":[{"text":"kimi ga suki","original":"君がすき","start_ms":1000,"end_ms":3200,"words":[{"text":"kimi","original":"君","start_ms":1000,"end_ms":1700},{"text":"ga","original":"が","start_ms":1700,"end_ms":2100},{"text":"suki","original":"すき","start_ms":2100,"end_ms":3000}]},{"text":"kiss wa yume","start_ms":3200,"end_ms":6000,"words":[{"text":"kiss","original":"愛","start_ms":3200,"end_ms":4200},{"text":"wa","original":"は","start_ms":4200,"end_ms":4600},{"text":"yume","original":"夢","start_ms":4600,"end_ms":5800}]}]}""";
 
+    /// <summary>The rating matrix of a Japanese map, as <c>beatmaps.ratings</c> stores it.</summary>
+    internal static BeatmapRatings JapaneseRatings => parse(japanese_lyrics, "japanese").Ratings;
+
     private static ParsedDifficulty parse(string timing, string language)
         => BeatmapPackageParser.ParseDifficulty("m.osu", SyntheticPackage.Utf8(SyntheticPackage.OsuText(lyrics: lyricsSection(timing), language: language)));
 

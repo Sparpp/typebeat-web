@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Dapper;
 using Typebeat.Web.Data;
 
@@ -35,6 +37,9 @@ public static class SetFileManifest
         (VocalsStem, StemBackfill.StemFilenames),
     ];
 
+    // The game's SupportedExtensions.VIDEO_EXTENSIONS: its copy of DigestOf must leave out the same files.
+    private static readonly string[] video_extensions = [".mp4", ".mov", ".avi", ".flv", ".mpg", ".wmv", ".m4v"];
+
     /// <summary>The manifest of a version carrying the files named <paramref name="filenames"/>.</summary>
     public static string Of(IEnumerable<string> filenames)
     {
@@ -47,28 +52,47 @@ public static class SetFileManifest
             .OrderBy(k => k, StringComparer.Ordinal));
     }
 
+    /// <summary>
+    /// The fingerprint of a version's file contents, sent as <c>files_digest</c> for the game to compare
+    /// with its local copy: SHA-256 over the distinct file hashes, sorted and newline-joined. Video is
+    /// left out, so a download without it still matches.
+    /// </summary>
+    public static string DigestOf(IEnumerable<(string Filename, string Sha256)> files)
+    {
+        var hashes = files
+                     .Where(f => !video_extensions.Contains(Path.GetExtension(f.Filename), StringComparer.OrdinalIgnoreCase))
+                     .Select(f => f.Sha256.ToLowerInvariant())
+                     .Distinct(StringComparer.Ordinal)
+                     .Order(StringComparer.Ordinal);
+
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', hashes))));
+    }
+
     /// <summary>Whether <paramref name="manifest"/> names <paramref name="kind"/>.</summary>
     public static bool Names(string manifest, string kind)
         => manifest.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains(kind, StringComparer.Ordinal);
 
     /// <summary>
-    /// The manifest of <paramref name="setId"/>'s CURRENT version, read off its <c>version_files</c>. A set
-    /// with no current version carries no tracked file.
+    /// The manifest, number and files digest of <paramref name="setId"/>'s CURRENT version, read off its
+    /// <c>version_files</c> in one query, so an upload in between cannot pair one version's number with
+    /// another's files. A set with no current version carries no tracked file, and no number or digest.
     /// </summary>
-    public static async Task<string> CurrentVersionAsync(Db db, long setId, CancellationToken ct = default)
+    public static async Task<(string Manifest, int? VersionNo, string? FilesDigest)> CurrentVersionAsync(Db db, long setId, CancellationToken ct = default)
     {
         await using var conn = await db.OpenAsync(ct);
 
-        var filenames = await conn.QueryAsync<string>(
+        var files = (await conn.QueryAsync<(int VersionNo, string Filename, string Sha256)>(
             """
-            SELECT vf.filename
+            SELECT sv.version_no, vf.filename, encode(vf.sha256, 'hex')
             FROM beatmapsets s
             JOIN set_versions sv ON sv.set_id = s.id AND sv.version_no = s.current_version
             JOIN version_files vf ON vf.version_id = sv.id
             WHERE s.id = @setId
             """,
-            new { setId });
+            new { setId })).ToList();
 
-        return Of(filenames);
+        return files.Count == 0
+            ? (Of([]), null, null)
+            : (Of(files.Select(f => f.Filename)), files[0].VersionNo, DigestOf(files.Select(f => (f.Filename, f.Sha256))));
     }
 }

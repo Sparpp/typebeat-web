@@ -94,8 +94,28 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     private readonly ConcurrentDictionary<int, Watched> watched = new();
     private readonly ConcurrentDictionary<string, SpectatorConnection> connections = new();
 
-    public void Connected(int userId, string connectionId)
-        => connections[connectionId] = new SpectatorConnection(userId, connectionId);
+    /// <summary>
+    /// A new connection. Its player is told who is watching them already: a watch outlives the connection of the one
+    /// watched, and can begin before they have one, while the game empties its list whenever it loses the connection.
+    /// </summary>
+    public async Task ConnectedAsync(int userId, string connectionId)
+    {
+        var connection = new SpectatorConnection(userId, connectionId);
+        connections[connectionId] = connection;
+
+        var user = await enterAsync(userId);
+
+        try
+        {
+            // Sent under the gate, so a watcher who leaves now is taken off the list after this has put them on it.
+            if (user.Watchers.Count > 0 && !connection.Gone)
+                await fanout.Connection(connectionId).UserStartedWatching(user.Watchers.Values.DistinctBy(w => w.OnlineID).ToArray());
+        }
+        finally
+        {
+            exit(userId, user);
+        }
+    }
 
     public async Task BeginPlayAsync(string connectionId, long? scoreToken, SpectatorState state)
     {
@@ -210,6 +230,7 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
         if (await restrictions.IsRestrictedAsync(targetUserId))
             throw new InvalidStateException(RESTRICTED_TARGET_MESSAGE);
 
+        var watcherUser = new SpectatorUser { OnlineID = connection.UserId, Username = username };
         var target = await enterAsync(targetUserId);
 
         try
@@ -224,7 +245,7 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
                 connection.Watching.Add(targetUserId);
             }
 
-            target.Watchers[connectionId] = connection.UserId;
+            target.Watchers[connectionId] = watcherUser;
 
             // The late-watcher catch-up (see the class remarks): the session's state, then its whole
             // backlog, all before this gate lets the next live bundle through.
@@ -243,7 +264,7 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
             exit(targetUserId, target);
         }
 
-        await fanout.User(targetUserId).UserStartedWatching([new SpectatorUser { OnlineID = connection.UserId, Username = username }]);
+        await fanout.User(targetUserId).UserStartedWatching([watcherUser]);
     }
 
     public async Task EndWatchingAsync(string connectionId, int targetUserId)
@@ -536,8 +557,8 @@ public sealed class SpectatorRegistry(ISpectatorFanout fanout, IUserRestrictions
     {
         public readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
 
-        /// <summary>Watching connections, each with its user's id.</summary>
-        public readonly Dictionary<string, int> Watchers = new();
+        /// <summary>Watching connections, each with its user.</summary>
+        public readonly Dictionary<string, SpectatorUser> Watchers = new();
 
         public PlaySession? Session;
 

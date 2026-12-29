@@ -12,7 +12,13 @@ namespace Typebeat.Web.Tests.Website;
 public class ListingPageTest
 {
     [OneTimeSetUp]
-    public Task OneTimeSetUp() => PublicSiteSeed.EnsureSeededAsync();
+    public async Task OneTimeSetUp()
+    {
+        await PublicSiteSeed.EnsureSeededAsync();
+
+        // The plain listing is kept for half a minute, and an earlier class may have added sets behind its back.
+        await WebsiteFixture.EvictAllAsync();
+    }
 
     [Test]
     public async Task Search_FindsSetByTitleAndArtistLexemes()

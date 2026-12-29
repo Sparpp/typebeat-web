@@ -136,6 +136,7 @@ public class HoldLeadInParityTest
             manualNewlines: true, newlineOnTypedLetter: true, firstLineLeadIn: true));
         replay.Frames.Add(TypeBeatReplayFrame.CreateExtendedConfigFrame(0, rushCapCostsAccuracy: true, inputEra2: true, authoredSyllablesOnly: true, alignSubdivisionTargets: true,
             earlyFinish: true, keyTimeJudgement: true, bestRetypeJudgement: true, stacksDisplacedClaims: true, holdLeadIn: leadIn));
+        replay.Frames.Add(TypeBeatReplayFrame.CreateThirdConfigFrame(0, inputEra3: leadIn));
 
         foreach (var key in keys.EnumerateArray())
             replay.Frames.Add(new TypeBeatReplayFrame(key[0].GetDouble(), key[1].GetString()![0]));

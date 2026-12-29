@@ -6,6 +6,7 @@ using osu.Framework.Platform;
 using osu.Framework.Platform.Browser;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics.Containers;
+using osu.Framework.Screens;
 using typebeat.Game;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Configuration;
@@ -13,8 +14,11 @@ using typebeat.Game.Database;
 using typebeat.Game.Online;
 using typebeat.Game.Online.API;
 using typebeat.Game.Overlays;
+using typebeat.Game.Overlays.Notifications;
 using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.ImportLyrics;
+using typebeat.Game.Screens.Play;
+using typebeat.Game.Screens.Ranking;
 using typebeat.Game.Screens.Select;
 
 namespace Typebeat.Play;
@@ -35,6 +39,23 @@ public static partial class Program
     [JSExport]
     public static void InstallDictionary(string name, byte[] data) => NMeCab.Core.MemoryMappedFileLoader.Install(name, data);
 
+    [JSImport("dictionaryLength", "resources")]
+    private static partial int dictionaryLength(string name);
+
+    [JSImport("readDictionary", "resources")]
+    private static partial void readDictionary(string name, [JSMarshalAs<JSType.MemoryView>] Span<byte> destination);
+
+    private static byte[]? fetchDictionary(string name)
+    {
+        int length = dictionaryLength(name);
+        if (length <= 0)
+            return null;
+
+        byte[] data = new byte[length];
+        readDictionary(name, data);
+        return data;
+    }
+
     [JSExport]
     public static string Romanise(string text) => typebeat.Game.Rulesets.TypeBeat.Beatmaps.LyricOriginals.RomaniseWord(text, "ja").Text;
 
@@ -47,6 +68,10 @@ public static partial class Program
 
     [JSImport("songStatus", "catalog")]
     internal static partial void SongStatus(string message, bool temporary);
+
+    /// <summary>Tells the page when the results of a map the player has just cleared are opened (true) and left.</summary>
+    [JSImport("clearedMap", "catalog")]
+    internal static partial void ClearedMap(bool shown);
 
     [JSExport]
     public static void AddSongs(string json, bool lastPage) => game?.AddSongs(json, lastPage);
@@ -74,6 +99,10 @@ public static partial class Program
     [JSExport]
     public static void Boot(string apiUrl, string? session)
     {
+        NMeCab.Core.MemoryMappedFileLoader.ExternalReader = fetchDictionary;
+        SixLabors.ImageSharp.Configuration.Default.MemoryAllocator = SixLabors.ImageSharp.Memory.MemoryAllocator.Create(
+            new SixLabors.ImageSharp.Memory.MemoryAllocatorOptions { MaximumPoolSizeMegabytes = 16 });
+
         // The game talks to the server that served the page.
         if (!string.IsNullOrEmpty(apiUrl))
             Environment.SetEnvironmentVariable("TYPEBEAT_API_URL", apiUrl);
@@ -89,7 +118,8 @@ public static partial class Program
             FriendlyGameName = OsuGameBase.GAME_NAME,
         });
 
-        // The database saves itself to its file; files are written back to the browser's storage.
+        // Files are written back to the browser's storage, and the database is saved to its file just before that, not on its own.
+        Realms.BrowserStore.SaveDelayMilliseconds = Timeout.Infinite;
         BrowserStorage.Flushing += Realms.BrowserStore.FlushAll;
         BrowserStorage.Start();
 
@@ -141,6 +171,15 @@ public partial class BrowserGame : OsuGame
                 BrowserUnavailable.Notify();
             }
         };
+        ScreenStack.ScreenPushed += (_, screen) => tellCleared(screen);
+        ScreenStack.ScreenExited += (_, screen) => tellCleared(screen);
+        BrowserStorage.Refusing.BindValueChanged(refusing =>
+        {
+            if (refusing.NewValue)
+                Schedule(() => Notifications.Post(new SimpleNotification { Text = "Your browser is not storing type!beat's data. Settings and scores on this computer are gone when you close the tab" }));
+        }, true);
+        UserPlayingState.BindValueChanged(state => BrowserStorage.Held = state.NewValue == LocalUserPlayingState.Playing, true);
+        MacKeyBindings.Move(Dependencies.Get<RealmAccess>());
         BrowserLibrary.Status = Program.SongStatus;
         BrowserLibrary.Attach(Scheduler, RulesetStore.GetRuleset("typebeat")!, Dependencies.Get<RealmAccess>(), BeatmapManager,
             Dependencies.Get<BeatmapDifficultyCache>(), Environment.GetEnvironmentVariable("TYPEBEAT_API_URL") ?? string.Empty);
@@ -149,6 +188,16 @@ public partial class BrowserGame : OsuGame
             BrowserStorage.SelectSong(e.NewValue.BeatmapSetInfo.ID.ToString());
             BrowserLibrary.Select(e.NewValue);
         }, true);
+    }
+
+    private bool cleared;
+
+    /// <summary>A play of the player's own that went through to the end. A replay's results are not one.</summary>
+    private void tellCleared(IScreen? current)
+    {
+        bool now = current is ResultsScreen { IsLocalPlay: true, Score.Passed: true };
+        if (now != cleared)
+            Program.ClearedMap(cleared = now);
     }
 
     internal void SaveSettings() => LocalConfig?.Save();

@@ -41,6 +41,9 @@
     <!-- The admin CLI (tools/admin): the recommended maps commands are driven against the website
          fixture's database (RecommendedMapsTest). -->
     <ProjectReference Include="..\..\tools\admin\Typebeat.Tools.Admin.csproj" />
+
+    <!-- The browser game's stand-in for Realm (BrowserDatabaseTest). It needs nothing else of that build. -->
+    <ProjectReference Include="..\..\src\Typebeat.Realm\Realm.csproj" />
   </ItemGroup>
 
 </Project>

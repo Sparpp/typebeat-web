@@ -587,6 +587,29 @@ out.constants = {
     const guard = { handlers, prevented: ev.defaultPrevented, returnValue: ev.returnValue };
     api.destroy();
     out.skipAndUnload = { skipWhilePaused, skipAfterResume, skipTarget: g.skipTarget, guard, afterDestroy: winListeners.count('beforeunload') };
+
+    // The skip button in the same gap: on the finished line, and with the caret already handed on to the next one.
+    function chip(newline) {
+        const r = mount(gapOsu);
+        advanceClockTo(r.api, 1000);
+        keydown('a');
+        advanceClockTo(r.api, 1500);
+        keydown('b');
+        if (newline) keydown(newline);
+        const button = findByClass(r.container, 'tb-gap');
+        advanceClockTo(r.api, g.gapStartTime - 100);
+        advance(16);
+        const before = !button.disabled;
+        advanceClockTo(r.api, g.gapStartTime + 1000);
+        advance(16);
+        const offered = !button.disabled && button.classList.contains('tb-gap-ready');
+        const sources = r.ctx.sourcesCreated;
+        button.click();
+        const result = { line: r.api.engine.activeLineIndex, before, offered, skipped: r.ctx.sourcesCreated - sources, clock: r.api.now() };
+        r.api.destroy();
+        return result;
+    }
+    out.skipButton = { finishedLine: chip(null), space: chip(' '), enter: chip('Enter') };
 })();
 
 // =============================================================================================
@@ -833,6 +856,32 @@ const afkOsu = OSU_HEADER +
     esc.api.destroy();
 })();
 
+// Closed by the page between the end of a run and its card: the run is over, so its results are handed on, once. A run still
+// being played is not, and one whose card is up has been.
+(function () {
+    function closed(osu, wait, type) {
+        const run = mountFull(osu);
+        if (type) typeAbcd(run);
+        const end = playToEnd(run, 60000);
+        advance(wait);
+        run.api.destroy();
+        const finishes = run.log.finishes.length;
+        advance(5000);
+        return { finishes, finishesLater: run.log.finishes.length, listeners: live(),
+            identical: finishes > 0 && sansValidity(run.log.finishes[0]) === JSON.stringify(end.results) };
+    }
+    const playing = mountFull(abcdOsu);
+    advanceClockTo(playing.api, 1200);
+    keydown('a');
+    playing.api.destroy();
+    out.closedAtTheEnd = {
+        failed: closed(afkOsu, 1000, false),
+        passed: closed(abcdOsu, 100, true),
+        onCard: closed(abcdOsu, 1000, true),
+        playing: playing.log.finishes.length
+    };
+})();
+
 // ---- 9. the results card's keys -------------------------------------------------------------
 (function () {
     function toCard(withExit) {
@@ -870,8 +919,11 @@ const afkOsu = OSU_HEADER +
         finishes: r.log.finishes.length
     };
     // The retried play runs and concludes on its own, once more (idle, then the full wait).
+    // Its card opens at the top, though the last one was left scrolled down to 'play again'.
+    overlay.scrollTop = 245;
     advance(12000);
     out.cardRetry.finishesAfterSecondPlay = r.log.finishes.length;
+    out.cardRetry.secondCardScroll = overlay.scrollTop;
     // Clicking 'play again' goes straight in too.
     const again = findByClass(r.container, 'tb-result-again');
     if (again) again.click();
@@ -895,6 +947,65 @@ const afkOsu = OSU_HEADER +
     const d = toCard();
     d.api.destroy();
     out.cardBack = { escBack, ctrlBack, noHost, afterDestroy: live() };
+})();
+
+// A line that opens with a held letter, in a row whose letters are 25 px wide: where its cue bar stands, and what Ctrl+A
+// covers once "so" is typed as "xo". The held 's' is at 0, its track of 75 px after it, and the 'o' from 100 to 125.
+(function () {
+    const holdOsu = OSU_HEADER +
+        '{"granularity":"word","version":2,"song_end_ms":8000}\n' +
+        '{"text":"so long","start_ms":4000,"end_ms":6000,"words":[' +
+        '{"text":"so","start_ms":4000,"end_ms":4800,"score":1,"holds":[{"char":0,"start_ms":4000,"end_ms":4500}]},' +
+        '{"text":"long","start_ms":5000,"end_ms":6000,"score":1}]}\n';
+    const flat = FakeElement.prototype.getBoundingClientRect;
+    FakeElement.prototype.getBoundingClientRect = function () {
+        const cells = this.parentNode && this.parentNode.classList.contains('tb-cells') ? this.parentNode.children : null;
+        if (!cells) return flat.call(this);
+        let left = 0;
+        for (const c of cells) { if (c === this) break; left += 25 + (parseFloat(c.style.marginRight) || 0); }
+        return { left, right: left + 25, top: 0, bottom: 0, width: 25, height: 0, x: left, y: 0 };
+    };
+    const run = mountFull(holdOsu);
+    advanceClockTo(run.api, 3500);
+    advance(16);
+    const cue = findByClass(findByClass(run.container, 'tb-line-cur'), 'tb-cue');
+    const cueShown = cue.style.display !== 'none', cueLeft = cue.style.left;
+    advanceClockTo(run.api, 4000);
+    keydown('x');
+    advanceClockTo(run.api, 4500);
+    keydown('o');
+    keydown('a', { ctrlKey: true });
+    const selection = findByClass(run.container, 'tb-selection').style;
+    out.heldFirstLetter = { cueShown, cueLeft, selection: [selection.transform, selection.width] };
+    run.api.destroy();
+    FakeElement.prototype.getBoundingClientRect = flat;
+})();
+
+// Closed while its song is still being decoded: the start gate would arrive afterwards and take the page's keys.
+(function () {
+    const decode = FakeAudioContext.prototype.decodeAudioData;
+    let decoded;
+    FakeAudioContext.prototype.decodeAudioData = function (bytes, ok) { decoded = () => decode.call(this, bytes, ok); };
+    const api = TB.mountPlayer(new FakeElement('div'), { osuText: abcdOsu, audioArrayBuffer: new ArrayBuffer(8), title: 't', artist: 'a' });
+    api.destroy();
+    decoded();
+    out.closedWhileDecoding = live();
+    FakeAudioContext.prototype.decodeAudioData = decode;
+})();
+
+// Under the iPhone's silent switch (navigator.audioSession, which only Safari has): what the page says it plays when the song
+// starts, and once the player is gone. Every other scenario here ran without one.
+(function () {
+    const session = { type: 'auto' };
+    Object.defineProperty(global, 'navigator', { value: { audioSession: session }, configurable: true });
+    const create = FakeAudioContext.prototype.createBufferSource;
+    let atStart = null;
+    FakeAudioContext.prototype.createBufferSource = function () { atStart = session.type; return create.call(this); };
+    const run = mountFull(abcdOsu);
+    run.api.destroy();
+    out.audioSession = { atStart, afterDestroy: session.type };
+    FakeAudioContext.prototype.createBufferSource = create;
+    Object.defineProperty(global, 'navigator', { value: {}, configurable: true });
 })();
 
 out.endOfPlayConstants = {

@@ -7,10 +7,13 @@
 <div class="card auth-card">
     <h1>@(Model.IsLogin ? "Finish signing in" : "Confirm your email")</h1>
 
-    <p class="muted">
-        We emailed a 6-digit code to
-        <strong>@Model.MaskedEmail</strong>. Enter it below
-    </p>
+    @if (Model.CodeSent)
+    {
+        <p class="muted">
+            We emailed a 6-digit code to
+            <strong>@Model.MaskedEmail</strong>. Enter it below
+        </p>
+    }
 
     @if (Model.Error is not null)
     {

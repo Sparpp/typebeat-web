@@ -80,10 +80,9 @@
     const CARET_MOVING_EPSILON = 0.75;      // Caret.Update: "still moving" threshold, px
     const PERFECT_POP_MS = 120;             // LyricLineDisplay.PlayJudgementFeedback, OutQuint
     const CARET_FADE_MS = 120;              // LyricStage.setCaretsVisible, OutQuint
-    const ROLLING_WPM_WINDOW_MS = 5000;     // TypingEngine.rolling_wpm_window_ms
-    const ROLLING_WPM_MINIMUM_MS = 2500;    // TypingEngine.rolling_wpm_minimum_ms
-    const STEADY_WPM_HALF_TIME_MS = 300;    // SteadyWpmReadout.HALF_TIME_MS
-    const STEADY_WPM_REFRESH_MS = 250;      // SteadyWpmReadout.REFRESH_MS
+    const ROLLING_WPM_WINDOW = 30;          // TypingEngine.rolling_wpm_window (presses)
+    const ROLLING_WPM_MINIMUM_MS = 500;     // TypingEngine.rolling_wpm_minimum_ms
+    const ROLLING_WPM_BREAK_MS = 5000;      // TypingEngine.rolling_wpm_break_ms
     // No desktop analogue: how long a dead stretch has to be before the chip is worth drawing at
     // all. Shorter than a qualifying SKIP gap by an order of magnitude, so plenty of chips are
     // pure countdowns with no skip behind them.
@@ -335,53 +334,29 @@
         };
     }
 
-    // TypingEngine.LiveRollingWpm, the HUD's WPM: the accepted keypresses of the last
-    // ROLLING_WPM_WINDOW_MS, whatever the player was doing in it. The clock never stops, so waiting
-    // for the next line or sitting out an instrumental brings the number down, to 0 once the window
-    // is empty. At the start of a run it divides by at least ROLLING_WPM_MINIMUM_MS, so the number
-    // climbs from zero rather than reading two quick presses as thousands of WPM.
+    // TypingEngine.LiveRollingWpm, the HUD's WPM: the pace over the last ROLLING_WPM_WINDOW accepted
+    // keypresses. It changes only when a press lands, so it holds its number while the player waits.
+    // The clock never stops, so an ordinary wait between lines is part of the time measured, but one of
+    // ROLLING_WPM_BREAK_MS or more starts the window again. It never divides by less than
+    // ROLLING_WPM_MINIMUM_MS, so two quick presses cannot read as thousands of WPM.
     //
     // The desktop engine keeps this inside TypingEngine; here it lives in the renderer, fed from the
-    // engine's onCharJudged hook, so typebeat-core.js stays untouched. Times are the engine's own
-    // clock, which is real time because /play has no speed mod. Backspace deliberately does not pop:
-    // the window records keystrokes, not cell states.
+    // engine's onCharJudged and onTypoGapCrossed hooks. Times are the engine's own clock, which is real
+    // time because /play has no speed mod. Backspace deliberately does not pop: the window records
+    // keystrokes, not cell states.
     function makeRollingWpm() {
-        const samples = [];
-        let first = null;
+        let samples = [];
         return {
             push(timeMs) {
-                if (first === null) first = timeMs;
+                if (samples.length > 0 && timeMs - samples[samples.length - 1] >= ROLLING_WPM_BREAK_MS) samples = [];
                 samples.push(timeMs);
+                if (samples.length > ROLLING_WPM_WINDOW) samples.shift();
             },
-            value(nowMs) {
-                while (samples.length > 0 && nowMs - samples[0] >= ROLLING_WPM_WINDOW_MS) samples.shift();
-                if (samples.length === 0) return 0;
-                const spanMs = Math.min(ROLLING_WPM_WINDOW_MS, Math.max(ROLLING_WPM_MINIMUM_MS, nowMs - first));
-                return (samples.length / 5.0) / (spanMs / 60000.0);
-            }
-        };
-    }
-
-    // SteadyWpmReadout, what the HUD shows of the number above. That number moves by 2.4 WPM each time
-    // a press enters or leaves its window, twenty times a second at speed, so drawn as it is the digits
-    // flicker. This follows it smoothly and changes the shown number only every STEADY_WPM_REFRESH_MS.
-    // The first reading, and any reading earlier than the last, is taken as it is.
-    function makeSteadyWpm() {
-        let smoothed = 0, shown = 0, last = null, shownAt = 0;
-        return {
-            read(wpm, nowMs) {
-                if (last === null || nowMs < last) {
-                    smoothed = shown = wpm;
-                    shownAt = nowMs;
-                } else {
-                    smoothed = dampContinuously(smoothed, wpm, STEADY_WPM_HALF_TIME_MS, nowMs - last);
-                    if (nowMs - shownAt >= STEADY_WPM_REFRESH_MS) {
-                        shown = smoothed;
-                        shownAt = nowMs;
-                    }
-                }
-                last = nowMs;
-                return shown;
+            value() {
+                if (samples.length < 2) return 0;
+                const spanMs = Math.max(samples[samples.length - 1] - samples[0], ROLLING_WPM_MINIMUM_MS);
+                // n presses bound n-1 gaps, so the span covers n-1 characters' worth of typing.
+                return ((samples.length - 1) / 5.0) / (spanMs / 60000.0);
             }
         };
     }
@@ -412,9 +387,10 @@
     }
 
     // FormatUtils.FormatAccuracy: floored to four decimal digits so 89.99999% never reads as 90%
-    // (the rank cutoffs sit on whole numbers), then shown to two decimals of a percent.
+    // (the rank cutoffs sit on whole numbers), then shown to two decimals of a percent. The epsilon is its
+    // FLOOR_EPSILON: 0.69 * 10000 is 6899.999999999999, which would read 68.99%.
     function fmtAccuracy(accuracy) {
-        return (Math.floor(accuracy * 10000) / 100).toFixed(2) + '%';
+        return (Math.floor(accuracy * 10000 + 1e-9) / 100).toFixed(2) + '%';
     }
 
     // SONG PROGRESS (backlog 319), SongProgress over the playable bounds rather than the decoded
@@ -488,8 +464,13 @@
     // THE SPACE ERROR DOT (backlog 316, the desktop's backlog 197 marker). A user setting on the
     // desktop that has shipped ON since PR 2 (TypeBeatRulesetConfigManager's SpaceErrorDots
     // default, pinned by ConfigDefaultsTest). /play has no settings surface, so it takes that
-    // shipped default unconditionally, the move backlogs 198 and 307 made for the engine settings.
+    // shipped default unconditionally, as the engine settings do.
     const SPACE_ERROR_DOTS_ENABLED = true;
+    // Two more of a new install's defaults (TypeBeatRulesetConfigManager), taken the same way, both off. ShowPaceColours:
+    // the line under the lyrics stays in its one neutral colour. SungCaretStyle, None: the song's own place in the line is
+    // not drawn, neither the caret nor the fill moving along that line; the syllable being sung still lights up.
+    const PACE_COLOURS_ENABLED = false;
+    const SONG_PLAYHEAD_ENABLED = false;
     // LyricLineDisplay.SPACE_ERROR_DOT_PULSE_MS / _SCALE: the bounce every typo landing on a gap
     // plays on that gap's dot, so a mashed space still acknowledges each press.
     const SPACE_ERROR_DOT_PULSE_MS = 150;
@@ -662,7 +643,8 @@
     // line breaks: a DEFAULT_MAX_CHANGE_PERCENT rise reaches the full error red, the same fall the
     // full slow green. The WHOLE-MAP mode (UnderlinePace.BuildBands, the pre-PR 3 draw, kept for the
     // mirror) ranks every band against the map: the middle half stays the neutral rail, the fast
-    // quartile shades red and the slow one green. All lift from 0.20 to 0.34 alpha. Display only;
+    // quartile shades red and the slow one green. All lift from 0.20 to 0.34 alpha. /play has the
+    // colours off (PACE_COLOURS_ENABLED); what is said of it here is what it draws with them on. Display only;
     // nothing judges, scores or submits off it. Pinned against all three C# builders in WireCompat.
     const PACE_NEUTRAL_ALPHA = 0.20;      // UnderlinePace.NEUTRAL_ALPHA
     const PACE_HUED_ALPHA = 0.34;         // UnderlinePace.HUED_ALPHA
@@ -1225,13 +1207,33 @@
     const BACKING_RISE = 0.6;               // LyricLineDisplay.BACKING_RISE (of the glyph row)
     const BACKING_OUT_BACK = 1.70158;       // osu.Framework's Easing.OutBack overshoot
 
-    /// BackingVocals.AnchorOf: the word's own place across the line, else its default one (evenly
-    /// spread, each in the centre of its share of the width).
+    /// BackingVocals.AnchorOf: the word's own place, else its default one (evenly spread, each in the
+    /// centre of its share of the width).
     function backingAnchorOf(words, index) {
         const anchor = words[index].anchor;
         if (typeof anchor === 'number' && isFinite(anchor)) return anchor < 0 ? 0 : (anchor > 1 ? 1 : anchor);
         const count = words.length;
         return count <= 0 ? 0.5 : (Math.min(Math.max(index, 0), count - 1) + 0.5) / count;
+    }
+
+    /// BackingVocals.StageAnchorOf: where the word pops up as a fraction of the STAGE, for a line that
+    /// covers `lineShare` of it, centred. The mapper's own place is a stage fraction already; a word
+    /// without one is spread across the LINE.
+    function backingStageAnchorOf(words, index, lineShare) {
+        const anchor = words[index].anchor;
+        const place = backingAnchorOf(words, index);
+        if (typeof anchor === 'number' && isFinite(anchor)) return place;
+        const share = isFinite(lineShare) ? clampTo(lineShare, 0, 1) : 1;
+        return 0.5 - share / 2 + place * share;
+    }
+
+    /// LyricLineDisplay.BackingRestX: that place in the line's own (unscaled) coordinates, the word
+    /// centred on it and pulled in so that all of it stays on the stage, or centred on the stage when
+    /// it is wider than the stage. The line is centred in the stage, drawn at `scale`.
+    function backingRestX(anchor, stageWidth, lineWidth, scale, wordWidth) {
+        const half = wordWidth * scale / 2;
+        const x = half * 2 >= stageWidth ? stageWidth / 2 : clampTo(stageWidth * anchor, half, stageWidth - half);
+        return lineWidth / 2 + (x - stageWidth / 2) / scale;
     }
 
     /// LyricLineDisplay.BackingTilt, bit for bit: an FNV-1a fold of the word's UTF-16 units, its
@@ -1468,9 +1470,9 @@
     const NON_SPACING_MARK_RE = /^\p{Mn}$/u;
 
     // TextInputFold.Typeable: a typeable char (Typeability.IsTypeable: a-z, A-Z, 0-9 and space), or
-    // a supported mark when punctuation is set.
+    // a supported mark when punctuation is set. A stand-in is a stored mark, never a key.
     function typedCharIsTypeable(c, punctuation) {
-        return c === ' ' || KEY_RE.test(c) || (!!punctuation && Core.isPunctuation(c));
+        return c === ' ' || KEY_RE.test(c) || (!!punctuation && Core.isPunctuation(c) && !Core.isStandIn(c));
     }
 
     function foldTyped(committed, punctuation) {
@@ -1633,10 +1635,11 @@
 
     // HOLDS (TypeBeatPlayfield.KeyHandler's #region Holds). A correct press of a HELD cell opens a
     // hold in the engine, and the PHYSICAL key behind that press is remembered: its key-up ends the
-    // hold (TypingEngine.ProcessRelease), and so does any OTHER key going down first (OnKeyDown's
-    // release ahead of routing), as its own release at that key's instant. Modifiers never end one
-    // (Shift for a capital; Windows reports AltGr as Ctrl plus Alt), and neither does a key's OS
-    // repeat. The key is identified by e.code, which a keyup reports exactly as its keydown did
+    // hold (TypingEngine.ProcessRelease), and so does any OTHER key going down first that types or
+    // that the play uses (endsAHold; OnKeyDown's release ahead of routing), as its own release at
+    // that key's instant. Modifiers never end one (Shift for a capital; Windows reports AltGr as Ctrl
+    // plus Alt), and neither does a key's OS repeat, a volume or media key, Caps Lock or a browser
+    // shortcut. The key is identified by e.code, which a keyup reports exactly as its keydown did
     // whatever the layout, and by e.key only where a browser leaves code empty.
     //
     // The state lives on the host (host.holdState, made on first use) so the router stays pure over
@@ -1654,6 +1657,16 @@
 
     function isModifierKey(e) {
         return MODIFIER_KEYS.has(e.key) || /^(Shift|Control|Alt|Meta|OS)(Left|Right)$/.test(typeof e.code === 'string' ? e.code : '');
+    }
+
+    // TypeBeatKeyGate.EndsAHold: whether a press that is no modifier ends the hold another key keeps
+    // open. The desktop asks its layout what a key would type; the browser is told what it did type,
+    // except for a soft key's or an IME's, whose text only follows.
+    function endsAHold(e) {
+        if (isWordGesture(e) || e.key === 'Backspace' || e.key === 'Enter' || isImeKeyDown(e)) return true;
+
+        const chord = !!(e.ctrlKey || e.altKey || e.metaKey);
+        return (!chord || isTypingChord(e)) && keyToChars(e, chord) !== '';
     }
 
     function holdStateOf(host) {
@@ -1701,9 +1714,10 @@
         const pressTime = roundHalfEven(host.now());
 
         // ANOTHER KEY GOING DOWN ENDS A HOLD FIRST (OnKeyDown, ahead of the key gate and of every
-        // branch below, chords and gestures included): any non-modifier, non-repeat key that is not
-        // the held key itself releases the hold at this press's instant, before the press is routed.
-        if (engine.activeHold !== null && !e.repeat && physicalKeyOf(e) !== holdStateOf(host).key && !isModifierKey(e)) {
+        // branch below, gestures included): any non-modifier, non-repeat key that is not the held key
+        // itself, and that types or that the play uses (endsAHold), releases the hold at this press's
+        // instant, before the press is routed.
+        if (engine.activeHold !== null && !e.repeat && physicalKeyOf(e) !== holdStateOf(host).key && !isModifierKey(e) && endsAHold(e)) {
             releaseHeldKey(host, pressTime);
         }
 
@@ -1764,14 +1778,16 @@
         // for BOTH widths, exactly as on the desktop: this branch returns above the e.repeat
         // guard, so holding either erases.
         //
-        // CTRL takes the whole word. A live SELECTION takes precedence over either width: an
+        // CTRL takes the whole word, and with no word before the caret on its line it is a plain
+        // backspace, which goes back up a line. A live SELECTION takes precedence over either width: an
         // erase key over one collapses it and types nothing, which is the same mass erase a
         // letter would do before landing.
         if (e.key === 'Backspace') {
             e.preventDefault();
             if (!engine.allowWrongInput && !host.getSelection()) return;
             if (!collapseSelection(host)) {
-                if (wordGesture) eraseBackTo(engine, engine.wordBackspaceTarget);
+                const target = wordGesture ? engine.wordBackspaceTarget : engine.caretIndex;
+                if (engine.caretIndex > target) eraseBackTo(engine, target);
                 else engine.processBackspace();
             }
             return;
@@ -2017,7 +2033,6 @@
     }
 
     function fmtInt(n) { return Math.round(n).toLocaleString('en-US'); }
-    function fmtPct(x) { return (x * 100).toFixed(2) + '%'; }
 
     // ---------------------------------------------------------------------------
     // The first-clear Discord nudge (backlog 289), render half.
@@ -2053,8 +2068,9 @@
     //    miss to the player, as it is on the desktop panel (TypeBeatRuleset's statistic mapping,
     //    backlog 213) and in the set page's score rows (ScoreRowModel's MissColumn). The separate
     //    'typos' figure is the other number, wrong KEYPRESSES (counts.mistypes, backlog 140).
-    //  - Max combo reads 'N / total' against maximumStatistics.great (one per typeable cell, the
-    //    most a run can reach), with the desktop ComboStatistic's PERFECT marker when they are equal.
+    //  - Max combo reads 'N / total' against the most a run can reach, one per typeable cell and hold
+    //    tail (maximumStatistics.great) and one per hold tick (large_tick_hit), with the desktop
+    //    ComboStatistic's PERFECT marker when they are equal.
     //  - A FAILED run shows the JUDGED-only accuracy (computeScore's accuracyJudged), which is what
     //    the desktop attaches to a failed score and what the server stores and the profile shows.
     //    The whole-map `accuracy` would read lower, since it charges every cell the fail left
@@ -2072,9 +2088,9 @@
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
         'September', 'October', 'November', 'December'];
 
-    // The site's "0.0#" star format, as play.js's formatStars draws the difficulty pills.
+    // The site's "0.0#" star format, cut and never rounded up, as play.js's formatStars draws the difficulty pills.
     function fmtStars(stars) {
-        const s = Number(stars || 0).toFixed(2);
+        const s = (Math.floor(Number(stars || 0) * 100 + 1e-9) / 100).toFixed(2);
         return s.charAt(s.length - 1) === '0' ? s.slice(0, -1) : s;
     }
 
@@ -2090,14 +2106,15 @@
         const m = meta || {};
         const counts = results.counts;
         const judgedOnly = !results.passed && typeof results.accuracyJudged === 'number';
-        const comboMax = results.maximumStatistics ? results.maximumStatistics.great : 0;
+        const most = results.maximumStatistics || {};
+        const comboMax = (most.great || 0) + (most.large_tick_hit || 0);
         const perfect = comboMax > 0 && results.maxCombo === comboMax;
         const hasStars = typeof m.stars === 'number' && isFinite(m.stars);
         return {
             stats: [
                 { key: 'score', label: 'score', value: fmtInt(results.totalScore) },
-                { key: 'typed', label: 'typed', value: fmtPct(results.completion) },
-                { key: 'accuracy', label: 'accuracy', value: fmtPct(judgedOnly ? results.accuracyJudged : results.accuracy) },
+                { key: 'typed', label: 'typed', value: fmtAccuracy(results.completion) },
+                { key: 'accuracy', label: 'accuracy', value: fmtAccuracy(judgedOnly ? results.accuracyJudged : results.accuracy) },
                 { key: 'combo', label: 'max combo', value: comboMax > 0 ? results.maxCombo + ' / ' + comboMax : results.maxCombo + 'x', perfect: perfect },
                 { key: 'typos', label: 'typos', value: String(counts.mistypes) }
             ],
@@ -2210,6 +2227,8 @@
     //                            inSkippableInstrumental). A refused attempt is retried on every
     //                            tick, which is the desktop's Scheduler.AddOnce reschedule, so a
     //                            hide during the cooldown or a break still pauses once it can.
+    //   pauseWithoutOnScreenKeyboard   the phone app's: closing the on-screen keyboard pauses, in a
+    //                            break too (see watchSoftKeyboard).
     //   HotkeyRetryOverlay       hold ` for HOLD_TO_CONFIRM_MS (UIHoldActivationDelay's default):
     //   HotkeyExitOverlay        a fresh begin() / Ctrl+` for the same hold: quit. Both DISCARD
     //                            the run; neither ever reaches onFinish, so nothing is submitted
@@ -2278,22 +2297,30 @@
         return !(e.ctrlKey || e.altKey || e.metaKey);
     }
 
+    // An iPhone set to silent mutes a page that plays through Web Audio alone, unless the page says that it plays music
+    // ('playback', Safari 17 and later). 'auto' leaves it to the browser again. Other browsers have no such setting.
+    function setAudioSession(type) {
+        try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {}
+    }
+
     function mountPlayer(container, opts) {
         const beatmap = Core.buildBeatmap(Core.parseLyricOsu(opts.osuText));
         const title = opts.title || beatmap.title || 'untitled';
         const artist = opts.artist || beatmap.artist || '';
 
         // The SONG's playhead, per line, precomputed once: independent of where the player is,
-        // which is the whole point (you can see yourself rushing or dragging against it).
+        // which is the whole point (you could see yourself rushing or dragging against it, and the
+        // syllable that lights up is read off it).
         const sungPoints = beatmap.lines.map(buildSungPoints);
         // The underline PACE HUE's bands (backlog 317, UnderlinePace), one array per line,
         // precomputed once beside the playhead: the colours are map constants, so no per-frame path
-        // may ever reach this. MAP-RELATIVE (the desktop's default since PR 5) when the host served
-        // the map's average WPM (opts.averageWpm, the diffs route's avg_wpm), and the RELATIVE mode
-        // otherwise, which is what /play drew before.
+        // may ever reach this. None while the colours are off (PACE_COLOURS_ENABLED). MAP-RELATIVE
+        // (the desktop's default since PR 5) when the host served the map's average WPM
+        // (opts.averageWpm, the diffs route's avg_wpm), and the RELATIVE mode otherwise.
         const averageWpm = opts.averageWpm;
-        const paceBands = typeof averageWpm === 'number' && isFinite(averageWpm) && averageWpm > 0
-            ? buildMapRelativePaceBands(beatmap.lines, sungPoints, averageWpm)
+        const averageKnown = typeof averageWpm === 'number' && isFinite(averageWpm) && averageWpm > 0;
+        const paceBands = !PACE_COLOURS_ENABLED ? []
+            : averageKnown ? buildMapRelativePaceBands(beatmap.lines, sungPoints, averageWpm)
             : buildPaceBands(beatmap.lines, sungPoints);
 
         // The skippable stretches of this map, computed once: the qualifying instrumental gaps
@@ -2465,13 +2492,16 @@
             abortHold();
             stopLoops();
             detachRunListeners();
+            const unsent = pendingResults;
             cancelResultsWait();
             removeCardKeys();
             window.removeEventListener('resize', onResize);
             removeStartKey();
             stopSoftInput();
             cleanupAudio();
-            if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+            if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; setAudioSession('auto'); }
+            // Closed between the end of a run and its card: that run is over, and is handed on as Escape would have.
+            if (unsent && opts.onFinish) { try { opts.onFinish(unsent, publicApi); } catch (e) { console.error(e); } }
         }
 
         // --- input -----------------------------------------------------------
@@ -2559,6 +2589,24 @@
         let softSyncTimer = 0;
         let softViewportFrame = 0;
         let softViewport = null;        // the visualViewport listened to, if any
+        let softKeyboardOpen = false;   // the on-screen keyboard has been seen over the page
+        let softKeyboardGone = false;   // it was closed during this play, which pauses as soon as a pause is possible
+        let softKeyboardWidth = 0;      // how wide the page was last: another width is a phone that was turned
+        let softKeyboardTurning = false; // it was turned a moment ago, and what shows says nothing yet
+        let softKeyboardSettlesAt = 0;  // until when the keyboard may still be on its way (performance.now())
+        let softKeyboardClosedAt = null; // since when it has been out of sight
+        let softKeyboardTimer = 0;
+        let pageTouchedAt = -Infinity;  // when a finger last touched the page (performance.now())
+
+        // How much of the page's height the on-screen keyboard covers at the least. The browser's own bars, and the strip an
+        // iPad shows for a connected keyboard, take less.
+        const SOFT_KEYBOARD_MIN_PX = 120;
+        // How long the keyboard may take to show once asked for, or to be back after the phone is turned (the app's keyboard_opens_within_ms).
+        const SOFT_KEYBOARD_SETTLE_MS = 1000;
+        // How long it is out of sight before it counts as closed: some keyboards go away for a moment to come back at another height.
+        const SOFT_KEYBOARD_CLOSED_MS = 150;
+        // How long after a finger left the page the field can still lose its focus to that touch.
+        const PAGE_TOUCH_MS = 500;
 
         // An input type that is not typing: a paste, a drop, a cut or an undo is never a keypress.
         const SOFT_IGNORED_INPUT_RE = /^(?:insertFromPaste|insertFromPasteAsQuotation|insertFromDrop|insertFromYank|deleteByCut|deleteByDrag|historyUndo|historyRedo)$/;
@@ -2570,11 +2618,13 @@
 
         function onRootPointerDown(e) { if (e && (e.pointerType === 'touch' || e.pointerType === 'pen')) touchSeen = true; }
         function onRootTouchStart() { touchSeen = true; }
+        function onPageTouch() { pageTouchedAt = performance.now(); }
 
         // A tap on the player during play (re)opens the keyboard: a field that is already focused
         // is blurred first, because focusing it again would not bring a dismissed keyboard back.
         function onRootClick() {
             if (!softField || !running || paused) return;
+            softKeyboardGone = false; // the player wants it back
             focusSoftField(true);
         }
 
@@ -2625,6 +2675,7 @@
                 try { softField.blur(); } catch (e) {}
                 softRefocusing = false;
             }
+            softKeyboardSettlesAt = performance.now() + SOFT_KEYBOARD_SETTLE_MS;
             try { softField.focus(); } catch (e) {}
         }
 
@@ -2655,11 +2706,16 @@
                 vv.addEventListener('scroll', onSoftViewportChange);
                 softViewport = vv;
             }
+            softKeyboardOpen = softKeyboardGone = softKeyboardTurning = false;
+            softKeyboardClosedAt = null;
+            if (softViewport) softKeyboardWidth = document.documentElement.clientWidth;
+            watchSoftKeyboard();
         }
 
         function stopSoftInput() {
             if (softSyncTimer) { clearTimeout(softSyncTimer); softSyncTimer = 0; }
             if (softViewportFrame) { cancelAnimationFrame(softViewportFrame); softViewportFrame = 0; }
+            if (softKeyboardTimer) { clearTimeout(softKeyboardTimer); softKeyboardTimer = 0; }
             if (softViewport && softViewport.removeEventListener) {
                 softViewport.removeEventListener('resize', onSoftViewportChange);
                 softViewport.removeEventListener('scroll', onSoftViewportChange);
@@ -2726,14 +2782,64 @@
             releaseSoftHold();
             if (softRefocusing || !running || paused) return;
             setTimeout(function () {
-                if (softField && running && !paused && document.activeElement !== softField) focusSoftField(false);
+                if (!softField || !running || paused || document.activeElement === softField) return;
+                if (keyboardTookFocusAway()) onSoftKeyboardClosed();
+                else focusSoftField(false);
             }, 0);
+        }
+
+        // THE KEYBOARD IS CLOSED. Nothing can be typed without it, so closing it during a play pauses, as in the phone
+        // app (Player.pauseWithoutOnScreenKeyboard). A page is not told of the keyboard, only of what shows above it: the
+        // visual viewport is lower than the page by the keyboard's height. A keyboard that was never seen (a connected one
+        // is used, or it floats) is never closed, one that changes its height stays open, and what shows while the phone is
+        // being turned is not looked at. Called whenever the viewport changes, and again by itself while it waits.
+        function watchSoftKeyboard() {
+            if (softKeyboardTimer) { clearTimeout(softKeyboardTimer); softKeyboardTimer = 0; }
+            if (!softViewport || !running || paused) return;
+            const page = document.documentElement;
+            const now = performance.now();
+            if (page.clientWidth !== softKeyboardWidth) {
+                softKeyboardWidth = page.clientWidth;
+                softKeyboardTurning = true;
+                softKeyboardSettlesAt = now + SOFT_KEYBOARD_SETTLE_MS;
+            }
+            const covered = page.clientHeight - softViewport.height * (softViewport.scale || 1) > SOFT_KEYBOARD_MIN_PX;
+            let until = softKeyboardSettlesAt;
+            if (!softKeyboardTurning) {
+                if (covered) { softKeyboardOpen = true; softKeyboardGone = false; softKeyboardClosedAt = null; }
+                if (covered || !softKeyboardOpen) return;
+                if (softKeyboardClosedAt === null) softKeyboardClosedAt = now;
+                until = Math.max(until, softKeyboardClosedAt + SOFT_KEYBOARD_CLOSED_MS);
+            }
+            if (now < until) softKeyboardTimer = setTimeout(watchSoftKeyboard, until - now);
+            else if (softKeyboardTurning) {
+                softKeyboardTurning = false;
+                softKeyboardOpen = covered;
+                softKeyboardClosedAt = null;
+            } else onSoftKeyboardClosed();
+        }
+
+        // An iPhone's keyboard has a button that closes it, which takes the field's focus. So does a touch on the page, but
+        // that is no wish to close it (and the field takes the focus back), nor is another window's or control's.
+        function keyboardTookFocusAway() {
+            const active = document.activeElement;
+            return softKeyboardOpen && !blurred && !document.hidden && (!active || active === document.body)
+                && performance.now() - pageTouchedAt > PAGE_TOUCH_MS;
+        }
+
+        function onSoftKeyboardClosed() {
+            softKeyboardOpen = false;
+            softKeyboardClosedAt = null;
+            softKeyboardGone = true; // the cooldown may refuse the pause now; every tick asks again (autoPauseWanted)
+            maybeAutoPause();
         }
 
         // The keyboard covers the bottom of the layout viewport without resizing it on most
         // phones; when the visual viewport moves or shrinks, scroll the current lyric row back into
-        // the part of the page still showing.
+        // the part of the page still showing: below the site's header, which stays at the top of the
+        // page over the player and, wrapped on a small phone, covers half of what the keyboard leaves.
         function onSoftViewportChange() {
+            watchSoftKeyboard();
             if (softViewportFrame) return;
             softViewportFrame = requestAnimationFrame(function () {
                 softViewportFrame = 0;
@@ -2745,8 +2851,9 @@
             const vv = window.visualViewport;
             if (!vv || !running || !softField || typeof window.scrollBy !== 'function') return;
             const r = rowCur.row.getBoundingClientRect();
-            const top = vv.offsetTop;
+            const header = document.querySelector('.site-nav');
             const bottom = vv.offsetTop + vv.height;
+            const top = Math.min(Math.max(vv.offsetTop, header ? header.getBoundingClientRect().bottom : 0), bottom);
             if (!(r.bottom > r.top) || (r.top >= top && r.bottom <= bottom)) return;
             window.scrollBy(0, (r.top + r.bottom) / 2 - (top + bottom) / 2);
         }
@@ -2832,9 +2939,9 @@
             showStartGate('press space to start');
         }
 
-        // Whether focus loss (or the browser's own suspension) wants the run paused right now.
+        // Whether focus loss, a closed on-screen keyboard or the browser's own suspension wants the run paused right now.
         function autoPauseWanted() {
-            if (ctxInterrupted) return true;
+            if (ctxInterrupted || softKeyboardGone) return true;
             if (!(document.hidden || blurred)) return false;
             return !inSkippableInstrumental(gaps, introTarget, nowMs());
         }
@@ -2870,6 +2977,8 @@
             document.addEventListener('keydown', onKeyDown, true);
             document.addEventListener('keyup', onKeyUp, true);
             document.addEventListener('visibilitychange', onVisibilityChange);
+            document.addEventListener('pointerdown', onPageTouch, true);
+            document.addEventListener('pointerup', onPageTouch, true);
             window.addEventListener('blur', onBlur);
             window.addEventListener('focus', onFocus);
             window.addEventListener('beforeunload', onBeforeUnload);
@@ -2880,6 +2989,8 @@
             document.removeEventListener('keydown', onKeyDown, true);
             document.removeEventListener('keyup', onKeyUp, true);
             document.removeEventListener('visibilitychange', onVisibilityChange);
+            document.removeEventListener('pointerdown', onPageTouch, true);
+            document.removeEventListener('pointerup', onPageTouch, true);
             window.removeEventListener('blur', onBlur);
             window.removeEventListener('focus', onFocus);
             window.removeEventListener('beforeunload', onBeforeUnload);
@@ -3038,7 +3149,7 @@
             for (let k = 0; k < backingWords.length; k++) {
                 const span = el('span', 'tb-bv');
                 span.textContent = backingWords[k].text;
-                rowObj.backing.push({ el: span, word: backingWords[k], anchor: backingAnchorOf(backingWords, k), tilt: backingTiltOf(backingWords[k], k), pose: '' });
+                rowObj.backing.push({ el: span, word: backingWords[k], tilt: backingTiltOf(backingWords[k], k), pose: '' });
                 rowObj.backingBox.appendChild(span);
             }
 
@@ -3162,16 +3273,18 @@
             }
         }
 
-        // A backing word rests over its anchor: that fraction of the line's measured width
-        // (LyricLineDisplay.layoutBackingVocals: cellX[^1] * AnchorOf), centred there.
+        // Where each backing word rests (LyricLineDisplay.layoutBackingVocals). The stack is the stage,
+        // and every row is centred in it and scaled about its own centre.
         function placeBacking(rowObj) {
-            const offs = rowObj.offsets;
-            const from = offs[0] || 0;
-            const width = (offs[offs.length - 1] || 0) - from;
-            for (const b of rowObj.backing || []) {
-                const x = from + width * b.anchor;
-                b.el.style.left = (isFinite(x) ? x : 0).toFixed(2) + 'px';
-            }
+            const backing = rowObj.backing || [];
+            if (backing.length === 0) return;
+            const stageWidth = stack.clientWidth;
+            const lineWidth = rowObj.offsets[rowObj.offsets.length - 1] || 0;
+            const scale = rowObj.scale || 1;
+            const share = stageWidth > 0 ? lineWidth * scale / stageWidth : 1;
+            const words = rowObj.line.backing;
+            const lefts = backing.map((b, i) => backingRestX(backingStageAnchorOf(words, i, share), stageWidth, lineWidth, scale, b.el.offsetWidth));
+            backing.forEach((b, i) => { b.el.style.left = lefts[i].toFixed(2) + 'px'; });
         }
 
         // Pose every backing word for the song time: a pure function of it, so a retry or a resume
@@ -3400,6 +3513,12 @@
             return sungLocalX(fractionalIndex, rowObj.offsets, rowObj.advances || [], rowObj.gaps || []);
         }
 
+        /// Row-local x of a whole cell's left edge (LyricLineDisplay.PositionOfCell). xAt is where the
+        /// VOCAL is, which for a held cell is the letter's right edge, the start of its track.
+        function cellEdge(rowObj, index) {
+            return rowObj.offsets[Math.max(0, Math.min(index, rowObj.offsets.length - 1))];
+        }
+
         function rowFor(index) {
             if (index === lastCurIdx) return rowCur;
             if (index === lastCurIdx - 1) return rowPrev;
@@ -3421,7 +3540,6 @@
         // The skip the chip is currently offering (its button reads this), or null for none.
         let skipTarget = null;
         let rolling = makeRollingWpm();
-        let steadyWpm = makeSteadyWpm();
 
         // Order matters: the spans must carry their glyphs BEFORE the row is fitted and measured,
         // or every cell offset would be read off an empty box and the caret, sweep and cue bars
@@ -3509,7 +3627,7 @@
             if (!bars || (!bars.word.shown && !bars.boundary.shown)) { rowObj.cue.style.display = 'none'; return; }
 
             rowObj.cue.style.display = '';
-            rowObj.cue.style.left = xAt(rowObj, bars.firstCell).toFixed(2) + 'px';
+            rowObj.cue.style.left = cellEdge(rowObj, bars.firstCell).toFixed(2) + 'px';
             applyCueBar(rowObj.cueWord, bars.word);
             applyCueBar(rowObj.cueBoundary, bars.boundary);
         }
@@ -3583,12 +3701,14 @@
         }
 
         function updateSweeps(time, sungRow) {
+            if (!SONG_PLAYHEAD_ENABLED) return;
             if (sungRow) sweptLine = sungRow.index;
 
             for (const r of rows) {
                 if (!r.line) continue;
                 const pos = sweepFillFor(r.index, sweptLine, sungPoints[r.index], time);
-                const x = xAt(r, pos);
+                // Nothing is sung at 0, where xAt is already past a first letter that is held (LyricLineDisplay.SetSungPosition).
+                const x = pos > 0 ? xAt(r, pos) : 0;
                 r.sweepFill.style.width = x.toFixed(2) + 'px';
                 r.sweepGlow.style.transform = 'translateX(' + x.toFixed(2) + 'px)';
                 r.sweepGlow.style.opacity = (r === sungRow && x > 0.5) ? '0.9' : '0';
@@ -3627,7 +3747,7 @@
             const caretTarget = !active ? caretX
                 : held !== null && held.lineIndex === rowCur.index && engine.caretIndex > held.cellIndex
                     ? holdRideX(rowCur.offsets, rowCur.advances || [], rowCur.gaps || [], held.cellIndex, holdFillAt(time, held.startTime, held.endTime))
-                    : rowCur.offsets[Math.max(0, Math.min(engine.caretIndex, rowCur.offsets.length - 1))];
+                    : cellEdge(rowCur, engine.caretIndex);
             const sungTarget = sungRow ? xAt(sungRow, sungPositionAt(sungPoints[sungRow.index], time)) : sungX;
             const lineHeight = rowCur.row.offsetHeight || 40;
 
@@ -3653,7 +3773,7 @@
 
             const moving = Math.abs(caretTarget - caretX) > CARET_MOVING_EPSILON;
             const playerFade = playerCaretFade(shown.player, time);
-            const sungFade = sungCaretFade(shown.sung, time);
+            const sungFade = sungCaretFade(SONG_PLAYHEAD_ENABLED && shown.sung, time);
             playerCaret.style.opacity = (playerFade * caretAlpha(time - lastTypedAt, moving, true)).toFixed(3);
             sungCaret.style.opacity = sungFade.toFixed(3);
         }
@@ -3673,13 +3793,13 @@
         // LyricLineDisplay.SetSelection. The wash over the half-open cell range the gesture offered,
         // in the row-local (pre-scale) coordinate space the caret already lives in, so it stays
         // registered to the glyphs through a fit or a resize. An empty (or stale, hence clamped by
-        // xAt) range paints nothing rather than a zero-width sliver, which is the desktop's
+        // cellEdge) range paints nothing rather than a zero-width sliver, which is the desktop's
         // width > 0 alpha rule.
         function paintSelection() {
             if (!selection || !rowCur.line) { selectionBox.style.display = 'none'; return; }
 
-            const x = xAt(rowCur, selection.startCell);
-            const width = xAt(rowCur, selection.endCell) - x;
+            const x = cellEdge(rowCur, selection.startCell);
+            const width = cellEdge(rowCur, selection.endCell) - x;
 
             if (!(width > 0)) { selectionBox.style.display = 'none'; return; }
 
@@ -3763,8 +3883,9 @@
 
             // Live only where the key would be: a chip whose gap does not qualify, or one the
             // player is watching from a state the desktop would still be taking characters in,
-            // stays the plain countdown it was.
-            setSkipAffordance(skipAllowedNow(time) ? skipTargetAt(gaps, introTarget, upcoming, time) : null);
+            // stays the plain countdown it was. The key has two ways to skip (routeKeyDown): from a
+            // finished line, and from the head of the next one, where the newline has put the caret.
+            setSkipAffordance(skipAllowedNow(time) || spaceIsDropped(engine) ? skipTargetAt(gaps, introTarget, upcoming, time) : null);
         }
 
         // The chip's half of the skip-or-character predicate (skipAllowedFor), over the live
@@ -3903,7 +4024,7 @@
             // processor mirror); the two agree in strict vanilla play, which is all /play has.
             comboEl.textContent = engine.combo + 'x';
             accEl.textContent = fmtAccuracy(readouts.accuracy);
-            wpmEl.textContent = Math.round(steadyWpm.read(rolling.value(engine.lastUpdateTime), engine.lastUpdateTime));
+            wpmEl.textContent = Math.round(rolling.value());
 
             const bar = healthBar(engine.health);
             healthFill.style.width = bar.widthPct + '%';
@@ -4064,6 +4185,8 @@
                 lastTypedAt = nowMs();
                 if (type === 'Great' && index < popEnd.length) popEnd[index] = nowMs() + PERFECT_POP_MS;
             };
+            // The space over a typo parked on a word gap is an accepted press with no judgement of its own.
+            engine.onTypoGapCrossed = function () { rolling.push(engine.lastUpdateTime); };
             // A wrong key TYPED THROUGH into a cell (backlog 316), the desktop's
             // CharJudged(WrongChar) feedback: the cell shakes, the gap's dot pulses (a dot exists
             // only on a word gap, so a typo on a lyric cell pulses nothing), and the caret blink
@@ -4099,7 +4222,6 @@
             wrongLayer.textContent = '';
             setSelection(null);
             rolling = makeRollingWpm();
-            steadyWpm = makeSteadyWpm();
             removeStartKey();
             // A fresh play (including "play again") starts a new scoring session; let the host
             // mint a fresh score token here so its min-play-time gate keys off this play's start.
@@ -4134,7 +4256,14 @@
             btn.addEventListener('click', go);
             removeCardKeys();
             removeStartKey();
-            startKeyHandler = (e) => { if (e.key === ' ' || e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); go(); } };
+            startKeyHandler = (e) => {
+                if (e.key !== ' ' && e.code !== 'Space' && e.key !== 'Enter') return;
+                // 'close', a link of the header and the like are pressed with these keys too.
+                const control = e.target && e.target.closest && e.target.closest('a, button, summary, input, select, textarea');
+                if (control && control !== btn && control.getClientRects().length) return;
+                e.preventDefault();
+                go();
+            };
             document.addEventListener('keydown', startKeyHandler, true);
         }
 
@@ -4193,10 +4322,13 @@
             card.appendChild(actions);
             card.appendChild(el('div', 'tb-card-hint tb-result-hint', escapeHtml(RESULTS_HINT)));
             overlay.appendChild(card);
+            // The same layer holds every card, and it keeps how far the last one was scrolled.
+            overlay.scrollTop = 0;
             publicApi._status = status;
             attachCardKeys();
-            // Nothing was focused before: Enter and Space now play again from the keyboard.
-            if (typeof again.focus === 'function') again.focus();
+            // Nothing was focused before: Enter and Space now play again from the keyboard. A card taller than the
+            // player stays at its top, where the rank is.
+            if (typeof again.focus === 'function') again.focus({ preventScroll: true });
         }
 
         // THE RESULTS CARD'S KEYS (backlog 314), ResultsScreen's: hold ` (HotkeyRetryOverlay, the
@@ -4297,11 +4429,13 @@
             overlay.appendChild(el('div', 'tb-card', '<div class="tb-card-title">unsupported browser</div><div class="tb-card-hint">this browser has no Web Audio support</div>'));
             return publicApi;
         }
+        setAudioSession('playback');
         audioCtx = new AC();
         // decodeAudioData needs a fresh copy (some browsers detach the buffer).
         const bytes = opts.audioArrayBuffer.slice(0);
         audioCtx.decodeAudioData(bytes,
             (buf) => {
+                if (!audioCtx) return; // closed while its song was still being decoded
                 // The map's own track gain, baked into the samples once here, ahead of the fixed 0.1
                 // level startSourceAt applies, so a boosted map clips where the desktop's does.
                 if (beatmap.audioGain !== Core.constants.DEFAULT_AUDIO_GAIN) {
@@ -4365,7 +4499,6 @@
         caretAlpha,
         makeCaretFade,
         makeRollingWpm,
-        makeSteadyWpm,
         cellClass,
         cellGlyph,
         // The syllable and pace reading aids (backlog 317): the sung-syllable feed and the underline
@@ -4387,6 +4520,8 @@
         spaceErrorDots,
         spaceErrorDotPulseScale,
         SPACE_ERROR_DOTS_ENABLED,
+        PACE_COLOURS_ENABLED,
+        SONG_PLAYHEAD_ENABLED,
         SPACE_ERROR_DOT_PULSE_MS,
         SPACE_ERROR_DOT_PULSE_SCALE,
         TYPO_SHAKE_MS,
@@ -4465,6 +4600,8 @@
         // The backing vocals' places, tilts and pop-up poses (backlog 445), pure, pinned by
         // WireCompat against the desktop's LyricLineDisplay.
         backingAnchorOf,
+        backingStageAnchorOf,
+        backingRestX,
         backingTiltOf,
         backingPoseAt,
         // The hold display's pure half: the track gaps, the sweep across a held cell (heldSungOffset
@@ -4489,7 +4626,7 @@
         constants: {
             CUE_LEAD_MS, CUE_BAR_MAX_PX, CARET_DAMP_HALF_TIME, SUNG_DAMP_HALF_TIME,
             CARET_BLINK_PERIOD, LINE_SCROLL_MS, CARET_SNAP_FACTOR, PERFECT_POP_MS,
-            ROLLING_WPM_WINDOW_MS, ROLLING_WPM_MINIMUM_MS, GAP_CHIP_MIN_MS,
+            ROLLING_WPM_WINDOW, ROLLING_WPM_MINIMUM_MS, ROLLING_WPM_BREAK_MS, GAP_CHIP_MIN_MS,
             MIN_GAP_MS, GAP_START_SETTLE_MS, MIN_SKIP_WINDOW_MS, SKIP_LEAD_MS,
             CARET_FADE_MS
         }

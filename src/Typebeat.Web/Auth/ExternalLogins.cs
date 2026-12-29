@@ -46,9 +46,10 @@ public static class ExternalLogins
 
     public enum SignInKind { SignedIn, NeedsAccount, Refused }
 
-    public sealed record SignInOutcome(SignInKind Kind, long? UserId = null, string? Error = null)
+    /// <param name="JustLinked">Whether this sign-in is what linked the account.</param>
+    public sealed record SignInOutcome(SignInKind Kind, long? UserId = null, string? Error = null, bool JustLinked = false)
     {
-        public static SignInOutcome In(long userId) => new(SignInKind.SignedIn, userId);
+        public static SignInOutcome In(long userId, bool justLinked = false) => new(SignInKind.SignedIn, userId, JustLinked: justLinked);
         public static SignInOutcome New() => new(SignInKind.NeedsAccount);
         public static SignInOutcome No(string error) => new(SignInKind.Refused, null, error);
     }
@@ -112,7 +113,7 @@ public static class ExternalLogins
 
         return await insertLinkAsync(conn, user.Id, Google, identity.Subject, identity.Email, null, ct) switch
         {
-            LinkResult.Linked => SignInOutcome.In(user.Id),
+            LinkResult.Linked => SignInOutcome.In(user.Id, justLinked: true),
             LinkResult.UserAlreadyLinked => SignInOutcome.No(OtherGoogleRefusal),
             // Lost a race to another account linking this subject between our two reads.
             _ => SignInOutcome.No(GenericRefusal),

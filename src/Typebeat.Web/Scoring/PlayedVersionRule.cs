@@ -40,14 +40,17 @@ namespace Typebeat.Web.Scoring;
 /// </para>
 ///
 /// <para>
-/// WHAT IT DECLINES, all as <see cref="Verdict.Unknown"/> or <see cref="Verdict.Changed"/>, and
-/// both mean "stays unranked" (precision over recall, as every refund pass has it):
+/// WHAT IT DECLINES, all as <see cref="Verdict.Unknown"/>, <see cref="Verdict.Unread"/> or
+/// <see cref="Verdict.Changed"/>, which all mean "stays unranked" (precision over recall, as every
+/// refund pass has it):
 /// </para>
 /// <list type="bullet">
 ///   <item><description>A score with no token row at all (nothing names its version).</description></item>
 ///   <item><description>A hash no stored version's .osu produces: a manifest edited in place
 ///   outside the ingest (the 2026-07-19 beatdrop prod op repointed <c>version_files</c> and the
-///   checksum by hand), or a blob that is missing or no longer parses.</description></item>
+///   checksum by hand), or a blob that no longer parses.</description></item>
+///   <item><description>A hash that may belong to a .osu whose blob could not be read in this pass
+///   (<see cref="Verdict.Unread"/>): the next pass may be able to tell.</description></item>
 ///   <item><description>A hash whose .osu appears in more than one version with DIFFERENT
 ///   fingerprints (the same .osu shipped against two recordings): which one the play heard is
 ///   ambiguous, so it is carried only if every candidate agrees with the current one.</description></item>
@@ -81,12 +84,18 @@ public sealed class PlayedVersionRule(IFileStore fileStore, ILogger logger)
 
         /// <summary>The played version cannot be established or fingerprinted. Stays unranked.</summary>
         Unknown,
+
+        /// <summary>As <see cref="Unknown"/>, but a .osu of the set could not be read in this pass, so a later one may know.</summary>
+        Unread,
     }
 
     /// <summary>One .osu in one stored version, as the rule needs it.</summary>
     private sealed record OsuInVersion(int VersionNo, string Md5, long? BeatmapId, string Fingerprint);
 
-    private readonly Dictionary<long, IReadOnlyList<OsuInVersion>> histories = new();
+    /// <summary>Every .osu a set has had, and whether each of them could be read.</summary>
+    private sealed record History(IReadOnlyList<OsuInVersion> Files, bool Complete);
+
+    private readonly Dictionary<long, History> histories = new();
 
     public static bool IsCarried(Verdict verdict) => verdict is Verdict.SameBytes or Verdict.SameGameplay;
 
@@ -129,7 +138,7 @@ public sealed class PlayedVersionRule(IFileStore fileStore, ILogger logger)
 
         var history = await historyOfAsync(conn, setId, ct);
 
-        var currentPrints = history
+        var currentPrints = history.Files
                             .Where(o => o.VersionNo == currentVersion && o.Md5 == current)
                             .Select(o => o.Fingerprint)
                             .Distinct()
@@ -137,19 +146,19 @@ public sealed class PlayedVersionRule(IFileStore fileStore, ILogger logger)
 
         // The .osu bytes carry the embedded BeatmapID, so an MD5 match is already this
         // difficulty; the id test is a belt for a file that states none.
-        var playedPrints = history
+        var playedPrints = history.Files
                            .Where(o => o.Md5 == played && (o.BeatmapId is null || o.BeatmapId == beatmapId))
                            .Select(o => o.Fingerprint)
                            .Distinct()
                            .ToList();
 
         if (currentPrints.Count != 1 || playedPrints.Count == 0)
-            return Verdict.Unknown;
+            return history.Complete ? Verdict.Unknown : Verdict.Unread;
 
         return playedPrints.All(p => p == currentPrints[0]) ? Verdict.SameGameplay : Verdict.Changed;
     }
 
-    private async Task<IReadOnlyList<OsuInVersion>> historyOfAsync(NpgsqlConnection conn, long setId, CancellationToken ct)
+    private async Task<History> historyOfAsync(NpgsqlConnection conn, long setId, CancellationToken ct)
     {
         if (histories.TryGetValue(setId, out var cached))
             return cached;
@@ -166,6 +175,7 @@ public sealed class PlayedVersionRule(IFileStore fileStore, ILogger logger)
             .ToList();
 
         var history = new List<OsuInVersion>();
+        bool complete = true;
 
         // A .osu shared by several versions is read and parsed once.
         var parsed = new Dictionary<string, ParsedDifficulty?>();
@@ -178,7 +188,10 @@ public sealed class PlayedVersionRule(IFileStore fileStore, ILogger logger)
             {
                 if (!parsed.TryGetValue(osu.Sha256Hex, out var difficulty))
                 {
-                    difficulty = await parseAsync(osu, setId, ct);
+                    byte[]? content = await readAsync(osu, setId, ct);
+                    complete &= content != null;
+
+                    difficulty = content == null ? null : parse(osu, content, setId);
                     parsed[osu.Sha256Hex] = difficulty;
                 }
 
@@ -190,11 +203,10 @@ public sealed class PlayedVersionRule(IFileStore fileStore, ILogger logger)
             }
         }
 
-        histories[setId] = history;
-        return history;
+        return histories[setId] = new History(history, complete);
     }
 
-    private async Task<ParsedDifficulty?> parseAsync(PackageFileEntry osu, long setId, CancellationToken ct)
+    private async Task<byte[]?> readAsync(PackageFileEntry osu, long setId, CancellationToken ct)
     {
         try
         {
@@ -202,13 +214,26 @@ public sealed class PlayedVersionRule(IFileStore fileStore, ILogger logger)
             using var buffer = new MemoryStream();
             await blob.CopyToAsync(buffer, ct);
 
-            return BeatmapPackageParser.ParseDifficulty(osu.Filename, buffer.ToArray());
+            return buffer.ToArray();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // A missing or unparseable blob fingerprints nothing: any play that needed it is
-            // declined as Unknown, and the next pass tries again.
+            // Any play that may have needed it is declined as Unread, and the next pass tries again.
             logger.LogWarning(ex, "Version rule: set {SetId}'s \"{Filename}\" ({Sha256}) could not be read.", setId, osu.Filename, osu.Sha256Hex);
+            return null;
+        }
+    }
+
+    private ParsedDifficulty? parse(PackageFileEntry osu, byte[] content, long setId)
+    {
+        try
+        {
+            return BeatmapPackageParser.ParseDifficulty(osu.Filename, content);
+        }
+        catch (Exception ex)
+        {
+            // An unparseable blob fingerprints nothing: any play that needed it is declined as Unknown.
+            logger.LogWarning(ex, "Version rule: set {SetId}'s \"{Filename}\" ({Sha256}) could not be parsed.", setId, osu.Filename, osu.Sha256Hex);
             return null;
         }
     }

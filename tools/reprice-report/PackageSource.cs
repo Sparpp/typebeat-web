@@ -34,14 +34,15 @@ internal sealed class PackageSource : IDisposable
 
     private readonly HashSet<long> scannedSets = new();
 
-    public PackageSource(string siteUrl, string cacheDir)
+    /// <param name="handler">What answers the requests; the network when null.</param>
+    public PackageSource(string siteUrl, string cacheDir, HttpMessageHandler? handler = null)
     {
         this.siteUrl = siteUrl.TrimEnd('/');
         this.cacheDir = cacheDir;
 
         Directory.CreateDirectory(Path.Combine(cacheDir, "sets"));
 
-        http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        http = new HttpClient(handler ?? new HttpClientHandler()) { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.Add("User-Agent", "typebeat-reprice-report/1");
     }
 
@@ -52,16 +53,20 @@ internal sealed class PackageSource : IDisposable
 
     /// <summary>
     /// Pulls one set's package into the index. Cheap and idempotent: a set already scanned, or one
-    /// already in the cache, costs no request.
+    /// already in the cache, costs no request. A cached package without all of
+    /// <paramref name="checksums"/>, the maps the site has in it now, is from before the set was uploaded
+    /// again and is replaced, keeping the older one under the name score-recalc gives it.
     /// </summary>
-    public async Task IndexSetAsync(long setId, CancellationToken ct)
+    public async Task IndexSetAsync(long setId, IReadOnlyCollection<string> checksums, CancellationToken ct)
     {
         if (!scannedSets.Add(setId))
             return;
 
         string path = Path.Combine(cacheDir, "sets", $"{setId}.osz");
 
-        if (!File.Exists(path) || new FileInfo(path).Length == 0)
+        bool cached = File.Exists(path) && new FileInfo(path).Length > 0;
+
+        if (!cached || !IndexPackage(path) || !checksums.All(osuByHash.ContainsKey))
         {
             HttpResponseMessage response;
 
@@ -81,7 +86,12 @@ internal sealed class PackageSource : IDisposable
                 return;
             }
 
-            await File.WriteAllBytesAsync(path, await response.Content.ReadAsByteArrayAsync(ct), ct);
+            byte[] package = await response.Content.ReadAsByteArrayAsync(ct);
+
+            if (cached && await File.ReadAllBytesAsync(path, ct) is var old && !old.AsSpan().SequenceEqual(package))
+                File.Move(path, Path.Combine(cacheDir, "sets", $"{setId}-{Convert.ToHexStringLower(MD5.HashData(old))}.osz"), overwrite: true);
+
+            await File.WriteAllBytesAsync(path, package, ct);
         }
 
         if (!IndexPackage(path))

@@ -56,7 +56,9 @@ internal sealed record StoredBeatmap(
     // APPENDED, never inserted: this is a positional record and Dapper fills it by constructor
     // position when a query hands back columns in order. 031_freestyle_cell_count.sql, and NULL on
     // any row the v16 pace sweep has not reached, which is exactly what the column means.
-    int? FreestyleCellCount)
+    int? FreestyleCellCount,
+    // What pp counts one play of (PpRanking.SongOf).
+    long Song)
 {
     public string Name => $"{Artist} - {Title} [{VersionName}]";
 

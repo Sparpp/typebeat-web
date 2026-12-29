@@ -148,6 +148,31 @@ public class ProfileBestScoresOrderTest
         });
     }
 
+    /// <summary>The total stops counting a play when its map is unranked, so the list stops showing it, and its count with it.</summary>
+    [Test]
+    public async Task BestScores_LeaveOutAMapThatIsNoLongerRanked()
+    {
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long user = await insertUserAsync(conn, "bs unranked");
+        long unrankedMap = await insertSongAsync(conn, "bsu-gone");
+        await insertScoreAsync(conn, user, unrankedMap, 3_000, pp: 80);
+        await insertScoreAsync(conn, user, await insertSongAsync(conn, "bsu-kept"), 2_000, pp: 40);
+        await conn.ExecuteAsync("UPDATE beatmapsets SET status = 'unranked' WHERE id = (SELECT set_id FROM beatmaps WHERE id = @unrankedMap)", new { unrankedMap });
+
+        string best = await bestSectionAsync(user);
+        var counts = await ProfileScores.CountsForUserAsync(conn, user);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(best, Does.Contain("bsu-kept"));
+            Assert.That(best, Does.Not.Contain("bsu-gone"));
+            Assert.That(counts.Best, Is.EqualTo(1));
+            Assert.That(counts.Recent, Is.EqualTo(2), "it stays among the recent plays");
+        });
+    }
+
     [Test]
     public async Task BestScores_TopPpPlay_SurvivesTheLimit_AndPushesOutTheWeakest()
     {

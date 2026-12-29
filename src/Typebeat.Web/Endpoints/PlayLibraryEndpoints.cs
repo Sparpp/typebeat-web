@@ -184,7 +184,8 @@ public static class PlayLibraryEndpoints
                    s.submitted_at                  AS Submitted,
                    s.updated_at                    AS Updated,
                    s.bpm::double precision         AS Bpm,
-                   '/' || s.cover_key              AS Cover
+                   '/' || s.cover_key              AS Cover,
+                   s.ranked_date                   AS RankedDate
             FROM beatmapsets s
             JOIN users u ON u.id = s.owner_id
             LEFT JOIN set_versions v
@@ -232,8 +233,7 @@ public static class PlayLibraryEndpoints
             Creator = s.Creator,
             Submitted = s.Submitted,
             Updated = s.Updated,
-            // No dedicated ranked-date column; updated_at is the anchor the lookup and the set route use.
-            Ranked = s.Status is "ranked" or "loved" ? s.Updated : null,
+            Ranked = s.RankedDate,
             Bpm = s.Bpm,
             Cover = s.Cover,
             Difficulties = difficulties[s.Id].Select(d => new DifficultyEntry
@@ -424,7 +424,7 @@ public static class PlayLibraryEndpoints
     // Dapper matches these by column ORDER; timestamptz arrives as a UTC DateTime.
     private sealed record SetRow(
         long Id, long? VersionId, int? Version, string Status, string Title, string TitleUnicode, string Artist, string ArtistUnicode,
-        string Source, string Tags, string? Languages, long CreatorId, string Creator, DateTime Submitted, DateTime Updated, double? Bpm, string? Cover);
+        string Source, string Tags, string? Languages, long CreatorId, string Creator, DateTime Submitted, DateTime Updated, double? Bpm, string? Cover, DateTime? RankedDate);
 
     private sealed record DifficultyRow(
         long Id, long SetId, string Name, string File, string Md5, double Stars, double Length, double? TargetWpm, double? Wpm, double? Freestyle);

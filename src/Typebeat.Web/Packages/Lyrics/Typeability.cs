@@ -71,8 +71,29 @@ public static class Typeability
     /// </summary>
     public const char WORD_BREAK = '-';
 
-    /// <summary>A mark from the supported <see cref="PUNCTUATION"/> set.</summary>
-    public static bool IsPunctuation(char c) => PUNCTUATION.IndexOf(c) >= 0;
+    /// <summary>A mark from the supported <see cref="PUNCTUATION"/> set, or a stand-in.</summary>
+    public static bool IsPunctuation(char c) => PUNCTUATION.IndexOf(c) >= 0 || IsStandIn(c);
+
+    /// <summary>The marks a backslash makes plain (game's <c>LyricEscapes</c>).</summary>
+    public const string ESCAPABLE = "&=|*()[]\\";
+
+    // A plain mark is stored as a private character, so no marker code ever sees it.
+    private const int stand_in_base = 0xE000;
+
+    public static bool IsStandIn(char c) => c >= stand_in_base && ESCAPABLE.IndexOf((char)(c - stand_in_base)) >= 0;
+
+    public static char ToStandIn(char mark) => (char)(stand_in_base + mark);
+
+    /// <summary>The mark a stand-in stands for; any other character unchanged.</summary>
+    public static char ToPlain(char c) => IsStandIn(c) ? (char)(c - stand_in_base) : c;
+
+    public static string ToPlain(string text) => text.Any(IsStandIn) ? string.Concat(text.Select(ToPlain)) : text;
+
+    /// <summary>An escaped mark and the same mark plain are one key; a freestyle slot is only itself.</summary>
+    public static bool IsSameKey(char a, char b) => ToPlain(a) == ToPlain(b) && IsFreestyle(a) == IsFreestyle(b);
+
+    /// <summary>Stand-ins as a mapper types them, <c>\&amp;</c> (game's <c>LyricEscapes.Escape</c>).</summary>
+    public static string Escape(string text) => text.Any(IsStandIn) ? string.Concat(text.Select(c => IsStandIn(c) ? $@"\{ToPlain(c)}" : c.ToString())) : text;
 
     /// <summary>
     /// A character that occupies a TYPEABLE CELL: a normal typeable char, or a freestyle slot.
@@ -353,7 +374,8 @@ public static class Typeability
     /// emitted verbatim, space for space, which is what makes the projection exactly
     /// <c>ToLowerInvariant</c> for every hyphen-free, mark-free line, i.e. every line of every blob
     /// written before punctuation existed. A run that DOES contain a hyphen collapses to one space
-    /// ("a - b" is "a b"), and to none at either end of the line ("-a-" is "a").</para>
+    /// ("a - b" is "a b"), and to none at either end of the line ("-a-" is "a"). A deleted stand-in in
+    /// or just before a run collapses it the same way ("rock \&amp; roll" is "rock roll").</para>
     ///
     /// <para>When <paramref name="sourceIndices"/> is given, it receives the index in
     /// <paramref name="raw"/> each emitted char came from. A collapsed run reports the index of its
@@ -374,12 +396,14 @@ public static class Typeability
             return;
 
         bool wroteAny = false;
+        bool droppedStandIn = false; // since the last character written
         int i = 0;
 
         while (i < raw.Length)
         {
             if (defaultChar(raw[i]) is not char c)
             {
+                droppedStandIn |= IsStandIn(raw[i]);
                 i++;
                 continue;
             }
@@ -389,11 +413,12 @@ public static class Typeability
                 text.Append(c);
                 sourceIndices?.Add(i);
                 wroteAny = true;
+                droppedStandIn = false;
                 i++;
                 continue;
             }
 
-            bool hasBreak = false;
+            bool hasBreak = droppedStandIn;
             int firstSpace = -1;
             int end = i;
 
@@ -401,6 +426,7 @@ public static class Typeability
             {
                 if (defaultChar(raw[end]) is not char d)
                 {
+                    hasBreak |= IsStandIn(raw[end]);
                     end++; // a deleted mark inside the run does not end it
                     continue;
                 }

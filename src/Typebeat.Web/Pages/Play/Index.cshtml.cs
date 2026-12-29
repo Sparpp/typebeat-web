@@ -1,6 +1,7 @@
 using Dapper;
 using Microsoft.AspNetCore.Antiforgery;
 using Typebeat.Web.Data;
+using Typebeat.Web.Pages.Beatmapsets;
 
 namespace Typebeat.Web.Pages.Play;
 
@@ -34,15 +35,14 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
     /// rail on every other listing would disagree about what is playable.
     /// </summary>
     private const string playable_filter =
-        $"card.status IN {Endpoints.BeatmapsetEndpoints.PublishedSql} AND card.haspackage AND card.hasplayablediff";
+        $"s.status IN {Endpoints.BeatmapsetEndpoints.PublishedSql} AND {BeatmapsetCardSql.HasPackage} AND {BeatmapsetCardSql.HasPlayableDiff}";
 
     /// <summary>
-    /// The listing's and the landing page's visibility rule, applied inside the card SQL where its
-    /// <c>s</c> and <c>u</c> aliases are in scope: restricted mappers' sets are delisted site-wide
+    /// The listing's and the landing page's visibility rule: restricted mappers' sets are delisted site-wide
     /// (their profiles 404), so they are neither offered nor opened by a deep link; the owner
     /// still finds their own.
     /// </summary>
-    private const string visible_filter = "NOT u.restricted OR s.owner_id = @viewerId";
+    private const string visible_filter = "(NOT u.restricted OR s.owner_id = @viewerId)";
 
     public IReadOnlyList<BeatmapsetCardModel> Maps { get; private set; } = [];
     public string CsrfToken { get; private set; } = string.Empty;
@@ -60,6 +60,9 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
     {
         CsrfToken = antiforgery.GetAndStoreTokens(HttpContext).RequestToken ?? string.Empty;
 
+        if (set > 0)
+            await shareAsync(set, diff);
+
         // The game loads its library through the API; only the classic picker needs SQL card data.
         UseBrowserClient = Request.Query["classic"] != "1" && hosting.WebRootFileProvider.GetFileInfo("client/main.js").Exists;
         if (UseBrowserClient)
@@ -72,15 +75,8 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
         // Reuse the canonical card SQL, then keep only published sets that are actually playable in
         // the browser: a live .osu difficulty (for /play/map/{id}/osu) and an assembled package.
         Maps = (await conn.QueryAsync<BeatmapsetCardModel>(
-            $"""
-            SELECT card.* FROM (
-                {BeatmapsetCardSql.Select}
-                WHERE {visible_filter}
-            ) card
-            WHERE {playable_filter}
-            ORDER BY card.playcount DESC, card.id DESC
-            LIMIT 60
-            """,
+            BeatmapsetCardSql.Page(BeatmapsetCardSql.Select, $"WHERE {visible_filter} AND {playable_filter}",
+                "ORDER BY s.play_count DESC, s.id DESC", limit: 60),
             new { viewerId })).ToList();
 
         if (set <= 0)
@@ -90,11 +86,8 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
         // long-tail set's deep link must still open.
         AutoPlay = await conn.QuerySingleOrDefaultAsync<BeatmapsetCardModel>(
             $"""
-            SELECT card.* FROM (
-                {BeatmapsetCardSql.Select}
-                WHERE {visible_filter}
-            ) card
-            WHERE card.id = @set AND {playable_filter}
+            {BeatmapsetCardSql.Select}
+            WHERE s.id = @set AND {visible_filter} AND {playable_filter}
             """,
             new { viewerId, set });
 
@@ -112,5 +105,23 @@ public sealed class IndexModel(Db db, IAntiforgery antiforgery, IWebHostEnvironm
             ), 0)
             """,
             new { set, diff });
+    }
+
+    /// <summary>A shared link to a map's play is shown as the map's own page is (<see cref="SetModel.PreviewOf"/>), as long as that page is public.</summary>
+    private async Task shareAsync(long setId, long diffId)
+    {
+        await using var conn = await db.OpenAsync(HttpContext.RequestAborted);
+
+        if (await SetQueries.DetailsAsync(conn, setId, viewerId: 0) is not { OwnerRestricted: false } set || !Endpoints.BeatmapsetEndpoints.IsPublished(set.Status))
+            return;
+
+        var diffs = await SetQueries.DiffsAsync(conn, setId);
+        var named = diffs.FirstOrDefault(d => d.Id == diffId);
+        var preview = SetModel.PreviewOf(set, named ?? diffs.FirstOrDefault(), named is not null);
+
+        ViewData["ShareTitle"] = $"{preview.Title} · type!beat";
+        ViewData["ShareDescription"] = preview.Description;
+        ViewData["OgImage"] = preview.Image;
+        ViewData["ShareUrl"] = $"{Seo.CANONICAL_ORIGIN}/play?set={setId}" + (named is null ? string.Empty : $"&diff={named.Id}");
     }
 }

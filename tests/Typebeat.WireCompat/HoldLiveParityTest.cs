@@ -37,14 +37,15 @@ namespace Typebeat.WireCompat;
 /// expected character the other loader pins hold.</para>
 ///
 /// <para>The C# arm is fed under every LIVE era, because the browser selects none: the same CONFIG
-/// and extended CONFIG frames <see cref="EngineFuzzLiveParityTest"/> feeds (see its
+/// and later CONFIG frames <see cref="EngineFuzzLiveParityTest"/> feeds (see its
 /// <c>Keystrokes</c> for the bit by bit argument). The hand-off needs no era bit of its own: it shipped
 /// with holds (<see cref="TypingCell.HandsOffFrom"/>), and a release travels as its own frame
 /// (<see cref="TypeBeatReplayFrame.RELEASE"/>), which <see cref="ReplayEngineFeed.Apply"/> plays through
 /// <see cref="TypingEngine.ProcessRelease"/>. The hold LEAD-IN (backlog 494, a held letter due at its
 /// hold's start) came after replays of hold maps existed, so it rides on bit 15 of the second word
 /// (<see cref="TypingEngine.HoldLeadIn"/>), set in the live header here and held under both eras by
-/// <see cref="HoldLeadInParityTest"/>.</para>
+/// <see cref="HoldLeadInParityTest"/>. A hold that opens its syllable late judged at its own start, and a
+/// backspace that stays in a finished line, ride on the third word (<see cref="TypingEngine.InputEra3"/>).</para>
 ///
 /// <para>What the streams carry, and why both INPUT MODES matter, is written at the top of the
 /// harness. In short: releases at every grade, at or past the end, or never; the live key handler's
@@ -145,6 +146,18 @@ public class HoldLiveParityTest
             ]}
             """,
 
+        // The letter that opens a word's second syllable held from later than the syllable starts, once
+        // with ticks: due, and judged, at the hold's start.
+        ["heldFromLater"] = """
+            {"version": 2, "song_end_ms": 9000, "lines": [
+              {"text": "lonely night", "start_ms": 1000, "end_ms": 6000, "words": [
+                {"text": "lonely", "start_ms": 1000, "end_ms": 3000, "score": 1, "syllables": [{"start_ms": 1000}, {"start_ms": 1800}], "split_chars": [4],
+                 "holds": [{"char": 4, "start_ms": 2100, "end_ms": 2700, "ticks": [2300, 2500]}]},
+                {"text": "night", "start_ms": 3000, "end_ms": 6000, "score": 1, "syllables": [{"start_ms": 3000}, {"start_ms": 4000}], "split_chars": [2],
+                 "holds": [{"char": 2, "start_ms": 4400, "end_ms": 5200}]}]}
+            ]}
+            """,
+
         // HeldPausedWordParityTest's map: holds either side of a rest (the first letter handing off to
         // nothing, since the next one opens the stretch after the rest), and a hold through a rest,
         // which no play honours.
@@ -170,6 +183,7 @@ public class HoldLiveParityTest
         ["tiedTicks"] = 2,
         ["finalHold"] = 2,
         ["crossLine"] = 2,
+        ["heldFromLater"] = 2,
         ["pausedHold"] = 2,
     };
 
@@ -231,6 +245,7 @@ public class HoldLiveParityTest
             manualNewlines: manualNewlines, newlineOnTypedLetter: manualNewlines, firstLineLeadIn: true));
         replay.Frames.Add(TypeBeatReplayFrame.CreateExtendedConfigFrame(0, rushCapCostsAccuracy: true, inputEra2: true, authoredSyllablesOnly: true, alignSubdivisionTargets: true,
             earlyFinish: true, keyTimeJudgement: true, bestRetypeJudgement: true, stacksDisplacedClaims: true, holdLeadIn: true));
+        replay.Frames.Add(TypeBeatReplayFrame.CreateThirdConfigFrame(0, inputEra3: true));
 
         foreach (var key in keys.EnumerateArray())
             replay.Frames.Add(new TypeBeatReplayFrame(key[0].GetDouble(), key[1].GetString()![0]));

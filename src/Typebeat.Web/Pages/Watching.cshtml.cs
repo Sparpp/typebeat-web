@@ -53,6 +53,9 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
     /// <summary>This user's recent notifications, newest first (the page's lead section).</summary>
     public IReadOnlyList<NotificationRowModel> Notes { get; private set; } = [];
 
+    /// <summary>Whether the bell shows a number, which is when "mark all read" is offered.</summary>
+    public bool HasUnread { get; private set; }
+
     /// <summary>The mappers being watched, most recently watched first (the "who" strip).</summary>
     public IReadOnlyList<UserRowModel> Mappers { get; private set; } = [];
 
@@ -67,7 +70,9 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
     public bool HasPrevious => PageNumber > 1;
     public bool HasNext { get; private set; }
 
-    public async Task<IActionResult> OnGetAsync(int page = 1)
+    // [FromQuery] is load-bearing: "page" is Razor Pages' reserved route value, so without it the
+    // query string is never read and every page is the first (the rankings page has the same note).
+    public async Task<IActionResult> OnGetAsync([FromQuery(Name = "page")] int page = 1)
     {
         if (CurrentUser is null)
             return Redirect("/login");
@@ -82,7 +87,10 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
         // through the upload history, and repeating the same newest-first notifications above it
         // would be noise (and a second query per page for a list nobody is paging).
         if (PageNumber == 1)
+        {
             Notes = await Notifications.RecentAsync(conn, viewerId, Notifications.PageSize, HttpContext.RequestAborted);
+            HasUnread = await Notifications.UnreadCountAsync(conn, viewerId, HttpContext.RequestAborted) > 0;
+        }
 
         WatchedCount = await Follows.WatchedMapperCountAsync(conn, viewerId, HttpContext.RequestAborted);
 
@@ -90,7 +98,7 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
             $"""
              {UserRowSql.Select}
              JOIN user_follows f ON f.followee_id = u.id
-             WHERE f.follower_id = @viewerId AND f.kind = @kind AND NOT u.restricted
+             WHERE f.follower_id = @viewerId AND f.kind = @kind AND {Friends.Visible("u")}
              ORDER BY f.created_at DESC, u.id DESC
              LIMIT {max_mappers}
              """,
@@ -112,7 +120,7 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
              ORDER BY s.submitted_at DESC, s.id DESC
              LIMIT {page_size + 1} OFFSET @offset
              """,
-            new { viewerId, kind = Follows.MapperKind, offset = (PageNumber - 1) * page_size })).ToList();
+            new { viewerId, kind = Follows.MapperKind, offset = (PageNumber - 1L) * page_size })).ToList();
 
         HasNext = sets.Count > page_size;
         if (HasNext)
@@ -146,7 +154,9 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
         var rows = await Notifications.RecentAsync(
             conn, CurrentUser.Id, Notifications.PanelSize, HttpContext.RequestAborted);
 
-        return Partial("_NotificationPanel", rows);
+        bool hasUnread = await Notifications.UnreadCountAsync(conn, CurrentUser.Id, HttpContext.RequestAborted) > 0;
+
+        return Partial("_NotificationPanel", new NotificationPanelModel(rows, hasUnread));
     }
 
     /// <summary>
@@ -173,7 +183,7 @@ public sealed class WatchingModel(Db db) : TypebeatPageModel
         if (target is null)
             return NotFound();
 
-        return Redirect(target.Url);
+        return Redirect(await target.UrlAsync(conn, HttpContext.RequestAborted));
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using Dapper;
 using Npgsql;
+using Typebeat.Web.Endpoints;
 using Typebeat.Web.Scoring;
 
 namespace Typebeat.Web.Pages.Users;
@@ -13,23 +14,25 @@ namespace Typebeat.Web.Pages.Users;
 public static class ProfileQueries
 {
     /// <summary>The score row every score section reads back off its <c>best</c> subquery (<see cref="ScoreRowModel"/>, positional).</summary>
-    private const string score_row_select =
-        """
+    private static readonly string score_row_select =
+        $"""
         SELECT best.id         AS ScoreId,
-               best.has_replay AS HasReplay,
+               best.has_replay AND s.status IN {BeatmapsetEndpoints.PublishedSql} AS HasReplay,
                s.id            AS SetId,
                s.title         AS Title,
                s.artist        AS Artist,
                s.title_unicode  AS TitleUnicode,
                s.artist_unicode AS ArtistUnicode,
                b.version_name   AS Version,
-               CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
+               CASE WHEN s.cover_key IS NOT NULL AND s.status IN {BeatmapsetEndpoints.PublishedSql} THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                best.rank       AS Rank,
                best.completion AS Completion,
                best.accuracy   AS Accuracy,
                best.total_score AS TotalScore,
                best.ended_at   AS Date,
-               best.mods       AS ModsJson
+               best.mods       AS ModsJson,
+               b.id            AS BeatmapId,
+               {BeatmapsetEndpoints.NoPageSql("s")} AS NoPage
         """;
 
     // What each section's row-set fragment (Scoring/ProfileScores) has to project for the
@@ -42,10 +45,10 @@ public static class ProfileQueries
         sc.ended_at, sc.mods::text AS mods, sc.replay_key IS NOT NULL AS has_replay
         """;
 
-    /// <summary>The unrestricted user with this name (case-insensitive: the parameter is cast to citext, since a bare text param makes Postgres pick text = text), or null.</summary>
+    /// <summary>The user with this name, neither restricted nor deleted (case-insensitive: the parameter is cast to citext, since a bare text param makes Postgres pick text = text), or null.</summary>
     public static Task<long?> IdByNameAsync(NpgsqlConnection conn, string name)
         => conn.ExecuteScalarAsync<long?>(
-            "SELECT id FROM users WHERE username = @name::citext AND NOT restricted",
+            "SELECT id FROM users WHERE username = @name::citext AND NOT restricted AND deleted_at IS NULL",
             new { name });
 
     public static Task<ProfileModel.UserHeader?> HeaderAsync(NpgsqlConnection conn, long id)
@@ -62,7 +65,8 @@ public static class ProfileQueries
                    u.country_code::text AS CountryCode,
                    d.subject      AS DiscordId,
                    d.display_name AS DiscordUsername,
-                   u.hide_discord AS HideDiscord
+                   u.hide_discord AS HideDiscord,
+                   u.deleted_at IS NOT NULL AS Deleted
             FROM users u
             LEFT JOIN user_external_logins d ON d.user_id = u.id AND d.provider = 'discord'
             WHERE u.id = @id
@@ -82,9 +86,9 @@ public static class ProfileQueries
 
     /// <summary>The plays the stats card's WPM chooses from (<see cref="ProfileWpm.PlaysSql"/>).</summary>
     public static async Task<List<ProfileWpm.Play>> WpmPlaysAsync(NpgsqlConnection conn, long id)
-        => (await conn.QueryAsync<(long UserId, long SetId, double? MapWpm, double Accuracy, string? ModsJson)>(
+        => (await conn.QueryAsync<(long UserId, long Song, double? MapWpm, double Accuracy, string? ModsJson)>(
             ProfileWpm.PlaysSql("sc.user_id = @id"),
-            new { id })).Select(r => new ProfileWpm.Play(r.SetId, r.MapWpm, r.Accuracy, r.ModsJson)).ToList();
+            new { id })).Select(r => new ProfileWpm.Play(r.Song, r.MapWpm, r.Accuracy, r.ModsJson)).ToList();
 
     /// <summary>Per-grade counts and accuracy sums over the user's per-map bests (the leaderboard fold, any board status).</summary>
     public static async Task<List<(string Rank, long Count, double AccuracySum)>> GradeRowsAsync(NpgsqlConnection conn, long id)
@@ -94,7 +98,8 @@ public static class ProfileQueries
             FROM (
                 SELECT DISTINCT ON (sc.beatmap_id) sc.rank, sc.accuracy
                 FROM scores sc
-                WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")}
+                JOIN beatmaps b ON b.id = sc.beatmap_id
+                WHERE sc.user_id = @id AND {BeatmapLeaderboard.PlayQualifies("sc", "true")} AND {BeatmapLeaderboard.Live("b")}
                 ORDER BY sc.beatmap_id, {BeatmapLeaderboard.Order("sc")}
             ) best
             GROUP BY best.rank
@@ -200,8 +205,11 @@ public static class ProfileQueries
                     s.artist AS Artist,
                     s.title_unicode  AS TitleUnicode,
                     s.artist_unicode AS ArtistUnicode,
-                    CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
-                    mp.plays AS Plays
+                    CASE WHEN s.cover_key IS NOT NULL AND s.status IN {BeatmapsetEndpoints.PublishedSql} THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
+                    mp.plays AS Plays,
+                    b.id     AS BeatmapId,
+                    b.version_name AS Version,
+                    {BeatmapsetEndpoints.NoPageSql("s")} AS NoPage
              FROM ({ProfileScores.MostPlayedOfUserSql}) mp
              JOIN beatmaps b ON b.id = mp.beatmap_id
              JOIN beatmapsets s ON s.id = b.set_id
@@ -223,16 +231,28 @@ public static class ProfileQueries
              """,
             new { id, ownProfile, viewerId })).ToList();
 
-    public static async Task<List<BeatmapsetCardModel>> FavouritesAsync(NpgsqlConnection conn, long id, long viewerId, int limit)
+    /// <summary>Other people's maps with a difficulty this player accepted, the game profile's "guest" list.</summary>
+    public static async Task<List<BeatmapsetCardModel>> GuestMapsAsync(NpgsqlConnection conn, long id, long viewerId, int limit)
+        => (await conn.QueryAsync<BeatmapsetCardModel>(
+            $"""
+             {BeatmapsetCardSql.Select}
+             WHERE {ProfileBeatmapsets.WhereFor("guest")}
+             {ProfileBeatmapsets.OrderFor("guest")}
+             LIMIT {limit}
+             """,
+            new { id, viewerId })).ToList();
+
+    /// <summary>The published maps a player has favourited, the latest first, for the profile's block and for the list of all of them.</summary>
+    public static async Task<List<BeatmapsetCardModel>> FavouritesAsync(NpgsqlConnection conn, long id, long viewerId, int limit, long offset = 0)
         => (await conn.QueryAsync<BeatmapsetCardModel>(
             $"""
              {BeatmapsetCardSql.Select}
              JOIN favourites fav ON fav.set_id = s.id AND fav.user_id = @id
              WHERE s.status IN ('pending', 'wip', 'unranked', 'ranked', 'loved') AND (NOT u.restricted OR s.owner_id = @viewerId)
              ORDER BY fav.created_at DESC, s.id DESC
-             LIMIT {limit}
+             LIMIT {limit} OFFSET @offset
              """,
-            new { id, viewerId })).ToList();
+            new { id, viewerId, offset })).ToList();
 
     /// <summary>Ranked plays and published sets, the counts the sitemap's profile query reads (backlog 418).</summary>
     public static Task<(long, long)> IndexableCountsAsync(NpgsqlConnection conn, long id)
@@ -257,9 +277,19 @@ public static class ProfileQueries
             await conn.ExecuteAsync("UPDATE users SET profile_order = @stored WHERE id = @id", new { stored, id });
     }
 
-    /// <summary>Restricted users are delisted site-wide, and their profile 404s, so they cannot be followed either.</summary>
-    public static Task<bool> FollowableAsync(NpgsqlConnection conn, long targetId)
+    /// <summary>
+    /// Whether the viewer may flip this relation. Restricted users are delisted site-wide, and their profile 404s, so
+    /// they cannot be followed either. A deleted account cannot be followed any more (the game refuses it too), but one
+    /// followed before can still be let go.
+    /// </summary>
+    public static Task<bool> FollowableAsync(NpgsqlConnection conn, long targetId, long viewerId, string kind)
         => conn.ExecuteScalarAsync<bool>(
-            "SELECT EXISTS (SELECT 1 FROM users WHERE id = @targetId AND NOT restricted)",
-            new { targetId });
+            """
+            SELECT EXISTS (SELECT 1 FROM users u
+                           WHERE u.id = @targetId AND NOT u.restricted
+                             AND (u.deleted_at IS NULL
+                                  OR EXISTS (SELECT 1 FROM user_follows f
+                                             WHERE f.follower_id = @viewerId AND f.followee_id = u.id AND f.kind = @kind)))
+            """,
+            new { targetId, viewerId, kind });
 }
