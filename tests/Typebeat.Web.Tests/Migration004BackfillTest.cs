@@ -231,6 +231,7 @@ public class Migration004BackfillTest
             "102_escaped_marks.sql",
             "103_map_collaborators.sql",
             "104_plays_outlive_takedowns.sql",
+            "105_takedowns_end_plays.sql",
         }));
     }
 

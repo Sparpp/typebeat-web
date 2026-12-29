@@ -138,7 +138,7 @@
                         <td class="num">#@row.BoardRank</td>
                         <td class="player-cell"><span class="player-cell__who"><partial name="_Flag" model="row.CountryCode" /><a href="/users/@row.UserId">@row.Username</a></span></td>
                         <td>
-                            @if (row.NoPage)
+                            @if (row.OwnerRestricted)
                             {
                                 <span title="@displayTitle [@displayArtist]">@displayTitle</span>
                             }

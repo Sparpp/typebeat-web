@@ -125,7 +125,7 @@ public static class PpBackfill
                   AND s.beatmap_id = b.id
                   AND s.pp_version < @version
                   AND (@userId::bigint IS NULL OR s.user_id = @userId)
-                  AND (NOT (s.ranked OR s.discord_held) OR bs.scoring_status = 'loved')
+                  AND (NOT (s.ranked OR s.discord_held) OR bs.status = 'loved')
                 """,
                 new { beatmapId, version = PerformancePoints.VERSION, userId }, cancellationToken: ct));
 
@@ -157,7 +157,7 @@ public static class PpBackfill
                 """
                 SELECT b.ratings::text      AS Ratings,
                        b.played_duration_s  AS PlayedDurationS,
-                       bs.scoring_status    AS SetStatus,
+                       bs.status            AS SetStatus,
                        bs.language          AS SetLanguage
                 FROM beatmaps b
                 JOIN beatmapsets bs ON bs.id = b.set_id

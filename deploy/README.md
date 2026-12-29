@@ -165,14 +165,6 @@ caches keep serving until you finish all four steps:
    docker exec -it typebeat-web-postgres-1 psql -U typebeat -d typebeat \
      -c "UPDATE beatmapsets SET status = 'removed' WHERE id = <SET_ID>;"
    ```
-   Plays made while the map was ranked keep their pp, score and first places, and stay on their players'
-   profiles and in the rankings by title, with no link, cover or replay (`taken_down_from`,
-   `104_plays_outlive_takedowns.sql`). For a map whose plays should not count, or whose title may not be
-   shown either, add this:
-   ```
-   docker exec -it typebeat-web-postgres-1 psql -U typebeat -d typebeat \
-     -c "UPDATE beatmapsets SET taken_down_from = NULL WHERE id = <SET_ID>;"
-   ```
 2. Delete the set's served artifacts from the appdata volume (covers, preview, assembled
    packages; the content-addressed `files/` blobs stay, they are not directly addressable):
    ```

@@ -212,26 +212,25 @@ public static class ProfileScoreEndpoints
         """;
 
     private const string score_select =
-        $"""
+        """
         best.id AS ScoreId, best.rank AS Rank, best.accuracy AS Accuracy, best.total_score AS TotalScore,
         best.max_combo AS MaxCombo, best.passed AS Passed, best.ranked AS Ranked, best.pp AS Pp,
         best.ended_at AS EndedAt, best.mods AS ModsJson, best.statistics AS StatisticsJson,
-        best.maximum_statistics AS MaximumStatisticsJson, best.has_replay AND s.status IN {BeatmapsetEndpoints.PublishedSql} AS HasReplay
+        best.maximum_statistics AS MaximumStatisticsJson, best.has_replay AS HasReplay
         """;
 
     /// <summary>
     /// Everything <see cref="buildBeatmap"/> and <see cref="buildSet"/> need, from the
-    /// <c>b</c>/<c>s</c>/<c>u</c> joins both handlers make. A map that was taken down goes out with the
-    /// status its plays count under, which the game needs to show their pp, and with no cover.
+    /// <c>b</c>/<c>s</c>/<c>u</c> joins both handlers make.
     /// </summary>
     private const string beatmap_select =
-        $"""
+        """
         b.id AS BeatmapId, b.set_id AS SetId, b.ruleset_id AS RulesetId, b.checksum_md5 AS Checksum,
         b.drain_length_s AS TotalLengthS, COALESCE(b.hit_length_s, b.drain_length_s) AS HitLengthS,
         b.difficulty_rating AS DifficultyRating, b.version_name AS Version, b.filename IS NOT NULL AS Live,
         s.owner_id AS OwnerId, s.title AS Title, s.artist AS Artist,
         s.title_unicode AS TitleUnicode, s.artist_unicode AS ArtistUnicode,
-        CASE WHEN s.status IN {BeatmapsetEndpoints.PublishedSql} THEN s.cover_key END AS CoverKey, s.scoring_status AS Status, s.explicit AS Explicit,
+        s.cover_key AS CoverKey, s.status AS Status, s.explicit AS Explicit,
         s.submitted_at AS SubmittedAt, s.updated_at AS UpdatedAt, s.ranked_date AS RankedDate, u.username::text AS Creator,
         s.language AS Language, array_to_string(s.languages, ',') AS Languages
         """;

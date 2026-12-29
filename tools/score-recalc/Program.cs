@@ -347,7 +347,7 @@ internal static class Cli
                     bs.status IN {Typebeat.Web.Endpoints.BeatmapsetEndpoints.PublishedSql}
                       AND b.filename IS NOT NULL AS MapServed,
                     b.played_duration_s          AS PlayedDurationS,
-                    bs.scoring_status            AS SetStatus,
+                    bs.status                    AS SetStatus,
                     bs.language                  AS SetLanguage
              FROM scores s
              JOIN beatmaps b ON b.id = s.beatmap_id
