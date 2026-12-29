@@ -213,7 +213,8 @@ public static class UserEndpoints
             viewMonths.Select(m => history(m.Month, m.Views)).ToList(),
             beatmapsets,
             (int)follows.Followers,
-            mapperFollowers);
+            mapperFollowers,
+            row.PmFriendsOnly);
 
         return WireJson.Ok(UserWire.User(profile, ctx.Request.Scheme, ctx.Request.Host.Value ?? string.Empty));
     }
@@ -237,7 +238,7 @@ public static class UserEndpoints
         """
         SELECT u.id AS Id, u.username::text AS Username, u.country_code AS CountryCode,
                u.avatar_key AS AvatarKey, u.is_admin AS IsAdmin, u.created_at AS CreatedAt,
-               u.last_visit AS LastVisit, u.cover_key AS CoverKey
+               u.last_visit AS LastVisit, u.cover_key AS CoverKey, u.pm_friends_only AS PmFriendsOnly
         FROM users u
         """;
 
@@ -245,7 +246,7 @@ public static class UserEndpoints
     // Positional: Dapper matches by column order, so new columns are appended.
     private sealed record UserRow(
         long Id, string Username, string CountryCode, string? AvatarKey, bool IsAdmin,
-        DateTime CreatedAt, DateTime? LastVisit, string? CoverKey);
+        DateTime CreatedAt, DateTime? LastVisit, string? CoverKey, bool PmFriendsOnly);
 
     private sealed class LookupRow
     {

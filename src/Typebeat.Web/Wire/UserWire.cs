@@ -30,9 +30,10 @@ public static class UserWire
     /// <c>session_verification_method</c> (the client's APIMe enum value, "mail"), which holds the client
     /// on its code form; null leaves the payload exactly as it was.
     /// </summary>
-    public static object Me(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking, string? sessionVerificationMethod = null)
+    public static object Me(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking, string? sessionVerificationMethod = null,
+                            bool pmFriendsOnly = false)
     {
-        object me = meFields(user, scheme, host, ranking);
+        object me = meFields(user, scheme, host, ranking, pmFriendsOnly);
 
         if (sessionVerificationMethod is null)
             return me;
@@ -42,7 +43,7 @@ public static class UserWire
         return withMethod;
     }
 
-    private static object meFields(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking) => new
+    private static object meFields(AuthedUser user, string scheme, string host, UserStatisticsWire.Ranking ranking, bool pmFriendsOnly) => new
     {
         id = user.Id,
         username = user.Username,
@@ -52,6 +53,9 @@ public static class UserWire
         is_admin = user.IsAdmin,
         is_bot = false,
         is_active = true,
+        // Private messages from followed players only (users.pm_friends_only), the setting the game
+        // reads back from here and changes through PUT me/options.
+        pm_friends_only = pmFriendsOnly,
         playmode = PlayMode,
         statistics = ranking.Statistics,
         // Backend only (backlog 520): the client stores both and draws neither yet.
@@ -106,7 +110,7 @@ public static class UserWire
         is_active = true,
         is_online = false,
         is_deleted = false,
-        pm_friends_only = false,
+        pm_friends_only = p.PmFriendsOnly,
         join_date = p.JoinedAt.ToString("o"),
         last_visit = p.LastVisit?.ToString("o"),
         playmode = PlayMode,
@@ -165,7 +169,8 @@ public static class UserWire
         IReadOnlyList<UserHistoryCountWire> ReplaysWatchedCounts,
         Scoring.ProfileBeatmapsets.BeatmapsetCounts Beatmapsets,
         int FollowerCount,
-        int MappingFollowerCount);
+        int MappingFollowerCount,
+        bool PmFriendsOnly = false);
 
     /// <summary>
     /// A populated UserStatistics (Users/UserStatistics.cs). grade_counts only carries ss/s/a (the

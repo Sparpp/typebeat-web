@@ -6,7 +6,7 @@ using Typebeat.Web.Endpoints;
 
 namespace Typebeat.Web.Tests.Website;
 
-/// <summary>The bot's map report feed (backlog 534): private to the bot's key, and only what is past its cursor.</summary>
+/// <summary>The bot's report feed: private to the bot's key, and only what is past its cursor.</summary>
 [TestFixture]
 [NonParallelizable]
 public class BuddyReportFeedTest
@@ -49,6 +49,58 @@ public class BuddyReportFeedTest
                 ("stolen map", reporter, PublicSiteSeed.PendingId),
                 ("wrong lyrics", (string?)null, PublicSiteSeed.PendingId),
             }));
+        });
+    }
+
+    [Test]
+    public async Task ReportedChatMessages_AreServedToABotThatAsksForThem_InTheSameOrder()
+    {
+        const string key = "buddy-report-key";
+
+        await PublicSiteSeed.EnsureSeededAsync();
+        await using var conn = new NpgsqlConnection(WebsiteFixture.ConnectionString);
+        await conn.OpenAsync();
+
+        long messageId = await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO chat_messages (channel_id, user_id, content)
+            SELECT id, @senderId, 'rude words' FROM chat_channels WHERE type = 'PUBLIC' AND name = '#typebeat'
+            RETURNING id
+            """,
+            new { senderId = PublicSiteSeed.TypistOneId });
+
+        long[] ids = (await conn.QueryAsync<long>(
+            """
+            INSERT INTO reports (set_id, reporter_id, reason) VALUES (@setId, NULL, 'before');
+            INSERT INTO reports (message_id, reporter_id, reason, comments) VALUES (@messageId, @reporterId, 'Insults', 'they were rude');
+            INSERT INTO reports (set_id, reporter_id, reason) VALUES (@setId, NULL, 'after');
+            SELECT id FROM reports WHERE id >= (SELECT max(id) - 2 FROM reports) ORDER BY id;
+            """,
+            new { setId = PublicSiteSeed.PendingId, messageId, reporterId = WebsiteFixture.SeededUserId })).ToArray();
+
+        using var factory = WebsiteFixture.CreateSecondaryHost(builder => builder.UseSetting("TYPEBEAT_BUDDY_KEY", key));
+        using var client = factory.CreateDefaultClient(WebsiteFixture.BaseAddress);
+
+        async Task<JObject> feedAsync(string query)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/v2/reports/recent?after_id={ids[0] - 1}{query}");
+            request.Headers.Add(BuddyEndpoints.KEY_HEADER, key);
+            using var response = await client.SendAsync(request);
+            return JObject.Parse(await response.Content.ReadAsStringAsync());
+        }
+
+        var mapsOnly = await feedAsync("");
+        var all = await feedAsync("&include=messages");
+        string? sender = await conn.ExecuteScalarAsync<string>("SELECT username::text FROM users WHERE id = @id", new { id = PublicSiteSeed.TypistOneId });
+        var chat = all["reports"]![1]!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mapsOnly["reports"]!.Select(r => (long)r["id"]!), Is.EqualTo(new[] { ids[0], ids[2] }), "a bot that reads map reports alone is served them alone");
+            Assert.That(all["reports"]!.Select(r => ((long)r["id"]!, (string?)r["kind"])), Is.EqualTo(new[] { (ids[0], "beatmapset"), (ids[1], "message"), (ids[2], "beatmapset") }));
+            Assert.That(((long)chat["messageId"]!, (string?)chat["channel"], (string?)chat["sender"], (string?)chat["content"], (string?)chat["reason"], (string?)chat["comments"]),
+                Is.EqualTo((messageId, "#typebeat", sender, "rude words", "Insults", "they were rude")));
+            Assert.That(all["cursor"]!.Value<long>(), Is.EqualTo(ids[2]));
         });
     }
 }

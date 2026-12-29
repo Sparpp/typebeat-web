@@ -100,6 +100,7 @@ public class DiscordRequirementTest
             var comment = await sendAsync(HttpMethod.Post, "/api/v2/comments", bearer, form(("comment[commentable_type]", "beatmapset"),
                 ("comment[commentable_id]", $"{setId}"), ("comment[message]", "hello")));
             var chat = await sendAsync(HttpMethod.Post, "/api/v2/chat/channels/999999/messages", bearer, form(("message", "hello")));
+            var directMessage = await sendAsync(HttpMethod.Post, "/api/v2/chat/new", bearer, form(("target_id", $"{owner}"), ("message", "hello")));
             bool multiplayer = await required.Services.GetRequiredService<IUserRestrictions>().NeedsDiscordAsync((int)user);
 
             Assert.Multiple(async () =>
@@ -108,6 +109,7 @@ public class DiscordRequirementTest
                 Assert.That(await errorAsync(session), uploadsRefused ? Is.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE) : Is.Not.EqualTo(DiscordRequirement.SIGN_IN_MESSAGE));
                 Assert.That(await errorAsync(comment), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
                 Assert.That(await errorAsync(chat), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Not.EqualTo(DiscordRequirement.MESSAGE));
+                Assert.That(await errorAsync(directMessage), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
                 Assert.That(multiplayer, Is.EqualTo(refused));
             });
         }

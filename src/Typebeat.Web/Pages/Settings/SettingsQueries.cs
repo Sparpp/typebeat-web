@@ -137,6 +137,12 @@ public static class SettingsQueries
 
         UPDATE reports SET reporter_id = NULL WHERE reporter_id = @id;
 
+        -- Chat (106_global_chat.sql): the players this one blocked and the channels and conversations it was
+        -- in go, with its read markers. What it wrote stays, as every chat message is kept, and so do reports
+        -- and silences, which are moderation records.
+        DELETE FROM user_blocks           WHERE user_id = @id;
+        DELETE FROM chat_channel_users    WHERE user_id = @id;
+
         UPDATE users SET
             username      = 'deleted_' || id::text,
             email         = 'deleted_' || id::text || '@deleted.invalid',
@@ -151,6 +157,7 @@ public static class SettingsQueries
             -- The section order (026_profile_order.sql) is personal curation, same reasoning as
             -- the pins above: an erased account's profile goes back to the default layout.
             profile_order = NULL,
+            pm_friends_only = false,
             is_admin      = false,
             map_reviewer  = false,
             verified_at   = NULL,

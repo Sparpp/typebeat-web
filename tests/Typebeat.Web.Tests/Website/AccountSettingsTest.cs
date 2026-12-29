@@ -275,6 +275,16 @@ public class AccountSettingsTest
             // A review queued about this account by the anti-cheat service (its own schema since 061).
             await setup.ExecuteAsync(
                 "INSERT INTO anticheat.sign_in_reviews (user_id, other_user_id, via) VALUES (@id, @id, 'ip')", new { id });
+            // Chat: a block, the friends-only setting, a public channel joined, a message in it and a silence.
+            await setup.ExecuteAsync(
+                """
+                UPDATE users SET pm_friends_only = true WHERE id = @id;
+                INSERT INTO user_blocks (user_id, target_id) VALUES (@id, @other);
+                INSERT INTO chat_channel_users (channel_id, user_id) SELECT id, @id FROM chat_channels WHERE type = 'PUBLIC' AND name = '#typebeat';
+                INSERT INTO chat_messages (channel_id, user_id, content) SELECT id, @id, 'kept' FROM chat_channels WHERE type = 'PUBLIC' AND name = '#typebeat';
+                INSERT INTO chat_silences (user_id, ends_at) VALUES (@id, now());
+                """,
+                new { id, other = WebsiteFixture.SeededUserId });
         }
 
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/settings");
@@ -322,5 +332,17 @@ public class AccountSettingsTest
         int reviews = await conn.ExecuteScalarAsync<int>(
             "SELECT count(*) FROM anticheat.sign_in_reviews WHERE user_id = @id OR other_user_id = @id", new { id });
         Assert.That(reviews, Is.Zero);
+
+        // Blocks, channels and the setting go; what the account wrote in chat stays, and so does its silence.
+        var chat = await conn.QuerySingleAsync<(bool FriendsOnly, int Blocks, int Channels, int Messages, int Silences)>(
+            """
+            SELECT (SELECT pm_friends_only FROM users WHERE id = @id),
+                   (SELECT count(*)::int FROM user_blocks WHERE user_id = @id),
+                   (SELECT count(*)::int FROM chat_channel_users WHERE user_id = @id),
+                   (SELECT count(*)::int FROM chat_messages WHERE user_id = @id),
+                   (SELECT count(*)::int FROM chat_silences WHERE user_id = @id)
+            """, new { id });
+
+        Assert.That(chat, Is.EqualTo((false, 0, 0, 1, 1)));
     }
 }

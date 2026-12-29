@@ -131,8 +131,9 @@ public static class RateLimits
                 AutoReplenishment = true,
             }));
 
-            // On the set PAGE, whose handlers share one endpoint: only the Report POST is counted.
-            // Reports need an account (guests are sent to /login), and this still brakes a reporter's burst.
+            // On the set PAGE, whose handlers share one endpoint: only the Report POST is counted. The game's
+            // chat message reports (ReportEndpoints) share the budget. Reports need an account (guests are sent
+            // to /login), and this still brakes a reporter's burst.
             o.AddPolicy(Report, ctx => isReportPost(ctx)
                 ? RateLimitPartition.GetSlidingWindowLimiter(RateLimitKeys.For(ctx), _ => sliding(ReportsPerWindow, ReportWindow))
                 : RateLimitPartition.GetNoLimiter(string.Empty));
@@ -186,7 +187,8 @@ public static class RateLimits
 
     private static bool isReportPost(HttpContext ctx)
         => HttpMethods.IsPost(ctx.Request.Method)
-           && string.Equals(ctx.Request.Query["handler"].ToString(), "Report", StringComparison.OrdinalIgnoreCase);
+           && (string.Equals(ctx.Request.Query["handler"].ToString(), "Report", StringComparison.OrdinalIgnoreCase)
+               || ctx.Request.Path.Equals(Endpoints.ReportEndpoints.Path, StringComparison.OrdinalIgnoreCase));
 
     private static async ValueTask onRejectedAsync(OnRejectedContext context, CancellationToken cancellationToken)
     {
