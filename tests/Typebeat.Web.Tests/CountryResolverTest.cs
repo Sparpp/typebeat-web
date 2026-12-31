@@ -65,7 +65,7 @@ public class CountryResolverTest
 
         Assert.Multiple(() =>
         {
-            Assert.That(Countries.Codes.Count(), Is.EqualTo(250));
+            Assert.That(Countries.Codes.Count(), Is.EqualTo(258));
             Assert.That(missing, Is.Empty, "a storable country with no flag would render a broken image");
             Assert.That(unnamed, Is.Empty);
             Assert.That(Countries.IsCountry(Countries.Unknown), Is.False, "XX is the absence of a country, never one");
