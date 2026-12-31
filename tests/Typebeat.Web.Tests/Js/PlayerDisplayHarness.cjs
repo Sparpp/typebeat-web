@@ -1875,8 +1875,8 @@ function resultCardRuns() {
         perfect: card(run(abcdOsu, clean, 9000), meta),
         failed: card(run(failOsu, clean, 30000), meta),
         // A deep link hands over no diff row: no stars, no difficulty name, nothing faked.
-        // Just short of a cutoff, on both figures that are a percentage.
-        nearly: { cells: D.resultCells({ totalScore: 1, maxCombo: 1, passed: true, accuracy: 0.97996, completion: 0.99996,
+        // Just short of a cutoff.
+        nearly: { cells: D.resultCells({ totalScore: 1, maxCombo: 1, passed: true, accuracy: 0.97996,
             counts: { great: 1, ok: 0, meh: 0, miss: 0, typos: 0, mistypes: 0 } }, meta) },
         bare: D.resultCells(TB.computeScore(run(abcdOsu, clean, 9000)), { title: 't', artist: 'a' }).meta
     };

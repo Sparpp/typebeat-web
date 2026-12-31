@@ -1958,7 +1958,7 @@ public class WebplayDisplayTest
             Assert.That(CellValue(typo, "tiers", "meh"), Is.EqualTo("0"));
             Assert.That(CellValue(typo, "stats", "typos"), Is.EqualTo("1"), "one wrong keypress");
             Assert.That(CellValue(typo, "stats", "combo"), Is.EqualTo("3 / 5"), "the combo out of the map's maximum");
-            Assert.That(typo.GetProperty("cells").GetProperty("stats")[3].GetProperty("perfect").GetBoolean(), Is.False);
+            Assert.That(typo.GetProperty("cells").GetProperty("stats")[2].GetProperty("perfect").GetBoolean(), Is.False);
         });
     }
 
@@ -2027,17 +2027,13 @@ public class WebplayDisplayTest
         });
     }
 
-    /// <summary>The card's percentages are floored as the HUD's and the desktop's are, so none reads as a cutoff that was missed.</summary>
+    /// <summary>The card's accuracy is floored as the HUD's and the desktop's are, so it never reads as a cutoff that was missed.</summary>
     [Test]
-    public void TheResultCardFloorsItsPercentages()
+    public void TheResultCardFloorsItsAccuracy()
     {
         var nearly = Card(Harness(), "nearly");
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(CellValue(nearly, "stats", "accuracy"), Is.EqualTo("97.99%"));
-            Assert.That(CellValue(nearly, "stats", "typed"), Is.EqualTo("99.99%"));
-        });
+        Assert.That(CellValue(nearly, "stats", "accuracy"), Is.EqualTo("97.99%"));
     }
 
     /// <summary>

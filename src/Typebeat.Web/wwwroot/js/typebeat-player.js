@@ -375,9 +375,8 @@
     // judged. Not engine.liveAccuracy, which is a keypress ratio and blind to tier.
     //
     // It replaces the old 'typed' readout (liveStats), which counted correct cells over cells seen,
-    // ignored tier, counted an off-time press as unhit and never counted a sealed typo, so it could
-    // disagree with the card's own completion. The desktop HUD has no completion readout at all;
-    // the card keeps completion, read off computeScore, where rank is decided.
+    // ignored tier, counted an off-time press as unhit and never counted a sealed typo. The desktop
+    // HUD has no such readout either.
     function hudReadouts(engine) {
         const processor = engine.processor;
         return {
@@ -2113,7 +2112,6 @@
         return {
             stats: [
                 { key: 'score', label: 'score', value: fmtInt(results.totalScore) },
-                { key: 'typed', label: 'typed', value: fmtAccuracy(results.completion) },
                 { key: 'accuracy', label: 'accuracy', value: fmtAccuracy(judgedOnly ? results.accuracyJudged : results.accuracy) },
                 { key: 'combo', label: 'max combo', value: comboMax > 0 ? results.maxCombo + ' / ' + comboMax : results.maxCombo + 'x', perfect: perfect },
                 { key: 'typos', label: 'typos', value: String(counts.mistypes) }

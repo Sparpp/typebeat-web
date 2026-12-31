@@ -805,11 +805,10 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     /// <summary>
     /// One leaderboard row. Judgement counts come from the statistics jsonb (wire keys
     /// great/ok/meh/miss), and the engine's own tier names are the same words, so the labels are
-    /// the keys (see the fork's TypeBeatJudgements.cs). Completion (% of the map typed) is the
-    /// metric the grade is awarded on; accuracy remains the timing-quality metric.
+    /// the keys (see the fork's TypeBeatJudgements.cs).
     /// </summary>
     public sealed record ScoreRow(
-        long ScoreId, long UserId, string Username, string? AvatarKey, long TotalScore, double Accuracy, double Completion,
+        long ScoreId, long UserId, string Username, string? AvatarKey, long TotalScore, double Accuracy,
         int MaxCombo, string Rank, DateTime EndedAt, string ModsJson, string StatisticsJson, bool HasReplay, string CountryCode)
     {
         /// <summary>Uploaded avatar, or null → the initial-letter fallback.</summary>

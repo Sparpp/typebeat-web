@@ -2604,7 +2604,6 @@ a.score-row__map:hover { color: var(--violet-bright); }
     font-weight: 400;
 }
 
-.score-row__completion,
 .score-row__acc,
 .score-row__score,
 .score-row__plays {
@@ -2612,8 +2611,6 @@ a.score-row__map:hover { color: var(--violet-bright); }
     white-space: nowrap;
 }
 
-/* Completion is the graded metric: lime; accuracy stays muted secondary. */
-.score-row__completion { color: var(--violet); }
 .score-row__acc { color: var(--text-muted); }
 
 /* pp, opt-in per row (Pages/ScoreRowModel.cs, only the profile's Best scores section sets it).
@@ -2763,7 +2760,7 @@ a.score-row__map:hover { color: var(--violet-bright); }
 .score-row__date { white-space: nowrap; }
 
 @media (max-width: 560px) {
-    .score-row__date, .score-row__acc { display: none; }
+    .score-row__date { display: none; }
 }
 
 /* In a narrow list (a phone, or the column beside the stats card on a tablet) the title keeps the cover's line to itself,
@@ -3447,10 +3444,8 @@ a.score-row__map:hover { color: var(--violet-bright); }
 .tb-rank-D { color: var(--text-muted); }
 .tb-rank-F { color: var(--bad); }
 
-/* Five figures: three on the first row, the last two sharing the second. */
-.tb-result-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--space-3) var(--space-4); width: 100%; margin: var(--space-2) 0; }
-.tb-result-grid .tb-result-cell { grid-column: span 2; }
-.tb-result-grid .tb-result-combo, .tb-result-grid .tb-result-typos { grid-column: span 3; }
+/* Four figures, two to a row. */
+.tb-result-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--space-3) var(--space-4); width: 100%; margin: var(--space-2) 0; }
 .tb-result-cell { display: flex; flex-direction: column; }
 .tb-result-val { font-size: var(--text-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
 .tb-result-lbl { font-size: var(--text-xs); color: var(--text-muted); }
@@ -3458,7 +3453,6 @@ a.score-row__map:hover { color: var(--violet-bright); }
 /* The results card's tier row (great / ok / meh / miss), the combo's perfect marker and the map
    metadata block (backlog 320). The marker takes the desktop ComboStatistic's PERFECT gradient. */
 .tb-result-tiers { grid-template-columns: repeat(4, 1fr); padding-top: var(--space-2); border-top: 1px solid var(--line); }
-.tb-result-tiers .tb-result-cell { grid-column: auto; }
 .tb-result-perfect {
     margin-left: var(--space-2);
     font-size: var(--text-xs);
