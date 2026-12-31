@@ -1,5 +1,6 @@
 // The loading screen, when a song is started before it has arrived (see BrowserLibrary). Gameplay is made once everything
-// it plays with is here, and a bar shows how much of that is.
+// it plays with is here, and a bar shows how much of that is: below the song's details, or in the middle of the screen for
+// a solo play, which has none and goes straight into the playfield.
 
 using System.Collections.Generic;
 using System.Linq;
@@ -28,6 +29,7 @@ namespace typebeat.Game.Screens.Play
         private IReadOnlyList<string>? neededFiles;
         private ScheduledDelegate? nextLook;
         private bool triedAgain;
+        private SongProgressBar? progress;
 
         /// <summary>
         /// Whether the song is not all here yet, in which case <see cref="prepareNewPlayer"/> is run again.
@@ -64,13 +66,35 @@ namespace typebeat.Game.Screens.Play
 
             if (BrowserLibrary.HaveArrived(working, neededFiles) && working.Track.IsLoaded)
             {
-                MetadataInfo.HideProgress();
+                MetadataInfo?.HideProgress();
+                progress?.FadeOut(200).Expire();
+                progress = null;
                 return false;
             }
 
-            MetadataInfo.ShowProgress(song == null ? neededFiles : neededFiles.Append(song).ToArray());
+            showProgress(song == null ? neededFiles : neededFiles.Append(song).ToArray());
             nextLook = Scheduler.AddDelayed(prepareNewPlayer, 50);
             return true;
+        }
+
+        private void showProgress(IReadOnlyList<string> files)
+        {
+            if (MetadataInfo != null)
+            {
+                MetadataInfo.ShowProgress(files);
+                return;
+            }
+
+            if (progress != null)
+                return;
+
+            AddInternal(progress = new SongProgressBar(files)
+            {
+                Anchor = Anchor.Centre,
+                Origin = Anchor.Centre,
+                Margin = new MarginPadding(),
+            });
+            progress.FadeInFromZero(200);
         }
     }
 

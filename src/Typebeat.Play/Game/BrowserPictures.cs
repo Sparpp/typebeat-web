@@ -85,34 +85,6 @@ namespace typebeat.Game.Screens.Select
     }
 }
 
-namespace typebeat.Game.Screens.Select.Legacy
-{
-    public partial class PanelSetBackground
-    {
-        private BrowserCover? cover;
-
-        public void ShowCard(BeatmapInfo map, BeatmapManager manager)
-        {
-            if (!BrowserCover.StandsInFor(map))
-            {
-                Beatmap = manager.GetWorkingBeatmap(map);
-                return;
-            }
-
-            Beatmap = null;
-
-            if (BrowserLibrary.Cover(map) is string address)
-                AddInternal(cover = new BrowserCover(address));
-        }
-
-        private void clearCover()
-        {
-            cover?.Expire();
-            cover = null;
-        }
-    }
-}
-
 namespace typebeat.Game.Screens.Backgrounds
 {
     public partial class BackgroundScreenBeatmap

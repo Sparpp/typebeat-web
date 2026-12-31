@@ -261,7 +261,7 @@ async function main() {
         if (other.songLength > 0)
             throw new Error(`land on the other map: its song was there already (${JSON.stringify(other)})`);
         await page.keyboard.press('Control+Enter');
-        await until('wait for its song', s => s.screen === 'PlayerLoader' && s.waitingForSong, 30000);
+        await until('wait for its song', s => s.screen === 'SoloPlayerLoader' && s.waitingForSong, 30000);
         await sleep(2500);
         await shot('2-waiting-for-the-song');
         if (!(await state()).waitingForSong)
