@@ -4,7 +4,7 @@ using Npgsql;
 namespace Typebeat.Web.Social;
 
 /// <summary>
-/// The players a player has blocked (<c>user_blocks</c>, 106_global_chat.sql), osu-web's foes: a block is
+/// The players a player has blocked (<c>user_blocks</c>, 107_global_chat.sql), osu-web's foes: a block is
 /// one way, and either way it stands between two players, neither can send the other a private message.
 /// The game hides a blocked player's messages itself, from the list <c>GET blocks</c> gives it
 /// (<see cref="Endpoints.BlockEndpoints"/>).

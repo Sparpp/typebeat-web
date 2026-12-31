@@ -26,7 +26,10 @@ public static class MapReviewChanges
 
     public const string ActionWithdraw = "withdraw";
 
-    /// <summary>The owner's answer to a flag: fixed, won't fix, or open again.</summary>
+    /// <summary>
+    /// The owner's answer to a flag: fixed, won't fix, or open again. Recorded when it is given, and again by the upload
+    /// that announces it, which is when <see cref="StatesAsync"/> starts to say so.
+    /// </summary>
     public const string ActionResolve = "resolve";
 
     /// <summary>The owner hid the review from their tray.</summary>
@@ -42,7 +45,8 @@ public static class MapReviewChanges
     /// Records a change to <paramref name="reviewId"/>. Call it as the LAST statement of the transaction that makes the
     /// change, just before its commit: it takes the log's advisory lock, held to that commit, so a writer allocates its
     /// id only after the one before it has committed or rolled back and ids become visible in order (071's rule). It is
-    /// always the last lock a review write takes, and nothing waits on another lock while holding it.
+    /// always the last lock a review write takes. Only an upload, which records the answers it announces, waits on
+    /// another lock while holding it: the beatmap change feed's, which is the last lock of everything that takes it.
     /// </summary>
     public static async Task RecordAsync(NpgsqlConnection conn, NpgsqlTransaction tx, long reviewId, string action, CancellationToken ct)
     {
@@ -89,7 +93,8 @@ public static class MapReviewChanges
 
     /// <summary>
     /// Each review's current state, in the order of <paramref name="reviewIds"/>, with every flag it ever had (withdrawn
-    /// ones marked, so the bot drops them). A review whose row is gone is left out.
+    /// ones marked, so the bot drops them) and the owner's answers as they were last announced
+    /// (<see cref="MapReviews.AnnouncedStatusSql"/>). A review whose row is gone is left out.
     /// </summary>
     public static async Task<List<ReviewState>> StatesAsync(NpgsqlConnection conn, long[] reviewIds, CancellationToken ct)
     {
@@ -111,14 +116,15 @@ public static class MapReviewChanges
             new { reviewIds }, cancellationToken: ct))).ToDictionary(r => r.Id);
 
         var flags = (await conn.QueryAsync<FlagState>(new CommandDefinition(
-            """
+            $"""
             SELECT f.id AS Id, f.review_id AS ReviewId, f.beatmap_id AS BeatmapId, b.version_name AS Difficulty,
                    b.difficulty_rating AS DifficultyRating, f.kind AS Kind, f.severity AS Severity, f.scope AS Scope,
                    f.part AS Part, f.line_index AS LineIndex, f.line_count AS LineCount, f.unit_index AS UnitIndex,
                    f.boundary_index AS BoundaryIndex, f.word_text AS WordText, f.anchor_ms AS AnchorMs,
                    f.word_start_ms AS WordStartMs, f.word_end_ms AS WordEndMs, f.target_ms AS TargetMs,
                    f.target_count AS TargetCount, f.target_split AS TargetSplit, f.detail_text AS Text,
-                   f.status AS Status, f.resolution_note AS ResolutionNote, f.withdrawn_at IS NOT NULL AS Withdrawn,
+                   {MapReviews.AnnouncedStatusSql} AS Status, f.announced_note AS ResolutionNote,
+                   f.withdrawn_at IS NOT NULL AS Withdrawn,
                    f.setting_screen AS SettingScreen, f.setting_key AS SettingKey, f.setting_label AS SettingLabel,
                    f.batch AS Batch
             FROM map_review_flags f
@@ -287,6 +293,7 @@ public static class MapReviewChanges
         [JsonProperty("text")]
         public string? Text { get; set; }
 
+        /// <summary>The owner's answer as last announced, <c>open</c> before: an unannounced one is never sent.</summary>
         [JsonProperty("status")]
         public string Status { get; set; } = string.Empty;
 

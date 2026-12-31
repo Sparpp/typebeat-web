@@ -152,7 +152,7 @@ public class FriendsTest
         Assert.Multiple(async () =>
         {
             Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.UnprocessableEntity));
-            Assert.That((string?)JObject.Parse(body)["error"], Is.EqualTo(Friends.TOO_MANY_MESSAGE), "osu-web's words, shown by the game");
+            Assert.That((string?)JObject.Parse(body)["error"], Is.EqualTo(Friends.TOO_MANY_MESSAGE), "shown by the game");
             Assert.That(again.StatusCode, Is.EqualTo(HttpStatusCode.OK), "re-adding a listed friend changes nothing, so is never refused");
             Assert.That(await countAsync(me.Id), Is.EqualTo(Friends.MAX_FRIENDS));
         });

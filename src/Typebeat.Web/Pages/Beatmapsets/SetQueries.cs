@@ -106,7 +106,6 @@ public static class SetQueries
                    best.avatar_key   AS AvatarKey,
                    best.total_score  AS TotalScore,
                    best.accuracy     AS Accuracy,
-                   best.completion   AS Completion,
                    best.max_combo    AS MaxCombo,
                    best.rank         AS Rank,
                    best.ended_at     AS EndedAt,
@@ -116,7 +115,7 @@ public static class SetQueries
                    best.country_code AS CountryCode
             FROM (
                 SELECT DISTINCT ON (sc.user_id)
-                       sc.id, sc.user_id, sc.total_score, sc.accuracy, sc.completion, sc.max_combo, sc.rank,
+                       sc.id, sc.user_id, sc.total_score, sc.accuracy, sc.max_combo, sc.rank,
                        sc.ended_at, sc.mods::text AS mods, sc.statistics::text AS statistics,
                        sc.replay_key IS NOT NULL AS has_replay,
                        u.username::text AS username, u.avatar_key, u.country_code::text AS country_code

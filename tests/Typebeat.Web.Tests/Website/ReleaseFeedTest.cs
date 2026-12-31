@@ -73,6 +73,70 @@ public class ReleaseFeedTest
         });
     }
 
+    private const string tree_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string tree_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    [TestCase("2027.101.0", tree_a, "2027.101.1", tree_b, true, TestName = "Streams_NewerTactileFromOtherSource_Differs")]
+    [TestCase("2027.101.0", tree_a, "2027.101.1", tree_a, false, TestName = "Streams_SameSource_IsTheSame")]
+    [TestCase("2027.101.10", tree_a, "2027.101.9", tree_b, false, TestName = "Streams_NewerLinear_IsWhatTactileGetsToo")]
+    [TestCase("2027.101.0", null, "2027.101.1", tree_b, true, TestName = "Streams_LinearWithoutSource_GoesByTheNumbers")]
+    [TestCase("2027.101.0", null, "2027.101.1", null, true, TestName = "Streams_NeitherNamesItsSource_GoesByTheNumbers")]
+    [TestCase("2027.101.0", tree_a, null, null, false, TestName = "Streams_NoTactile_IsTheSame")]
+    [TestCase(null, null, "2027.101.1", tree_b, true, TestName = "Streams_NoLinear_Differs")]
+    public void TactileDiffersFromLinear(string? linear, string? linearSource, string? tactile, string? tactileSource, bool expected)
+        => Assert.That(ReleaseStreams.Differs(feed(linear, linearSource), feed(tactile, tactileSource)), Is.EqualTo(expected));
+
+    [Test]
+    public async Task Streams_NamesThePlatformsWhereTactileDiffers()
+    {
+        var store = WebsiteFixture.Services.GetRequiredService<IFileStore>();
+
+        var feeds = new Dictionary<string, string?>
+        {
+            ["win"] = feed("2027.101.0", tree_a),
+            ["win-tactile"] = feed("2027.101.1", tree_b),
+            ["linux"] = feed("2027.101.0", tree_a),
+            ["linux-tactile"] = feed("2027.101.1", tree_a),
+        };
+
+        try
+        {
+            foreach (var (channel, content) in feeds)
+                await store.WriteObjectAsync(StoreKeys.Release($"releases.{channel}.json"), new MemoryStream(Encoding.UTF8.GetBytes(content!)));
+
+            using var client = WebsiteFixture.CreateNoRedirectClient();
+            using var response = await client.GetAsync("/releases/streams");
+
+            Assert.Multiple(async () =>
+            {
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+                Assert.That(response.Headers.CacheControl?.ToString(), Is.EqualTo("no-cache"));
+                Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("""{"tactile":["win"]}"""));
+            });
+        }
+        finally
+        {
+            foreach (string channel in feeds.Keys)
+                await store.DeleteObjectAsync(StoreKeys.Release($"releases.{channel}.json"));
+        }
+    }
+
+    /// <summary>A feed as the ships write it: the newest release, its small package, and an older one.</summary>
+    private static string? feed(string? version, string? source)
+    {
+        if (version == null)
+            return null;
+
+        string notes = "Database version: 75" + (source == null ? string.Empty : $"\\nSource: {source}");
+
+        return $$"""
+                 {"Assets":[
+                 {"PackageId":"typebeat","Version":"2026.1230.0","Type":"Full","FileName":"old","Size":1,"NotesMarkdown":"Database version: 75","NotesHTML":""},
+                 {"PackageId":"typebeat","Version":"{{version}}","Type":"Full","FileName":"new","Size":1,"NotesMarkdown":"{{notes}}","NotesHTML":""},
+                 {"PackageId":"typebeat","Version":"{{version}}","Type":"Delta","FileName":"small","Size":1,"NotesMarkdown":"{{notes}}","NotesHTML":""}]}
+                 """;
+    }
+
     [TestCase("/releases/missing-1.0.0-full.nupkg")]
     [TestCase("/releases/a..b.nupkg")]
     public async Task MissingOrEscaping_Is404(string path)

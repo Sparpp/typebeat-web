@@ -1758,6 +1758,61 @@ public partial class MapReviewsTest
     }
 
     [Test]
+    public async Task Answers_ShowAtOnceToThePeopleMakingTheMap_AndToEveryoneElseWithTheNextUpload()
+    {
+        var owner = await playerAsync("rv owner");
+        var guest = await playerAsync("rv guest");
+        var reviewer = await playerAsync("rv reviewer");
+        var bystander = await playerAsync("rv bystander", mapReviewer: true);
+        var set = await setAsync(owner.Id);
+
+        await using (var conn = await dataSource.OpenConnectionAsync())
+            await conn.ExecuteAsync("INSERT INTO beatmap_collaborators (beatmap_id, user_id, accepted_at) VALUES (@BeatmapId, @guest, now())",
+                new { set.BeatmapId, guest = guest.Id });
+
+        var review = await submitOkAsync(reviewer, set, 1, flagJson(set), flagJson(set), flagJson(set));
+        long[] flags = flagIds(review);
+
+        async Task<(string, string?, bool)[]> seenByAsync(Player player)
+            => (await listOkAsync(player, set))["reviews"]!.Single()["flags"]!
+               .Select(f => ((string)f["status"]!, (string?)f["resolution_note"], f["resolved_at"]!.Type != JTokenType.Null)).ToArray();
+
+        (string, string?, bool)[] open = [("open", null, false), ("open", null, false), ("open", null, false)];
+        (string, string?, bool)[] answered = [("fixed", null, true), ("wont_fix", "on purpose", true), ("open", null, false)];
+
+        await resolveOkAsync(owner, set, flags[0], "fixed", null);
+        await resolveOkAsync(owner, set, flags[1], "wont_fix", "on purpose");
+
+        var ownerWorking = await seenByAsync(owner);
+        var guestWorking = await seenByAsync(guest);
+        var reviewerWorking = await seenByAsync(reviewer);
+        var bystanderWorking = await seenByAsync(bystander);
+
+        // What the reviewer's own write answers with is their view too.
+        var written = await submitOkAsync(reviewer, set, 1, flagJson(set, f => f["text"] = "one more"));
+        await withdrawOkAsync(reviewer, set, flagIds(written).Except(flags).Single());
+
+        await uploadAsync(set.SetId, owner.Id, 2);
+
+        var ownerUploaded = await seenByAsync(owner);
+        var reviewerUploaded = await seenByAsync(reviewer);
+        var bystanderUploaded = await seenByAsync(bystander);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ownerWorking, Is.EqualTo(answered));
+            Assert.That(guestWorking, Is.EqualTo(answered), "a collaborator works on the same map");
+            Assert.That(reviewerWorking, Is.EqualTo(open), "the map they can open does not have the fix yet");
+            Assert.That(bystanderWorking, Is.EqualTo(open));
+            Assert.That(written["flags"]!.Select(f => (string)f["status"]!), Is.All.EqualTo("open"));
+
+            Assert.That(ownerUploaded, Is.EqualTo(answered));
+            Assert.That(reviewerUploaded, Is.EqualTo(answered));
+            Assert.That(bystanderUploaded, Is.EqualTo(answered));
+        });
+    }
+
+    [Test]
     public async Task Answers_AReviewThatIsAllWontFix_IsToldAtOnce_AndAChangeOfMindWithTheNextUpload()
     {
         var owner = await playerAsync("rv owner");
@@ -1781,6 +1836,8 @@ public partial class MapReviewsTest
         await resolveOkAsync(owner, set, flags[1], "open", null);
         await backdateAnswersAsync(reviewId, minutes: 1);
         var changing = await answersOkAsync(reviewer, (string)told["cursor"]!);
+        var toldLate = await answersOkAsync(reviewer, since);
+        var seenWhileChanging = (await listOkAsync(reviewer, set))["reviews"]!.Single()["flags"]!;
 
         await uploadAsync(set.SetId, owner.Id, 2);
         await backdateAnswersAsync(reviewId, minutes: 2);
@@ -1794,6 +1851,9 @@ public partial class MapReviewsTest
             Assert.That((int)first["wont_fix"]!, Is.EqualTo(2), "nothing is being changed, so there may be no upload to wait for");
 
             Assert.That(changing["items"]!, Is.Empty);
+            Assert.That((int)toldLate["items"]!.Single()["wont_fix"]!, Is.EqualTo(2), "a game that asks late hears what was announced, not the change");
+            Assert.That(seenWhileChanging.Select(f => ((string)f["status"]!, (string?)f["resolution_note"])),
+                Is.EqualTo(new[] { ("wont_fix", "on purpose"), ("wont_fix", "also on purpose") }));
 
             var second = (JObject)uploaded["items"]!.Single();
             Assert.That((int)second["fixed"]!, Is.EqualTo(1));
@@ -2064,8 +2124,9 @@ public partial class MapReviewsTest
                 DateTime at = start.AddSeconds(k < 24 ? 2 * k + 1 : k < 26 ? 48 : 50 + 2 * (k - 26));
                 await conn.ExecuteAsync(
                     """
-                    INSERT INTO map_review_flags (review_id, batch, kind, severity, scope, status, resolved_at, resolved_by, answered_at, announced_at, created_at)
-                    VALUES (@reviewId, 1, 'other', 'suggestion', 'set', 'fixed', @at, @ownerId, @at, @at, @created)
+                    INSERT INTO map_review_flags
+                        (review_id, batch, kind, severity, scope, status, resolved_at, resolved_by, answered_at, announced_at, announced_status, created_at)
+                    VALUES (@reviewId, 1, 'other', 'suggestion', 'set', 'fixed', @at, @ownerId, @at, @at, 'fixed', @created)
                     """,
                     new { reviewId = reviewersReview, at, ownerId = otherOwner.Id, created = start.AddHours(-1) });
             }

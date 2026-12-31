@@ -40,10 +40,10 @@ public static class Friends
 
     public static readonly TimeSpan ADD_WINDOW = TimeSpan.FromMinutes(10);
 
-    /// <summary>osu-web's words for a full list (<c>friends.too_many</c>).</summary>
-    public const string TOO_MANY_MESSAGE = "Friend limit reached";
+    /// <summary>Shown when the list is full, by the game and on the profile page.</summary>
+    public const string TOO_MANY_MESSAGE = "Follow limit reached";
 
-    public const string RATE_LIMITED_MESSAGE = "You are adding friends too quickly. Please wait a few minutes and try again";
+    public const string RATE_LIMITED_MESSAGE = "You are following people too quickly. Please wait a few minutes and try again";
 
     /// <summary>Per player, in memory: the app is one container.</summary>
     internal static readonly FixedWindowLimiter AddLimiter = new(ADDS_PER_WINDOW, ADD_WINDOW);

@@ -25,7 +25,6 @@ public static class ProfileQueries
                b.version_name   AS Version,
                CASE WHEN s.cover_key IS NOT NULL THEN '/' || s.cover_key || '/list.jpg' END AS CoverUrl,
                best.rank       AS Rank,
-               best.completion AS Completion,
                best.accuracy   AS Accuracy,
                best.total_score AS TotalScore,
                best.ended_at   AS Date,
@@ -40,7 +39,7 @@ public static class ProfileQueries
     // here, and the cost is one double per row already being fetched.
     private const string section_columns =
         """
-        sc.id, sc.beatmap_id, sc.rank, sc.completion, sc.accuracy, sc.total_score, sc.pp,
+        sc.id, sc.beatmap_id, sc.rank, sc.accuracy, sc.total_score, sc.pp,
         sc.ended_at, sc.mods::text AS mods, sc.replay_key IS NOT NULL AS has_replay
         """;
 
@@ -185,7 +184,7 @@ public static class ProfileQueries
             $"""
              {score_row_select}
              FROM (
-                 SELECT sc.id, sc.beatmap_id, sc.rank, sc.completion, sc.accuracy, sc.total_score, sc.ended_at,
+                 SELECT sc.id, sc.beatmap_id, sc.rank, sc.accuracy, sc.total_score, sc.ended_at,
                         sc.mods::text AS mods, sc.replay_key IS NOT NULL AS has_replay
                  FROM scores sc
                  WHERE sc.id = ANY(@ids)

@@ -149,7 +149,7 @@ public static class BeatmapLeaderboard
     /// <c>beatmaps</c> / <c>beatmapsets</c> on <c>beatmap_id</c> for the display columns.
     ///
     /// <para>
-    /// Columns: <c>id</c>, <c>beatmap_id</c>, <c>user_id</c>, <c>rank</c>, <c>completion</c>,
+    /// Columns: <c>id</c>, <c>beatmap_id</c>, <c>user_id</c>, <c>rank</c>,
     /// <c>accuracy</c>, <c>total_score</c>, <c>max_combo</c>, <c>passed</c>, <c>ranked</c>,
     /// <c>pp</c>, <c>ended_at</c>, <c>mods</c> (text), <c>statistics</c> (text),
     /// <c>maximum_statistics</c> (text), <c>has_replay</c>. Callers project the subset they render;
@@ -184,7 +184,7 @@ public static class BeatmapLeaderboard
     /// </summary>
     public static readonly string FirstPlacesOfUserSql =
         $"""
-         SELECT board.id, board.beatmap_id, board.user_id, board.rank, board.completion, board.accuracy,
+         SELECT board.id, board.beatmap_id, board.user_id, board.rank, board.accuracy,
                 board.total_score, board.max_combo, board.passed, board.ranked, board.pp,
                 board.ended_at, board.mods, board.statistics, board.maximum_statistics, board.has_replay
          FROM (
@@ -196,7 +196,7 @@ public static class BeatmapLeaderboard
                AND bset.status = 'ranked' AND {Live("bm")}
          ) candidate
          CROSS JOIN LATERAL (
-             SELECT sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.completion, sc.accuracy,
+             SELECT sc.id, sc.beatmap_id, sc.user_id, sc.rank, sc.accuracy,
                     sc.total_score, sc.max_combo, sc.passed, sc.ranked, sc.pp,
                     sc.ended_at, sc.mods::text AS mods,
                     sc.statistics::text AS statistics, sc.maximum_statistics::text AS maximum_statistics,

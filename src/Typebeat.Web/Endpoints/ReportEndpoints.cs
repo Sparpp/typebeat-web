@@ -8,7 +8,7 @@ namespace Typebeat.Web.Endpoints;
 /// <summary>
 /// <c>POST /api/v2/reports</c>, osu-web's report route, for the one kind the game sends: a chat message
 /// (<c>ChatReportRequest</c>: <c>reportable_type=message</c>, <c>reportable_id</c>, <c>reason</c>, <c>comments</c>).
-/// The report is stored beside the map reports (<c>reports</c>, 106_global_chat.sql), so it reaches the operator on
+/// The report is stored beside the map reports (<c>reports</c>, 107_global_chat.sql), so it reaches the operator on
 /// the same feed (<see cref="BuddyEndpoints"/>), and answered with osu-web's 204.
 ///
 /// <para>A message is reported by anyone who can read it: in a private conversation, its two players; any other

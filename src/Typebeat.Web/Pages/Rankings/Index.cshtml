@@ -115,7 +115,6 @@
                     <th>Stars</th>
                     <th>pp</th>
                     <th>Grade</th>
-                    <th>Completion</th>
                     <th>Accuracy</th>
                     <th>Combo</th>
                     <th>Miss</th>
@@ -164,7 +163,6 @@
                         </td>
                         <td class="num">@row.Pp.ToString("N0", CultureInfo.InvariantCulture)pp</td>
                         <td><span class="grade @row.GradeClass">@row.GradeLabel</span></td>
-                        <td class="num">@CutNumber.Percent(row.Completion)</td>
                         <td class="num">@CutNumber.Percent(row.Accuracy)</td>
                         <td class="num">@row.MaxCombo.ToString("N0", CultureInfo.InvariantCulture)x</td>
                         @* Both blank at zero and a number otherwise, so a clean run reads as one

@@ -4,7 +4,7 @@ using Typebeat.Web.Data;
 namespace Typebeat.Web.Chat;
 
 /// <summary>
-/// osu!'s timed silences (<c>chat_silences</c>, 106_global_chat.sql): a player is silenced while a row of
+/// osu!'s timed silences (<c>chat_silences</c>, 107_global_chat.sql): a player is silenced while a row of
 /// theirs has not ended. This server only honours them: a silenced player cannot post in any channel or
 /// private conversation, and <c>chat/ack</c> names the silences that began since the client last asked,
 /// so the game takes the silenced player's messages off its screen. Rows are written elsewhere.

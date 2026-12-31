@@ -14,7 +14,7 @@ namespace Typebeat.Web.Chat;
 /// Public channels and private conversations, modelled on osu-web's (room channels are
 /// <see cref="RoomChat"/>'s). Everything is stored, so both survive a restart: the channels and their
 /// messages (<c>chat_channels</c>, <c>chat_messages</c>), and who is in each with the last message they have
-/// read (<c>chat_channel_users</c>, 106_global_chat.sql), which is how a second device or the next sign-in
+/// read (<c>chat_channel_users</c>, 107_global_chat.sql), which is how a second device or the next sign-in
 /// knows what is unread.
 ///
 /// <list type="bullet">

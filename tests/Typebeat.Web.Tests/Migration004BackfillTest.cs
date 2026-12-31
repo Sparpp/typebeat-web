@@ -232,7 +232,8 @@ public class Migration004BackfillTest
             "103_map_collaborators.sql",
             "104_plays_outlive_takedowns.sql",
             "105_takedowns_end_plays.sql",
-            "106_global_chat.sql",
+            "106_map_review_sent_answers.sql",
+            "107_global_chat.sql",
         }));
     }
 

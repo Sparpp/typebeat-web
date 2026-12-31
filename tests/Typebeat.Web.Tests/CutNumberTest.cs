@@ -1,6 +1,6 @@
 namespace Typebeat.Web.Tests;
 
-/// <summary>The last digit of accuracy, completion and stars is cut as in the game: no play reads as the rank above it.</summary>
+/// <summary>The last digit of accuracy and stars is cut as in the game: no play reads as the rank above it.</summary>
 public class CutNumberTest
 {
     [TestCase(1, "100.00%")]

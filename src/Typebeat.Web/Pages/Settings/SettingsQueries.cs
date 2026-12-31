@@ -137,7 +137,7 @@ public static class SettingsQueries
 
         UPDATE reports SET reporter_id = NULL WHERE reporter_id = @id;
 
-        -- Chat (106_global_chat.sql): the players this one blocked and the channels and conversations it was
+        -- Chat (107_global_chat.sql): the players this one blocked and the channels and conversations it was
         -- in go, with its read markers. What it wrote stays, as every chat message is kept, and so do reports
         -- and silences, which are moderation records.
         DELETE FROM user_blocks           WHERE user_id = @id;

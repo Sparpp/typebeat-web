@@ -113,6 +113,14 @@ public static class MediaEndpoints
         // stale one hides a new release); packages are immutable by name.
         app.MapGet("/releases/{file}", ServeReleaseAssetAsync);
 
+        // Beside the feeds, on the same hosts: where the test releases differ from the releases everybody
+        // gets. The game offers its Tactile stream only there.
+        app.MapGet("/releases/streams", async (HttpContext ctx, IFileStore store) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-cache";
+            return Results.Json(new { tactile = await ReleaseStreams.TactileChannelsAsync(store, ctx.RequestAborted) });
+        });
+
         // Like the default avatar (StubEndpoints): unauthenticated, image loaders carry no token.
         app.MapGet("/img/default-cover.jpg", (HttpContext ctx) =>
         {

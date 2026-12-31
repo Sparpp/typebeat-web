@@ -672,11 +672,11 @@ patch(detached, "            // We can't start processing operations until we ha
 
 # A song is got ready before it is selected or started. Meanwhile it is the one that a press of enter means, and
 # nothing else is selected in its place.
-for song in (select / 'Legacy/SongSelect.cs', select / 'SongSelect.cs'):
-    patch(song, '        private BeatmapInfo? debounceQueuedSelection;', '''        private protected readonly BrowserSongRequest request = new BrowserSongRequest();
+song = select / 'SongSelect.cs'
+patch(song, '        private BeatmapInfo? debounceQueuedSelection;', '''        private protected readonly BrowserSongRequest request = new BrowserSongRequest();
 
         private BeatmapInfo? debounceQueuedSelection;''')
-    patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                var picked = debounceQueuedSelection;
+patch(song, '                if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))', '''                var picked = debounceQueuedSelection;
 
                 if (request.Wait(this, picked, () =>
                     {
@@ -686,32 +686,32 @@ for song in (select / 'Legacy/SongSelect.cs', select / 'SongSelect.cs'):
                     return;
 
                 if (Beatmap.Value.BeatmapInfo.Equals(debounceQueuedSelection))''')
-    patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (request.Wait(this, beatmap, () => SelectAndRun(beatmap, startAction), GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true))
+patch(song, '            // To ensure sanity, cancel any pending selection', '''            if (request.Wait(this, beatmap, () => SelectAndRun(beatmap, startAction), GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true))
             {
                 cancelDebounceSelection();
                 return;
             }
 
             // To ensure sanity, cancel any pending selection''')
-    patch(song, '            carousel.CurrentGroupedBeatmap = groupedBeatmap;', '''            if (request.Map?.Equals(groupedBeatmap.Beatmap) == false)
+patch(song, '            carousel.CurrentGroupedBeatmap = groupedBeatmap;', '''            if (request.Map?.Equals(groupedBeatmap.Beatmap) == false)
                 request.Forget();
 
             carousel.CurrentGroupedBeatmap = groupedBeatmap;''')
-    patch(song, '            // While filtering, let', '''            if (request.Map != null)
+patch(song, '            // While filtering, let', '''            if (request.Map != null)
                 return false;
 
             // While filtering, let''')
-    patch(song, '        private void onLeavingScreen()\n        {', '''        private void onLeavingScreen()
+patch(song, '        private void onLeavingScreen()\n        {', '''        private void onLeavingScreen()
         {
             request.Forget();''')
-    patch(song, 'SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);', 'SelectAndRun(request.Map ?? Beatmap.Value.BeatmapInfo, OnStart);',
-          count=max(1, text_of(song).count('SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);')))
-    patch(song, '            cancelDebounceSelection();\n\n            var beatmapInfo = workingBeatmap.BeatmapInfo;', '''            cancelDebounceSelection();
+patch(song, 'SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);', 'SelectAndRun(request.Map ?? Beatmap.Value.BeatmapInfo, OnStart);',
+      count=max(1, text_of(song).count('SelectAndRun(Beatmap.Value.BeatmapInfo, OnStart);')))
+patch(song, '            cancelDebounceSelection();\n\n            var beatmapInfo = workingBeatmap.BeatmapInfo;', '''            cancelDebounceSelection();
             request.Forget();
 
             var beatmapInfo = workingBeatmap.BeatmapInfo;''')
-    # A song of the site's is always there. A stored copy can be deleted, and the site's takes its place.
-    patch(song, '        public void Delete(BeatmapSetInfo beatmapSet) => dialogOverlay?.Push(new BeatmapDeleteDialog(beatmapSet));', '''        public void Delete(BeatmapSetInfo beatmapSet)
+# A song of the site's is always there. A stored copy can be deleted, and the site's takes its place.
+patch(song, '        public void Delete(BeatmapSetInfo beatmapSet) => dialogOverlay?.Push(new BeatmapDeleteDialog(beatmapSet));', '''        public void Delete(BeatmapSetInfo beatmapSet)
         {
             if (BrowserLibrary.IsLibrary(beatmapSet.ID))
                 Overlays.BrowserUnavailable.Notify();
@@ -720,27 +720,22 @@ for song in (select / 'Legacy/SongSelect.cs', select / 'SongSelect.cs'):
         }''')
 
 # Ctrl is let go of by the time a song that was not there starts on autoplay.
-for path in (select / 'Legacy/SoloSongSelect.cs', select / 'SoloSongSelect.cs'):
-    patch(path, 'if (GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true)',
-          'if (request.HeldControl || GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true)')
+patch(select / 'SoloSongSelect.cs', 'if (GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true)',
+      'if (request.HeldControl || GetContainingInputManager()?.CurrentState?.Keyboard.ControlPressed == true)')
 
 # A set which changes is replaced in the list, and the current map read from the database again. Most have no row there.
 carousel = select / 'BeatmapCarousel.cs'
-for path in (select / 'Legacy/BeatmapCarousel.cs', carousel):
-    patch(path, 'var refreshedNewBeatmap = realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());',
-          'var refreshedNewBeatmap = BrowserLibrary.IsLibrary(id) ? matchingNewBeatmap : realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());')
-for folder in ('', 'Legacy/'):
-    patch(select / f'{folder}FooterButtonOptions.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)?.ToLive(realm));',
+patch(carousel, 'var refreshedNewBeatmap = realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());',
+      'var refreshedNewBeatmap = BrowserLibrary.IsLibrary(id) ? matchingNewBeatmap : realm.Run(r => r.FindWithRefresh<BeatmapInfo>(id)?.Detach());')
+for options in ('FooterButtonOptions', 'HandWedgeOptions'):
+    patch(select / f'{options}.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)?.ToLive(realm));',
           'realm.Run(r => BrowserLibrary.Recall(r, workingBeatmap.Value.BeatmapInfo)?.ToLive(realm));')
-    patch(select / f'{folder}BeatmapMetadataWedge.cs', 'r.Find<BeatmapInfo>(beatmap.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, beatmap.Value.BeatmapInfo);')
-    patch(select / f'{folder}BeatmapTitleWedge.cs', 'r.Find<BeatmapInfo>(working.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, working.Value.BeatmapInfo);')
-patch(select / 'HandWedgeOptions.cs', 'realm.Run(r => r.Find<BeatmapInfo>(workingBeatmap.Value.BeatmapInfo.ID)?.ToLive(realm));',
-      'realm.Run(r => BrowserLibrary.Recall(r, workingBeatmap.Value.BeatmapInfo)?.ToLive(realm));')
+patch(select / 'BeatmapMetadataWedge.cs', 'r.Find<BeatmapInfo>(beatmap.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, beatmap.Value.BeatmapInfo);')
+patch(select / 'BeatmapTitleWedge.cs', 'r.Find<BeatmapInfo>(working.Value.BeatmapInfo.ID);', 'BrowserLibrary.Recall(r, working.Value.BeatmapInfo);')
 
 # Small pictures are the covers the site made, so that a card on display fetches nothing of its song. The large picture
 # of a song takes its place when it has arrived (Game/BrowserPictures.cs).
-for folder in ('', 'Legacy/'):
-    patch(select / f'{folder}PanelSetBackground.cs', '                if (working == null && value == null)', '''                clearCover();
+patch(select / 'PanelSetBackground.cs', '                if (working == null && value == null)', '''                clearCover();
 
                 if (working == null && value == null)''')
 patch(select / 'PanelSetBackground.cs', '        private void loadContentIfRequired()\n        {', '''        private void loadContentIfRequired()
@@ -758,9 +753,7 @@ for card, picture, shown in (('HandCardMapset', 'setBackground', 's.Beatmaps.Min
                              ('HandCardStandalone', 'beatmapBackground', 'b'),
                              ('HandCardDifficulty', 'background', 'b'),
                              ('HandDifficultyTab', 'background', 'Beatmap'),
-                             ('HandSleeveBack', 'Picture', 's.Beatmaps.MinBy(b => b.OnlineID)'),
-                             ('Legacy/PanelBeatmapSet', 'setBackground', 's.Beatmaps.MinBy(b => b.OnlineID)'),
-                             ('Legacy/PanelBeatmapStandalone', 'beatmapBackground', 'b')):
+                             ('HandSleeveBack', 'Picture', 's.Beatmaps.MinBy(b => b.OnlineID)')):
     patch(select / f'{card}.cs', f'{picture}.Beatmap = beatmaps.GetWorkingBeatmap({shown})', f'{picture}.ShowCard({shown}!, beatmaps)')
 patch(client / 'Beatmaps/Drawables/UpdateableBeatmapBackgroundSprite.cs', '            if (model is BeatmapInfo localModel)',
       '''            if (model is BeatmapInfo map && BrowserCover.StandsInFor(map))
@@ -1117,8 +1110,6 @@ patch(cache, '        public Texture? Get(string url)', '''        public void L
 for path, assignment, load in [
     ('Beatmaps/Drawables/OnlineBeatmapSetCover', 'Texture = textures.Get(resource);', 'textures.LoadImage(this, resource);'),
     ('Users/Drawables/DrawableTeamFlag', 'sprite.Texture = textures.Get(team.FlagUrl);', 'textures.LoadImage(sprite, team.FlagUrl);'),
-    ('Overlays/News/NewsPostBackground', 'Texture = store.Get(createUrl(sourceUrl));', 'store.LoadImage(this, createUrl(sourceUrl));'),
-    ('Overlays/OverlayHeaderBackground', 'Texture = textures.Get(textureName);', 'textures.LoadImage(this, textureName);'),
     ('Graphics/Backgrounds/Background', 'Sprite.Texture = textures.Get(textureName);', 'textures.LoadImage(Sprite, textureName);'),
 ]:
     if still_there(client / (path + '.cs')):
@@ -1227,10 +1218,8 @@ shutil.rmtree(rules / 'Resources/mandarin', ignore_errors=True)
 # and reviewing one. Whatever would open them says that they are unavailable instead, as does a way in
 # that is missing here (see BrowserGame). Playing a finished map from a file still works.
 shutil.copy2(src / 'Game/BrowserUnavailable.cs', client / 'Overlays')
-for selector in (solo, select / 'Legacy/SoloSongSelect.cs'):
-    if still_there(selector):
-        patch(selector, '() => SelectAndRun(beatmap, openEditor))', 'BrowserUnavailable.Notify)')
-patch(client / 'Screens/Menu/MainMenu.cs', 'Buttons.OnImportLyrics = () => this.Push(new ImportLyricsScreen());', 'Buttons.OnImportLyrics = BrowserUnavailable.Notify;')
+patch(solo, '() => SelectAndRun(beatmap, openEditor))', 'BrowserUnavailable.Notify)')
+patch(client / 'Screens/Menu/MainMenu.cs', 'OnImportLyrics = () => this.Push(new ImportLyricsScreen()),', 'OnImportLyrics = BrowserUnavailable.Notify,')
 for path, method in [
     ('Screens/ImportLyrics/LyricImportManager', 'private void routeToScreen(string[] paths)'),
     ('OsuGame', 'public void PresentMapReview(int setId, long reviewId, bool withAnswered = false)'),

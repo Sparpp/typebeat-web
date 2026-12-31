@@ -1,4 +1,4 @@
--- typebeat-web migration 106: public chat channels and private messages beside the room channels of 065
+-- typebeat-web migration 107: public chat channels and private messages beside the room channels of 065
 -- (Chat/GlobalChat.cs), with the player's side of them: who is in which channel and what they have read,
 -- blocks, the setting that takes private messages from followed players only, timed silences and
 -- reports of a chat message.

@@ -362,7 +362,7 @@ public class CountryTest
         Assert.Multiple(() =>
         {
             Assert.That(html, Does.Match(
-                "<td class=\"num\">#1</td>(?:\\s*<td[^>]*>.*?</td>){4}\\s*<td class=\"player-cell\"><span class=\"player-cell__who\">\\s*<img class=\"flag\" src=\"/flags/US.png\" alt=\"United States\""));
+                "<td class=\"num\">#1</td>(?:\\s*<td[^>]*>.*?</td>){3}\\s*<td class=\"player-cell\"><span class=\"player-cell__who\">\\s*<img class=\"flag\" src=\"/flags/US.png\" alt=\"United States\""));
             Assert.That(html, Does.Match("podium__nameline\">\\s*<img class=\"flag\" src=\"/flags/US.png\""));
         });
     }
