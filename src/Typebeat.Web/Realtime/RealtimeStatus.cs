@@ -19,7 +19,7 @@ namespace Typebeat.Web.Realtime;
 ///
 /// <list type="bullet">
 /// <item><c>open_rooms</c>, <c>users_in_rooms</c>: the live multiplayer rooms and the users in them.</item>
-/// <item><c>users_in_gameplay</c>: room users in WaitingForLoad, Loaded, ReadyForGameplay or Playing,
+/// <item><c>users_in_gameplay</c>: room users in WaitingForLoad, Loaded, ReadyForGameplay or Playing, or in a running Versus match,
 /// the ones whose match a restart ends. The number to warn on.</item>
 /// <item><c>live_spectator_sessions</c>: plays streaming to the spectator hub now. Every signed-in
 /// client streams its solo plays, watched or not, and a solo play survives a deploy (its score is

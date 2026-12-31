@@ -2,9 +2,11 @@ using System.Reflection;
 using MessagePack;
 using typebeat.Game.Online;
 using typebeat.Game.Online.API;
+using typebeat.Game.Online.Matchmaking;
 using typebeat.Game.Online.Multiplayer;
 using typebeat.Game.Online.Multiplayer.Countdown;
 using typebeat.Game.Online.Multiplayer.MatchTypes.TeamVersus;
+using typebeat.Game.Online.RankedPlay;
 using typebeat.Game.Online.Rooms;
 using typebeat.Game.Online.Spectator;
 using typebeat.Game.Replays.Legacy;
@@ -206,7 +208,7 @@ public class RealtimeMirrorParityTest
             Assert.That(methodsOf(typeof(ServerMultiplayer.IMultiplayerServer)), Is.EqualTo(methodsOf(typeof(IMultiplayerServer))),
                 "every server method the game can call is served (the OUT ones to be refused)");
 
-            var client = methodsOf(typeof(IMultiplayerClient));
+            var client = methodsOf(typeof(IMultiplayerClient)).Concat(methodsOf(typeof(IRankedPlayClient))).Concat(methodsOf(typeof(IMatchmakingClient)));
             Assert.That(methodsOf(typeof(ServerMultiplayer.IMultiplayerClient)), Is.SubsetOf(client), "every callback the server sends is one the game binds");
         });
     }

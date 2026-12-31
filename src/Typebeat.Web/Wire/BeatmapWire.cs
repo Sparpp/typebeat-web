@@ -215,6 +215,13 @@ public sealed class APIBeatmapSetResponse
     [JsonProperty("bpm")]
     public double Bpm { get; init; }
 
+    /// <summary>Where the first downbeat falls in the preview clip and how long a beat is there, ms (Packages/PreviewBeat.cs).</summary>
+    [JsonProperty("preview_first_beat", NullValueHandling = NullValueHandling.Ignore)]
+    public double? PreviewFirstBeat { get; init; }
+
+    [JsonProperty("preview_beat_length", NullValueHandling = NullValueHandling.Ignore)]
+    public double? PreviewBeatLength { get; init; }
+
     [JsonProperty("video")]
     public bool HasVideo { get; init; }
 

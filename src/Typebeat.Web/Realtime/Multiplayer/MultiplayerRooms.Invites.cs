@@ -28,7 +28,19 @@ public sealed partial class MultiplayerRooms
     /// <summary>The invites each player may send (<see cref="MultiplayerRules.INVITES_PER_WINDOW"/> per <see cref="MultiplayerRules.INVITE_WINDOW"/>).</summary>
     public FixedWindowLimiter InviteLimiter { get; init; } = new FixedWindowLimiter(MultiplayerRules.INVITES_PER_WINDOW, MultiplayerRules.INVITE_WINDOW);
 
-    public Task InvitePlayerAsync(int userId, string connectionId, int invitedUserId) => withRoomAsync(userId, connectionId, async room =>
+    public Task InvitePlayerAsync(int userId, string connectionId, int invitedUserId)
+        => withRoomAsync(userId, connectionId, room => inviteAsync(room, userId, invitedUserId, team: null));
+
+    /// <summary>An invitation to a side of a 2v2 Versus lobby, the inviter's own or the other, which the invited user joins on.</summary>
+    public Task InviteToTeamAsync(int userId, string connectionId, int invitedUserId, bool teammate) => withRoomAsync(userId, connectionId, room =>
+    {
+        if (room.Match != null || room.MatchState is not RankedPlayRoomState lobby || !lobby.Teams.TryGetValue(userId, out int own))
+            throw new InvalidStateException(MultiplayerRules.MATCH_REQUEST_REFUSAL);
+
+        return inviteAsync(room, userId, invitedUserId, teammate ? own : 1 - own);
+    });
+
+    private async Task inviteAsync(Room room, int userId, int invitedUserId, int? team)
     {
         if (!InviteLimiter.Allow(userId.ToString(System.Globalization.CultureInfo.InvariantCulture)))
             throw new InvalidStateException(MultiplayerRules.INVITE_RATE_REFUSAL);
@@ -42,12 +54,17 @@ public sealed partial class MultiplayerRooms
         if (await restrictions.IsRestrictedAsync(invitedUserId))
             throw new InvalidStateException(INVITED_USER_RESTRICTED_MESSAGE);
 
-        if (room.Settings.MaxParticipants is byte limit && room.Users.Count >= limit)
+        if (isFull(room, invitedUserId) || (team is int wanted && isTeamFull(room, wanted)))
             throw new InvalidStateException(INVITED_USER_INELIGIBLE_MESSAGE);
+
+        if (team is int remembered)
+            room.InvitedTeams[invitedUserId] = remembered;
+        else
+            room.InvitedTeams.Remove(invitedUserId);
 
         if (fanout.User(invitedUserId) is { } invited)
             await invited.Invited(userId, room.Id, room.Settings.Password);
 
         logger.LogInformation("[room:{RoomId}] User {UserId} invited user {InvitedUserId}.", room.Id, userId, invitedUserId);
-    });
+    }
 }

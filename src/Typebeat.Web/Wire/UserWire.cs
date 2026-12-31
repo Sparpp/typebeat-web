@@ -124,6 +124,9 @@ public static class UserWire
         rank_history = p.Ranking.RankHistory,
         rank_highest = p.Ranking.RankHighest,
 
+        // Null for a player who never played a match from the Versus queue.
+        versus_stats = p.Versus is { } versus ? new { wins = versus.Wins, losses = versus.Losses } : null,
+
         // Profile sections. Counts first, then the two graph series.
         scores_pinned_count = p.Sections.Pinned,
         scores_best_count = p.Sections.Best,
@@ -170,6 +173,7 @@ public static class UserWire
         Scoring.ProfileBeatmapsets.BeatmapsetCounts Beatmapsets,
         int FollowerCount,
         int MappingFollowerCount,
+        Scoring.VersusRecord? Versus,
         bool PmFriendsOnly = false);
 
     /// <summary>

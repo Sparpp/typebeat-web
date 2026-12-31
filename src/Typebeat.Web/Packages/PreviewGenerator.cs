@@ -105,6 +105,24 @@ public sealed class PreviewGenerator
         }
     }
 
+    /// <summary>Where <see cref="GenerateAsync"/> starts the clip of a song without a preview point.</summary>
+    public static async Task<double> UnsetStartMsAsync(Stream audio, CancellationToken ct = default)
+    {
+        string inputPath = Path.Combine(Path.GetTempPath(), $"typebeat-preview-{Guid.NewGuid():N}.src");
+
+        try
+        {
+            await using (var input = File.Create(inputPath))
+                await audio.CopyToAsync(input, ct);
+
+            return await probeDurationSecondsAsync(inputPath, ct) * 0.4 * 1000 ?? 0;
+        }
+        finally
+        {
+            File.Delete(inputPath);
+        }
+    }
+
     private static async Task<bool> clipAsync(string inputPath, string outputPath, double startSeconds, double gain, CancellationToken ct)
     {
         // To 16 bits before the encoder: what a boost takes past full scale is cut off there, as in the game.

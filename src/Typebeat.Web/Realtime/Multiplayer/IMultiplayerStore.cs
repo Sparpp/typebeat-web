@@ -42,7 +42,23 @@ public interface IMultiplayerStore
 
     /// <summary>Stamps the end date: the room has closed and takes no more scores.</summary>
     Task EndRoomAsync(long roomId);
+
+    /// <summary>From the beatmap's start to its last lyric.</summary>
+    Task<TimeSpan> SongLengthAsync(int beatmapId);
+
+    /// <summary>Each player's best total on the item, failed plays included; a player with none is left out.</summary>
+    Task<IReadOnlyDictionary<int, long>> ScoresOfAsync(long playlistItemId);
+
+    /// <summary>A Versus match that was played to its end (110_versus_matches.sql).</summary>
+    Task SaveVersusMatchAsync(VersusMatch match);
 }
+
+/// <summary>A finished Versus match, as it is saved.</summary>
+public sealed record VersusMatch(long RoomId, bool FromQueue, int TeamSize, DateTimeOffset StartedAt, DateTimeOffset EndedAt, IReadOnlyList<VersusMatchPlayer> Players);
+
+/// <param name="Side">The user id the player's side is filed under, their own in 1v1.</param>
+/// <param name="Outcome">win, loss or draw.</param>
+public sealed record VersusMatchPlayer(int UserId, int Side, string Outcome);
 
 /// <summary>What <see cref="IMultiplayerStore.LookUpBeatmapAsync"/> answers for an item's beatmap.</summary>
 public sealed record ItemBeatmap(double StarRating, string? MapLanguage, long SetId);

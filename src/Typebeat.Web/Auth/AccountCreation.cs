@@ -52,6 +52,7 @@ public static class AccountCreation
         AND NOT EXISTS (SELECT 1 FROM map_reviews x WHERE x.reviewer_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM reports x WHERE x.reporter_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM multiplayer_rooms x WHERE x.host_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM versus_match_players x WHERE x.user_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM chat_messages x WHERE x.user_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM chat_channel_users x WHERE x.user_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM user_blocks x WHERE x.user_id = u.id)

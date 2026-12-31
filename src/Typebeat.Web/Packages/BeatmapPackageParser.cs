@@ -447,10 +447,11 @@ public static class BeatmapPackageParser
         // As the game's ControlPointInfo.TimingPointAt: the last row at or before the time, else the first, else 1000 ms.
         double[] timingTimes = timing.Keys.ToArray(), beatLengths = timing.Values.ToArray();
 
-        double beatLengthAt(double time)
+        (double Time, double BeatLength) timingAt(double time)
         {
             int i = Array.BinarySearch(timingTimes, time);
-            return beatLengths.Length == 0 ? 1000 : beatLengths[Math.Max(0, i >= 0 ? i : ~i - 1)];
+            i = Math.Max(0, i >= 0 ? i : ~i - 1);
+            return beatLengths.Length == 0 ? (0, 1000) : (timingTimes[i], beatLengths[i]);
         }
 
         return new ParsedDifficulty
@@ -479,7 +480,8 @@ public static class BeatmapPackageParser
             VideoFilename = video,
             VideoOffset = videoOffset,
             Bpm = bpm,
-            BeatLengthAt = beatLengthAt,
+            TimingAt = timingAt,
+            BeatLengthAt = time => timingAt(time).BeatLength,
             LyricSectionLines = lyricLines,
             StripBackingVocals = formatVersion < LiteralBracketsFromVersion,
             Lines = parsedLines,

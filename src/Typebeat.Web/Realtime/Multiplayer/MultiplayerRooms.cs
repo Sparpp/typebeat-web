@@ -34,14 +34,17 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// and they return to Idle from their results screens. The host may abort the match; a player may
 /// abort their own play. Countdowns are in <c>MultiplayerRooms.Countdowns.cs</c>.</item>
 /// <item><b>Invites</b> (<c>MultiplayerRooms.Invites.cs</c>): a player in a room invites another user.</item>
-/// <item><b>Refused.</b> The matchmaking and ranked play requests, and every other kind of room, with
-/// the client's own exception types (<see cref="MultiplayerRules"/>).</item>
+/// <item><b>Versus</b> (<c>MultiplayerRooms.RankedPlay.cs</c>): the card match, in a private room the server runs, and
+/// the queue that finds one (<c>MultiplayerRooms.VersusQueue.cs</c>).</item>
+/// <item><b>Refused.</b> Every other kind of room, with the client's own exception types
+/// (<see cref="MultiplayerRules"/>).</item>
 /// </list>
 ///
 /// <para>Locking: one async gate per room, held across everything that room does, sends included, so
 /// every member sees the room's messages in the order its state changed. Which room a user is in is
 /// a plain dictionary behind a lock that is never held across an await; a user CLAIMS their place in
-/// it before taking a room's gate, so one user can never be in two rooms. No path holds two gates.</para>
+/// it before taking a room's gate, so one user can never be in two rooms. No path holds two rooms' gates; the Versus queues' own may
+/// be taken inside one.</para>
 ///
 /// <para>Restriction: a hub connection is checked only as it signs in, so creating and joining
 /// read the caller's restriction again (<see cref="IUserRestrictions"/>), exactly where the game's
@@ -50,7 +53,7 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// <para>Chat: each room has a channel (<see cref="IRoomChat"/>), opened as the room is made and
 /// followed by every join and leave, under the room's gate.</para>
 /// </summary>
-public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, IUserRestrictions restrictions, ILogger<MultiplayerRooms> logger, IRoomChat? chat = null)
+public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultiplayerStore store, IUserRestrictions restrictions, ILogger<MultiplayerRooms> logger, IRoomChat? chat = null, IVersusCards? versus = null, IConfiguration? config = null)
 {
     private readonly IRoomChat chat = chat ?? NoRoomChat.Instance;
 
@@ -84,16 +87,24 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
         try
         {
+            await LeaveVersusQueueAsync(userId);
             await ensureNotRestrictedAsync(userId);
             await ensureDiscordAsync(userId);
 
             var settings = (requested.Settings ?? new MultiplayerRoomSettings()).Clone();
-            MultiplayerRules.ValidateSettings(settings);
+            MultiplayerRules.ValidateSettings(settings, versusEnabled);
+            bool isVersus = settings.MatchType == MatchType.RankedPlay;
+
+            if (isVersus)
+            {
+                await ensureCanPlayVersusAsync(userId, connectionId);
+                settings = versusSettings(settings);
+            }
 
             var items = (requested.Playlist ?? new List<MultiplayerPlaylistItem>()).Select(i => i?.Clone() ?? throw new InvalidStateException("Invalid playlist item")).ToList();
 
-            if (items.Count == 0)
-                throw new InvalidStateException("A room needs a beatmap to play");
+            if (items.Count == 0 != isVersus)
+                throw new InvalidStateException(isVersus ? "A Versus room picks its own beatmaps" : "A room needs a beatmap to play");
 
             if (items.Count > MultiplayerRules.HOST_PLAYLIST_LIMIT)
                 throw new InvalidStateException($"Can't enqueue more than {MultiplayerRules.HOST_PLAYLIST_LIMIT} items at once");
@@ -113,6 +124,10 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                 item.ID = await store.AddPlaylistItemAsync(roomId, item);
                 room.Playlist.Add(item);
             }
+
+            // In memory only, as in the game's server: the client needs a current item before the first card is played.
+            if (isVersus)
+                room.Playlist.Add(new MultiplayerPlaylistItem());
 
             await room.Gate.WaitAsync();
 
@@ -175,6 +190,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
         try
         {
+            await LeaveVersusQueueAsync(userId);
             await ensureNotRestrictedAsync(userId);
             await ensureDiscordAsync(userId);
 
@@ -188,7 +204,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                 if (room.Closed)
                     throw new InvalidStateException(ROOM_CLOSED_MESSAGE);
 
-                if (room.Settings.MaxParticipants is byte limit && room.Users.Count >= limit)
+                bool returning = hasSeat(userId, roomId);
+
+                if (!returning && (isFull(room, userId) || (room.InvitedTeams.TryGetValue(userId, out int team) && isTeamFull(room, team))))
                     throw new InvalidStateException(ROOM_FULL_MESSAGE);
 
                 if (room.Settings.Password.Length > 0 && !string.Equals(room.Settings.Password, password ?? string.Empty, StringComparison.Ordinal))
@@ -196,6 +214,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
                 if (room.Find(userId) != null)
                     throw new InvalidStateException("User is already in the room");
+
+                if (room.Settings.MatchType == MatchType.RankedPlay && !returning)
+                    await ensureCanPlayVersusAsync(userId, connectionId);
 
                 // The connection went away before its turn came: nobody is told of a player who is not there. One that
                 // goes away from here on leaves the room as any member does, once this gate is free.
@@ -211,13 +232,23 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                 // Its team and slot, told to the others only: the joiner reads them off its snapshot.
                 await handleUserJoinedMatchAsync(room, member, room.Connections);
                 room.Users.Add(member);
+                await handleSeatTakenAsync(room, member);
 
                 await writeRowAsync(room);
+
+                // With somebody new in their room, a pair no longer searches.
+                await LeaveVersusQueueAsync(room.Users[0].User.UserID);
                 await chat.JoinedAsync(roomId, userId);
 
                 logger.LogInformation("[room:{RoomId}] User {UserId} joined.", roomId, userId);
 
-                return snapshot(room);
+                var joined = snapshot(room);
+
+                // Everybody is here: on a timer, so that the joiner has the room before the match begins in it.
+                if (room.Match == null && room.Users.Count == room.Queued?.Count)
+                    await startQueueCountdownAsync(room, TimeSpan.Zero);
+
+                return joined;
             }
             finally
             {
@@ -235,7 +266,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     // Leaving: by choice, by kick, or by the connection going away.
     // ---------------------------------------------------------------------------------------------
 
-    public async Task LeaveRoomAsync(int userId, string connectionId)
+    public Task LeaveRoomAsync(int userId, string connectionId) => leaveRoomAsync(userId, connectionId, byChoice: true);
+
+    private async Task leaveRoomAsync(int userId, string connectionId, bool byChoice)
     {
         var membership = current(userId, connectionId);
 
@@ -251,7 +284,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
         try
         {
-            await removeAsync(room, userId, kickedBy: null);
+            await removeAsync(room, userId, kickedBy: null, byChoice);
         }
         finally
         {
@@ -263,22 +296,28 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     /// <summary>The connection is gone (or replaced): whatever room it was in, it has left.</summary>
     public async Task DisconnectedAsync(int userId, string connectionId)
     {
+        bool mayBeQueued;
+
         lock (members)
         {
-            if (!members.TryGetValue(userId, out var membership) || membership.ConnectionId != connectionId)
-                return;
+            mayBeQueued = versusLanguages.TryGetValue(userId, out var said) && said.ConnectionId == connectionId;
+
+            if (mayBeQueued)
+                versusLanguages.Remove(userId);
 
             // A room still being created or joined on this connection: give up the claim, and the create,
             // seeing it gone, leaves the room it made, or the join does not go in. In one step with the
             // look at the room, as it may be entered at this very moment.
-            if (membership.RoomId == 0)
-            {
+            if (members.TryGetValue(userId, out var membership) && membership.ConnectionId == connectionId && membership.RoomId == 0)
                 members.Remove(userId);
-                return;
-            }
         }
 
-        await LeaveRoomAsync(userId, connectionId);
+        await leaveRoomAsync(userId, connectionId, byChoice: false);
+
+        if (mayBeQueued)
+            await LeaveVersusQueueAsync(userId);
+
+        await LeaveVersusLobbyAsync(connectionId);
     }
 
     public Task KickUserAsync(int userId, string connectionId, int targetId) => withRoomAsync(userId, connectionId, async room =>
@@ -287,6 +326,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             throw new InvalidStateException("Can't kick self");
 
         ensureHost(room, userId);
+
+        if (room.Match is { Running: true })
+            throw new InvalidStateException("Can't kick a player out of a running match");
 
         if (room.Find(targetId) == null)
             return;
@@ -327,6 +369,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     {
         ArgumentNullException.ThrowIfNull(requested);
         ensureHost(room, userId);
+        ensureNotVersus(room);
 
         if (room.State != MultiplayerRoomState.Open)
             throw new InvalidStateException("Attempted to change settings while a game is in progress");
@@ -353,7 +396,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         await handleQueueModeChangedAsync(room);
 
         if (updateSlotsFromSettings(room))
-            await fanout.Connections(room.Connections).MatchRoomStateChanged(room.MatchState.Clone());
+            await broadcastStateAsync(room);
 
         await handleSettingsChangedAsync(room, playlistItemChanged: false);
         await updateRoomStateIfRequiredAsync(room);
@@ -389,6 +432,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             await fanout.Connection(user.ConnectionId).LoadRequested();
 
         await updateRoomStateIfRequiredAsync(room);
+        await continueWhenDoneAsync(room);
     });
 
     public Task ChangeBeatmapAvailabilityAsync(int userId, string connectionId, BeatmapAvailability availability) => withRoomAsync(userId, connectionId, async room =>
@@ -400,6 +444,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
 
         var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
         await changeAvailabilityAsync(room, user, availability);
+        await continueWhenDoneAsync(room);
     });
 
     // ---------------------------------------------------------------------------------------------
@@ -409,6 +454,13 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     public Task StartMatchAsync(int userId, string connectionId) => withRoomAsync(userId, connectionId, async room =>
     {
         ensureHost(room, userId);
+
+        if (room.Settings.MatchType == MatchType.RankedPlay)
+        {
+            ensureNotTooOften(userId);
+            await startVersusAsync(room);
+            return;
+        }
 
         if (room.Host!.User.State is not (MultiplayerUserState.Ready or MultiplayerUserState.Spectating))
             throw new InvalidStateException("Can't start match when the host is not ready");
@@ -422,6 +474,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     public Task AbortMatchAsync(int userId, string connectionId) => withRoomAsync(userId, connectionId, async room =>
     {
         ensureHost(room, userId);
+        ensureNotVersus(room);
 
         if (room.State != MultiplayerRoomState.WaitingForLoad && room.State != MultiplayerRoomState.Playing)
             throw new InvalidStateException("Cannot abort a match that hasn't started");
@@ -466,13 +519,13 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             return room.UserIdsSnapshot;
     }
 
-    /// <summary>The live rooms' ids, newest first.</summary>
+    /// <summary>The live rooms' ids, newest first, as the lounge lists them: a Versus room is private.</summary>
     public IReadOnlyList<long> LiveRoomIds()
-        => rooms.Where(r => !r.Value.Closed).Select(r => r.Key).OrderByDescending(id => id).ToArray();
+        => rooms.Where(r => !r.Value.Closed && r.Value.Settings.MatchType != MatchType.RankedPlay).Select(r => r.Key).OrderByDescending(id => id).ToArray();
 
     /// <summary>
     /// What is live, in counts only (the realtime status readout): the open rooms, the users in them,
-    /// and those of them in gameplay (WaitingForLoad, Loaded, ReadyForGameplay or Playing), whose
+    /// and those of them in gameplay (WaitingForLoad, Loaded, ReadyForGameplay or Playing) or a running Versus match, whose
     /// match a restart would end. Read off each room's published snapshot, without its gate.
     /// </summary>
     public (int OpenRooms, int UsersInRooms, int UsersInGameplay) Activity()
@@ -489,7 +542,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             lock (room.UserIdsLock)
             {
                 users += room.UserIdsSnapshot.Count;
-                inGameplay += room.GameplayUsersSnapshot;
+                inGameplay += room.Match is { Running: true } ? room.UserIdsSnapshot.Count : room.GameplayUsersSnapshot;
             }
         }
 
@@ -500,7 +553,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
     // The state machine (every method below runs under the room's gate).
     // ---------------------------------------------------------------------------------------------
 
-    private async Task removeAsync(Room room, int userId, int? kickedBy)
+    private async Task removeAsync(Room room, int userId, int? kickedBy, bool byChoice = true)
     {
         var user = room.Find(userId);
 
@@ -508,7 +561,12 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             return;
 
         room.Users.Remove(user);
-        await chat.LeftAsync(room.Id, userId, roomClosed: room.Users.Count == 0);
+
+        // A running match outlives its players being gone, for them to return to.
+        var match = room.Match is { Running: true } running ? running : null;
+        bool closes = room.Users.Count == 0 && match == null;
+
+        await chat.LeftAsync(room.Id, userId, closes);
 
         // The leave stands whatever the state update runs into. Ending a match the leaver was the last
         // one playing writes its playlist item (and may add the next), and a write that throws there
@@ -526,15 +584,9 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             logger.LogWarning(e, "[room:{RoomId}] Updating the room's state as user {UserId} left failed; the leave goes on.", room.Id, userId);
         }
 
-        if (room.Users.Count == 0)
+        if (closes)
         {
-            room.Closed = true;
-            stopAllCountdownsQuietly(room);
-            rooms.TryRemove(room.Id, out _);
-            room.PublishUserIds();
-
-            await endQuietlyAsync(room.Id);
-            logger.LogInformation("[room:{RoomId}] Closed (all users left).", room.Id);
+            await closeAsync(room);
 
             if (kickedBy != null)
                 await fanout.Connection(user.ConnectionId).UserKicked(user.User.Clone());
@@ -542,7 +594,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             return;
         }
 
-        if (room.Host == user)
+        if (room.Host == user && room.Users.Count > 0)
             await setHostAsync(room, room.Users[0].User.UserID);
         else
             await writeRowAsync(room);
@@ -559,6 +611,22 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             await fanout.Connections(room.Connections).UserLeft(user.User.Clone());
             logger.LogInformation("[room:{RoomId}] User {UserId} left.", room.Id, userId);
         }
+
+        if (match is { Running: true })
+            await handleSeatLeftAsync(room, match, userId, byChoice);
+        else
+            await LeaveVersusQueueAsync(userId);
+    }
+
+    private async Task closeAsync(Room room)
+    {
+        room.Closed = true;
+        stopAllCountdownsQuietly(room);
+        rooms.TryRemove(room.Id, out _);
+        room.PublishUserIds();
+
+        await endQuietlyAsync(room.Id);
+        logger.LogInformation("[room:{RoomId}] Closed (all users left).", room.Id);
     }
 
     private async Task setHostAsync(Room room, int userId)
@@ -831,6 +899,22 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
             throw new NotHostException();
     }
 
+    /// <summary>A Versus room is the server's to run: its settings, its items and its match.</summary>
+    private static void ensureNotVersus(Room room)
+    {
+        if (room.Settings.MatchType == MatchType.RankedPlay)
+            throw new InvalidStateException(MultiplayerRules.MATCH_REQUEST_REFUSAL);
+    }
+
+    /// <summary>
+    /// Whether a newcomer has no place: the limit is reached, a match runs, whose seats are its players', or the room is
+    /// that of a match found, for its players and that one match.
+    /// </summary>
+    private static bool isFull(Room room, int userId)
+        => room.Match is { Running: true }
+           || (room.Settings.MaxParticipants is byte limit && room.Users.Count >= limit)
+           || (room.Queued != null && (room.Match != null || !room.Queued.Contains(userId)));
+
     private static bool isGameplay(MultiplayerUserState state)
         => state is MultiplayerUserState.WaitingForLoad or MultiplayerUserState.Loaded or MultiplayerUserState.ReadyForGameplay or MultiplayerUserState.Playing;
 
@@ -862,7 +946,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         return store.UpdateRoomAsync(room.Id, new RoomRowUpdate(
             room.Settings.Name,
             room.Settings.Password.Length > 0,
-            room.Host?.User.UserID ?? 0,
+            room.Host?.User.UserID ?? room.Queued?[0] ?? 0,
             room.State,
             room.Users.Count,
             room.Settings.PlaylistItemId,
@@ -901,7 +985,7 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         }
     }
 
-    private static MultiplayerRoom snapshot(Room room)
+    private MultiplayerRoom snapshot(Room room)
     {
         var users = room.Users.Select(u => u.User.Clone()).ToList();
 
@@ -966,6 +1050,11 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
                 return false;
 
             membership.RoomId = roomId;
+
+            // A seat kept elsewhere is given up with this. Off this room's gate, as that takes the other's.
+            if (seats.Remove(userId, out long seat) && seat != roomId)
+                _ = Task.Run(() => handleSeatGivenUpAsync(userId, seat));
+
             return true;
         }
     }
@@ -1011,8 +1100,20 @@ public sealed partial class MultiplayerRooms(IMultiplayerFanout fanout, IMultipl
         public Member? Host;
         public readonly List<MultiplayerPlaylistItem> Playlist = new List<MultiplayerPlaylistItem>();
 
-        /// <summary>The match type's room state: <see cref="TeamVersusRoomState"/> for team versus, the standard one for head to head.</summary>
-        public StandardMatchRoomState MatchState = new StandardMatchRoomState();
+        /// <summary>
+        /// The match type's room state: <see cref="TeamVersusRoomState"/> for team versus, the standard one for head to
+        /// head, <see cref="RankedPlayRoomState"/> for Versus.
+        /// </summary>
+        public MatchRoomState MatchState = new StandardMatchRoomState();
+
+        /// <summary>The Versus match played here last, whose <see cref="RankedPlayMatch.State"/> is then the match state.</summary>
+        public RankedPlayMatch? Match;
+
+        /// <summary>The players of a match found (<c>MultiplayerRooms.VersusQueue.cs</c>), whose room this is; null for any other room.</summary>
+        public IReadOnlyList<int>? Queued;
+
+        /// <summary>The team each player was last invited to, in a 2v2 Versus room.</summary>
+        public readonly Dictionary<int, int> InvitedTeams = new();
 
         /// <summary>The queue mode the playlist order was last built for (the game's server's controller field).</summary>
         public QueueMode AppliedQueueMode;

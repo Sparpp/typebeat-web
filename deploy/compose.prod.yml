@@ -184,6 +184,9 @@ services:
       # Lets the owner of a map give its difficulties to other players (Social/Collaborators.cs). "true" once
       # the game release that can submit such maps is out; until then their owners could not update them.
       TYPEBEAT_COLLABORATORS: "${TYPEBEAT_COLLABORATORS:-}"
+      # Switches Versus on (Realtime/Multiplayer/MultiplayerRooms.RankedPlay.cs). "true" once the game release that
+      # has it is out.
+      TYPEBEAT_VERSUS: "${TYPEBEAT_VERSUS:-}"
     # align_jobs is mounted over /data/align-jobs, where AlignJobStore looks for it, so the
     # aligner can share the job exchange without seeing the rest of appdata (S1-018).
     volumes:

@@ -10,7 +10,7 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// with the game's server's "Can't join a room when restricted." (<see cref="MultiplayerRooms"/>).
 /// </summary>
 public sealed class MultiplayerHub(UserConnections connections, MultiplayerRooms rooms)
-    : StatefulUserHub<IMultiplayerClient>(connections), IMultiplayerServer
+    : StatefulUserHub<IMultiplayerClient>(connections), IMultiplayerServer, IRankedPlayServer, IMatchmakingServer
 {
     public const string PATH = RealtimeAuth.PathPrefix + "/multiplayer";
 
@@ -59,6 +59,42 @@ public sealed class MultiplayerHub(UserConnections connections, MultiplayerRooms
     public Task VoteToSkipIntro() => rooms.VoteToSkipIntroAsync(UserId, connection);
 
     public Task InvitePlayer(int userId) => rooms.InvitePlayerAsync(UserId, connection, userId);
+
+    // ---- Versus ----
+
+    public Task<VersusStatus> GetVersusStatus(string[] languages) => rooms.GetVersusStatusAsync(UserId, connection, languages);
+
+    public Task DiscardCards(RankedPlayCardItem[] cards) => rooms.DiscardCardsAsync(UserId, connection, cards);
+
+    public Task PlayCard(RankedPlayCardItem card) => rooms.PlayCardAsync(UserId, connection, card);
+
+    public Task Forfeit() => rooms.ForfeitAsync(UserId, connection);
+
+    public Task InviteToTeam(int userId, bool teammate) => rooms.InviteToTeamAsync(UserId, connection, userId, teammate);
+
+    public Task SetOwnMaps(bool ownMaps) => rooms.SetOwnMapsAsync(UserId, connection, ownMaps);
+
+    public Task PickSong(int beatmapId, string checksum, bool play) => rooms.PickSongAsync(UserId, connection, beatmapId, checksum, play);
+
+    // ---- the Versus queue ----
+
+    public Task<MatchmakingPool[]> GetMatchmakingPoolsOfType(MatchmakingPoolType type) => Task.FromResult(rooms.MatchmakingPools(type));
+
+    public async Task<MatchmakingJoinLobbyResponse> MatchmakingJoinLobbyWithParams(MatchmakingJoinLobbyRequest request)
+    {
+        await rooms.JoinVersusLobbyAsync(connection, request.PoolId);
+        return new MatchmakingJoinLobbyResponse();
+    }
+
+    public Task MatchmakingLeaveLobby() => rooms.LeaveVersusLobbyAsync(connection);
+
+    public Task MatchmakingJoinQueue(int poolId) => rooms.JoinVersusQueueAsync(UserId, connection, poolId);
+
+    public Task MatchmakingLeaveQueue() => rooms.LeaveVersusQueueAsync(UserId);
+
+    public Task MatchmakingAcceptInvitation() => rooms.AcceptVersusInvitationAsync(UserId);
+
+    public Task MatchmakingDeclineInvitation() => rooms.LeaveVersusQueueAsync(UserId);
 
     protected override Task CleanUpConnectionAsync(int userId, string connectionId) => rooms.DisconnectedAsync(userId, connectionId);
 }

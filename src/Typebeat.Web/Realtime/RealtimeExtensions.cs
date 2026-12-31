@@ -45,8 +45,10 @@ public static class RealtimeExtensions
 
         services.AddSingleton<IMultiplayerFanout, HubContextMultiplayerFanout>();
         services.AddSingleton<IMultiplayerStore, PgMultiplayerStore>();
+        services.AddSingleton<IVersusCards, VersusCards>();
         services.AddSingleton<MultiplayerRooms>();
         services.AddHostedService<MultiplayerRoomJanitor>();
+        services.AddHostedService<VersusQueueTicker>();
 
         services.AddSingleton<IFriendships, PgFriendships>();
         services.AddSingleton<IMetadataFanout, HubContextMetadataFanout>();

@@ -49,7 +49,10 @@ public enum QueueMode
     AllPlayersRoundRobin,
 }
 
-/// <summary>MIRROR of the game's <c>Online/Rooms/MatchType.cs</c>. <see cref="HeadToHead"/> and <see cref="TeamVersus"/> are served.</summary>
+/// <summary>
+/// MIRROR of the game's <c>Online/Rooms/MatchType.cs</c>. <see cref="HeadToHead"/> and <see cref="TeamVersus"/> are served,
+/// and <see cref="RankedPlay"/>, which players know as Versus, while it is switched on.
+/// </summary>
 public enum MatchType
 {
     Playlists,
@@ -57,6 +60,21 @@ public enum MatchType
     TeamVersus,
     Matchmaking,
     RankedPlay,
+}
+
+/// <summary>MIRROR of the game's <c>Online/Multiplayer/MatchTypes/RankedPlay/RankedPlayStage.cs</c>.</summary>
+public enum RankedPlayStage
+{
+    WaitForJoin,
+    RoundWarmup,
+    CardDiscard,
+    FinishCardDiscard,
+    CardPlay,
+    FinishCardPlay,
+    GameplayWarmup,
+    Gameplay,
+    Results,
+    Ended,
 }
 
 /// <summary>MIRROR of the game's <c>Online/DownloadState.cs</c>.</summary>

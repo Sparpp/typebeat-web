@@ -26,8 +26,16 @@ public sealed partial class MultiplayerRooms
 
         var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
+        // Of the requests below a Versus room takes the hand and the chat's /roll.
+        if (request is not (RankedPlayCardHandReplayRequest or RollRequest))
+            ensureNotVersus(room);
+
         switch (request)
         {
+            case RankedPlayCardHandReplayRequest hand:
+                await replayHandAsync(room, userId, hand);
+                break;
+
             case StartMatchCountdownRequest start:
                 ensureHost(room, userId);
                 await startMatchCountdownAsync(room, start.Duration);
@@ -49,10 +57,12 @@ public sealed partial class MultiplayerRooms
             case SetLockStateRequest setLock:
                 ensureHost(room, userId);
 
-                if (room.MatchState.Locked == setLock.Locked)
+                var lockable = (StandardMatchRoomState)room.MatchState;
+
+                if (lockable.Locked == setLock.Locked)
                     break;
 
-                room.MatchState.Locked = setLock.Locked;
+                lockable.Locked = setLock.Locked;
                 await fanout.Connections(room.Connections).MatchRoomStateChanged(room.MatchState.Clone());
                 break;
 
@@ -65,14 +75,18 @@ public sealed partial class MultiplayerRooms
                 await fanout.Connections(room.Connections).MatchEvent(new RollEvent { UserID = userId, Max = max, Result = result });
                 break;
 
-            // The matchmaking and ranked play requests.
+            // The matchmaking request.
             default:
                 throw new InvalidStateException(MultiplayerRules.MATCH_REQUEST_REFUSAL);
         }
     });
 
-    private static StandardMatchRoomState createMatchState(MatchType type)
-        => type == MatchType.TeamVersus ? TeamVersusRoomState.CreateDefault() : new StandardMatchRoomState();
+    private static MatchRoomState createMatchState(MatchType type) => type switch
+    {
+        MatchType.TeamVersus => TeamVersusRoomState.CreateDefault(),
+        MatchType.RankedPlay => new RankedPlayRoomState(),
+        _ => new StandardMatchRoomState(),
+    };
 
     /// <summary>
     /// A new match type (<c>ServerMultiplayerRoom.ChangeMatchType</c>): the room's new state, its slots
@@ -106,6 +120,17 @@ public sealed partial class MultiplayerRooms
                     await fanout.Connections(audience).MatchUserStateChanged(user.User.UserID, copyOf(user.User.MatchState));
             }
         }
+        else if (room.MatchState is RankedPlayRoomState versusState)
+        {
+            // A match found has its teams already, and a running one its players'.
+            if (room.Settings.MaxParticipants == 4 && room.Queued == null && room.Match is not { Running: true })
+            {
+                versusState.Teams[user.User.UserID] = versusTeamFor(room, versusState, user.User.UserID);
+
+                if (audience.Count > 0)
+                    await fanout.Connections(audience).MatchRoomStateChanged(versusState.Clone());
+            }
+        }
         else if (user.User.MatchState != null)
         {
             user.User.MatchState = null;
@@ -114,7 +139,7 @@ public sealed partial class MultiplayerRooms
                 await fanout.Connections(audience).MatchUserStateChanged(user.User.UserID, null);
         }
 
-        var slots = room.MatchState.Slots;
+        var slots = (room.MatchState as StandardMatchRoomState)?.Slots;
 
         if (slots != null && Array.IndexOf(slots, (int?)user.User.UserID) < 0)
         {
@@ -125,10 +150,16 @@ public sealed partial class MultiplayerRooms
         }
     }
 
-    /// <summary>A leaver's slot is freed (<c>clearUserSlot</c>), and the room told, whenever the room has slots.</summary>
+    /// <summary>
+    /// A leaver's slot is freed (<c>clearUserSlot</c>), and the room told, whenever the room has slots. So is their
+    /// place on a team of a Versus lobby; from the start of a match its state needs the teams of everybody who played.
+    /// </summary>
     private async Task clearUserSlotAsync(Room room, Member user)
     {
-        var slots = room.MatchState.Slots;
+        if (room.Match == null && room.Queued == null && room.MatchState is RankedPlayRoomState lobby && lobby.Teams.Remove(user.User.UserID))
+            await broadcastStateAsync(room);
+
+        var slots = (room.MatchState as StandardMatchRoomState)?.Slots;
 
         if (slots == null)
             return;
@@ -162,10 +193,12 @@ public sealed partial class MultiplayerRooms
 
     private async Task changeSlotAsync(Room room, Member user, byte newSlot)
     {
-        if (room.MatchState.Locked)
+        var state = (StandardMatchRoomState)room.MatchState;
+
+        if (state.Locked)
             throw new InvalidStateException("Slots are currently locked");
 
-        var slots = room.MatchState.Slots ?? throw new InvalidStateException("The room does not have slots");
+        var slots = state.Slots ?? throw new InvalidStateException("The room does not have slots");
 
         if (newSlot >= slots.Length)
             throw new InvalidStateException("Invalid slot");
@@ -190,7 +223,8 @@ public sealed partial class MultiplayerRooms
     /// </summary>
     private bool updateSlotsFromSettings(Room room)
     {
-        var state = room.MatchState;
+        if (room.MatchState is not StandardMatchRoomState state)
+            return false;
 
         if (room.Settings.MaxParticipants is not byte limit)
         {
