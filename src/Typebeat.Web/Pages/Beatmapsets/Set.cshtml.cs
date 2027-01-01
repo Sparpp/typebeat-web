@@ -96,10 +96,13 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     /// budget, rejected). Null renders nothing.</summary>
     public string? CommentFlag { get; private set; }
 
-    /// <summary>This page of the set's comments, oldest first (?comments_after= keyset cursor).</summary>
-    public IReadOnlyList<CommentRowModel> Comments { get; private set; } = [];
+    /// <summary>
+    /// This page of the set's comments and the danmu on its difficulties, mixed and oldest first (?comments_after= keyset
+    /// cursor, <see cref="CommentThread"/>).
+    /// </summary>
+    public IReadOnlyList<CommentThread.Entry> CommentList { get; private set; } = [];
 
-    /// <summary>Live visible comments on the whole set (the section heading's count).</summary>
+    /// <summary>Live visible comments on the whole set (the section heading's count, which leaves the danmu out).</summary>
     public int CommentCount { get; private set; }
 
     public bool HasMoreComments { get; private set; }
@@ -148,7 +151,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     /// paging (the listing's BuildUrl shape). The caller appends #comments where it wants the
     /// scroll.
     /// </summary>
-    public string BuildUrl(long? commentsAfter = null) => buildUrl(requestedDiff, commentsAfter);
+    public string BuildUrl(CommentThread.Cursor? commentsAfter = null) => buildUrl(requestedDiff, commentsAfter);
 
     /// <summary>The page on another of its difficulties, on the board the visitor is on.</summary>
     public string DiffUrl(long diffId) => buildUrl(diffId, null);
@@ -157,7 +160,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
     public string PlayUrl
         => $"/play?set={Set.Id}" + (requestedDiff != 0 ? "&diff=" + requestedDiff.ToString(CultureInfo.InvariantCulture) : "");
 
-    private string buildUrl(long diffId, long? commentsAfter)
+    private string buildUrl(long diffId, CommentThread.Cursor? commentsAfter)
     {
         var parts = new List<string>();
 
@@ -167,14 +170,14 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (Board != "ranked")
             parts.Add("board=" + Board);
 
-        if (commentsAfter is long after)
-            parts.Add("comments_after=" + after.ToString(CultureInfo.InvariantCulture));
+        if (commentsAfter is { } after)
+            parts.Add("comments_after=" + after.Format());
 
         return $"/beatmapsets/{Set.Id}" + (parts.Count > 0 ? "?" + string.Join("&", parts) : "");
     }
 
     public async Task<IActionResult> OnGetAsync(long id, bool reported = false, long diff = 0, string board = "ranked",
-        long comments_after = 0, string? saved = null, string? description = null, string? comment = null, string? song = null)
+        string? comments_after = null, string? saved = null, string? description = null, string? comment = null, string? song = null)
     {
         Reported = reported;
         DescriptionSaved = saved == "description";
@@ -239,17 +242,19 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
         if (SongReview.MayChange(CurrentUser, Involved) && Endpoints.BeatmapsetEndpoints.IsPublished(Set.Status))
             Song = await songs.LoadAsync(conn, id, song, HttpContext.RequestAborted);
 
-        // The comments section (below the lyrics): live rows by non-delisted authors, oldest
-        // first, keyset-paged. PageSize + 1 sentinel tells us whether a show-more link renders.
+        // The comments section (below the lyrics): live comments by non-delisted authors and the
+        // danmu this viewer may see, mixed oldest first, keyset-paged. PageSize + 1 sentinel tells
+        // us whether a show-more link renders.
         CommentCount = await BeatmapsetComments.CountAsync(conn, id, HttpContext.RequestAborted);
 
-        var comments = await BeatmapsetComments.ListAsync(
-            conn, id, comments_after, BeatmapsetComments.PageSize + 1, HttpContext.RequestAborted);
+        var after = await CommentThread.ResolveAsync(conn, id, comments_after, HttpContext.RequestAborted);
+        var thread = await CommentThread.ListAsync(
+            conn, id, CurrentUser?.Id ?? 0, after, BeatmapsetComments.PageSize + 1, HttpContext.RequestAborted);
 
-        HasMoreComments = comments.Count > BeatmapsetComments.PageSize;
+        HasMoreComments = thread.Count > BeatmapsetComments.PageSize;
         if (HasMoreComments)
-            comments.RemoveAt(BeatmapsetComments.PageSize);
-        Comments = comments;
+            thread.RemoveAt(BeatmapsetComments.PageSize);
+        CommentList = thread;
 
         string title = Set.DisplayTitle(preferOriginal: false), artist = Set.DisplayArtist(preferOriginal: false);
         var preview = PreviewOf(Set, Diff, named: requestedDiff != 0);
@@ -454,7 +459,7 @@ public sealed class SetModel(Db db, BeatmapsetReview review, BeatmapsetDeletion 
 
         long commentId = await BeatmapsetComments.PostAsync(conn, id, CurrentUser.Id, normalized, HttpContext.RequestAborted);
 
-        return Redirect(await BeatmapsetComments.UrlAsync(conn, id, commentId, HttpContext.RequestAborted));
+        return Redirect(await BeatmapsetComments.UrlAsync(conn, id, commentId, CurrentUser.Id, HttpContext.RequestAborted));
     }
 
     /// <summary>

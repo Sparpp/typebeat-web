@@ -4,15 +4,15 @@ using Npgsql;
 namespace Typebeat.Web.Social;
 
 /// <summary>
-/// User comments on a beatmapset (036_beatmapset_comments.sql): the set page's comments section.
-/// One place owns the SQL and the permission predicates, the same shape as <see cref="Follows"/>
-/// and <see cref="Notifications"/>, so the page handlers stay thin.
+/// User comments on a beatmapset (036_beatmapset_comments.sql): the set page's comments section, which lists them
+/// with the danmu on the set's difficulties (<see cref="CommentThread"/>). One place owns the SQL and the permission
+/// predicates, the same shape as <see cref="Follows"/> and <see cref="Notifications"/>, so the page handlers stay thin.
 ///
 /// <para>
-/// Deletion is SOFT (deleted_at/deleted_by): the list pages by keyset cursor over id, so rows must
-/// not vanish out from under a reader's cursor, and a reviewer removal stays auditable off the row
-/// itself. Every read filters <c>deleted_at IS NULL</c> and, per the site-wide delisting
-/// convention, drops comments whose author has since been restricted.
+/// Deletion is SOFT (deleted_at/deleted_by): an old link's cursor is a plain comment id, read by looking up that
+/// comment's row (<see cref="CommentThread.ResolveAsync"/>), so rows must not vanish out from under it, and a reviewer
+/// removal stays auditable off the row itself. Every read filters <c>deleted_at IS NULL</c> and, per the site-wide
+/// delisting convention, drops comments whose author has since been restricted.
 /// </para>
 /// </summary>
 public static class BeatmapsetComments
@@ -27,7 +27,7 @@ public static class BeatmapsetComments
     /// </summary>
     public static readonly Auth.FixedWindowLimiter PostLimiter = new(10, TimeSpan.FromMinutes(5));
 
-    /// <summary>Comments shown per page of the set page's section (keyset-paged, oldest first).</summary>
+    /// <summary>Rows shown per page of the set page's section, comments and danmu together (keyset-paged, oldest first).</summary>
     public const int PageSize = 50;
 
     /// <summary>
@@ -46,7 +46,7 @@ public static class BeatmapsetComments
 
     /// <summary>Live rows by non-delisted authors, the comment analogue of the notification
     /// visibility rule. Aliases: <c>c</c> = beatmapset_comments, <c>u</c> = the author.</summary>
-    private const string visible_predicate = "c.deleted_at IS NULL AND NOT u.restricted";
+    public const string VisibleSql = "c.deleted_at IS NULL AND NOT u.restricted";
 
     // ---- read ----
 
@@ -58,63 +58,24 @@ public static class BeatmapsetComments
                  SELECT count(*)
                  FROM beatmapset_comments c
                  JOIN users u ON u.id = c.user_id
-                 WHERE c.set_id = @setId AND {visible_predicate}
+                 WHERE c.set_id = @setId AND {VisibleSql}
                  """,
                 new { setId }, cancellationToken: ct));
 
     /// <summary>
-    /// One page of a set's comments, oldest first (a conversation reads downward), keyset-paged:
-    /// rows with id above <paramref name="afterId"/>, <paramref name="limit"/> of them. Callers
-    /// pass PageSize + 1 and pop the sentinel to learn whether a next page exists, the listing's
-    /// idiom.
+    /// Where the set page shows one comment, as <paramref name="viewerId"/> (0 for a guest) reads the section's list of
+    /// comments and danmu (<see cref="CommentThread"/>). The first page has the oldest <see cref="PageSize"/>, so for a
+    /// comment past them this is the page of which it is the last, scrolled to the comment itself.
     /// </summary>
-    public static async Task<List<CommentRowModel>> ListAsync(
-        NpgsqlConnection conn, long setId, long afterId, int limit, CancellationToken ct = default)
-        => (await conn.QueryAsync<CommentRowModel>(
-            new CommandDefinition(
-                $"""
-                 SELECT c.id         AS Id,
-                        c.user_id    AS UserId,
-                        u.username::text AS Username,
-                        u.avatar_key AS AvatarKey,
-                        c.body       AS Body,
-                        c.created_at AS CreatedAt,
-                        u.country_code::text AS CountryCode
-                 FROM beatmapset_comments c
-                 JOIN users u ON u.id = c.user_id
-                 WHERE c.set_id = @setId AND c.id > @afterId AND {visible_predicate}
-                 ORDER BY c.id ASC
-                 LIMIT @limit
-                 """,
-                new { setId, afterId, limit }, cancellationToken: ct))).ToList();
-
-    /// <summary>
-    /// Where the set page shows one comment. The first page of the section has the oldest <see cref="PageSize"/>, so
-    /// for a comment past them this is the page of which it is the last, scrolled to the comment itself.
-    /// </summary>
-    public static async Task<string> UrlAsync(NpgsqlConnection conn, long setId, long commentId, CancellationToken ct = default)
-    {
-        long? after = await conn.ExecuteScalarAsync<long?>(
-            new CommandDefinition(
-                $"""
-                 SELECT c.id
-                 FROM beatmapset_comments c
-                 JOIN users u ON u.id = c.user_id
-                 WHERE c.set_id = @setId AND c.id < @commentId AND {visible_predicate}
-                 ORDER BY c.id DESC
-                 OFFSET {PageSize - 1} LIMIT 1
-                 """,
-                new { setId, commentId }, cancellationToken: ct));
-
-        return after is long cursor
-            ? $"/beatmapsets/{setId}?comments_after={cursor}#comment-{commentId}"
+    public static async Task<string> UrlAsync(NpgsqlConnection conn, long setId, long commentId, long viewerId, CancellationToken ct = default)
+        => await CommentThread.PageEndingWithAsync(conn, setId, commentId, viewerId, ct) is { } cursor
+            ? $"/beatmapsets/{setId}?comments_after={cursor.Format()}#comment-{commentId}"
             : $"/beatmapsets/{setId}#comments";
-    }
 
     /// <summary>
     /// One page of a set's comments for the game's comments section, which pages by number and
-    /// sorts both ways rather than keyset-forward like the set page. Same visibility rule as
-    /// <see cref="ListAsync"/>; id order is creation order (ids are a bigserial).
+    /// sorts both ways rather than keyset-forward like the set page, and lists comments alone. Visibility is
+    /// <see cref="VisibleSql"/>; id order is creation order (ids are a bigserial).
     /// </summary>
     public static async Task<List<CommentRowModel>> PageAsync(
         NpgsqlConnection conn, long setId, int offset, int limit, bool newestFirst, CancellationToken ct = default)
@@ -130,7 +91,7 @@ public static class BeatmapsetComments
                         u.country_code::text AS CountryCode
                  FROM beatmapset_comments c
                  JOIN users u ON u.id = c.user_id
-                 WHERE c.set_id = @setId AND {visible_predicate}
+                 WHERE c.set_id = @setId AND {VisibleSql}
                  ORDER BY c.id {(newestFirst ? "DESC" : "ASC")}
                  LIMIT @limit OFFSET @offset
                  """,
@@ -145,7 +106,7 @@ public static class BeatmapsetComments
                  SELECT c.set_id, c.id, c.user_id, u.username::text, u.avatar_key, c.body, c.created_at, u.country_code::text
                  FROM beatmapset_comments c
                  JOIN users u ON u.id = c.user_id
-                 WHERE c.id = @commentId AND {visible_predicate}
+                 WHERE c.id = @commentId AND {VisibleSql}
                  """,
                 new { commentId }, cancellationToken: ct));
 

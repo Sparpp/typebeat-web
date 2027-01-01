@@ -66,6 +66,20 @@ public static class Danmu
             new { beatmapId, readerId = readerId ?? 0, excludeUserId = excludeUserId ?? 0 }, cancellationToken: ct))).ToList();
 
     /// <summary>
+    /// The danmu the map page lists among its comments (<see cref="CommentThread"/>), as a condition on <c>d</c> (the
+    /// danmu) and <c>u</c> (its author), with <c>@viewerId</c> the reader, 0 for a guest: the shown ones, by authors who
+    /// are not restricted and whom the reader has not blocked. The rules of <see cref="ListAsync"/>, without the
+    /// reader's own held ones.
+    /// </summary>
+    public const string MapPageSql =
+        """
+        d.state = 'shown'
+        AND d.hidden_at IS NULL
+        AND NOT u.restricted
+        AND NOT EXISTS (SELECT 1 FROM user_blocks ub WHERE ub.user_id = @viewerId AND ub.target_id = d.user_id)
+        """;
+
+    /// <summary>
     /// Stores the player's danmu on the difficulty, replacing their earlier one, and holds it. The replacement takes a
     /// new id, so a look at the earlier one can never show the new text.
     /// </summary>

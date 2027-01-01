@@ -1988,6 +1988,25 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     margin-top: 2px;
 }
 
+/* A danmu among the comments (_DanmuRow.cshtml): the difficulty pill's tint and its difficulty's colour down the left
+   edge (--diff-colour, set on the row), and the text as the game draws a danmu, white and upright. */
+.comment-row--danmu {
+    background: var(--surface-2);
+    border-left: 3px solid var(--diff-colour);
+    padding: var(--space-2) var(--space-3);
+}
+
+.comment-row--danmu .comment-row__body {
+    color: #fff;
+    font-style: normal;
+}
+
+/* The name of the difficulty it was written on, which can be long. */
+.comment-row__difficulty {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .comment-compose { margin-top: var(--space-5); max-width: 68ch; }
 
 /* ---- Set page: leaderboard ---- */

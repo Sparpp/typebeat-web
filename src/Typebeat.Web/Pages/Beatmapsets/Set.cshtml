@@ -713,8 +713,9 @@
     </section>
 }
 
-@* Comments, the page's last section (below the lyrics). One page of 50, oldest first, keyset
-   paged; deliberately no JavaScript: a comment post reloads the page it lands on. *@
+@* Comments, the page's last section (below the lyrics), with the danmu on the set's difficulties
+   mixed in by when they were posted (CommentThread). One page of 50, oldest first, keyset paged;
+   deliberately no JavaScript: a comment post reloads the page it lands on. *@
 <section class="set-comments" id="comments">
     <h2>Comments (@Model.CommentCount.ToString("N0", CultureInfo.InvariantCulture))</h2>
     @if (Model.CommentFlag == "slow")
@@ -725,18 +726,25 @@
     {
         <p class="set-comments__notice">Too long (max 2000 characters)</p>
     }
-    @if (Model.Comments.Count > 0)
+    @if (Model.CommentList.Count > 0)
     {
         <div class="comment-list">
-            @foreach (var comment in Model.Comments)
+            @foreach (var entry in Model.CommentList)
             {
-                <partial name="_CommentRow" model="new CommentRowView(comment, Model.Set.Id, Model.CanDeleteComment(comment))" />
+                if (entry.Comment is { } comment)
+                {
+                    <partial name="_CommentRow" model="new CommentRowView(comment, Model.Set.Id, Model.CanDeleteComment(comment))" />
+                }
+                else if (entry.Danmu is { } danmu)
+                {
+                    <partial name="_DanmuRow" model="danmu" />
+                }
             }
         </div>
         @if (Model.HasMoreComments)
         {
             <div class="show-more">
-                <a class="btn btn-ghost" href="@(Model.BuildUrl(commentsAfter: Model.Comments[^1].Id))#comments">Show more comments</a>
+                <a class="btn btn-ghost" href="@(Model.BuildUrl(commentsAfter: Model.CommentList[^1].Position))#comments">Show more comments</a>
             </div>
         }
     }

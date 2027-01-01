@@ -10,8 +10,9 @@ namespace Typebeat.Web.Tests.Website;
 /// The set page's comments section (backlog 295, 036_beatmapset_comments.sql): posting (signed-in
 /// only, rate limited, owner notified in the same transaction), rendering (plain text encoded,
 /// restricted authors delisted, soft-deleted rows absent), the three delete permissions (author /
-/// set owner / reviewer, with only the reviewer's removal audited), and the keyset pagination
-/// cursor. The fan-out behaviour model is NotificationFanOutTest; this drives the page handlers.
+/// set owner / reviewer, with only the reviewer's removal audited), the keyset pagination
+/// cursor, and the danmu on the set's difficulties mixed into the list (<see cref="CommentThread"/>).
+/// The fan-out behaviour model is NotificationFanOutTest; this drives the page handlers.
 /// </summary>
 public class SetCommentsTest
 {
@@ -374,7 +375,7 @@ public class SetCommentsTest
         using var page1 = await WebsiteFixture.Client.GetAsync($"/beatmapsets/{pagedSet}?diff={diffId}&board=unranked");
         string html1 = await page1.Content.ReadAsStringAsync();
 
-        var cursor = Regex.Match(html1, "comments_after=(\\d+)");
+        var cursor = Regex.Match(html1, "comments_after=([^\"&#]+)");
 
         Assert.Multiple(() =>
         {
@@ -453,10 +454,323 @@ public class SetCommentsTest
             await PublicSiteSeed.SeedCommentAsync(conn, shortSet, authorId, $"short remark {i:000}");
         long fiftieth = await PublicSiteSeed.SeedCommentAsync(conn, shortSet, authorId, "short remark 050");
 
-        Assert.That(await BeatmapsetComments.UrlAsync(conn, shortSet, fiftieth), Is.EqualTo($"/beatmapsets/{shortSet}#comments"));
+        Assert.That(await BeatmapsetComments.UrlAsync(conn, shortSet, fiftieth, viewerId: 0), Is.EqualTo($"/beatmapsets/{shortSet}#comments"));
+    }
+
+    // ---- danmu in the list ----
+
+    [Test]
+    public async Task Danmu_AreMixedInByDate_WithTheirDifficultyAndAuthor_AndNoDelete()
+    {
+        await using var conn = await OpenAsync();
+        long mixedSet = await InsertSetAsync(conn, "Danmu Mixed Tune");
+        long calm = await InsertDiffAsync(conn, mixedSet, "Calm Lane", 1.5);
+        long storm = await InsertDiffAsync(conn, mixedSet, "Storm Lane", 5.5);
+        long flyer = await InsertPlayerAsync(conn, "danmu flyer");
+        long glider = await InsertPlayerAsync(conn, "danmu glider");
+
+        var t0 = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+        long c1 = await InsertCommentAtAsync(conn, mixedSet, authorId, "mixed remark one", t0);
+        long d1 = await InsertDanmuAsync(conn, flyer, calm, "calm <i>flight</i>", t0.AddMinutes(1));
+        long c2 = await InsertCommentAtAsync(conn, mixedSet, authorId, "mixed remark two", t0.AddMinutes(2));
+        long d2 = await InsertDanmuAsync(conn, glider, storm, "storm flight", t0.AddMinutes(3));
+        // The newest id, posted before everything else: the list goes by when, not by id.
+        long d0 = await InsertDanmuAsync(conn, glider, calm, "early flight", t0.AddMinutes(-1));
+
+        using var reviewer = await SignInAsync(reviewer_name);
+        string html = await reviewer.GetStringAsync($"/beatmapsets/{mixedSet}");
+
+        string first = RowOf(html, $"danmu-{d1}");
+        string second = RowOf(html, $"danmu-{d2}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(RowsOf(html), Is.EqualTo(new[] { $"danmu-{d0}", $"comment-{c1}", $"danmu-{d1}", $"comment-{c2}", $"danmu-{d2}" }));
+            Assert.That(html, Does.Contain("Comments (2)"), "the heading still counts the comments");
+
+            Assert.That(html, Does.Contain($"<div class=\"comment-row comment-row--danmu\" id=\"danmu-{d1}\""), "a danmu row has a look of its own");
+            Assert.That(html, Does.Contain($"<div class=\"comment-row\" id=\"comment-{c1}\""), "a comment row keeps its own");
+
+            Assert.That(first, Does.Contain("Calm Lane"));
+            Assert.That(first, Does.Contain($"href=\"/users/{flyer}\""));
+            Assert.That(first, Does.Contain(">danmu flyer</a>"));
+            Assert.That(first, Does.Contain("calm &lt;i&gt;flight&lt;/i&gt;"), "plain text, encoded");
+            Assert.That(second, Does.Contain("Storm Lane"));
+            Assert.That(second, Does.Contain(">danmu glider</a>"));
+
+            // A reviewer may delete every comment, and no danmu.
+            Assert.That(Regex.Matches(html, "class=\"comment-row__delete\"").Count, Is.EqualTo(2));
+            Assert.That(first, Does.Not.Contain("comment-row__delete"));
+        });
+    }
+
+    [Test]
+    public async Task Danmu_HeldRefusedHiddenRestrictedBlockedOrOffTheMap_AreLeftOut()
+    {
+        await using var conn = await OpenAsync();
+        long filteredSet = await InsertSetAsync(conn, "Danmu Filtered Tune");
+        long lane = await InsertDiffAsync(conn, filteredSet, "Filter Lane", 3);
+        long dropped = await InsertDiffAsync(conn, filteredSet, "Dropped Lane", 3, live: false);
+
+        long shown = await InsertPlayerAsync(conn, "danmu in sight");
+        long held = await InsertPlayerAsync(conn, "danmu held back");
+        long refused = await InsertPlayerAsync(conn, "danmu turned down");
+        long hidden = await InsertPlayerAsync(conn, "danmu gone away");
+        long restricted = await InsertPlayerAsync(conn, "danmu restricted", restricted: true);
+        long blocked = await InsertPlayerAsync(conn, "danmu blocked");
+        long viewer = await WebsiteFixture.SeedUserAsync("danmu blocker", "danmu.blocker@example.com", password);
+        await conn.ExecuteAsync("INSERT INTO user_blocks (user_id, target_id) VALUES (@viewer, @blocked)", new { viewer, blocked });
+
+        var at = new DateTime(2026, 6, 2, 12, 0, 0, DateTimeKind.Utc);
+        await InsertDanmuAsync(conn, shown, lane, "plain sight words", at);
+        await InsertDanmuAsync(conn, held, lane, "held back words", at, state: "held");
+        await InsertDanmuAsync(conn, refused, lane, "turned down words", at, state: "refused");
+        await InsertDanmuAsync(conn, hidden, lane, "gone away words", at, hiddenAt: at.AddDays(1));
+        await InsertDanmuAsync(conn, restricted, lane, "restricted words", at);
+        await InsertDanmuAsync(conn, blocked, lane, "blocked words", at);
+        await InsertDanmuAsync(conn, shown, dropped, "dropped lane words", at);
+        await InsertDanmuAsync(conn, viewer, lane, "own held words", at, state: "held");
+
+        string guestHtml = await WebsiteFixture.Client.GetStringAsync($"/beatmapsets/{filteredSet}");
+
+        using var client = await SignInAsync("danmu blocker");
+        string viewerHtml = await client.GetStringAsync($"/beatmapsets/{filteredSet}");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(guestHtml, Does.Contain("plain sight words"));
+            Assert.That(guestHtml, Does.Contain("blocked words"), "a guest blocks nobody");
+            Assert.That(viewerHtml, Does.Contain("plain sight words"));
+            Assert.That(viewerHtml, Does.Not.Contain("blocked words"), "the viewer blocked its author");
+
+            foreach (string html in new[] { guestHtml, viewerHtml })
+            {
+                Assert.That(html, Does.Not.Contain("held back words"));
+                Assert.That(html, Does.Not.Contain("turned down words"));
+                Assert.That(html, Does.Not.Contain("gone away words"));
+                Assert.That(html, Does.Not.Contain("restricted words"));
+                Assert.That(html, Does.Not.Contain("danmu restricted"));
+                Assert.That(html, Does.Not.Contain("dropped lane words"), "a difficulty no longer on the map");
+                Assert.That(html, Does.Not.Contain("own held words"), "not even the author's own held one");
+            }
+
+            Assert.That(RowsOf(guestHtml), Has.Count.EqualTo(2));
+            Assert.That(RowsOf(viewerHtml), Has.Count.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task Paging_AcrossCommentsAndDanmu_RepeatsAndSkipsNothing()
+    {
+        await using var conn = await OpenAsync();
+        long pagedSet = await InsertSetAsync(conn, "Danmu Paged Tune");
+        long[] lanes = [await InsertDiffAsync(conn, pagedSet, "Paged Lane A", 2), await InsertDiffAsync(conn, pagedSet, "Paged Lane B", 4)];
+
+        // 120 rows, three to each instant, comments and danmu in every pattern, written newest first so that the ids
+        // run against the times.
+        var t0 = new DateTime(2026, 6, 3, 12, 0, 0, DateTimeKind.Utc);
+        var rows = new List<(DateTime At, int Kind, long Id)>();
+        int danmuCount = 0;
+
+        for (int i = 119; i >= 0; i--)
+        {
+            var at = t0.AddMinutes(i / 3);
+
+            if (i % 5 is 0 or 2 or 3)
+            {
+                rows.Add((at, CommentThread.COMMENT, await InsertCommentAtAsync(conn, pagedSet, authorId, $"paged row {i}", at)));
+            }
+            else
+            {
+                int n = danmuCount++;
+                long player = n % 2 == 0 ? await InsertPlayerAsync(conn, $"danmu pager {n / 2}") : await playerIdAsync(conn, $"danmu pager {n / 2}");
+                rows.Add((at, CommentThread.DANMU, await InsertDanmuAsync(conn, player, lanes[n % 2], $"paged row {i}", at)));
+            }
+        }
+
+        var expected = rows.OrderBy(r => r.At).ThenBy(r => r.Kind).ThenBy(r => r.Id)
+                           .Select(r => (r.Kind == CommentThread.DANMU ? "danmu-" : "comment-") + r.Id).ToList();
+
+        var seen = new List<string>();
+        var pageSizes = new List<int>();
+        string? url = $"/beatmapsets/{pagedSet}";
+
+        while (url is not null && pageSizes.Count < 5)
+        {
+            string html = await WebsiteFixture.Client.GetStringAsync(url);
+            var page = RowsOf(html);
+            seen.AddRange(page);
+            pageSizes.Add(page.Count);
+
+            var more = Regex.Match(html, "href=\"([^\"]*comments_after=[^\"]*)\"");
+            url = more.Success ? WebUtility.HtmlDecode(more.Groups[1].Value) : null;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(pageSizes, Is.EqualTo(new[] { 50, 50, 20 }));
+            Assert.That(seen, Is.EqualTo(expected), "every row once, in order");
+        });
+    }
+
+    [Test]
+    public async Task AnOldCommentCursor_StillOpensThePage_AfterThatComment()
+    {
+        await using var conn = await OpenAsync();
+        long oldLinkSet = await InsertSetAsync(conn, "Danmu Old Link Tune");
+        long lane = await InsertDiffAsync(conn, oldLinkSet, "Old Link Lane", 2);
+        long player = await InsertPlayerAsync(conn, "danmu old linker");
+        long otherPlayer = await InsertPlayerAsync(conn, "danmu old linker two");
+
+        var t0 = new DateTime(2026, 6, 4, 12, 0, 0, DateTimeKind.Utc);
+        long c1 = await InsertCommentAtAsync(conn, oldLinkSet, authorId, "old link remark one", t0);
+        long d1 = await InsertDanmuAsync(conn, player, lane, "old link flight one", t0.AddMinutes(1));
+        long c2 = await InsertCommentAtAsync(conn, oldLinkSet, authorId, "old link remark two", t0.AddMinutes(2));
+        long d2 = await InsertDanmuAsync(conn, otherPlayer, lane, "old link flight two", t0.AddMinutes(3));
+        string[] all = [$"comment-{c1}", $"danmu-{d1}", $"comment-{c2}", $"danmu-{d2}"];
+
+        async Task<(HttpStatusCode Status, List<string> Rows)> openAsync(string cursor)
+        {
+            using var response = await WebsiteFixture.Client.GetAsync($"/beatmapsets/{oldLinkSet}?comments_after={cursor}");
+            return (response.StatusCode, RowsOf(await response.Content.ReadAsStringAsync()));
+        }
+
+        var afterFirst = await openAsync(c1.ToString());
+        var unknown = await openAsync("999999999999");
+        var garbage = await openAsync("x.y");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(afterFirst.Status, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(afterFirst.Rows, Is.EqualTo(all[1..]), "an old link's comment id is that comment's place");
+            Assert.That(unknown.Status, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(unknown.Rows, Is.EqualTo(all), "no such comment here: the start");
+            Assert.That(garbage.Status, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(garbage.Rows, Is.EqualTo(all));
+        });
+    }
+
+    [Test]
+    public async Task ACommentsLink_LandsOnThePageItEnds_CountingTheDanmuTheReaderSees()
+    {
+        await using var conn = await OpenAsync();
+        long landingSet = await InsertSetAsync(conn, "Danmu Landing Tune");
+        long lane = await InsertDiffAsync(conn, landingSet, "Landing Lane", 2);
+        long reader = await InsertPlayerAsync(conn, "danmu landing reader");
+
+        // Sixty older rows, every other one a danmu, and one more danmu the reader blocked its author of.
+        var t0 = new DateTime(2026, 6, 5, 12, 0, 0, DateTimeKind.Utc);
+        var older = new List<string>();
+
+        for (int i = 0; i < 60; i++)
+        {
+            var at = t0.AddMinutes(i);
+
+            if (i % 2 == 0)
+                older.Add($"comment-{await InsertCommentAtAsync(conn, landingSet, authorId, $"landing remark {i}", at)}");
+            else
+                older.Add($"danmu-{await InsertDanmuAsync(conn, await InsertPlayerAsync(conn, $"danmu lander {i}"), lane, $"landing flight {i}", at)}");
+        }
+
+        long blocked = await InsertPlayerAsync(conn, "danmu landing blocked");
+        await InsertDanmuAsync(conn, blocked, lane, "landing flight blocked", t0.AddMinutes(59.5));
+        await conn.ExecuteAsync("INSERT INTO user_blocks (user_id, target_id) VALUES (@reader, @blocked)", new { reader, blocked });
+
+        long latest = await InsertCommentAtAsync(conn, landingSet, authorId, "landing remark last", t0.AddMinutes(60));
+
+        string guestUrl = await BeatmapsetComments.UrlAsync(conn, landingSet, latest, viewerId: 0);
+        string readerUrl = await BeatmapsetComments.UrlAsync(conn, landingSet, latest, viewerId: reader);
+
+        string guestHtml = await WebsiteFixture.Client.GetStringAsync(guestUrl);
+
+        var readerCursor = await CommentThread.ResolveAsync(conn, landingSet, Regex.Match(readerUrl, "comments_after=([^#&]+)").Groups[1].Value);
+        var readerPage = await CommentThread.ListAsync(conn, landingSet, reader, readerCursor, BeatmapsetComments.PageSize);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(guestUrl, Does.EndWith($"#comment-{latest}"));
+            Assert.That(RowsOf(guestHtml), Has.Count.EqualTo(BeatmapsetComments.PageSize), "a full page");
+            Assert.That(RowsOf(guestHtml)[^1], Is.EqualTo($"comment-{latest}"), "the comment its last");
+            Assert.That(RowsOf(guestHtml)[0], Is.EqualTo(older[12]), "the blocked one counts for a guest");
+
+            Assert.That(readerUrl, Is.Not.EqualTo(guestUrl), "the reader does not see the blocked one, so the page starts earlier");
+            Assert.That(readerPage, Has.Count.EqualTo(BeatmapsetComments.PageSize));
+            Assert.That(readerPage[^1].Comment?.Id, Is.EqualTo(latest));
+            Assert.That(readerPage[0].Position.Kind == CommentThread.COMMENT ? $"comment-{readerPage[0].Position.Id}" : $"danmu-{readerPage[0].Position.Id}",
+                Is.EqualTo(older[11]), "the 49 rows before it, from the twelfth");
+        });
+    }
+
+    [Test]
+    public void ACursor_ReadsBackAsWritten()
+    {
+        var at = new DateTime(2026, 6, 6, 12, 34, 56, DateTimeKind.Utc).AddTicks(1234560);
+        var cursor = new CommentThread.Cursor(at, CommentThread.DANMU, 45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(CommentThread.Cursor.TryParse(cursor.Format(), out var read), Is.True);
+            Assert.That(read, Is.EqualTo(cursor));
+            Assert.That(CommentThread.Cursor.TryParse("45", out _), Is.False, "an old comment id is not a cursor");
+            Assert.That(CommentThread.Cursor.TryParse("d45", out _), Is.False);
+            Assert.That(CommentThread.Cursor.TryParse("x45.1", out _), Is.False);
+            Assert.That(CommentThread.Cursor.TryParse("c.1", out _), Is.False);
+            Assert.That(CommentThread.Cursor.TryParse("c1.-5", out _), Is.False);
+            Assert.That(CommentThread.Cursor.TryParse("c1.999999999999999999", out _), Is.False, "past the last date");
+        });
     }
 
     // ---- helpers ----
+
+    private static async Task<long> InsertDiffAsync(NpgsqlConnection conn, long setId, string name, double stars, bool live = true)
+        => await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO beatmaps (set_id, version_name, checksum_md5, total_length_s, drain_length_s, difficulty_rating, filename)
+            VALUES (@setId, @name, @checksum, 60, 55, @stars, @filename)
+            RETURNING id
+            """,
+            new { setId, name, stars, checksum = Guid.NewGuid().ToString("N"), filename = live ? name + ".osu" : null });
+
+    private static async Task<long> InsertPlayerAsync(NpgsqlConnection conn, string username, bool restricted = false)
+        => await conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO users (username, email, password_hash, country_code, restricted)
+            VALUES (@username, @email, 'x', 'US', @restricted)
+            RETURNING id
+            """,
+            new { username, email = username.Replace(' ', '.') + "@example.com", restricted });
+
+    private static Task<long> playerIdAsync(NpgsqlConnection conn, string username)
+        => conn.ExecuteScalarAsync<long>("SELECT id FROM users WHERE username = @username::citext", new { username });
+
+    private static Task<long> InsertCommentAtAsync(NpgsqlConnection conn, long setId, long userId, string body, DateTime at)
+        => conn.ExecuteScalarAsync<long>(
+            "INSERT INTO beatmapset_comments (set_id, user_id, body, created_at) VALUES (@setId, @userId, @body, @at) RETURNING id",
+            new { setId, userId, body, at });
+
+    private static Task<long> InsertDanmuAsync(
+        NpgsqlConnection conn, long userId, long beatmapId, string text, DateTime at, string state = Danmu.SHOWN, DateTime? hiddenAt = null)
+        => conn.ExecuteScalarAsync<long>(
+            """
+            INSERT INTO danmu (user_id, beatmap_id, time_ms, text, state, created_at, checked_at, hidden_at)
+            VALUES (@userId, @beatmapId, 1000, @text, @state, @at, CASE WHEN @state = 'held' THEN NULL ELSE @at END, @hiddenAt)
+            RETURNING id
+            """,
+            new { userId, beatmapId, text, state, at, hiddenAt });
+
+    /// <summary>The comments section's rows in order, as "comment-{id}" and "danmu-{id}".</summary>
+    private static List<string> RowsOf(string html)
+        => Regex.Matches(html, "<div class=\"comment-row(?: comment-row--danmu)?\" id=\"((?:comment|danmu)-\\d+)\"")
+                .Select(m => m.Groups[1].Value).ToList();
+
+    /// <summary>One row's markup, from its id to the end of its text.</summary>
+    private static string RowOf(string html, string rowId)
+    {
+        int start = html.IndexOf($"id=\"{rowId}\"", StringComparison.Ordinal);
+        Assert.That(start, Is.GreaterThanOrEqualTo(0), $"{rowId} renders");
+        int body = html.IndexOf("comment-row__body", start, StringComparison.Ordinal);
+        return html[start..html.IndexOf("</div>", body, StringComparison.Ordinal)];
+    }
 
     private static async Task<NpgsqlConnection> OpenAsync()
     {
