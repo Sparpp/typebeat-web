@@ -263,9 +263,10 @@ public static class PublicSiteSeed
                 title: "Fresh Drop", artist: "The Newest",
                 submittedOffset: TimeSpan.FromHours(1));
 
+            // Ahead of now, as "Off The Record" below: the sets other classes add would push them off the listing's first page.
             PendingId = await InsertSetAsync(conn,
                 title: "Waiting Room", artist: "The Unreviewed",
-                submittedOffset: TimeSpan.FromMinutes(-20), status: "pending");
+                submittedOffset: TimeSpan.FromMinutes(50), status: "pending");
 
             await InsertBeatmapAsync(conn, PendingId,
                 lengthS: 80, stars: 4.2, wpm: 100, wordCount: 130, charCount: 640);
@@ -349,7 +350,7 @@ public static class PublicSiteSeed
             // difficulty and (via the bulk insert below) a package, so only the status differs.
             UnrankedSetId = await InsertSetAsync(conn,
                 title: "Off The Record", artist: "The Unrankable",
-                submittedOffset: TimeSpan.FromMinutes(-18), status: "unranked");
+                submittedOffset: TimeSpan.FromMinutes(45), status: "unranked");
 
             await InsertBeatmapAsync(conn, UnrankedSetId,
                 lengthS: 70, stars: 3.1, wpm: 90, wordCount: 110, charCount: 520);
