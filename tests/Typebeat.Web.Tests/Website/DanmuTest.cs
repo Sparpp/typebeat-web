@@ -63,7 +63,7 @@ public class DanmuTest
 
         Assert.Multiple(async () =>
         {
-            Assert.That(posted.Body, Is.EqualTo($"{{\"id\":{id},\"time\":12345,\"text\":\"hello there\",\"state\":\"held\"}}"));
+            Assert.That(posted.Body, Is.EqualTo($"{{\"id\":{id},\"time\":12345,\"text\":\"hello there\",\"state\":\"held\",\"erased\":0}}"));
             Assert.That(await listAsync(alice, beatmapId), Is.EqualTo(new[] { (id, 12345, "hello there", true) }));
             Assert.That(await listAsync(bob, beatmapId), Is.Empty);
             Assert.That(await listAsync(null, beatmapId), Is.Empty);
@@ -96,14 +96,19 @@ public class DanmuTest
         // The first posted is the last in the song: the oldest is by when it was posted.
         var ids = new List<long> { await postedIdAsync(alice, beatmapId, 9000, "first", token) };
         for (int i = 2; i <= 5; i++)
-            ids.Add(await postedIdAsync(alice, beatmapId, i * 1000, $"no. {i}", token));
+        {
+            var posted = JObject.Parse((await postAsync(alice, beatmapId, i * 1000, $"no. {i}", token)).Body);
+            Assert.That((int)posted["erased"]!, Is.Zero);
+            ids.Add((long)posted["id"]!);
+        }
 
         foreach (long id in ids)
             await hookAsync(HttpMethod.Post, $"/api/v2/danmu/{id}/release");
 
         var five = await listAsync(bob, beatmapId);
 
-        long sixth = await postedIdAsync(alice, beatmapId, 7000, "sixth", token);
+        var last = JObject.Parse((await postAsync(alice, beatmapId, 7000, "sixth", token)).Body);
+        long sixth = (long)last["id"]!;
 
         // A look at the one that went can never show the new text.
         var late = await hookAsync(HttpMethod.Post, $"/api/v2/danmu/{ids[0]}/release");
@@ -111,6 +116,7 @@ public class DanmuTest
         Assert.Multiple(async () =>
         {
             Assert.That(five.Select(d => d.Item1), Is.EqualTo(new[] { bobs, ids[1], ids[2], ids[3], ids[4], ids[0] }), "all five, in song order");
+            Assert.That((int)last["erased"]!, Is.EqualTo(1), "its author is told that one went");
             Assert.That(late.Status, Is.EqualTo(HttpStatusCode.NotFound));
             Assert.That((await listAsync(alice, beatmapId)).Select(d => d.Item1), Is.EqualTo(new[] { ids[1], ids[2], ids[3], ids[4], sixth }));
             Assert.That((await listAsync(null, beatmapId)).Select(d => d.Item1), Is.EqualTo(ids.Skip(1)), "the sixth waits to be looked at");

@@ -17,7 +17,7 @@ namespace Typebeat.Web.Endpoints;
 ///    <c>{ "danmu": [ { id, time, text, own } ] }</c> in time order. A guest reads the shown ones.
 ///  - <c>PUT /api/v2/beatmaps/{beatmap}/danmu</c> (form: <c>time</c>, <c>text</c>, <c>score_token</c>): posts a
 ///    danmu of the player's on the difficulty, in place of their oldest when they have five, and answers
-///    <c>{ id, time, text, state }</c>.
+///    <c>{ id, time, text, state, erased }</c>, the last how many older ones of theirs went for it.
 ///  - <c>GET /api/v2/danmu/{id}</c>: its state, for its author, with chat's silenced message when it was refused.
 ///
 /// <para>Posting follows chat's rules (<see cref="ChatEndpoints"/>, <see cref="GlobalChat"/>): a linked Discord account,
@@ -107,9 +107,9 @@ public static class DanmuEndpoints
         if (!Danmu.PostLimiter.Allow(user.Id.ToString(CultureInfo.InvariantCulture)))
             return WireJson.Error(StatusCodes.Status429TooManyRequests, RoomChat.RATE_LIMITED_MESSAGE);
 
-        long id = await Danmu.PostAsync(conn, user.Id, beatmapId, time, text, ctx.RequestAborted);
+        (long id, int erased) = await Danmu.PostAsync(conn, user.Id, beatmapId, time, text, ctx.RequestAborted);
 
-        return WireJson.Ok(new { id, time, text, state = Danmu.HELD });
+        return WireJson.Ok(new { id, time, text, state = Danmu.HELD, erased });
     }
 
     private static async Task<IResult> StateAsync(long danmuId, HttpContext ctx, Db db)

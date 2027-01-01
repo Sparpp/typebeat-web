@@ -17,7 +17,7 @@ namespace Typebeat.WireCompat;
 /// A difficulty's danmu end to end with the GAME's own requests and response types: posting one
 /// (<see cref="PostBeatmapDanmuRequest"/>), reading the list a play loads (<see cref="GetBeatmapDanmuRequest"/>, with
 /// and without a replay's own player) and the author's read of its state (<see cref="GetDanmuStateRequest"/>), through
-/// held, shown, replaced and refused, plus the refusals the game tells its player.
+/// held, shown and refused, plus the refusals the game tells its player.
 /// </summary>
 [TestFixture]
 public class DanmuWireTest
@@ -65,24 +65,24 @@ public class DanmuWireTest
             Assert.That(shown.State, Is.EqualTo(APIDanmuState.SHOWN));
         });
 
-        // ---- replaced, then refused: gone from every list, and its author told why ----
+        // ---- another, refused: in no list, and its author told why; the first stays ----
 
-        var replacement = await GameRequests.PerformAsync(new PostBeatmapDanmuRequest(beatmapId, 20000, "again", token), author.Token);
+        var another = await GameRequests.PerformAsync(new PostBeatmapDanmuRequest(beatmapId, 20000, "again", token), author.Token);
         Assert.Multiple(() =>
         {
-            Assert.That(replacement.Id, Is.Not.EqualTo(posted.Id), "a replacement is a new danmu, so releasing the old one shows nothing unchecked");
-            Assert.That(replacement.State, Is.EqualTo(APIDanmuState.HELD));
+            Assert.That(another.Id, Is.Not.EqualTo(posted.Id));
+            Assert.That(another.State, Is.EqualTo(APIDanmuState.HELD));
         });
 
-        await setStateAsync(replacement.Id, "refused");
+        await setStateAsync(another.Id, "refused");
 
-        var refused = await GameRequests.PerformAsync(new GetDanmuStateRequest(replacement.Id), author.Token);
+        var refused = await GameRequests.PerformAsync(new GetDanmuStateRequest(another.Id), author.Token);
         authorsList = await GameRequests.PerformAsync(new GetBeatmapDanmuRequest(beatmapId), author.Token);
 
         Assert.Multiple(() =>
         {
             Assert.That((refused.State, refused.Message), Is.EqualTo((APIDanmuState.REFUSED, ServerSilences.SILENCED_MESSAGE)));
-            Assert.That(authorsList.Danmu, Is.Empty);
+            Assert.That(authorsList.Danmu.Select(d => d.Id), Is.EqualTo(new[] { posted.Id }));
         });
     }
 

@@ -85,9 +85,10 @@ public static class Danmu
 
     /// <summary>
     /// Stores a danmu of the player's on the difficulty and holds it, and removes their oldest there past
-    /// <see cref="MAX_PER_PLAYER"/>. Each has an id of its own, so a look at a removed one can never show a later text.
+    /// <see cref="MAX_PER_PLAYER"/>, answering its id and how many went. Each has an id of its own, so a look at a removed
+    /// one can never show a later text.
     /// </summary>
-    public static async Task<long> PostAsync(NpgsqlConnection conn, long userId, long beatmapId, int timeMs, string text, CancellationToken ct = default)
+    public static async Task<(long Id, int Erased)> PostAsync(NpgsqlConnection conn, long userId, long beatmapId, int timeMs, string text, CancellationToken ct = default)
     {
         await using var tx = await conn.BeginTransactionAsync(ct);
 
@@ -100,7 +101,7 @@ public static class Danmu
             "INSERT INTO danmu (user_id, beatmap_id, time_ms, text) VALUES (@userId, @beatmapId, @timeMs, @text) RETURNING id",
             new { userId, beatmapId, timeMs, text }, tx, cancellationToken: ct));
 
-        await conn.ExecuteAsync(new CommandDefinition(
+        int erased = await conn.ExecuteAsync(new CommandDefinition(
             """
             DELETE FROM danmu WHERE id IN
                 (SELECT id FROM danmu WHERE user_id = @userId AND beatmap_id = @beatmapId ORDER BY id DESC OFFSET @max)
@@ -108,7 +109,7 @@ public static class Danmu
             new { userId, beatmapId, max = MAX_PER_PLAYER }, tx, cancellationToken: ct));
 
         await tx.CommitAsync(ct);
-        return id;
+        return (id, erased);
     }
 
     /// <summary>
