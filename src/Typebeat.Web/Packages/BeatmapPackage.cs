@@ -90,6 +90,9 @@ public sealed class ParsedDifficulty
     /// <summary>From the first uninherited [TimingPoints] entry (60000 / beatLength); null when absent.</summary>
     public double? Bpm { get; init; }
 
+    /// <summary>The uninherited [TimingPoints] row in force at a beatmap time; places the beat in the preview.</summary>
+    public Func<double, (double Time, double BeatLength)>? TimingAt { get; init; }
+
     /// <summary>The beat length at a beatmap time, from the uninherited [TimingPoints] rows; paces the holds' rating.</summary>
     public Func<double, double>? BeatLengthAt { get; init; }
 

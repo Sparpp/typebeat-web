@@ -214,6 +214,7 @@ public static class UserEndpoints
             beatmapsets,
             (int)follows.Followers,
             mapperFollowers,
+            await VersusRecord.OfAsync(conn, row.Id, ctx.RequestAborted),
             row.PmFriendsOnly);
 
         return WireJson.Ok(UserWire.User(profile, ctx.Request.Scheme, ctx.Request.Host.Value ?? string.Empty));

@@ -878,7 +878,7 @@ public partial class MultiplayerRoomsTest
 
         await joinedRoomAsync();
 
-        foreach (MatchUserRequest refused in new MatchUserRequest[] { new MatchmakingAvatarActionRequest(), new RankedPlayCardHandReplayRequest() })
+        foreach (MatchUserRequest refused in new MatchUserRequest[] { new MatchmakingAvatarActionRequest(), new RankedPlayCardHandReplayRequest { Frames = [] } })
         {
             var e = Assert.ThrowsAsync<InvalidStateException>(() => rooms.SendMatchRequestAsync(guest, guest_conn, refused));
             Assert.That(e!.Message, Is.EqualTo(MultiplayerRules.MATCH_REQUEST_REFUSAL), refused.GetType().Name);
@@ -1072,6 +1072,17 @@ public partial class MultiplayerRoomsTest
             public Task PlaylistItemAdded(MultiplayerPlaylistItem item) => send(nameof(PlaylistItemAdded), item);
             public Task PlaylistItemRemoved(long playlistItemId) => send(nameof(PlaylistItemRemoved), playlistItemId);
             public Task PlaylistItemChanged(MultiplayerPlaylistItem item) => send(nameof(PlaylistItemChanged), item);
+            public Task RankedPlayCardAdded(int userId, RankedPlayCardItem card) => send(nameof(RankedPlayCardAdded), userId, card);
+            public Task RankedPlayCardRemoved(int userId, RankedPlayCardItem card) => send(nameof(RankedPlayCardRemoved), userId, card);
+            public Task RankedPlayCardRevealed(RankedPlayCardItem card, MultiplayerPlaylistItem item) => send(nameof(RankedPlayCardRevealed), card, item.Clone());
+            public Task RankedPlayCardPlayed(RankedPlayCardItem card) => send(nameof(RankedPlayCardPlayed), card);
+            public Task RankedPlayRoomClosed(string message) => send(nameof(RankedPlayRoomClosed), message);
+            public Task MatchmakingQueueJoined() => send(nameof(MatchmakingQueueJoined));
+            public Task MatchmakingQueueLeft() => send(nameof(MatchmakingQueueLeft));
+            public Task MatchmakingRoomInvitedWithParams(MatchmakingRoomInvitationParams invitation) => send(nameof(MatchmakingRoomInvitedWithParams), invitation);
+            public Task MatchmakingRoomReady(long roomId, string password) => send(nameof(MatchmakingRoomReady), roomId, password);
+            public Task MatchmakingLobbyStatusChanged(MatchmakingLobbyStatus status) => send(nameof(MatchmakingLobbyStatusChanged), status);
+            public Task MatchmakingQueueStatusChanged(MatchmakingQueueStatus status) => send(nameof(MatchmakingQueueStatusChanged), status);
             public Task DisconnectRequested() => send(nameof(DisconnectRequested));
             public Task ServerShuttingDown() => send(nameof(ServerShuttingDown));
 
@@ -1182,6 +1193,13 @@ public partial class MultiplayerRoomsTest
             lock (this)
                 Rooms[roomId].Update = update;
         }
+
+        public Task<TimeSpan> SongLengthAsync(int beatmapId) => Task.FromResult(TimeSpan.FromMinutes(3));
+
+        public Task<IReadOnlyDictionary<int, long>> ScoresOfAsync(long playlistItemId)
+            => Task.FromResult<IReadOnlyDictionary<int, long>>(new Dictionary<int, long>());
+
+        public Task SaveVersusMatchAsync(VersusMatch match) => Task.CompletedTask;
 
         /// <summary>When set, the next room ends run it first (a test makes one fail).</summary>
         public Func<Task>? OnEndRoom;

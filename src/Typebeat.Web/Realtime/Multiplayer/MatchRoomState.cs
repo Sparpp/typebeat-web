@@ -4,15 +4,18 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/MatchRoomState.cs</c>, the union base. Union keys 0
-/// (<see cref="TeamVersusRoomState"/>) and 3 (<see cref="StandardMatchRoomState"/>, what a head to
-/// head room carries) are mirrored; keys 1 and 2 are the matchmaking and ranked play states, which
-/// the server never sends or receives.
+/// (<see cref="TeamVersusRoomState"/>), 2 (<see cref="RankedPlayRoomState"/>, a Versus room's) and 3
+/// (<see cref="StandardMatchRoomState"/>, what a head to head room carries) are mirrored; key 1 is the
+/// matchmaking state, which the server never sends or receives.
 /// </summary>
 [MessagePackObject]
 [Union(0, typeof(TeamVersusRoomState))]
+[Union(2, typeof(RankedPlayRoomState))]
 [Union(3, typeof(StandardMatchRoomState))]
 public abstract class MatchRoomState
 {
+    /// <summary>A copy for a message, so a later change never rewrites one already queued.</summary>
+    public abstract MatchRoomState Clone();
 }
 
 /// <summary>
@@ -29,8 +32,7 @@ public class StandardMatchRoomState : MatchRoomState
     [Key(2)]
     public int?[]? Slots { get; set; }
 
-    /// <summary>A copy for a message, so a later change never rewrites one already queued.</summary>
-    public virtual StandardMatchRoomState Clone() => new StandardMatchRoomState { Locked = Locked, Slots = (int?[]?)Slots?.Clone() };
+    public override StandardMatchRoomState Clone() => new StandardMatchRoomState { Locked = Locked, Slots = (int?[]?)Slots?.Clone() };
 }
 
 /// <summary>MIRROR of the game's <c>Online/Multiplayer/MatchTypes/TeamVersus/TeamVersusRoomState.cs</c>, key 0 on top of the standard state's.</summary>

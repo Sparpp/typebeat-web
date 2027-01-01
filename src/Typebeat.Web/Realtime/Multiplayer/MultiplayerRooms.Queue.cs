@@ -23,6 +23,7 @@ public sealed partial class MultiplayerRooms
     public Task AddPlaylistItemAsync(int userId, string connectionId, MultiplayerPlaylistItem requested) => withRoomAsync(userId, connectionId, async room =>
     {
         ArgumentNullException.ThrowIfNull(requested);
+        ensureNotVersus(room);
 
         var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
         bool isHost = room.Host == user;
@@ -48,6 +49,7 @@ public sealed partial class MultiplayerRooms
     public Task EditPlaylistItemAsync(int userId, string connectionId, MultiplayerPlaylistItem requested) => withRoomAsync(userId, connectionId, async room =>
     {
         ArgumentNullException.ThrowIfNull(requested);
+        ensureNotVersus(room);
 
         var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
@@ -80,6 +82,8 @@ public sealed partial class MultiplayerRooms
 
     public Task RemovePlaylistItemAsync(int userId, string connectionId, long playlistItemId) => withRoomAsync(userId, connectionId, async room =>
     {
+        ensureNotVersus(room);
+
         var user = room.Find(userId) ?? throw new InvalidStateException("User is not in the room");
 
         var item = room.Playlist.FirstOrDefault(i => i.ID == playlistItemId)
@@ -120,6 +124,12 @@ public sealed partial class MultiplayerRooms
     /// <summary>The end of a round (<c>StandardMatchController.HandleGameplayCompleted</c>).</summary>
     private async Task handleGameplayCompletedAsync(Room room)
     {
+        if (room.Match != null)
+        {
+            await handleSongCompletedAsync(room, room.Match);
+            return;
+        }
+
         var played = room.CurrentItem;
         played.Expired = true;
         played.PlayedAt = DateTimeOffset.UtcNow;

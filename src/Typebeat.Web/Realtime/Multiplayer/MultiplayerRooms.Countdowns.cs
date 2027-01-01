@@ -44,6 +44,7 @@ public sealed partial class MultiplayerRooms
             case MatchStartCountdown when room.Settings.AutoStartEnabled:
             case ForceGameplayStartCountdown:
             case ServerShuttingDownCountdown:
+            case RankedPlayStageCountdown:
                 throw new InvalidStateException("Cannot stop the requested countdown");
         }
 
@@ -76,19 +77,19 @@ public sealed partial class MultiplayerRooms
 
         countdown.ID = ++room.LastCountdownId;
 
-        var running = new RunningCountdown(countdown, countdown.TimeRemaining, onComplete);
+        var running = new RunningCountdown(countdown, countdown.TimeRemaining, Clock.GetUtcNow(), onComplete);
         room.Countdowns.Add(running);
 
         await fanout.Connections(room.Connections).MatchEvent(new CountdownStartedEvent(copyOf(countdown, countdown.TimeRemaining)));
 
-        _ = Task.Run(() => runCountdownAsync(room, running));
+        _ = runCountdownAsync(room, running);
     }
 
     private async Task runCountdownAsync(Room room, RunningCountdown running)
     {
         try
         {
-            await Task.Delay(running.Duration, running.Stop.Token);
+            await Task.Delay(running.Duration, Clock, running.Stop.Token);
         }
         catch (OperationCanceledException)
         {
@@ -147,9 +148,9 @@ public sealed partial class MultiplayerRooms
     }
 
     /// <summary>The running countdowns with the time each has left, for a snapshot (the game's server's <c>TakeSnapshot</c>).</summary>
-    private static List<MultiplayerCountdown> activeCountdowns(Room room)
+    private List<MultiplayerCountdown> activeCountdowns(Room room)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = Clock.GetUtcNow();
 
         return room.Countdowns.Select(c =>
         {
@@ -165,6 +166,7 @@ public sealed partial class MultiplayerRooms
         {
             MatchStartCountdown => new MatchStartCountdown(),
             ForceGameplayStartCountdown => new ForceGameplayStartCountdown(),
+            RankedPlayStageCountdown stage => new RankedPlayStageCountdown { Stage = stage.Stage },
             _ => new ServerShuttingDownCountdown(),
         };
 
@@ -173,12 +175,12 @@ public sealed partial class MultiplayerRooms
         return copy;
     }
 
-    private sealed class RunningCountdown(MultiplayerCountdown countdown, TimeSpan duration, Func<Room, Task>? onComplete)
+    private sealed class RunningCountdown(MultiplayerCountdown countdown, TimeSpan duration, DateTimeOffset startTime, Func<Room, Task>? onComplete)
     {
         public readonly MultiplayerCountdown Countdown = countdown;
         public readonly TimeSpan Duration = duration;
         public readonly Func<Room, Task>? OnComplete = onComplete;
-        public readonly DateTimeOffset StartTime = DateTimeOffset.UtcNow;
+        public readonly DateTimeOffset StartTime = startTime;
         public readonly CancellationTokenSource Stop = new CancellationTokenSource();
     }
 }

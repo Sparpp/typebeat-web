@@ -363,6 +363,8 @@ public sealed class PackageIngest(
 
         (string coverStatus, string? coverKey) = coverFrom == null || onlyDifficulties != null ? ("unchanged", null) : await generateCoversAsync(package, own, coverFrom, setId, versionNo, ct);
         (string previewStatus, string? previewKey) = previewFrom == null || onlyDifficulties != null ? ("unchanged", null) : await generatePreviewAsync(package, previewFrom, setId, ct);
+        // Also under a clip that stays, as the timing can change, unless it is unclear which difficulty the clip was made for.
+        var previewBeat = previewFrom == null || onlyDifficulties != null ? null : await PreviewBeat.FindAsync(previewFrom, findFile(package.Files, previewFrom.AudioFilename)?.Sha256, fileStore, logger, ct);
 
         // The status is read here and not at the start: this update waits for a review being saved and
         // holds back the next one, so a map ranked while its upload was stored is still demoted below.
@@ -626,10 +628,11 @@ public sealed class PackageIngest(
         await conn.ExecuteAsync(
             """
             UPDATE beatmapsets
-            SET cover_key = coalesce(@coverKey, cover_key), preview_key = coalesce(@previewKey, preview_key)
+            SET cover_key = coalesce(@coverKey, cover_key), preview_key = coalesce(@previewKey, preview_key),
+                preview_first_beat_ms = coalesce(@firstBeat, preview_first_beat_ms), preview_beat_length_ms = coalesce(@beatLength, preview_beat_length_ms)
             WHERE id = @setId
             """,
-            new { coverKey, previewKey, setId });
+            new { coverKey, previewKey, firstBeat = previewBeat?.FirstBeatMs, beatLength = previewBeat?.BeatLengthMs, setId });
 
         // ---- the owner's answers to this map's reviews: the reviewers see them and are told now that the
         //      version carrying the fixes is up (077_map_review_answers_on_upload.sql). ----

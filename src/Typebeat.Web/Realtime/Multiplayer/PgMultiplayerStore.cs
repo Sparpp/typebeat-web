@@ -19,7 +19,7 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
             SELECT b.checksum_md5 AS checksum, b.difficulty_rating AS starRating, b.ratings::text AS ratings, bs.language AS setLanguage, b.set_id AS setId
             FROM beatmaps b
             JOIN beatmapsets bs ON bs.id = b.set_id
-            WHERE b.id = @beatmapId AND bs.status IN {BeatmapsetEndpoints.PublishedSql}
+            WHERE b.id = @beatmapId AND bs.status IN {BeatmapsetEndpoints.PublishedSql} AND {BeatmapLeaderboard.Live("b")}
             """,
             new { beatmapId = (long)beatmapId });
 
@@ -160,11 +160,53 @@ public sealed class PgMultiplayerStore(Db db) : IMultiplayerStore
         await conn.ExecuteAsync("UPDATE multiplayer_rooms SET ends_at = now(), status = 'idle', participant_count = 0 WHERE id = @roomId AND ends_at IS NULL", new { roomId });
     }
 
+    public async Task<TimeSpan> SongLengthAsync(int beatmapId)
+    {
+        await using var conn = await db.OpenAsync();
+        return TimeSpan.FromSeconds(await conn.ExecuteScalarAsync<double>("SELECT total_length_s FROM beatmaps WHERE id = @beatmapId", new { beatmapId }));
+    }
+
+    public async Task<IReadOnlyDictionary<int, long>> ScoresOfAsync(long playlistItemId)
+    {
+        await using var conn = await db.OpenAsync();
+        return (await RoomScores.BestAsync(conn, playlistItemId)).ToDictionary(r => (int)r.UserId, r => r.TotalScore);
+    }
+
+    public async Task SaveVersusMatchAsync(VersusMatch match)
+    {
+        await using var conn = await db.OpenAsync();
+
+        // One statement, so a match is never saved without its players.
+        await conn.ExecuteAsync(
+            """
+            WITH saved AS (
+                INSERT INTO versus_matches (room_id, from_queue, team_size, started_at, ended_at)
+                VALUES (@RoomId, @FromQueue, @TeamSize, @startedAt, @endedAt)
+                RETURNING id
+            )
+            INSERT INTO versus_match_players (match_id, user_id, side, outcome)
+            SELECT saved.id, p.user_id, p.side, p.outcome
+            FROM saved, unnest(@users, @sides, @outcomes) AS p (user_id, side, outcome)
+            """,
+            new
+            {
+                match.RoomId,
+                match.FromQueue,
+                match.TeamSize,
+                startedAt = match.StartedAt.UtcDateTime,
+                endedAt = match.EndedAt.UtcDateTime,
+                users = match.Players.Select(p => (long)p.UserId).ToArray(),
+                sides = match.Players.Select(p => (long)p.Side).ToArray(),
+                outcomes = match.Players.Select(p => p.Outcome).ToArray(),
+            });
+    }
+
     /// <summary>The client's <c>MatchType</c> as its <c>SnakeCaseStringEnumConverter</c> writes it, which is how osu-web stores it.</summary>
     public static string MatchTypeName(MatchType type) => type switch
     {
         MatchType.TeamVersus => "team_versus",
         MatchType.HeadToHead => "head_to_head",
+        MatchType.RankedPlay => "ranked_play",
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "not a realtime room's type"),
     };
 

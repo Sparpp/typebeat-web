@@ -52,8 +52,8 @@ public class RoomChatTest
         checksum = Guid.NewGuid().ToString("N");
         beatmapId = await conn.ExecuteScalarAsync<long>(
             """
-            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, total_length_s, drain_length_s, difficulty_rating)
-            VALUES (@setId, 'chat', 0, @checksum, 60, 30, 1.5)
+            INSERT INTO beatmaps (set_id, version_name, ruleset_id, checksum_md5, filename, total_length_s, drain_length_s, difficulty_rating)
+            VALUES (@setId, 'chat', 0, @checksum, 'chat.osu', 60, 30, 1.5)
             RETURNING id
             """,
             new { setId, checksum });

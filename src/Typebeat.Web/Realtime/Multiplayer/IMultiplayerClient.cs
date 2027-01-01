@@ -5,7 +5,7 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// SignalR sends each method by its name, so the names and the argument types are the wire. Every
 /// callback is mirrored.
 /// </summary>
-public interface IMultiplayerClient : IStatefulUserHubClient
+public interface IMultiplayerClient : IStatefulUserHubClient, IRankedPlayClient, IMatchmakingClient
 {
     Task RoomStateChanged(MultiplayerRoomState state);
 

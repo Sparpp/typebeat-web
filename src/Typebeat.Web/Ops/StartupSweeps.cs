@@ -202,13 +202,15 @@ public sealed class StartupSweeps(Db db, IFileStore fileStore, StartupSweepGate 
             await SetRankClassicMark.RunAsync(db, fileStore, logger, eviction, stoppingToken);
 
             // Recompute stored per-score pp below PerformancePoints.VERSION (020_performance_points.sql).
-            // LAST: reads sr_dt / sr_ht (Pace) and scores.ranked (the refund above).
+            // After the rest: reads sr_dt / sr_ht (Pace) and scores.ranked (the refund above).
             stage = nameof(PpBackfill);
             await PpBackfill.RunAsync(db, logger, stoppingToken);
 
             gate.Finish(failedStage: null);
             logger.LogInformation("Startup sweeps: done in {Seconds:0.0}s; package ingest and the rank button are open.",
                 clock.Elapsed.TotalSeconds);
+
+            await placePreviewBeatsAsync(stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -221,6 +223,22 @@ public sealed class StartupSweeps(Db db, IFileStore fileStore, StartupSweepGate 
             logger.LogError(e,
                 "Startup sweeps: {Stage} FAILED after {Seconds:0.0}s and the sweeps after it did not run. Package ingest is {Ingest} until a restart; the rank button is open.",
                 stage, clock.Elapsed.TotalSeconds, gate.IngestOpen ? "open" : "REFUSED (503)");
+        }
+    }
+
+    /// <summary>
+    /// Places the beat in the previews of the sets uploaded before 111_preview_beat.sql. Until then a Versus card pulses
+    /// to the set's BPM alone, so nothing waits on this and its failure is not the chain's.
+    /// </summary>
+    private async Task placePreviewBeatsAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await PreviewBeat.BackfillAsync(db, fileStore, logger, stoppingToken);
+        }
+        catch (Exception e) when (!stoppingToken.IsCancellationRequested)
+        {
+            logger.LogError(e, "Preview beat backfill failed; the next startup tries again.");
         }
     }
 }

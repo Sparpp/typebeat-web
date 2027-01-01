@@ -7,9 +7,9 @@ namespace Typebeat.Web.Realtime;
 /// MIRROR of the game's <c>Online/SignalRWorkaroundTypes.cs</c>: each derived hub type that travels as
 /// its MessagePack union base, paired with that base, in the game's order. Only the pairs whose types
 /// this server mirrors are listed (the rest never reach it): the spectator hub carries no union type,
-/// the multiplayer hub mirrors the match requests, the countdown and roll events, the standard and
-/// team versus room states, the team versus user state and the three plain countdowns, and the
-/// metadata hub every user activity.
+/// the multiplayer hub mirrors the match requests, the countdown, roll and hand replay events, the standard,
+/// team versus and ranked play room states, the team versus user state, the three plain countdowns and
+/// ranked play's, the Versus queue's statuses, and the metadata hub every user activity.
 /// </summary>
 internal static class SignalRWorkaroundTypes
 {
@@ -50,9 +50,15 @@ internal static class SignalRWorkaroundTypes
         (typeof(UserActivity.PlayingDailyChallenge), typeof(UserActivity)),
 
         // matchmaking
+        (typeof(MatchmakingQueueStatus.Searching), typeof(MatchmakingQueueStatus)),
+        (typeof(MatchmakingQueueStatus.MatchFound), typeof(MatchmakingQueueStatus)),
+        (typeof(MatchmakingQueueStatus.JoiningMatch), typeof(MatchmakingQueueStatus)),
         (typeof(MatchmakingAvatarActionRequest), typeof(MatchUserRequest)),
 
         // ranked play
+        (typeof(RankedPlayRoomState), typeof(MatchRoomState)),
+        (typeof(RankedPlayStageCountdown), typeof(MultiplayerCountdown)),
         (typeof(RankedPlayCardHandReplayRequest), typeof(MatchUserRequest)),
+        (typeof(RankedPlayCardHandReplayEvent), typeof(MatchServerEvent)),
     };
 }

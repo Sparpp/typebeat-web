@@ -5,12 +5,13 @@ namespace Typebeat.Web.Realtime.Multiplayer;
 /// <summary>
 /// MIRROR of the game's <c>Online/Multiplayer/MatchServerEvent.cs</c>, the union base of what
 /// <c>IMultiplayerClient.MatchEvent</c> carries. Union keys 0 and 1 (a countdown started or stopped)
-/// and 4 (a roll's result) are mirrored; keys 2 and 3 are the matchmaking and ranked play events,
-/// which the server never sends.
+/// 3 (a Versus player's hand being moved about) and 4 (a roll's result) are mirrored; key 2 is the
+/// matchmaking event, which the server never sends.
 /// </summary>
 [MessagePackObject]
 [Union(0, typeof(CountdownStartedEvent))]
 [Union(1, typeof(CountdownStoppedEvent))]
+[Union(3, typeof(RankedPlayCardHandReplayEvent))]
 [Union(4, typeof(RollEvent))]
 public abstract class MatchServerEvent
 {
@@ -42,6 +43,17 @@ public class CountdownStoppedEvent : MatchServerEvent
     {
         ID = id;
     }
+}
+
+/// <summary>MIRROR of the game's <c>Online/RankedPlay/RankedPlayCardHandReplayEvent.cs</c>, keys 0 and 1.</summary>
+[MessagePackObject]
+public class RankedPlayCardHandReplayEvent : MatchServerEvent
+{
+    [Key(0)]
+    public int UserId { get; set; }
+
+    [Key(1)]
+    public required RankedPlayCardHandReplayFrame[] Frames { get; init; }
 }
 
 /// <summary>MIRROR of the game's <c>Online/Multiplayer/RollEvent.cs</c>, keys 0 to 2.</summary>

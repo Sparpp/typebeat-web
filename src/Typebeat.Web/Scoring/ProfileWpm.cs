@@ -50,7 +50,8 @@ public static class ProfileWpm
     /// <param name="MapWpm">The map's target pace, else its average; null when the map has neither.</param>
     /// <param name="Accuracy">The play's accuracy, 0 to 1.</param>
     /// <param name="ModsJson">The play's stored mods.</param>
-    public readonly record struct Play(long Song, double? MapWpm, double Accuracy, string? ModsJson);
+    /// <param name="Stars">The map's stars at the play's rate; the figure does not read them (<see cref="VersusSkills"/> does).</param>
+    public readonly record struct Play(long Song, double? MapWpm, double Accuracy, string? ModsJson, double Stars = 0);
 
     /// <summary>The pace one play proves: the map's pace at the play's rate, weighted by its accuracy.</summary>
     public static double? Of(Play play)
@@ -74,13 +75,16 @@ public static class ProfileWpm
     }
 
     /// <summary>The paces <see cref="Average"/> is the mean of, fastest first; empty when no play qualifies.</summary>
-    public static IReadOnlyList<double> Fastest(IEnumerable<Play> plays)
+    public static IReadOnlyList<double> Fastest(IEnumerable<Play> plays) => FastestPlays(plays).Select(p => p.Pace).ToList();
+
+    /// <summary>The plays <see cref="Fastest"/> reads its paces off, each with its pace.</summary>
+    public static IReadOnlyList<(Play Play, double Pace)> FastestPlays(IEnumerable<Play> plays)
         => plays.Where(p => p.Accuracy >= AccuracyFloor)
-                .Select(p => (p.Song, Pace: Of(p)))
+                .Select(p => (Play: p, Pace: Of(p)))
                 .Where(p => p.Pace != null)
-                .GroupBy(p => p.Song, p => p.Pace!.Value)
-                .Select(song => song.Max())
-                .OrderByDescending(pace => pace)
+                .GroupBy(p => p.Play.Song, p => (p.Play, Pace: p.Pace!.Value))
+                .Select(song => song.MaxBy(p => p.Pace))
+                .OrderByDescending(p => p.Pace)
                 .Take(Count)
                 .ToList();
 
@@ -90,12 +94,13 @@ public static class ProfileWpm
     /// target pace (its average while the backfill has not reached it). Not the best score alone: a better
     /// score at a slower rate, or under the accuracy floor, would hide the faster play. Every map is
     /// returned: picking the fastest needs the rate a play's mods carry, which is read in C#. Columns are
-    /// <c>UserId</c> and then <see cref="Play"/>'s.
+    /// <c>UserId</c>, then <see cref="Play"/>'s with the map's own stars, then its stars at the two rated rates.
     /// </summary>
     /// <param name="players">Which players', as a condition on <c>sc.user_id</c>.</param>
     public static string PlaysSql(string players)
         => $"""
-            SELECT best.user_id AS UserId, {PpRanking.SongOf("s")} AS Song, coalesce(b.target_wpm, b.wpm) AS MapWpm, best.accuracy AS Accuracy, best.mods AS ModsJson
+            SELECT best.user_id AS UserId, {PpRanking.SongOf("s")} AS Song, coalesce(b.target_wpm, b.wpm) AS MapWpm, best.accuracy AS Accuracy, best.mods AS ModsJson,
+                   b.difficulty_rating AS Stars, b.sr_dt AS StarsDoubleTime, b.sr_ht AS StarsHalfTime
             FROM (
                 SELECT sc.user_id, sc.beatmap_id, max(sc.accuracy) AS accuracy, sc.mods
                 FROM scores sc

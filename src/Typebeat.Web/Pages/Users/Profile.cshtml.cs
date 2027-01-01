@@ -76,6 +76,9 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
     /// <summary>The pace the user's top plays prove (<see cref="ProfileWpm"/>); null with no play to read it from.</summary>
     public double? Wpm { get; private set; }
 
+    /// <summary>Wins and losses of the Versus queue; null with no match played there.</summary>
+    public VersusRecord? Versus { get; private set; }
+
     /// <summary>Average accuracy across per-map best scores; null when there are none.</summary>
     public double? Accuracy { get; private set; }
 
@@ -243,6 +246,7 @@ public sealed class ProfileModel(Db db) : TypebeatPageModel
         (TotalScore, PlayCount, PlayTimeS) = await ProfileQueries.StatsAsync(conn, id);
 
         Wpm = ProfileWpm.Average(await ProfileQueries.WpmPlaysAsync(conn, id));
+        Versus = await VersusRecord.OfAsync(conn, id, HttpContext.RequestAborted);
 
         // Deliberately no status filter: loved plays count toward grades and accuracy (as on osu!'s profile).
         // Grade counts + accuracy from the SAME per-map-best fold (see class doc).

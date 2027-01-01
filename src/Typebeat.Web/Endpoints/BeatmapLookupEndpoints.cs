@@ -211,6 +211,7 @@ public static class BeatmapLookupEndpoints
             HitLength = row.HitLengthSeconds,
             Version = row.Version,
             LastUpdated = row.UpdatedAt,
+            TargetWpm = row.TargetWpm,
             Beatmapset = new APIBeatmapSetResponse
             {
                 Id = (int)row.BeatmapSetId,
@@ -222,6 +223,9 @@ public static class BeatmapLookupEndpoints
                 Covers = BeatmapCovers.FromCoverKey(urlBase, row.CoverKey),
                 SubmittedDate = row.SubmittedAt,
                 RankedDate = row.RankedDate,
+                Bpm = row.Bpm ?? 0,
+                PreviewFirstBeat = row.PreviewFirstBeat,
+                PreviewBeatLength = row.PreviewBeatLength,
                 LastUpdated = row.UpdatedAt,
                 Explicit = row.Explicit,
                 // Fills a local Unspecified language for maps whose .osu carries no Language: line.
@@ -287,7 +291,11 @@ public static class BeatmapLookupEndpoints
                bs.updated_at      AS updatedAt,
                bs.language        AS language,
                array_to_string(bs.languages, ',') AS languages,
-               bs.ranked_date     AS rankedDate
+               bs.ranked_date     AS rankedDate,
+               b.target_wpm::double precision AS targetWpm,
+               bs.bpm::double precision AS bpm,
+               bs.preview_first_beat_ms AS previewFirstBeat,
+               bs.preview_beat_length_ms AS previewBeatLength
         FROM beatmaps b
         JOIN beatmapsets bs ON bs.id = b.set_id
         JOIN users u ON u.id = bs.owner_id
@@ -324,5 +332,9 @@ public static class BeatmapLookupEndpoints
         string Language,
         // backlog 472, appended after it for the same reason.
         string Languages,
-        DateTime? RankedDate);
+        DateTime? RankedDate,
+        double? TargetWpm,
+        double? Bpm,
+        double? PreviewFirstBeat,
+        double? PreviewBeatLength);
 }

@@ -69,10 +69,11 @@ public static class MultiplayerRules
     /// <summary>
     /// The settings a room is created with or changed to: a name and an optional password, head to
     /// head or team versus, any of the three queue modes, auto start (zero is off), auto skip, and an
-    /// optional participant limit. Playlists and the matchmaking and ranked play types stay refused.
+    /// optional participant limit. Playlists and the matchmaking type stay refused, and so does ranked
+    /// play unless <paramref name="versus"/>: a room is made with it or never has it.
     /// Trims the name in place.
     /// </summary>
-    public static void ValidateSettings(MultiplayerRoomSettings settings)
+    public static void ValidateSettings(MultiplayerRoomSettings settings, bool versus = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -91,7 +92,7 @@ public static class MultiplayerRules
         if (!Enum.IsDefined(settings.MatchType) || !Enum.IsDefined(settings.QueueMode))
             throw new InvalidStateException("Unknown room setting");
 
-        if (settings.MatchType is not (MatchType.HeadToHead or MatchType.TeamVersus))
+        if (settings.MatchType is not (MatchType.HeadToHead or MatchType.TeamVersus) && !(versus && settings.MatchType == MatchType.RankedPlay))
             throw new InvalidStateException(MATCH_TYPE_REFUSAL);
 
         if (settings.AutoStartDuration < TimeSpan.Zero || settings.AutoStartDuration > MAX_COUNTDOWN)
