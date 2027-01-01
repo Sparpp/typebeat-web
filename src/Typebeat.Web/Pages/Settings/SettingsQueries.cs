@@ -143,6 +143,9 @@ public static class SettingsQueries
         DELETE FROM user_blocks           WHERE user_id = @id;
         DELETE FROM chat_channel_users    WHERE user_id = @id;
 
+        -- Danmu (108_danmu.sql) are hidden from every play, and kept.
+        UPDATE danmu SET hidden_at = now() WHERE user_id = @id AND hidden_at IS NULL;
+
         UPDATE users SET
             username      = 'deleted_' || id::text,
             email         = 'deleted_' || id::text || '@deleted.invalid',

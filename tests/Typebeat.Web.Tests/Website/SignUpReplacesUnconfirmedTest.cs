@@ -56,6 +56,7 @@ public class SignUpReplacesUnconfirmedTest
               INSERT INTO scores (user_id, beatmap_id, total_score, accuracy, max_combo, rank, passed, ranked, mods, statistics, maximum_statistics)
               SELECT @id, min(id), 1, 0.5, 1, 'D', false, false, '[]'::jsonb, '{}'::jsonb, '{}'::jsonb FROM beatmaps
               """)]
+    [TestCase("INSERT INTO danmu (user_id, beatmap_id, time_ms, text) SELECT @id, min(id), 0, 'hi' FROM beatmaps")]
     public async Task AnAccountThatIsSomebodys_KeepsItsNameAndAddress(string made)
     {
         string name = uniqueName();

@@ -287,6 +287,18 @@ public class AccountSettingsTest
                 new { id, other = WebsiteFixture.SeededUserId });
         }
 
+        // A danmu on a difficulty of the map.
+        await using (var setup = Db())
+        {
+            await setup.OpenAsync();
+            await setup.ExecuteAsync(
+                """
+                INSERT INTO beatmaps (set_id, version_name, checksum_md5) VALUES (@setId, 'Kept', md5(@setId::text));
+                INSERT INTO danmu (user_id, beatmap_id, time_ms, text, state) SELECT @id, id, 1000, 'kept', 'shown' FROM beatmaps WHERE set_id = @setId;
+                """,
+                new { id, setId });
+        }
+
         string token = await WebsiteFixture.GetAntiforgeryTokenAsync(client, "/settings");
         using (var delete = await client.PostAsync("/settings?handler=Delete", new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -344,5 +356,10 @@ public class AccountSettingsTest
             """, new { id });
 
         Assert.That(chat, Is.EqualTo((false, 0, 0, 1, 1)));
+
+        // Its danmu are hidden from every play, and kept.
+        var danmu = await conn.QuerySingleAsync<(string Text, bool Hidden)>(
+            "SELECT text AS Text, hidden_at IS NOT NULL AS Hidden FROM danmu WHERE user_id = @id", new { id });
+        Assert.That(danmu, Is.EqualTo(("kept", true)));
     }
 }
