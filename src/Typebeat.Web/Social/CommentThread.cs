@@ -11,7 +11,7 @@ namespace Typebeat.Web.Social;
 /// a danmu by <see cref="Danmu.MapPageSql"/> on a difficulty that is on the map (<c>filename IS NOT NULL</c>).
 ///
 /// <para>The order is (posted at, kind, id), comments before danmu posted at the same instant, and a <see cref="Cursor"/>
-/// carries all three: a danmu posted again takes a new id and drops its old one, so a place in the list cannot be
+/// carries all three: a danmu goes when its author posts enough newer ones, so a place in the list cannot be
 /// looked up from a row that may be gone.</para>
 /// </summary>
 public static class CommentThread

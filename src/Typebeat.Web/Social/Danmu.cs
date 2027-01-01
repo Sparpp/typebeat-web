@@ -7,8 +7,9 @@ namespace Typebeat.Web.Social;
 
 /// <summary>
 /// Danmu (<c>danmu</c>, 108_danmu.sql): the short comments players post during a play of a difficulty, at the
-/// beatmap time their box opened, which fly across the top of the screen at that time in later plays of it. One per
-/// player and difficulty; posting again replaces it. ("Comments" are the map page's, <see cref="BeatmapsetComments"/>.)
+/// beatmap time their box opened, which fly across the top of the screen at that time in later plays of it. A player
+/// has up to <see cref="MAX_PER_PLAYER"/> on a difficulty; posting another replaces their oldest. ("Comments" are the map
+/// page's, <see cref="BeatmapsetComments"/>.)
 ///
 /// <para>A new one is <see cref="HELD"/>: nobody but its author sees it until it is looked at, and then it is
 /// <see cref="SHOWN"/> or <see cref="REFUSED"/>. A deleted account's are hidden (<c>hidden_at</c>), not removed.</para>
@@ -19,6 +20,9 @@ public static class Danmu
     public const string SHOWN = "shown";
     public const string REFUSED = "refused";
 
+    /// <summary>How many danmu a player may have on one difficulty, whatever their state. One more takes the oldest's place.</summary>
+    public const int MAX_PER_PLAYER = 5;
+
     /// <summary>A play's score token names the difficulty a danmu is posted on for this long after the play began.</summary>
     public static readonly TimeSpan TOKEN_LIFETIME = TimeSpan.FromHours(6);
 
@@ -28,8 +32,8 @@ public static class Danmu
     public const int MAX_TIME_MS = 3_600_000;
 
     /// <summary>
-    /// A player's posting budget: <see cref="POSTS_PER_WINDOW"/> in <see cref="POST_WINDOW"/>. Posting replaces the
-    /// player's danmu on that difficulty, so an honest player posts a few times a play at most.
+    /// A player's posting budget: <see cref="POSTS_PER_WINDOW"/> in <see cref="POST_WINDOW"/>. A player
+    /// keeps <see cref="MAX_PER_PLAYER"/> on a difficulty, so an honest one posts a few times a play at most.
     /// </summary>
     public const int POSTS_PER_WINDOW = 10;
 
@@ -80,24 +84,32 @@ public static class Danmu
         """;
 
     /// <summary>
-    /// Stores the player's danmu on the difficulty, replacing their earlier one, and holds it. The replacement takes a
-    /// new id, so a look at the earlier one can never show the new text.
+    /// Stores a danmu of the player's on the difficulty and holds it, and removes their oldest there past
+    /// <see cref="MAX_PER_PLAYER"/>. Each has an id of its own, so a look at a removed one can never show a later text.
     /// </summary>
-    public static Task<long> PostAsync(NpgsqlConnection conn, long userId, long beatmapId, int timeMs, string text, CancellationToken ct = default)
-        => conn.ExecuteScalarAsync<long>(new CommandDefinition(
+    public static async Task<long> PostAsync(NpgsqlConnection conn, long userId, long beatmapId, int timeMs, string text, CancellationToken ct = default)
+    {
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        // One at a time for a player and difficulty, so that two sent at once cannot both be let in as the last one.
+        await conn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(hashtextextended('danmu:' || @userId || ':' || @beatmapId, 0))",
+            new { userId, beatmapId }, tx, cancellationToken: ct));
+
+        long id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(
+            "INSERT INTO danmu (user_id, beatmap_id, time_ms, text) VALUES (@userId, @beatmapId, @timeMs, @text) RETURNING id",
+            new { userId, beatmapId, timeMs, text }, tx, cancellationToken: ct));
+
+        await conn.ExecuteAsync(new CommandDefinition(
             """
-            INSERT INTO danmu (user_id, beatmap_id, time_ms, text)
-            VALUES (@userId, @beatmapId, @timeMs, @text)
-            ON CONFLICT (user_id, beatmap_id) DO UPDATE SET
-                id         = nextval(pg_get_serial_sequence('danmu', 'id')),
-                time_ms    = EXCLUDED.time_ms,
-                text       = EXCLUDED.text,
-                state      = 'held',
-                created_at = now(),
-                checked_at = NULL
-            RETURNING id
+            DELETE FROM danmu WHERE id IN
+                (SELECT id FROM danmu WHERE user_id = @userId AND beatmap_id = @beatmapId ORDER BY id DESC OFFSET @max)
             """,
-            new { userId, beatmapId, timeMs, text }, cancellationToken: ct));
+            new { userId, beatmapId, max = MAX_PER_PLAYER }, tx, cancellationToken: ct));
+
+        await tx.CommitAsync(ct);
+        return id;
+    }
 
     /// <summary>
     /// Whether <paramref name="scoreTokenId"/> is one of <paramref name="userId"/>'s plays of

@@ -14,8 +14,8 @@ namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
 /// Danmu through the real host (<see cref="DanmuEndpoints"/>): posting and its rules (the play's score token, the time,
-/// the text, silences, restrictions and the budget; the Discord link is <see cref="DiscordRequirementTest"/>'s), a new
-/// post replacing the old one and being held again, what a play reads, the author's look at its state, and the
+/// the text, silences, restrictions and the budget; the Discord link is <see cref="DiscordRequirementTest"/>'s), how
+/// many a player keeps on a difficulty, what a play reads, the author's look at its state, and the
 /// moderation hooks behind the bot's key. Deletion is <see cref="AccountSettingsTest"/>'s, the character rule
 /// <c>DanmuTextTest</c>'s.
 /// </summary>
@@ -81,33 +81,40 @@ public class DanmuTest
     }
 
     [Test]
-    public async Task PostingAgain_ReplacesTheEarlierDanmu_UnderANewId_AndHoldsIt()
+    public async Task APlayerKeepsTheirFiveLatestOnADifficulty_AndTheSixthTakesTheOldestsPlace()
     {
         var alice = await createUserAsync();
         var bob = await createUserAsync();
         long beatmapId = await seedBeatmapAsync();
+        long otherBeatmapId = await seedBeatmapAsync();
         long token = await tokenAsync(alice, beatmapId);
 
-        long first = await postedIdAsync(alice, beatmapId, 1000, "first", token);
-        await hookAsync(HttpMethod.Post, $"/api/v2/danmu/{first}/release");
-        Assert.That(await listAsync(bob, beatmapId), Has.Count.EqualTo(1));
+        // Neither another player's nor one on another difficulty counts.
+        long bobs = await postedIdAsync(bob, beatmapId, 500, "bob's", await tokenAsync(bob, beatmapId));
+        long elsewhere = await postedIdAsync(alice, otherBeatmapId, 500, "elsewhere", await tokenAsync(alice, otherBeatmapId));
 
-        long second = await postedIdAsync(alice, beatmapId, 2000, "second", token);
+        // The first posted is the last in the song: the oldest is by when it was posted.
+        var ids = new List<long> { await postedIdAsync(alice, beatmapId, 9000, "first", token) };
+        for (int i = 2; i <= 5; i++)
+            ids.Add(await postedIdAsync(alice, beatmapId, i * 1000, $"no. {i}", token));
 
-        // A look at the earlier one can never show the new text.
-        var late = await hookAsync(HttpMethod.Post, $"/api/v2/danmu/{first}/release");
+        foreach (long id in ids)
+            await hookAsync(HttpMethod.Post, $"/api/v2/danmu/{id}/release");
 
-        await using var conn = await openAsync();
-        var rows = (await conn.QueryAsync<(long Id, int Time, string Text, string State, bool Checked)>(
-            "SELECT id, time_ms, text, state, checked_at IS NOT NULL FROM danmu WHERE user_id = @id", new { id = alice.Id })).ToList();
+        var five = await listAsync(bob, beatmapId);
+
+        long sixth = await postedIdAsync(alice, beatmapId, 7000, "sixth", token);
+
+        // A look at the one that went can never show the new text.
+        var late = await hookAsync(HttpMethod.Post, $"/api/v2/danmu/{ids[0]}/release");
 
         Assert.Multiple(async () =>
         {
-            Assert.That(second, Is.Not.EqualTo(first));
+            Assert.That(five.Select(d => d.Item1), Is.EqualTo(new[] { bobs, ids[1], ids[2], ids[3], ids[4], ids[0] }), "all five, in song order");
             Assert.That(late.Status, Is.EqualTo(HttpStatusCode.NotFound));
-            Assert.That(rows, Is.EqualTo(new[] { (second, 2000, "second", "held", false) }));
-            Assert.That(await listAsync(alice, beatmapId), Is.EqualTo(new[] { (second, 2000, "second", true) }));
-            Assert.That(await listAsync(bob, beatmapId), Is.Empty, "the replacement waits to be looked at again");
+            Assert.That((await listAsync(alice, beatmapId)).Select(d => d.Item1), Is.EqualTo(new[] { ids[1], ids[2], ids[3], ids[4], sixth }));
+            Assert.That((await listAsync(null, beatmapId)).Select(d => d.Item1), Is.EqualTo(ids.Skip(1)), "the sixth waits to be looked at");
+            Assert.That((await listAsync(alice, otherBeatmapId)).Select(d => d.Item1), Is.EqualTo(new[] { elsewhere }));
         });
     }
 

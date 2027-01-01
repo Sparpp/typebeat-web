@@ -15,8 +15,9 @@ namespace Typebeat.Web.Endpoints;
 ///
 ///  - <c>GET /api/v2/beatmaps/{beatmap}/danmu[?exclude_user={id}]</c>: a difficulty's danmu as a play reads them,
 ///    <c>{ "danmu": [ { id, time, text, own } ] }</c> in time order. A guest reads the shown ones.
-///  - <c>PUT /api/v2/beatmaps/{beatmap}/danmu</c> (form: <c>time</c>, <c>text</c>, <c>score_token</c>): posts the
-///    player's danmu on the difficulty, replacing their earlier one, and answers <c>{ id, time, text, state }</c>.
+///  - <c>PUT /api/v2/beatmaps/{beatmap}/danmu</c> (form: <c>time</c>, <c>text</c>, <c>score_token</c>): posts a
+///    danmu of the player's on the difficulty, in place of their oldest when they have five, and answers
+///    <c>{ id, time, text, state }</c>.
 ///  - <c>GET /api/v2/danmu/{id}</c>: its state, for its author, with chat's silenced message when it was refused.
 ///
 /// <para>Posting follows chat's rules (<see cref="ChatEndpoints"/>, <see cref="GlobalChat"/>): a linked Discord account,
