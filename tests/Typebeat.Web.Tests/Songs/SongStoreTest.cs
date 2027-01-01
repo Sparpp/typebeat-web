@@ -50,7 +50,9 @@ public class SongStoreTest
             new("Neon Nights", "Night Owl", Known: 3, Composition: 1),
             new("Neon Nights", "The Unrelated", Known: 9, Composition: 3),
             new("Paper Boats", "Synth Rider", Known: 20, Composition: 2),
-        ]);
+            new("Last Lantern", "\u591C\u753ADrive", Known: 2),
+            new("Last Lantern", "Yomachi Drive", Known: 8),
+        ], ("\u591C\u753ADrive", "Yomachi Drive"));
 
         list = SongCatalogue.Open(listPath);
         finder = new SongFinder(service(list));
@@ -221,6 +223,26 @@ public class SongStoreTest
         Assert.That(offers.Current, Is.Null);
         Assert.That(offers.Songs[0], Is.EqualTo(new SongOffer(song, "Neon Nights", "Synth Rider", 1, IsSimilar: true)));
         Assert.That(offers.Songs.Select(s => s.Key), Has.None.EqualTo("neonnights/synthrider"));
+    }
+
+    /// <summary>Two maps would else be of two songs, each by the spelling its mapper saw.</summary>
+    [Test]
+    public async Task ASongInTheGameUnderOneSpellingOfItsArtist_IsNotOfferedAgainUnderTheOther([Values("lastlantern/\u591C\u753Adrive", "lastlantern/yomachidrive")] string picked)
+    {
+        long set = await uploadAsync("Last Lantern", "some channel", SongLyrics.Words("lantern", 0, 200));
+        await SongStore.PickAsync(conn, list, set, picked);
+        string song = (await songOfAsync(set)).ToString()!;
+
+        var again = await offerAsync("Last Lantern", "some channel", SongLyrics.Words("lantern", 0, 200), set);
+        var others = await offerAsync("Last Lantern", "Yomachi Drive", SongLyrics.Words("other part", 0, 200));
+        var typed = await finder.SearchAsync(conn, "last lantern", null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(again.Songs.Select(s => s.Key), Is.EqualTo(new[] { song, SongStore.NewSong }), "the map's own song");
+            Assert.That(others.Songs.Select(s => s.Key), Is.EqualTo(new[] { song, SongStore.NewSong }), "another map of it");
+            Assert.That(typed.Select(s => s.Key), Is.EqualTo(new[] { song }), "typed");
+        });
     }
 
     [Test]

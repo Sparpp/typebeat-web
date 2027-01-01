@@ -10,10 +10,11 @@ internal static class SmallSongList
     /// <param name="Others">Other titles the song goes by.</param>
     public sealed record Entry(string Title, string Artist, int Known = 1, int Composition = 0, params string[] Others);
 
-    /// <param name="aliases">Other names an artist goes by.</param>
+    /// <param name="aliases">Other names an artist goes by. Songs credited to one of them are the same artist's.</param>
     public static string Write(string path, IEnumerable<Entry> songs, params (string Artist, string Alias)[] aliases)
     {
         var artists = songs.GroupBy(s => s.Artist).ToArray();
+        int[] own = artists.Select((a, i) => Array.FindIndex(artists, o => aliases.Contains((o.Key, a.Key))) is var main and >= 0 ? main : i).ToArray();
 
         using var file = File.Create(path);
         SongCatalogue.Write(file, MadeAt,
@@ -21,7 +22,7 @@ internal static class SmallSongList
             {
                 for (int a = 0; a < artists.Length; a++)
                 {
-                    table.Begin("", [a]);
+                    table.Begin("", Enumerable.Range(0, artists.Length).Where(credit => own[credit] == a).ToArray());
 
                     foreach (string name in aliases.Where(x => x.Artist == artists[a].Key).Select(x => x.Alias).Prepend(artists[a].Key))
                         table.Add(name, artists[a].Count(), 0, null, SongText.Key(name));
@@ -31,7 +32,7 @@ internal static class SmallSongList
             {
                 for (int a = 0; a < artists.Length; a++)
                 {
-                    table.Begin(artists[a].Key, [a]);
+                    table.Begin(artists[a].Key, [own[a]]);
 
                     foreach (var song in artists[a].OrderByDescending(s => s.Known))
                     {

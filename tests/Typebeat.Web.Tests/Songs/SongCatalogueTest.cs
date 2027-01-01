@@ -23,7 +23,10 @@ public class SongCatalogueTest
             new("Neon", "Somebody Small", Known: 1),
             new("夜の街", "合成騎士", Known: 20, Composition: 4, Others: "City at Night"),
             new("Попал", "Ночная Сова", Known: 5, Composition: 5),
-        ], ("合成騎士", "Gousei Kishi"), ("Ночная Сова", "Nochnaya Sova"));
+            new("Last Lantern", "夜町Drive", Known: 2),
+            new("Last Lantern", "Yomachi Drive", Known: 8),
+            new("Last Lantern", "Another Drive", Known: 4),
+        ], ("合成騎士", "Gousei Kishi"), ("Ночная Сова", "Nochnaya Sova"), ("夜町Drive", "Yomachi Drive"));
 
         list = SongCatalogue.Open(path);
     }
@@ -44,7 +47,7 @@ public class SongCatalogueTest
         Assert.Multiple(() =>
         {
             Assert.That(list.MadeAt, Is.EqualTo(SmallSongList.MadeAt));
-            Assert.That(list.SongCount, Is.EqualTo(10), "nine titles and one other title");
+            Assert.That(list.SongCount, Is.EqualTo(13), "twelve titles and one other title");
         });
     }
 
@@ -84,6 +87,22 @@ public class SongCatalogueTest
         {
             Assert.That(found.Select(s => s.By), Is.EqualTo(new[] { "Synth Rider", "The Unrelated" }));
             Assert.That(found[0].Score, Is.LessThan(SongCatalogue.BothNames), "only the title fits");
+        });
+    }
+
+    /// <summary>One release has the artist's name in Latin letters, another in its own script, and neither names a composition.</summary>
+    [Test]
+    public void ASongCreditedInTwoSpellingsOfItsArtist_IsFoundOnce()
+    {
+        string[] once = ["Yomachi Drive", "Another Drive"];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(list.Find(SongNames.Of("Last Lantern", null, "Yomachi Drive", null), 6).Select(s => s.By), Is.EqualTo(once));
+            Assert.That(list.Find(SongNames.Of("Last Lantern", null, "夜町Drive", null), 6).Select(s => s.By), Is.EqualTo(once));
+            Assert.That(list.Find(SongNames.Of("Last Lantern", null, "An Unknown Singer", null), 6).Select(s => s.By), Is.EqualTo(once));
+            Assert.That(list.Search("last lantern", 6).Select(s => s.By), Is.EqualTo(once));
+            Assert.That(list.Get("lastlantern/夜町drive")?.By, Is.EqualTo("夜町Drive"), "a song picked under it stays one");
         });
     }
 

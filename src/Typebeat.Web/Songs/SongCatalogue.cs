@@ -14,6 +14,15 @@ public sealed record CatalogueSong(string Name, string By, int Known, int Compos
     /// <summary>What stands for the song when a mapper picks it: the same in every edition (<see cref="SongCatalogue.Get"/>).</summary>
     public string Key { get; } = KeyOf(Name, By);
 
+    /// <summary>The artists of its credit, by their numbers in this edition of the list: the same however a release spells them.</summary>
+    public int[] Artists { get; init; } = [];
+
+    /// <summary>Every name those artists go by, in any script.</summary>
+    public IReadOnlyList<NameKey> ArtistNames { get; init; } = [];
+
+    /// <summary>The <see cref="Key"/>s of the same song under other spellings of its artists, where the search found it under several.</summary>
+    public IReadOnlyList<string> OtherKeys { get; init; } = [];
+
     /// <summary>The <see cref="Key"/> a song of these names has, or would have.</summary>
     public static string KeyOf(string name, string by) => SongText.Key(SongText.StripNotes(name)) + SongCatalogue.KeySeparator + SongText.Key(by);
 }
@@ -245,7 +254,7 @@ public sealed class SongCatalogue : IDisposable
             score += 10 * knownScore(song.Known);
 
             if (!found.TryGetValue(song.At, out var other) || score > other.Score)
-                found[song.At] = new CatalogueSong(song.Text, songs.TextOf(credit), song.Known, (int)song.Link, 0, 0, score);
+                found[song.At] = songOf(credit, song, 0, 0, score);
         }
     }
 
@@ -276,15 +285,41 @@ public sealed class SongCatalogue : IDisposable
     /// <summary>
     /// One song for each composition, under its best known name of those that fit: MusicBrainz has "Bohemian Rapsody" too.
     /// </summary>
-    private static List<CatalogueSong> best(IEnumerable<CatalogueSong> found, int limit)
-        => found.GroupBy(s => s.Composition == 0 ? s.Key : s.Composition.ToString(CultureInfo.InvariantCulture))
+    private List<CatalogueSong> best(IEnumerable<CatalogueSong> found, int limit)
+        => inOneSpelling(found).GroupBy(s => s.Composition == 0 ? s.Key : s.Composition.ToString(CultureInfo.InvariantCulture))
                 .Select(same =>
                 {
                     var closest = same.MaxBy(s => s.Score)!;
                     var known = same.Where(s => s.Score >= Math.Min(BothNames, closest.Score)).MaxBy(s => s.Known)!;
                     return known with { Title = closest.Title, Artist = closest.Artist, Score = closest.Score };
                 })
-                .OrderByDescending(s => s.Score).DistinctBy(s => s.Key).Take(limit).ToList();
+                .OrderByDescending(s => s.Score).DistinctBy(s => s.Key).Take(limit)
+                .Select(s => s with { ArtistNames = s.Artists.SelectMany(a => artists.Read(a).Names).Select(n => new NameKey(SongText.Key(n.Text), 1)).ToArray() })
+                .ToList();
+
+    /// <summary>
+    /// One song for each title of the same artists: a release may print "高町Walk" and another "Takamachi Walk", which
+    /// makes two credits, and most songs name no composition to tell that they are one.
+    /// </summary>
+    private static IEnumerable<CatalogueSong> inOneSpelling(IEnumerable<CatalogueSong> found)
+        => found.GroupBy(s => s.Artists.Length == 0 ? s.Key : s.Key[..(s.Key.IndexOf(KeySeparator) + 1)] + string.Join(',', s.Artists))
+                .Select(same =>
+                {
+                    if (same.Count() == 1)
+                        return same.First();
+
+                    var closest = same.MaxBy(s => s.Score)!;
+                    var known = same.MaxBy(s => s.Known)!;
+
+                    return known with
+                    {
+                        Composition = known.Composition > 0 ? known.Composition : same.Max(s => s.Composition),
+                        Title = closest.Title,
+                        Artist = closest.Artist,
+                        Score = closest.Score,
+                        OtherKeys = same.Select(s => s.Key).Where(k => k != known.Key).Distinct().ToArray(),
+                    };
+                });
 
     private void collect(SongNames names, double weight, Dictionary<uint, CatalogueSong> found)
     {
@@ -361,7 +396,13 @@ public sealed class SongCatalogue : IDisposable
         double score = weight * title * (0.35 + 0.65 * artist) * (sameKind ? 1 : 0.85) + knownScore(song.Known);
 
         if (!found.TryGetValue(song.At, out var other) || score > other.Score)
-            found[song.At] = new CatalogueSong(song.Text, songs.TextOf(credit), song.Known, (int)song.Link, weight * title, artist, score);
+            found[song.At] = songOf(credit, song, weight * title, artist, score);
+    }
+
+    private CatalogueSong songOf(int credit, NameTable.Name song, double title, double artist, double score)
+    {
+        var (by, artistsOf) = songs.HeadOf(credit);
+        return new CatalogueSong(song.Text, by, song.Known, (int)song.Link, title, artist, score) { Artists = artistsOf };
     }
 
     /// <summary>The credits these artists are in, each with how alike the names are.</summary>

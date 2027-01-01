@@ -125,7 +125,8 @@ public sealed class SongFinder(SongCatalogueService catalogue)
     private static bool areOneKind(SongNames a, SongNames b) => a.MayShareWith(b) && a.IsTranslation == b.IsTranslation;
 
     /// <param name="InGame">The same song in the game, where it has maps of it.</param>
-    private sealed record Listed(CatalogueSong Song, long? InGame);
+    /// <param name="Keys">Every key it may have, by the names its artist goes by.</param>
+    private sealed record Listed(CatalogueSong Song, long? InGame, HashSet<string> Keys);
 
     /// <summary>
     /// Finds the songs of the outside list among the maps of the game: by title and artist, else by title and composition,
@@ -133,13 +134,21 @@ public sealed class SongFinder(SongCatalogueService catalogue)
     /// </summary>
     private List<Listed> withThoseInGame(IEnumerable<CatalogueSong>? listed, List<KnownMap> maps, bool haveOneText = true)
     {
-        return (listed ?? []).Select(song => new Listed(song, inGame(song, namesOf(song))?.SongId)).ToList();
+        return (listed ?? []).Select(song =>
+        {
+            string title = song.Key[..(song.Key.IndexOf(SongCatalogue.KeySeparator) + 1)];
+
+            // One artist of several is not the credit.
+            var spellings = song.Artists.Length == 1 ? song.ArtistNames.Select(a => title + a.Key) : [];
+
+            return new Listed(song, inGame(song, namesOf(song))?.SongId, [song.Key, .. song.OtherKeys, .. spellings]);
+        }).ToList();
 
         KnownMap? inGame(CatalogueSong song, SongNames names)
         {
             var titled = maps.Where(m => m.SongId is not null && haveOneTitle(m.Names, names) && areOneKind(m.Names, names)).ToList();
 
-            return titled.Find(m => SongMatcher.NameLikeness(m.Names.Artists, names.Artists, shortest: 4) >= exact_artist)
+            return titled.Find(m => SongMatcher.NameLikeness(m.Names.Artists, [.. names.Artists, .. song.ArtistNames], shortest: 4) >= exact_artist)
                    ?? titled.Find(m => haveOneText && song.Composition > 0 && catalogue.Current?.Find(m.Names, 1) is [var own] && isExact(own) && own.Composition == song.Composition);
         }
 
@@ -189,6 +198,6 @@ public sealed class SongFinder(SongCatalogueService catalogue)
         =>
         [
             .. songs.Select(s => s.Offer),
-            .. listed.Where(l => l.InGame is null && !songs.Exists(s => s.Keys.Contains(l.Song.Key))).Select(l => new SongOffer(l.Song.Key, l.Song.Name, l.Song.By, 0)),
+            .. listed.Where(l => l.InGame is null && !songs.Exists(s => s.Keys.Overlaps(l.Keys))).Select(l => new SongOffer(l.Song.Key, l.Song.Name, l.Song.By, 0)),
         ];
 }
