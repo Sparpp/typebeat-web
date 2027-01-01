@@ -19,6 +19,7 @@ using Newtonsoft.Json.Linq;
 using Npgsql;
 using Typebeat.Web.Auth;
 using Typebeat.Web.Data;
+using Typebeat.Web.Endpoints;
 using Typebeat.Web.Pages.GoogleSignIn;
 using Typebeat.Web.Realtime;
 using Typebeat.Web.Scoring;
@@ -90,7 +91,7 @@ public class DiscordRequirementTest
         long exempt = await seedUserAsync();
         await exemptAsync(exempt, "on");
         long owner = await seedUserAsync();
-        var (setId, _, _) = await seedMapAsync("loved");
+        var (setId, beatmapId, _) = await seedMapAsync("loved");
 
         foreach (var (user, refused, uploadsRefused) in new[] { (unlinked, true, true), (linked, false, false), (google, false, true), (exempt, false, false) })
         {
@@ -101,6 +102,7 @@ public class DiscordRequirementTest
                 ("comment[commentable_id]", $"{setId}"), ("comment[message]", "hello")));
             var chat = await sendAsync(HttpMethod.Post, "/api/v2/chat/channels/999999/messages", bearer, form(("message", "hello")));
             var directMessage = await sendAsync(HttpMethod.Post, "/api/v2/chat/new", bearer, form(("target_id", $"{owner}"), ("message", "hello")));
+            var danmu = await sendAsync(HttpMethod.Put, $"/api/v2/beatmaps/{beatmapId}/danmu", bearer, form(("time", "0"), ("text", "hello"), ("score_token", "0")));
             bool multiplayer = await required.Services.GetRequiredService<IUserRestrictions>().NeedsDiscordAsync((int)user);
 
             Assert.Multiple(async () =>
@@ -110,6 +112,7 @@ public class DiscordRequirementTest
                 Assert.That(await errorAsync(comment), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
                 Assert.That(await errorAsync(chat), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Not.EqualTo(DiscordRequirement.MESSAGE));
                 Assert.That(await errorAsync(directMessage), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.Null);
+                Assert.That(await errorAsync(danmu), refused ? Is.EqualTo(DiscordRequirement.MESSAGE) : Is.EqualTo(DanmuEndpoints.TOKEN_MESSAGE));
                 Assert.That(multiplayer, Is.EqualTo(refused));
             });
         }

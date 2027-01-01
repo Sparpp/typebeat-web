@@ -18,12 +18,13 @@ namespace Typebeat.Web.Endpoints;
 
 /// <summary>
 /// The in-browser web player's backend (additive; the bearer game-client score flow in
-/// <see cref="ScoreEndpoints"/> is untouched). Six routes:
+/// <see cref="ScoreEndpoints"/> is untouched). Seven routes:
 ///
 ///  - GET  /play/map/{setId}/diffs  → the set's live .osu difficulties (anonymous, same media gate)
 ///  - GET  /play/map/{setId}/osu    → one difficulty's .osu text (anonymous, same media gate as downloads)
 ///  - GET  /play/map/{setId}/audio  → that difficulty's audio blob, range-capable (anonymous, same gate)
 ///  - GET  /play/map/{setId}/font   → that difficulty's bundled lyric font, if it names one (anonymous, same gate)
+///  - GET  /play/map/{setId}/danmu  → that difficulty's danmu (same gate; the signed-in visitor's own and blocks apply)
 ///  - POST /play/token              → issue a score token (cookie session + antiforgery)
 ///  - POST /play/submit             → complete a score token (cookie session + antiforgery)
 ///
@@ -133,6 +134,7 @@ public static class PlayEndpoints
         app.MapGet("/play/map/{setId:long}/osu", GetOsuAsync).CacheOutput(CachePolicies.PlayMap);
         app.MapGet("/play/map/{setId:long}/audio", GetAudioAsync);
         app.MapGet("/play/map/{setId:long}/font", GetFontAsync);
+        app.MapGet("/play/map/{setId:long}/danmu", GetDanmuAsync);
         app.MapPost("/play/token", CreateTokenAsync).RequireRateLimiting(RateLimits.ScoreToken);
         app.MapPost("/play/submit", SubmitScoreAsync).RequireRateLimiting(RateLimits.ScoreSubmit);
     }
@@ -284,6 +286,27 @@ public static class PlayEndpoints
 
         mediaCacheHeader(ctx);
         return Results.Stream(file.Content, FontContentType(fontName), entityTag: file.Tag, enableRangeProcessing: true);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // GET /play/map/{setId}/danmu[?diff={beatmapId}]: the difficulty's danmu, the same list the game's
+    // GET /api/v2/beatmaps/{beatmap}/danmu serves (DanmuEndpoints), read as the website's signed-in
+    // visitor, or as a guest. Same gate and the same difficulty resolution as the media routes. Never
+    // cached: the visitor's own held one and their blocks are in it.
+    // ---------------------------------------------------------------------------------------------
+    private static async Task<IResult> GetDanmuAsync(long setId, HttpContext ctx, Db db)
+    {
+        await using var conn = await db.OpenAsync(ctx.RequestAborted);
+
+        if (!await CanSeeSetMediaAsync(ctx, conn, setId))
+            return Results.NotFound();
+
+        long? beatmapId = await ResolveOsuBeatmapIdAsync(conn, setId, RequestedDiff(ctx));
+        if (beatmapId is not { } served)
+            return Results.NotFound();
+
+        ctx.Response.Headers.CacheControl = "private, no-store";
+        return WireJson.Ok(new { danmu = await Social.Danmu.ListAsync(conn, served, ctx.SessionUser()?.Id, null, ctx.RequestAborted) });
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -780,6 +803,25 @@ public static class PlayEndpoints
             : await conn.ExecuteScalarAsync<string?>(
                 """
                 SELECT filename FROM beatmaps
+                WHERE set_id = @setId AND filename IS NOT NULL AND filename LIKE '%.osu'
+                ORDER BY id
+                LIMIT 1
+                """,
+                new { setId });
+
+    /// <summary>The id of the difficulty <see cref="ResolveOsuFilenameAsync"/> resolves, by the same rule.</summary>
+    private static async Task<long?> ResolveOsuBeatmapIdAsync(NpgsqlConnection conn, long setId, long beatmapId = 0)
+        => beatmapId > 0
+            ? await conn.ExecuteScalarAsync<long?>(
+                """
+                SELECT id FROM beatmaps
+                WHERE id = @beatmapId AND set_id = @setId
+                  AND filename IS NOT NULL AND filename LIKE '%.osu'
+                """,
+                new { setId, beatmapId })
+            : await conn.ExecuteScalarAsync<long?>(
+                """
+                SELECT id FROM beatmaps
                 WHERE set_id = @setId AND filename IS NOT NULL AND filename LIKE '%.osu'
                 ORDER BY id
                 LIMIT 1

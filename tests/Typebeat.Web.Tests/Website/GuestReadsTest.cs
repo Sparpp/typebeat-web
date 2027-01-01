@@ -29,6 +29,8 @@ public class GuestReadsTest
         ["POST /play/session"] = "the website's sign-in for the game on /play: session cookie, answers null without one",
         ["DELETE /play/session"] = "the game's Sign out on /play: ends the caller's own website session",
         ["PUT /api/v2/ops/stems/{setId:long}"] = "operator tool behind the buddy key",
+        ["POST /api/v2/danmu/{danmuId:long}/release"] = "danmu moderation behind the buddy key",
+        ["POST /api/v2/danmu/{danmuId:long}/refuse"] = "danmu moderation behind the buddy key",
     };
 
     /// <summary>The GETs that stay signed-in, because they answer about the caller themself.</summary>
@@ -60,6 +62,9 @@ public class GuestReadsTest
 
         // Collaborators: everyone on the set for its owner, their own rows for anybody else.
         "GET /api/v2/beatmapsets/{setId:long}/collaborators/",
+
+        // A danmu's state, for its author alone.
+        "GET /api/v2/danmu/{danmuId:long}",
     ];
 
     /// <summary>
@@ -89,6 +94,7 @@ public class GuestReadsTest
         "GET /api/v2/users/{userId:long}/beatmapsets/{type}",
         "GET /api/v2/users/{userId:long}/beatmapsets/most_played",
         "GET /api/v2/seasonal-backgrounds",
+        "GET /api/v2/beatmaps/{beatmapId:long}/danmu",
     ];
 
     [OneTimeSetUp]
