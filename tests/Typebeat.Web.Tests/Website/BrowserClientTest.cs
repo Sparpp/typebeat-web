@@ -124,7 +124,7 @@ public class BrowserClientTest
 
         // The packs go by the versions the build wrote down, so a release that leaves them alone sends none of them again.
         string versions = await WebsiteFixture.Client.GetStringAsync("/client/packs.js");
-        var packs = JsonSerializer.Deserialize<Dictionary<string, string>>(versions[versions.IndexOf('{')..].TrimEnd(';', '\n'))!;
+        var packs = JsonSerializer.Deserialize<Dictionary<string, string>>(versions[versions.IndexOf('{')..].TrimEnd(';', '\r', '\n'))!;
         Assert.That(packs.Keys, Is.SupersetOf(new[] { "core", "fonts", "samples", "shaders", "extra", "sys.dic" }));
 
         foreach (var (name, version) in packs)

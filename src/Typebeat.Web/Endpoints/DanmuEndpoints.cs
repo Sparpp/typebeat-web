@@ -82,7 +82,7 @@ public static class DanmuEndpoints
         if (await restrictions.IsRestrictedAsync((int)user.Id) || await silences.IsSilencedAsync(user.Id))
             return WireJson.Error(StatusCodes.Status403Forbidden, ChatSilences.SILENCED_MESSAGE);
 
-        var param = await paramsOf(ctx);
+        var param = await ParamsOf(ctx);
 
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
@@ -163,7 +163,7 @@ public static class DanmuEndpoints
         if (!BuddyEndpoints.Authorised(ctx, config, out IResult? failure))
             return failure!;
 
-        var param = await paramsOf(ctx);
+        var param = await ParamsOf(ctx);
 
         if (!double.TryParse(param("silence_hours"), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double hours)
             || !(hours > 0) || hours > MAX_SILENCE_HOURS)
@@ -196,7 +196,7 @@ public static class DanmuEndpoints
     }
 
     /// <summary>A request's parameters as the game's requests send them: form fields, else the query.</summary>
-    private static async Task<Func<string, string?>> paramsOf(HttpContext ctx)
+    internal static async Task<Func<string, string?>> ParamsOf(HttpContext ctx)
     {
         var fields = ctx.Request.HasFormContentType ? (await ctx.Request.ReadFormAsync(ctx.RequestAborted)).ToDictionary() : null;
         return name => fields != null && fields.TryGetValue(name, out var form) ? form.ToString() : ctx.Request.Query[name].ToString();

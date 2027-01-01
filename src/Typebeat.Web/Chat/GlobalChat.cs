@@ -33,6 +33,8 @@ namespace Typebeat.Web.Chat;
 /// (<see cref="ChatSilences"/>), and is held to room chat's length and to the send budget room chat keeps,
 /// one budget across every channel (<see cref="RoomChat.SendLimiter"/>). The endpoint asks for a linked
 /// Discord account first, as for a room message.</item>
+/// <item><b>Discord.</b> The public channels are shared with channels of a Discord server
+/// (<see cref="DiscordChat"/>).</item>
 /// </list>
 /// </summary>
 public sealed class GlobalChat(Db db, NotificationSockets sockets, RoomChat rooms, IUserRestrictions restrictions, ChatSilences silences)
@@ -464,7 +466,7 @@ public sealed class GlobalChat(Db db, NotificationSockets sockets, RoomChat room
              SELECT c.id AS Id, c.type AS Type, c.name AS Name, c.description AS Description,
                     c.pm_low_id AS PmLowId, c.pm_high_id AS PmHighId,
                     (cu.user_id IS NOT NULL) AS Member, cu.last_read_id AS LastReadId,
-                    (SELECT max(m.id) FROM chat_messages m WHERE m.channel_id = c.id) AS LastMessageId,
+                    (SELECT max(m.id) FROM chat_messages m WHERE m.channel_id = c.id AND m.hidden_at IS NULL) AS LastMessageId,
                     other.username::text AS OtherName
              FROM chat_channels c
              LEFT JOIN chat_channel_users cu ON cu.channel_id = c.id AND cu.user_id = @userId

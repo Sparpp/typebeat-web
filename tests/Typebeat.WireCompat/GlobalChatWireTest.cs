@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using Dapper;
+using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
 using Npgsql;
 using osu.Framework.IO.Network;
@@ -10,6 +11,7 @@ using typebeat.Game.Online.API.Requests;
 using typebeat.Game.Online.API.Requests.Responses;
 using typebeat.Game.Online.Chat;
 using typebeat.Game.Overlays.Chat;
+using Typebeat.Web.Chat;
 using static Typebeat.WireCompat.RoomChatWireTest;
 using ServerChat = Typebeat.Web.Chat.GlobalChat;
 using ServerSilences = Typebeat.Web.Chat.ChatSilences;
@@ -199,5 +201,30 @@ public class GlobalChatWireTest
 
         var silenced = await GameRequests.SendAsync(new CreateNewPrivateMessageRequest(bobApiUser, new Message { Content = "psst" }), alice.Token);
         Assert.That((silenced.Status, error(silenced.Body)), Is.EqualTo((HttpStatusCode.Forbidden, ServerSilences.SILENCED_MESSAGE)));
+    }
+
+    [Test]
+    public async Task AMessageFromDiscord_ReadsAsASenderWithoutAProfile()
+    {
+        var alice = await RealtimeHarness.CreateUserAsync();
+        var channel = (await GameRequests.PerformAsync(new ListChannelsRequest(), alice.Token)).Single(c => c.Name == "#lobby");
+
+        using var socket = await connectAsync(alice);
+        await startChatAsync(socket, alice);
+        await GameRequests.SendAsync(new JoinChannelRequest(channel), alice.Token, new APIUser { Id = alice.Id, Username = alice.Username });
+        channelOf(await receiveAsync(socket), "chat.channel.join");
+
+        long id = await ServerFixture.Factory.Services.GetRequiredService<DiscordChat>()
+                                     .StoreAsync("#lobby", 1_600_000_000_000_000_001, "Mezzo", "mezzo", "anyone playing?", "http://localhost");
+
+        // Live, through NewChatMessageData, which looks the sender up by id; then from the history.
+        var live = messagesOf(await receiveAsync(socket)).Single();
+        var stored = (await GameRequests.PerformAsync(new GetMessagesRequest(channel), alice.Token)).Single(m => m.Id == id);
+
+        foreach (var message in new[] { live, stored })
+        {
+            Assert.That((message.Id, message.ChannelId, message.Content, message.IsAction, message.Sender.Id, message.Sender.Username),
+                Is.EqualTo(((long?)id, channel.Id, "anyone playing?", false, APIUser.SYSTEM_USER_ID, "Mezzo (Discord)")));
+        }
     }
 }

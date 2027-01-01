@@ -435,6 +435,7 @@ BlockEndpoints.Map(app);
 StubEndpoints.Map(app);
 ChatEndpoints.Map(app);
 DanmuEndpoints.Map(app);
+DiscordChatEndpoints.Map(app);
 ReportEndpoints.Map(app);
 NotificationsSocket.Map(app);
 app.MapTypebeatRealtime();

@@ -99,11 +99,11 @@ public static class BuddyEndpoints
             WHERE r.id > @afterId
             UNION ALL
             SELECT r.id, 'message', NULL, NULL, NULL, NULL, reporter.username::text, r.reason,
-                   m.id, c.name, sender.username::text, m.content, r.comments, c.type
+                   m.id, c.name, COALESCE(sender.username::text, m.discord_name), m.content, r.comments, c.type
             FROM reports r
             JOIN chat_messages m     ON m.id = r.message_id
             JOIN chat_channels c     ON c.id = m.channel_id
-            JOIN users sender        ON sender.id = m.user_id
+            LEFT JOIN users sender   ON sender.id = m.user_id
             LEFT JOIN users reporter ON reporter.id = r.reporter_id
             WHERE r.id > @afterId AND @messages
             ORDER BY 1

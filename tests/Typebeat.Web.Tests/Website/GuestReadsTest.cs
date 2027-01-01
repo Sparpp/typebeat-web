@@ -31,6 +31,9 @@ public class GuestReadsTest
         ["PUT /api/v2/ops/stems/{setId:long}"] = "operator tool behind the buddy key",
         ["POST /api/v2/danmu/{danmuId:long}/release"] = "danmu moderation behind the buddy key",
         ["POST /api/v2/danmu/{danmuId:long}/refuse"] = "danmu moderation behind the buddy key",
+        ["POST /api/v2/chat/discord/messages"] = "messages written in Discord, behind the buddy key",
+        ["DELETE /api/v2/chat/discord/messages/{discordMessageId:long}"] = "a message deleted in Discord, behind the buddy key",
+        ["POST /api/v2/chat/messages/{messageId:long}/refuse"] = "chat moderation behind the buddy key",
     };
 
     /// <summary>The GETs that stay signed-in, because they answer about the caller themself.</summary>

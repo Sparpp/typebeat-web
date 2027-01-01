@@ -235,6 +235,7 @@ public class Migration004BackfillTest
             "106_map_review_sent_answers.sql",
             "107_global_chat.sql",
             "108_danmu.sql",
+            "109_discord_chat.sql",
         }));
     }
 

@@ -374,8 +374,8 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
         int take = Math.Clamp(limit ?? MAX_HISTORY_LIMIT, 1, MAX_HISTORY_LIMIT);
 
         string sql = since != null
-            ? message_sql + " WHERE m.channel_id = @channelId AND m.id > @since ORDER BY m.id ASC LIMIT @take"
-            : message_sql + " WHERE m.channel_id = @channelId AND (@until::bigint IS NULL OR m.id < @until) ORDER BY m.id DESC LIMIT @take";
+            ? message_sql + " AND m.id > @since ORDER BY m.id ASC LIMIT @take"
+            : message_sql + " AND (@until::bigint IS NULL OR m.id < @until) ORDER BY m.id DESC LIMIT @take";
 
         var rows = (await conn.QueryAsync<MessageRow>(sql, new { channelId, since, until, take })).ToList();
 
@@ -604,12 +604,14 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
         sockets.Push(userId, eventName, wire);
     }
 
+    /// <summary>A channel's messages with their senders; one written in Discord has user 0 (<see cref="DiscordChat"/>).</summary>
     private const string message_sql =
         """
-        SELECT m.id, m.channel_id AS channelId, m.user_id AS userId, m.content, m.is_action AS isAction, m.created_at AS createdAt,
-               u.username, u.country_code AS countryCode, u.avatar_key AS avatarKey
+        SELECT m.id, m.channel_id AS channelId, COALESCE(m.user_id, 0) AS userId, m.content, m.is_action AS isAction, m.created_at AS createdAt,
+               COALESCE(u.username::text, m.discord_name) AS username, COALESCE(u.country_code, 'XX') AS countryCode, u.avatar_key AS avatarKey
         FROM chat_messages m
-        JOIN users u ON u.id = m.user_id
+        LEFT JOIN users u ON u.id = m.user_id
+        WHERE m.channel_id = @channelId AND m.hidden_at IS NULL
         """;
 
     private sealed record MessageRow(long Id, int ChannelId, long UserId, string Content, bool IsAction, DateTime CreatedAt, string Username, string CountryCode, string? AvatarKey);
@@ -677,6 +679,7 @@ public static class RoomChatExtensions
         services.AddSingleton<ChatSilences>();
         services.AddSingleton<RoomChat>();
         services.AddSingleton<GlobalChat>();
+        services.AddSingleton<DiscordChat>();
         services.AddSingleton<IRoomChat>(sp => sp.GetRequiredService<RoomChat>());
         services.AddHostedService<RoomChatJanitor>();
         return services;
