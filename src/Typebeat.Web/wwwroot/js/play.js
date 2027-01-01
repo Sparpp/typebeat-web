@@ -292,6 +292,17 @@
         } catch (e) { console.error(e); return []; }
     }
 
+    // The difficulty's danmu, fetched once with the map and handed to the player as a promise, which flies them once
+    // it has them. A failure only means none fly.
+    async function fetchDanmu(setId, query) {
+        try {
+            const res = await fetch(`/play/map/${setId}/danmu${query}`, { credentials: 'same-origin' });
+            if (!res.ok) return [];
+            const body = await res.json();
+            return (body && Array.isArray(body.danmu)) ? body.danmu : [];
+        } catch (e) { console.error(e); return []; }
+    }
+
     // The site's "0.0#" star format (at least one decimal, at most two, no trailing zero in the
     // second place), so a pill here reads exactly as the same map's pill on /beatmapsets does:
     // 5 -> "5.0", 4.2 -> "4.2", 4.25 -> "4.25". Cut, never rounded up, as the game and the pages do (CutNumber.cs).
@@ -361,6 +372,7 @@
         stageMount.innerHTML = '<div class="tb-loading">loading map…</div>';
 
         let osuText, audioBuf, beatmapHash = null, diffRow = diff || null;
+        const danmu = fetchDanmu(setId, query);
         try {
             const [osuRes, audioRes, looked] = await Promise.all([
                 getUntilAnswered(`/play/map/${setId}/osu${query}`, (r) => r.text(), wanted),
@@ -401,6 +413,7 @@
                 // by default since PR 5. Absent (a deep link whose row was not found, or a row
                 // LyricPace never priced), the player falls back to the relative bands.
                 averageWpm: diffRow && typeof diffRow.avg_wpm === 'number' ? diffRow.avg_wpm : null,
+                danmu: danmu,
                 onExit: showPicker,
                 onPlayStart: () => { plays++; tokenPromise = createToken(setId, diffId, beatmapHash); },
                 // Consulted while the results card is being built, once per card, so a "play again"

@@ -69,7 +69,7 @@ public static class PlayEndpoints
     public const string ChecksumHeader = "X-Beatmap-Checksum";
 
     /// <summary>The scripts whose content IS the browser client: the engine (its parts under
-    /// <c>/js/core/</c>, then <c>typebeat-core.js</c>, which assembles them), the player, the page
+    /// <c>/js/core/</c>, then <c>typebeat-core.js</c>, which assembles them), the danmu layer, the player, the page
     /// glue. The /play page renders its script tags from this list, in this order, which is also
     /// the order the engine's parts must load in; the order is part of the hash.</summary>
     public static readonly IReadOnlyList<string> RevisionScripts =
@@ -83,6 +83,7 @@ public static class PlayEndpoints
         "/js/core/typing-engine.js",
         "/js/core/freestyle-glyphs.js",
         "/js/typebeat-core.js",
+        "/js/danmu.js",
         "/js/typebeat-player.js",
         "/js/play.js",
     ];
