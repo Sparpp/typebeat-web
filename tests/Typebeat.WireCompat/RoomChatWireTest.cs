@@ -187,7 +187,7 @@ public class RoomChatWireTest
 
     // ---- the socket, as WebSocketNotificationsClient and WebSocketChatClient read it ----
 
-    private static async Task<WebSocket> connectAsync(RealtimeHarness.TestUser user)
+    internal static async Task<WebSocket> connectAsync(RealtimeHarness.TestUser user)
     {
         var client = ServerFixture.Factory.Server.CreateWebSocketClient();
         client.ConfigureRequest = request => request.Headers.Authorization = "Bearer " + user.Token;
@@ -195,7 +195,7 @@ public class RoomChatWireTest
     }
 
     /// <summary>Sends the game's StartChatRequest as WebSocketNotificationsClient.SendAsync serialises it, and waits until the server has read it.</summary>
-    private static async Task startChatAsync(WebSocket socket, RealtimeHarness.TestUser user)
+    internal static async Task startChatAsync(WebSocket socket, RealtimeHarness.TestUser user)
     {
         await socket.SendAsync(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new StartChatRequest())), WebSocketMessageType.Text, true, CancellationToken.None);
 
@@ -209,7 +209,7 @@ public class RoomChatWireTest
         }
     }
 
-    private static async Task<SocketMessage> receiveAsync(WebSocket socket)
+    internal static async Task<SocketMessage> receiveAsync(WebSocket socket)
     {
         using var timeout = new CancellationTokenSource(wait);
         byte[] buffer = new byte[1024];
@@ -233,7 +233,7 @@ public class RoomChatWireTest
     }
 
     /// <summary>A chat.channel.join or chat.channel.part, read as WebSocketChatClient reads it.</summary>
-    private static Channel channelOf(SocketMessage message, string expectedEvent)
+    internal static Channel channelOf(SocketMessage message, string expectedEvent)
     {
         Assert.That(message.Event, Is.EqualTo(expectedEvent));
         var channel = JsonConvert.DeserializeObject<Channel>(message.Data!.ToString());
@@ -242,7 +242,7 @@ public class RoomChatWireTest
     }
 
     /// <summary>A chat.message.new, read as WebSocketChatClient reads it.</summary>
-    private static List<Message> messagesOf(SocketMessage message)
+    internal static List<Message> messagesOf(SocketMessage message)
     {
         Assert.That(message.Event, Is.EqualTo("chat.message.new"));
         var data = JsonConvert.DeserializeObject<NewChatMessageData>(message.Data!.ToString());
@@ -250,5 +250,5 @@ public class RoomChatWireTest
         return data!.Messages;
     }
 
-    private static string? error(string body) => Newtonsoft.Json.Linq.JObject.Parse(body)["error"]?.ToString();
+    internal static string? error(string body) => Newtonsoft.Json.Linq.JObject.Parse(body)["error"]?.ToString();
 }

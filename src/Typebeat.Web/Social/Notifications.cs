@@ -293,12 +293,12 @@ public sealed record NotificationTarget(string Kind, long? SetId, long? CommentI
     /// <summary>
     /// The page a click lands on. A kind with no set falls back to the notifications home rather
     /// than dead-ending, so adding a kind can never produce a link to nowhere. A comment
-    /// notification lands on the comment (<see cref="BeatmapsetComments.UrlAsync"/>) rather than
-    /// on the set page's header.
+    /// notification lands on the comment (<see cref="BeatmapsetComments.UrlAsync"/>, on the page
+    /// <paramref name="readerId"/> sees it on) rather than on the set page's header.
     /// </summary>
-    public async Task<string> UrlAsync(NpgsqlConnection conn, CancellationToken ct = default)
+    public async Task<string> UrlAsync(NpgsqlConnection conn, long readerId, CancellationToken ct = default)
         => SetId is not long setId ? "/watching"
-            : CommentId is long commentId ? await BeatmapsetComments.UrlAsync(conn, setId, commentId, ct)
+            : CommentId is long commentId ? await BeatmapsetComments.UrlAsync(conn, setId, commentId, readerId, ct)
             : $"/beatmapsets/{setId}";
 }
 

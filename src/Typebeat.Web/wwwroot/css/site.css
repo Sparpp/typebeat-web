@@ -1988,6 +1988,25 @@ a.pill:hover { color: var(--text); text-decoration: none; }
     margin-top: 2px;
 }
 
+/* A danmu among the comments (_DanmuRow.cshtml): the difficulty pill's tint and its difficulty's colour down the left
+   edge (--diff-colour, set on the row), and the text as the game draws a danmu, white and upright. */
+.comment-row--danmu {
+    background: var(--surface-2);
+    border-left: 3px solid var(--diff-colour);
+    padding: var(--space-2) var(--space-3);
+}
+
+.comment-row--danmu .comment-row__body {
+    color: #fff;
+    font-style: normal;
+}
+
+/* The name of the difficulty it was written on, which can be long. */
+.comment-row__difficulty {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .comment-compose { margin-top: var(--space-5); max-width: 68ch; }
 
 /* ---- Set page: leaderboard ---- */
@@ -2933,6 +2952,31 @@ a.score-row__map:hover { color: var(--violet-bright); }
 .tb-health { height: 4px; background: var(--surface-2); overflow: hidden; margin: var(--space-3) 0 0; }
 .tb-health-fill { height: 100%; width: 100%; background: var(--violet); transition: width .08s linear; }
 .tb-health-fill.tb-health-danger { background: var(--bad); }
+
+/* Danmu (danmu.js): other players' comments flying right to left through the band between the health bar and the
+   lyric stack, which the script measures and sets (top, height). White, not italic, at 24/42 of the lyric size (the
+   desktop's 24 px beside its 42 px lyrics), in lanes of 1.3em. Under the overlay's cards; never takes a pointer. */
+.tb-danmu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 3;
+    font-size: calc(clamp(1.6rem, min(4.4vw, 5.5vh), 2.6rem) * 24 / 42);
+    line-height: 1.3;
+}
+.tb-danmu-item {
+    position: absolute;
+    left: 0;
+    top: 0;
+    white-space: pre;
+    color: #fff;
+    font-style: normal;
+    will-change: transform;
+}
 
 .tb-stage {
     flex: 1 1 auto;

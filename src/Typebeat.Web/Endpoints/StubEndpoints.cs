@@ -37,18 +37,11 @@ public static class StubEndpoints
             backgrounds = Array.Empty<object>(),
         }));
 
-        // The chat routes moved to ChatEndpoints with room chat (Phase 2 of the realtime plan): the ack,
-        // updates and the (still empty) public channel listing are served there.
+        // The chat routes moved to ChatEndpoints: the ack, updates and the public channel listing are served there.
 
         // GET /api/v2/friends moved to FriendEndpoints: it now reads the player follows for real.
 
-        // GET /api/v2/blocks -> GetBlocksRequest expects a bare List<APIRelation>: []. Fetched
-        // unconditionally at login (LocalUserState); a 404 logs a failing request every session.
-        // Blocking itself is not offered (backlog 400): there is no POST/DELETE blocks, and the game
-        // dropped its Block / Unblock menu items, because with no public chat or private messages a
-        // block would have nothing to apply to (room chat, the only chat served, has no blocking).
-        // Empty is therefore the true answer, not a placeholder.
-        app.MapGet("/api/v2/blocks", () => WireJson.Ok(Array.Empty<object>())).RequireBearer();
+        // GET /api/v2/blocks moved to BlockEndpoints with blocking itself.
 
         // GET /api/v2/me/beatmapset-favourites moved to BeatmapsetEndpoints (M3): it now reads
         // the favourites table for real instead of returning the empty stub.

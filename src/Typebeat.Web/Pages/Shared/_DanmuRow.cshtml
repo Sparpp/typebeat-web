@@ -1,0 +1,32 @@
+@using Typebeat.Web.Social
+@model DanmuRowModel
+@*
+    One danmu among a set's comments (CommentThread): the comment row's avatar, author link and
+    compact age, then the name of the difficulty it was written on, all as data. It stands apart
+    from a comment by its look alone: the difficulty pill's tint, a left edge in that difficulty's
+    colour, and the text as the game draws a danmu, white and upright. Default Razor encoding, as
+    a comment body. No delete: a danmu was looked at before it showed.
+*@
+<div class="comment-row comment-row--danmu" id="danmu-@Model.Id" style="--diff-colour:@Typebeat.Web.DifficultyColour.ForStars(Model.Stars)">
+    <a href="/users/@Model.UserId" class="comment-row__avatar-link" aria-label="@Model.Username">
+        @if (Model.AvatarUrl is string avatar)
+        {
+            <img class="comment-row__avatar" src="@avatar" alt="" width="40" height="40" loading="lazy" />
+        }
+        else
+        {
+            <span class="avatar-fallback comment-row__avatar" aria-hidden="true">@Model.Username[..1]</span>
+        }
+    </a>
+    <div class="comment-row__main">
+        <div class="comment-row__meta">
+            <span class="comment-row__nameline">
+                <partial name="_Flag" model="Model.CountryCode" />
+                <a class="comment-row__name" href="/users/@Model.UserId">@Model.Username</a>
+            </span>
+            <span class="faint">@Model.AgeLabel()</span>
+            <span class="faint comment-row__difficulty">@Model.Difficulty</span>
+        </div>
+        <div class="comment-row__body">@Model.Text</div>
+    </div>
+</div>

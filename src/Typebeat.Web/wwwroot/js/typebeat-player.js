@@ -2407,6 +2407,9 @@
         // The hold-` / hold-Ctrl+` fill (backlog 311), empty and hidden until a hold begins.
         const holdBox = el('div', 'tb-hold');
         root.appendChild(holdBox);
+        // The difficulty's danmu (danmu.js), when the host hands over a list or a promise of one (opts.danmu), in the
+        // band between the health bar and the stack, under the overlay's cards.
+        const danmuLayer = opts.danmu && Core.danmu ? Core.danmu.mountDanmuLayer(root, health, stack, overlay, opts.danmu) : null;
 
         const scoreEl = root.querySelector('#tb-score');
         const comboEl = root.querySelector('#tb-combo');
@@ -2496,6 +2499,7 @@
             window.removeEventListener('resize', onResize);
             removeStartKey();
             stopSoftInput();
+            if (danmuLayer) danmuLayer.destroy();
             cleanupAudio();
             if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; setAudioSession('auto'); }
             // Closed between the end of a run and its card: that run is over, and is handed on as Escape would have.
@@ -3572,7 +3576,10 @@
             sungSnap = true;
         }
 
-        function onResize() { if (engine) relayout(); }
+        function onResize() {
+            if (engine) relayout();
+            if (danmuLayer) danmuLayer.layout();
+        }
 
         // The stack scroll happens the moment a line SEALS (the boundary, or grace-end for
         // overrunning vocals), not when the next line activates: exactly where the desktop
@@ -4055,6 +4062,7 @@
             validity.observe(nowMs(), performance.now(), audioCtx.state === 'running');
             engine.update(nowMs());
             render();
+            if (danmuLayer) danmuLayer.update(nowMs());
             if ((engine.finished || engine.failed) && !concluded) conclude();
         }
         function rafLoop() {
@@ -4071,6 +4079,7 @@
         function conclude() {
             concluded = true;
             running = false;
+            if (danmuLayer) danmuLayer.hide();
             abortHold();
             stopLoops();
             detachRunListeners();
@@ -4168,6 +4177,7 @@
             blurred = false;
             ctxInterrupted = false;
             engine = new Core.TypingEngine(beatmap);
+            if (danmuLayer) { danmuLayer.hide(); danmuLayer.layout(); }
             // A key held over from the last run holds nothing in this one.
             keyHost.holdState = { key: null };
             // Nor does the last run's on-screen keyboard mark this one (backlog 513, routeSoftKeys).

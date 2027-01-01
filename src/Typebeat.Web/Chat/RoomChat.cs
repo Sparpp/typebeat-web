@@ -50,8 +50,8 @@ public sealed class ChatRefusedException(int statusCode, string message) : Excep
 }
 
 /// <summary>
-/// Room chat: one channel per realtime multiplayer room, the only chat this server keeps (public
-/// channels and private messages stay stubbed). Modelled on osu-web's multiplayer channels: the room
+/// Room chat: one channel per realtime multiplayer room (public channels and private messages are
+/// <see cref="GlobalChat"/>'s). Modelled on osu-web's multiplayer channels: the room
 /// opens it (<c>Channel::createMultiplayer</c>), joining and leaving the room joins and leaves it, and
 /// a message goes through <c>Chat::sendMessage</c>'s checks and reaches every member, the sender
 /// included, as <c>chat.message.new</c> on the notifications socket (<see cref="NotificationSockets"/>).
@@ -63,12 +63,13 @@ public sealed class ChatRefusedException(int statusCode, string message) : Excep
 /// <item><b>Restricted.</b> A restricted account cannot send. Its bearer already authenticates nobody
 /// (<see cref="AuthExtensions.ResolveBearerAsync"/>), so it never reaches the chat, and the chat reads the
 /// restriction again as it sends (<see cref="IUserRestrictions"/>), for a player restricted while their
-/// request was under way. There is no silence on this server, so restriction is the only such rule.</item>
+/// request was under way. A silenced player cannot send either (<see cref="ChatSilences"/>).</item>
 /// <item><b>Length.</b> At most <see cref="MESSAGE_LENGTH_LIMIT"/> characters (Unicode code points, as
 /// osu-web's <c>mb_strlen</c> counts) after trimming and folding line breaks to spaces, and never blank.</item>
 /// <item><b>Rate.</b> At most <see cref="MESSAGES_PER_WINDOW"/> messages in <see cref="RATE_WINDOW"/> per
 /// player, across every channel, in fixed windows from the player's first message (<see cref="FixedWindowLimiter"/>).
-/// A refused attempt that got that far counts too, as osu-web counts attempts, so flooding keeps a player waiting.</item>
+/// A refused attempt that got that far counts too, as osu-web counts attempts, so flooding keeps a player waiting.
+/// The budget is shared with <see cref="GlobalChat"/>, so it holds across every channel and conversation.</item>
 /// <item><b>Closed.</b> When the last player leaves, the channel closes with the room and takes nothing
 /// more, not even a read: a request for it is told so, distinctly from a channel that never was (a part
 /// is still answered, as a change of nothing).</item>
@@ -78,7 +79,7 @@ public sealed class ChatRefusedException(int statusCode, string message) : Excep
 /// a report can be reviewed after the room is gone. Membership is memory, like the room it follows: a
 /// restart ends every room, and <see cref="RoomChatJanitor"/> closes their channels' rows.</para>
 /// </summary>
-public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictions restrictions, ILogger<RoomChat> logger) : IRoomChat
+public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictions restrictions, ChatSilences silences, ILogger<RoomChat> logger) : IRoomChat
 {
     /// <summary>osu-web's default <c>chat.message_length_limit</c>, served to the client as the channel's <c>message_length_limit</c>, which caps its text box.</summary>
     public const int MESSAGE_LENGTH_LIMIT = 450;
@@ -359,15 +360,24 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
             ensureJoinedForRead(channel, userId);
         }
 
-        int take = Math.Clamp(limit ?? MAX_HISTORY_LIMIT, 1, MAX_HISTORY_LIMIT);
-
         await using var conn = await db.OpenAsync();
+        return await PageAsync(conn, (int)channelId, limit, since, until, urlBase);
+    }
+
+    /// <summary>
+    /// A page of a channel's stored messages in osu-web's paging, each with its sender: with
+    /// <paramref name="since"/>, the oldest after it; otherwise the newest (before <paramref name="until"/>, if
+    /// given). Oldest first either way, at most <see cref="MAX_HISTORY_LIMIT"/>. Every kind of channel pages so.
+    /// </summary>
+    internal static async Task<List<ChatMessageWire>> PageAsync(Npgsql.NpgsqlConnection conn, int channelId, int? limit, long? since, long? until, string urlBase)
+    {
+        int take = Math.Clamp(limit ?? MAX_HISTORY_LIMIT, 1, MAX_HISTORY_LIMIT);
 
         string sql = since != null
             ? message_sql + " WHERE m.channel_id = @channelId AND m.id > @since ORDER BY m.id ASC LIMIT @take"
             : message_sql + " WHERE m.channel_id = @channelId AND (@until::bigint IS NULL OR m.id < @until) ORDER BY m.id DESC LIMIT @take";
 
-        var rows = (await conn.QueryAsync<MessageRow>(sql, new { channelId = (int)channelId, since, until, take })).ToList();
+        var rows = (await conn.QueryAsync<MessageRow>(sql, new { channelId, since, until, take })).ToList();
 
         return rows.OrderBy(r => r.Id).Select(r => new ChatMessageWire
         {
@@ -402,6 +412,9 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
 
             if (await restrictions.IsRestrictedAsync((int)sender.Id))
                 throw new ChatRefusedException(StatusCodes.Status403Forbidden, RESTRICTED_MESSAGE);
+
+            if (await silences.IsSilencedAsync(sender.Id))
+                throw new ChatRefusedException(StatusCodes.Status403Forbidden, ChatSilences.SILENCED_MESSAGE);
 
             string text = Normalise(content);
 
@@ -539,7 +552,7 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
             return StoredState.Missing;
 
         await using var conn = await db.OpenAsync();
-        bool exists = await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM chat_channels WHERE id = @id)", new { id = (int)channelId });
+        bool exists = await conn.ExecuteScalarAsync<bool>("SELECT EXISTS (SELECT 1 FROM chat_channels WHERE id = @id AND type = 'MULTIPLAYER')", new { id = (int)channelId });
 
         // A row without a close stamp, not open here, is a channel whose room a restart took: closed too.
         return exists ? StoredState.Closed : StoredState.Missing;
@@ -631,7 +644,8 @@ public sealed class RoomChat(Db db, NotificationSockets sockets, IUserRestrictio
 
 /// <summary>
 /// At start, closes the rows of every room channel a previous run left open: a restart ends every room,
-/// and with it its chat (<see cref="RoomChat"/>). Never fails the start.
+/// and with it its chat (<see cref="RoomChat"/>). Public channels and private conversations stay open.
+/// Never fails the start.
 /// </summary>
 public sealed class RoomChatJanitor(Db db, ILogger<RoomChatJanitor> logger) : IHostedService
 {
@@ -640,7 +654,7 @@ public sealed class RoomChatJanitor(Db db, ILogger<RoomChatJanitor> logger) : IH
         try
         {
             await using var conn = await db.OpenAsync(cancellationToken);
-            int closed = await conn.ExecuteAsync("UPDATE chat_channels SET closed_at = now() WHERE closed_at IS NULL");
+            int closed = await conn.ExecuteAsync("UPDATE chat_channels SET closed_at = now() WHERE closed_at IS NULL AND type = 'MULTIPLAYER'");
 
             if (closed > 0)
                 logger.LogInformation("Closed {Count} room chat channel(s) left open by the previous run.", closed);
@@ -654,13 +668,15 @@ public sealed class RoomChatJanitor(Db db, ILogger<RoomChatJanitor> logger) : IH
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
-/// <summary>Registers room chat: the notifications socket registry, the chat itself and its janitor.</summary>
+/// <summary>Registers chat: the notifications socket registry, room chat and its janitor, public channels and private messages, and silences.</summary>
 public static class RoomChatExtensions
 {
     public static IServiceCollection AddRoomChat(this IServiceCollection services)
     {
         services.AddSingleton<NotificationSockets>();
+        services.AddSingleton<ChatSilences>();
         services.AddSingleton<RoomChat>();
+        services.AddSingleton<GlobalChat>();
         services.AddSingleton<IRoomChat>(sp => sp.GetRequiredService<RoomChat>());
         services.AddHostedService<RoomChatJanitor>();
         return services;

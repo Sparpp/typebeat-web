@@ -5,13 +5,17 @@ namespace Typebeat.Web.Wire;
 /// <summary>
 /// A chat channel as osu-web's <c>ChannelTransformer</c> sends it with its listing includes (join,
 /// <c>chat/updates</c> presence, <c>chat/channels/{id}</c>, and the <c>chat.channel.join</c> and
-/// <c>chat.channel.part</c> socket events), read by the game into its <c>Online/Chat/Channel.cs</c>. Only
-/// room channels exist here, so <c>type</c> is always osu-web's <c>MULTIPLAYER</c> and <c>users</c> is
-/// always empty (osu-web lists users on private message channels only).
+/// <c>chat.channel.part</c> socket events), read by the game into its <c>Online/Chat/Channel.cs</c>. <c>type</c>
+/// is osu-web's name for a room's channel (<c>MULTIPLAYER</c>), a public one (<c>PUBLIC</c>) or a private
+/// conversation (<c>PM</c>). <c>users</c> lists the two players of a private conversation and is empty
+/// otherwise, as osu-web lists users on private message channels only; the game tells its conversations
+/// apart by them.
 /// </summary>
 public sealed class ChatChannelWire
 {
     public const string MULTIPLAYER = "MULTIPLAYER";
+    public const string PUBLIC = "PUBLIC";
+    public const string PM = "PM";
 
     [JsonProperty("channel_id")]
     public long ChannelId { get; init; }

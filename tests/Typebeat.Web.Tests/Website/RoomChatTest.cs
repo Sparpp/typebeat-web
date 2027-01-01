@@ -20,7 +20,7 @@ using Typebeat.Web.Realtime.Multiplayer;
 namespace Typebeat.Web.Tests.Website;
 
 /// <summary>
-/// Room chat (Phase 2 item 9 of the realtime plan, <see cref="RoomChat"/>) through the real host: rooms
+/// Room chat (<see cref="RoomChat"/>) through the real host: rooms
 /// are made, joined and left through the real <see cref="MultiplayerRooms"/>, and the chat is driven
 /// over its REST routes and the notifications socket. Every request the game makes is served, and
 /// every rule refuses in its own words: only the room's players read and write, a restricted player
@@ -321,6 +321,30 @@ public class RoomChatTest
         Assert.That((refused!.StatusCode, refused.Message), Is.EqualTo((403, RoomChat.RESTRICTED_MESSAGE)));
 
         await assertStoredAsync(room.ChannelID);
+        await leaveAsync(guest);
+        await leaveAsync(host);
+    }
+
+    [Test]
+    public async Task ASilencedPlayer_CannotSend_UntilTheSilenceEnds()
+    {
+        var host = await createUserAsync();
+        var guest = await createUserAsync();
+        var room = await createRoomAsync(host);
+        await joinAsync(guest, room);
+
+        await using (var conn = await openAsync())
+            await conn.ExecuteAsync("INSERT INTO chat_silences (user_id, ends_at) VALUES (@id, now() + interval '1 hour')", new { id = guest.Id });
+
+        var refused = await postAsync(guest, room.ChannelID, "quiet now");
+        Assert.That((refused.Status, refused.Body), Is.EqualTo((HttpStatusCode.Forbidden, error(ChatSilences.SILENCED_MESSAGE))));
+
+        await using (var conn = await openAsync())
+            await conn.ExecuteAsync("UPDATE chat_silences SET ends_at = now() WHERE user_id = @id", new { id = guest.Id });
+
+        Assert.That((await postAsync(guest, room.ChannelID, "back again")).Status, Is.EqualTo(HttpStatusCode.OK));
+
+        await assertStoredAsync(room.ChannelID, "back again");
         await leaveAsync(guest);
         await leaveAsync(host);
     }

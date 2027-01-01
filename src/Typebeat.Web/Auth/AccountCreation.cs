@@ -53,6 +53,10 @@ public static class AccountCreation
         AND NOT EXISTS (SELECT 1 FROM reports x WHERE x.reporter_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM multiplayer_rooms x WHERE x.host_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM chat_messages x WHERE x.user_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM chat_channel_users x WHERE x.user_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM user_blocks x WHERE x.user_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM chat_silences x WHERE x.user_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM danmu x WHERE x.user_id = u.id)
         """;
 
     private const string name_taken_sql = $"SELECT EXISTS (SELECT 1 FROM users u WHERE u.username = @username::citext AND NOT ({replaceable_sql}))";

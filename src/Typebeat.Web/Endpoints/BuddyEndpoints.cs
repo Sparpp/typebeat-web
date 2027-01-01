@@ -50,8 +50,14 @@ public static class BuddyEndpoints
     }
 
     /// <summary>
-    /// Maps reported since the caller's cursor (<c>reports.id</c>), newest last (backlog 534). The bot
+    /// Maps reported since the caller's cursor (<c>reports.id</c>), newest last. The bot
     /// sends each to the operator alone: a row says who reported whom, so it never goes to a channel.
+    ///
+    /// <para>Chat messages the game reported (<see cref="ReportEndpoints"/>) are in the same rows, cursored
+    /// over the same id, for a caller that asks for them with <c>include=messages</c>: a row of
+    /// <c>kind</c> <c>message</c> carries the message (its id, channel and the channel's type, sender and text), the reason the game
+    /// sent and the reporter's own words, and no set. Without it they are passed over, so a caller that
+    /// reads map reports alone is served exactly what it was.</para>
     /// </summary>
     private static async Task<IResult> ReportsAsync(HttpContext ctx, Db db, IConfiguration config)
     {
@@ -66,26 +72,44 @@ public static class BuddyEndpoints
         if (int.TryParse(ctx.Request.Query["limit"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedLimit))
             limit = Math.Clamp(parsedLimit, 1, max_limit);
 
+        bool messages = ctx.Request.Query["include"].ToString().Split(',').Contains("messages");
+
         await using var conn = await db.OpenAsync(ctx.RequestAborted);
 
         var list = (await conn.QueryAsync<ReportRow>(
             $"""
             SELECT r.id              AS Id,
+                   'beatmapset'      AS Kind,
                    bs.id             AS SetId,
                    {MetadataDisplay.RomanizedSql("bs", "artist")} AS Artist,
                    {MetadataDisplay.RomanizedSql("bs", "title")} AS Title,
-                   owner.username    AS Creator,
-                   reporter.username AS Reporter,
-                   r.reason          AS Reason
+                   owner.username::text    AS Creator,
+                   reporter.username::text AS Reporter,
+                   r.reason          AS Reason,
+                   NULL::bigint      AS MessageId,
+                   NULL::text        AS Channel,
+                   NULL::text        AS Sender,
+                   NULL::text        AS Content,
+                   NULL::text        AS Comments,
+                   NULL::text        AS ChannelType
             FROM reports r
             JOIN beatmapsets bs      ON bs.id = r.set_id
             JOIN users owner         ON owner.id = bs.owner_id
             LEFT JOIN users reporter ON reporter.id = r.reporter_id
             WHERE r.id > @afterId
-            ORDER BY r.id
+            UNION ALL
+            SELECT r.id, 'message', NULL, NULL, NULL, NULL, reporter.username::text, r.reason,
+                   m.id, c.name, sender.username::text, m.content, r.comments, c.type
+            FROM reports r
+            JOIN chat_messages m     ON m.id = r.message_id
+            JOIN chat_channels c     ON c.id = m.channel_id
+            JOIN users sender        ON sender.id = m.user_id
+            LEFT JOIN users reporter ON reporter.id = r.reporter_id
+            WHERE r.id > @afterId AND @messages
+            ORDER BY 1
             LIMIT @limit
             """,
-            new { afterId, limit })).ToList();
+            new { afterId, limit, messages })).ToList();
 
         return WireJson.Ok(new
         {
@@ -281,8 +305,13 @@ public static class BuddyEndpoints
         [JsonProperty("id")]
         public long Id { get; set; }
 
+        /// <summary><c>beatmapset</c>, or <c>message</c> for a chat message (asked for with <c>include=messages</c>).</summary>
+        [JsonProperty("kind")]
+        public string Kind { get; set; } = "beatmapset";
+
+        /// <summary>The reported set; null on a chat message's row.</summary>
         [JsonProperty("setId")]
-        public long SetId { get; set; }
+        public long? SetId { get; set; }
 
         [JsonProperty("artist")]
         public string? Artist { get; set; }
@@ -299,6 +328,27 @@ public static class BuddyEndpoints
 
         [JsonProperty("reason")]
         public string? Reason { get; set; }
+
+        /// <summary>The reported chat message, its channel's name, its sender and its text; on a chat message's row only.</summary>
+        [JsonProperty("messageId", NullValueHandling = NullValueHandling.Ignore)]
+        public long? MessageId { get; set; }
+
+        [JsonProperty("channel", NullValueHandling = NullValueHandling.Ignore)]
+        public string? Channel { get; set; }
+
+        [JsonProperty("sender", NullValueHandling = NullValueHandling.Ignore)]
+        public string? Sender { get; set; }
+
+        [JsonProperty("content", NullValueHandling = NullValueHandling.Ignore)]
+        public string? Content { get; set; }
+
+        /// <summary>The reporter's own words, beside the reason the game sent.</summary>
+        [JsonProperty("comments", NullValueHandling = NullValueHandling.Ignore)]
+        public string? Comments { get; set; }
+
+        /// <summary>The reported message's channel type (<c>chat_channels.type</c>: <c>PUBLIC</c>, <c>PM</c> or <c>MULTIPLAYER</c>); on a chat message's row only.</summary>
+        [JsonProperty("channelType", NullValueHandling = NullValueHandling.Ignore)]
+        public string? ChannelType { get; set; }
     }
 
     /// <summary>Mapped by NAME, as with <see cref="RecentScoreRow"/>.</summary>
