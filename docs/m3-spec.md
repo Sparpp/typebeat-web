@@ -1,9 +1,6 @@
 # M3 — Real website + lazer-style uploads
 
-Decisions and interop constraints for the M3 build. Recon ground truth (file:line-cited) lives in
-per-section files under the session scratchpad
-(`C:\Users\Mingda\AppData\Local\Temp\claude\C--Users-Mingda-Documents-type-beat\5563b427-f40d-4c1d-9d0f-f1902c0815bb\tasks\m3recon\`)
-— builders should read the sections relevant to their module.
+Decisions and interop constraints for the M3 build.
 
 ## Scope (user-pinned)
 

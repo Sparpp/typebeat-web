@@ -1699,15 +1699,16 @@ public class LyricPaceTest
     #endregion
 
     /// <summary>
-    /// Optional integration anchor: a real lyriclab timing.json from the local map sources
-    /// (read-only). Ignored when the assets are not on this machine.
+    /// Optional integration anchor: a real lyriclab timing.json from the local map sources named by
+    /// TYPEBEAT_MAPS_DIR, as the game's real-map tests find them (read-only). Ignored when it is not set.
     /// </summary>
     [Test]
     public void RealTimingJson_ProducesFinitePlausiblePace()
     {
-        const string path = @"C:\Users\Mingda\Documents\type!beat\maps\Siames - The Wolf\timing.json";
+        string mapsDir = Environment.GetEnvironmentVariable("TYPEBEAT_MAPS_DIR") ?? string.Empty;
+        string path = Path.Combine(mapsDir, "Siames - The Wolf", "timing.json");
 
-        if (!File.Exists(path))
+        if (mapsDir.Length == 0 || !File.Exists(path))
             Assert.Ignore("Real map source assets not present on this machine.");
 
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
